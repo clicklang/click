@@ -10,6 +10,7 @@ use crate::kernel::MachineBinaryOp as Op;
 enum Binary {
     Machine(Op),
     RustShift(Op),
+    CShift(Op),
     Narrow(MachineIntegerType, Op),
     Comparison(ComparisonOperator),
 }
@@ -314,6 +315,12 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         narrow
     } else {
         match expression {
+            ProgramExpression::ShiftLeft(left, right) => {
+                (Binary::CShift(Op::ShiftLeft), left, right)
+            }
+            ProgramExpression::ShiftRight(left, right) => {
+                (Binary::CShift(Op::ShiftRight), left, right)
+            }
             ProgramExpression::RustShiftLeft(left, right) => {
                 (Binary::RustShift(Op::ShiftLeft), left, right)
             }
@@ -331,6 +338,9 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 (Binary::Machine(Op::Multiply), left, right)
             }
             ProgramExpression::Divide(left, right) => (Binary::Machine(Op::Divide), left, right),
+            ProgramExpression::Remainder(left, right) => {
+                (Binary::Machine(Op::Remainder), left, right)
+            }
             ProgramExpression::BitwiseAnd(left, right) => {
                 (Binary::Machine(Op::BitwiseAnd), left, right)
             }
@@ -433,6 +443,39 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 });
                 continue;
             };
+            if let Binary::CShift(op) = operation {
+                let operands = left_value.machine().zip(right_value.machine()).and_then(
+                    |((left_format, left), (right_format, right))| {
+                        crate::kernel::spec::ShiftOperands::new(
+                            left_format,
+                            left,
+                            right_format,
+                            right,
+                        )
+                    },
+                );
+                if let Some(operands) = operands {
+                    paths.extend(c_shift_paths(op, operands, facts, obligations, assumptions));
+                } else {
+                    let apply = if op == Op::ShiftLeft {
+                        apply_program_shift_left
+                    } else {
+                        apply_program_shift_right
+                    };
+                    paths.extend(
+                        apply(
+                            left_value.clone().into_native(),
+                            right_value.into_native(),
+                            facts,
+                            obligations,
+                            assumptions,
+                        )
+                        .into_iter()
+                        .map(ExecutionValuePath::from),
+                    );
+                }
+                continue;
+            }
             if let Binary::RustShift(op) = operation {
                 if let Some((root, required)) =
                     crate::kernel::spec::execution_rust_shift(op, &left_value, &right_value)
@@ -519,34 +562,84 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             let Binary::Machine(op) = operation else {
                 unreachable!()
             };
-            // The implicit zero in unary minus undergoes the same usual
-            // conversion as 0 - x. Materialize that constant at the unsigned
-            // width so the existing shared producer can keep x retained.
-            let promoted_zero = if matches!(expression, ProgramExpression::Negate(_)) {
-                match right_value.program_type() {
-                    ProgramType::UInt32 => Some(ExecutionValue::from(ProgramValue::UInt32(
-                        OldMachineTerm::uint32_constant(0),
-                    ))),
-                    ProgramType::UInt64 => Some(ExecutionValue::from(ProgramValue::UInt64(
-                        OldMachineTerm::uint64_constant(0),
-                    ))),
-                    _ => None,
+            let promoted =
+                left_value
+                    .machine()
+                    .zip(right_value.machine())
+                    .and_then(|(left, right)| {
+                        if left.0 == right.0 && left.0.format().bits() >= 32 {
+                            return None;
+                        }
+                        let (_, operands) =
+                            crate::kernel::spec::promoted_machine_operands(left, right)?;
+                        Some(operands.map(ExecutionValue::from))
+                    });
+            let [a, b] = promoted
+                .as_ref()
+                .map(|pair| pair.each_ref())
+                .unwrap_or([&left_value, &right_value]);
+            if let Some(value) = retained_binary(op, a, b) {
+                if matches!(op, Op::Divide | Op::Remainder)
+                    && let Some((format, left)) = a.machine()
+                {
+                    paths.extend(super::operators::division_domains::retained_paths(
+                        format,
+                        [left, b.machine().expect("machine divisor").1],
+                        value,
+                        facts,
+                        obligations,
+                        assumptions,
+                    ));
+                    continue;
                 }
-            } else {
-                None
-            };
-            if let Some(value) = retained_binary(
-                op,
-                promoted_zero.as_ref().unwrap_or(&left_value),
-                &right_value,
-            ) {
-                if op == Op::Subtract && value.program_type() == ProgramType::Int32 {
-                    let overflow = StoredConditionTerm::machine_overflows_views(
-                        MachineIntegerType::Int32,
-                        OverflowOperation::Subtract,
-                        [&left_value, &right_value]
-                            .map(|value| value.machine().expect("signed word").1),
-                    );
+                if let Some(format @ (MachineIntegerType::Int32 | MachineIntegerType::Int64)) =
+                    MachineIntegerType::from_program_type(value.program_type())
+                    && let Some(operation) = match op {
+                        Op::Add => Some(OverflowOperation::Add),
+                        Op::Subtract => Some(OverflowOperation::Subtract),
+                        Op::Multiply => Some(OverflowOperation::Multiply),
+                        _ => None,
+                    }
+                {
+                    let operands = [a, b].map(|value| value.machine().expect("signed word").1);
+                    let overflow = match (format, op) {
+                        (MachineIntegerType::Int32, Op::Add) => {
+                            let terms = operands.map(|word| {
+                                assumptions.simplify_machine_operand_under_assumptions(word, format)
+                            });
+                            StoredConditionTerm::machine_overflows_views(
+                                format,
+                                operation,
+                                terms.each_ref().map(|term| term.operand_view()),
+                            )
+                        }
+                        (MachineIntegerType::Int32, Op::Multiply) => {
+                            let terms = operands.map(|word| {
+                                let term = word.retain(format);
+                                crate::kernel::memory_history::normalize_exact_machine_operand(
+                                    &term,
+                                    assumptions,
+                                )
+                                .unwrap_or_else(|| {
+                                    crate::kernel::SharedMachineIntegerTerm::intern(
+                                        format,
+                                        crate::kernel::memory_history::normalize_exact_memory_loads_in_bitvector(
+                                            term.value(),
+                                            assumptions,
+                                        ),
+                                    )
+                                })
+                            });
+                            StoredConditionTerm::machine_overflows_views(
+                                format,
+                                operation,
+                                terms.each_ref().map(|term| term.operand_view()),
+                            )
+                        }
+                        _ => StoredConditionTerm::machine_overflows_views(
+                            format, operation, operands,
+                        ),
+                    };
                     paths.extend(super::operators::split_on_undefined_behavior(
                         overflow,
                         UndefinedBehavior::SignedOverflow,
@@ -635,6 +728,13 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 Op::Divide => {
                     apply_program_divide(left_value, right_value, facts, obligations, assumptions)
                 }
+                Op::Remainder => apply_program_remainder(
+                    left_value,
+                    right_value,
+                    facts,
+                    obligations,
+                    assumptions,
+                ),
                 Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor => apply_program_bitwise_binary(
                     left_value,
                     right_value,
@@ -806,6 +906,74 @@ pub(super) fn float_negate_paths(
     Ok(paths)
 }
 
+fn c_shift_paths(
+    op: Op,
+    operands: crate::kernel::spec::ShiftOperands,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExecutionValuePath> {
+    use super::operators::{
+        signed_shift_fits_from_bounds, signed_shift_result_path, split_on_undefined_behavior,
+    };
+    let (negative_count, too_large) = operands.program_count_bounds();
+    let upper_bound = |facts, obligations| {
+        split_on_undefined_behavior(
+            too_large,
+            UndefinedBehavior::InvalidShift,
+            facts,
+            obligations,
+            assumptions,
+            |facts, obligations| {
+                if op != Op::ShiftLeft || !operands.format.format().is_signed() {
+                    return vec![ExecutionValuePath {
+                        outcome: ExpressionOutcome::Value(operands.execution_result(op).into()),
+                        facts,
+                        obligations,
+                    }];
+                }
+                split_on_undefined_behavior(
+                    operands.program_negative_left(),
+                    UndefinedBehavior::InvalidShift,
+                    facts,
+                    obligations,
+                    assumptions,
+                    |facts, obligations| {
+                        let [left, count] = operands.word_operands();
+                        let fits = if signed_shift_fits_from_bounds(
+                            operands.format,
+                            left,
+                            count,
+                            operands.unsigned_count(),
+                            assumptions,
+                            &facts,
+                        ) {
+                            StoredConditionTerm::constant(true)
+                        } else {
+                            operands.program_signed_result_fits()
+                        };
+                        signed_shift_result_path(fits, facts, obligations, assumptions, || {
+                            operands.execution_result(op).into()
+                        })
+                    },
+                )
+            },
+        )
+    };
+    if let Some(negative) = negative_count {
+        split_on_undefined_behavior(
+            negative,
+            UndefinedBehavior::InvalidShift,
+            facts,
+            obligations,
+            assumptions,
+            upper_bound,
+        )
+    } else {
+        upper_bound(facts, obligations)
+    }
+}
+
 fn retained_binary(
     op: Op,
     left: &ExecutionValue,
@@ -823,7 +991,14 @@ fn retained_binary(
     }
     if !matches!(
         op,
-        Op::Add | Op::Subtract | Op::Multiply | Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor
+        Op::Add
+            | Op::Subtract
+            | Op::Multiply
+            | Op::Divide
+            | Op::Remainder
+            | Op::BitwiseAnd
+            | Op::BitwiseOr
+            | Op::BitwiseXor
     ) {
         return None;
     }
@@ -832,26 +1007,61 @@ fn retained_binary(
     if format != right_format
         || !matches!(
             format,
-            MachineIntegerType::UInt32 | MachineIntegerType::UInt64
-        ) && !(format == MachineIntegerType::Int32 && op == Op::Subtract)
-            && !(matches!(op, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor)
-                && matches!(
-                    format,
-                    MachineIntegerType::Int32 | MachineIntegerType::Int64
-                ))
+            MachineIntegerType::Int32
+                | MachineIntegerType::UInt32
+                | MachineIntegerType::Int64
+                | MachineIntegerType::UInt64
+        )
     {
         return None;
     }
-    let children = [
-        KernelTerm::retained_machine_operand(format, left),
-        KernelTerm::retained_machine_operand(format, right),
-    ];
+    let mut children = [left, right].map(|word| KernelTerm::retained_machine_operand(format, word));
+    let increment = format == MachineIntegerType::Int32 && op == Op::Add;
+    if increment && let Some(merged) = combine_int32_increments(&children) {
+        children = merged;
+    }
     let raw = KernelTerm::machine_binary_shared(format, op, children.clone());
     // These constructors reproduce OldMachineTerm's native root reductions, not
     // an equality/fact-driven choice of the result representation.
     let value =
         crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(&raw, &children)?;
+    if increment
+        && let KernelTermNode::MachineBinary {
+            operator: Op::Add,
+            arguments,
+            ..
+        } = value.node()
+        && let Some(merged) = combine_int32_increments(arguments)
+    {
+        let root = KernelTerm::machine_binary_shared(format, op, merged.clone());
+        return crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
+            &root, &merged,
+        )
+        .map(Into::into);
+    }
     Some(ExecutionValue::from(value))
+}
+
+/// The signed execution result combines consecutive representable increments after
+/// the original operation's guards. The specification keeps its written operands.
+fn combine_int32_increments([base, increment]: &[KernelTerm; 2]) -> Option<[KernelTerm; 2]> {
+    let KernelTermNode::MachineBinary {
+        format: MachineIntegerType::Int32,
+        operator: Op::Add,
+        arguments: [inner, addend],
+    } = base.node()
+    else {
+        return None;
+    };
+    let signed_word = |root: &KernelTerm| {
+        let (format, bits) = MachineOperandView::Shared(root).written_literal_bits()?;
+        (format.format().bits() == 32).then(|| crate::kernel::constant_u32(bits) as i32)
+    };
+    let sum = signed_word(addend)?.checked_add(signed_word(increment)?)?;
+    Some([
+        inner.clone(),
+        KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(sum as u32)),
+    ])
 }
 
 #[cfg(test)]
@@ -1660,6 +1870,58 @@ mod tests {
     }
 
     #[test]
+    fn signed_wide_arithmetic_preserves_checked_paths_and_retained_results() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for (left, right) in [
+            (
+                OldMachineTerm::int64_constant(-5),
+                OldMachineTerm::int64_constant(3),
+            ),
+            (
+                OldMachineTerm::int64_constant(i64::MAX),
+                OldMachineTerm::int64_constant(2),
+            ),
+            (
+                OldMachineTerm::int64_constant(i64::MIN),
+                OldMachineTerm::int64_constant(1),
+            ),
+            (
+                OldMachineTerm::var(Variable(991113)),
+                OldMachineTerm::int64_constant(3),
+            ),
+        ] {
+            let expr = |word| Box::new(ProgramExpression::value(ProgramValue::Int64(word)));
+            for build in [
+                ProgramExpression::Add,
+                ProgramExpression::Subtract,
+                ProgramExpression::Multiply,
+            ] {
+                let operation = build(expr(left.clone()), expr(right.clone()));
+                let expected = super::super::expression::evaluate_native_expression_paths(
+                    &ExecutionState::new(),
+                    &operation,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                let actual = evaluate(&operation);
+                for path in &actual {
+                    if let ExpressionOutcome::Value(value) = &path.outcome {
+                        assert!(value.shared().is_some());
+                    }
+                }
+                assert_eq!(
+                    actual
+                        .into_iter()
+                        .map(ExecutionValuePath::into_native)
+                        .collect::<Vec<_>>(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
     fn retained_execution_preserves_signed_overflow_and_unbound_errors() {
         let overflow = ProgramExpression::Add(
             Box::new(ProgramExpression::value(ProgramValue::Int32(
@@ -1832,6 +2094,214 @@ mod tests {
                         .collect::<Vec<_>>(),
                     expected
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn c_arithmetic_promotes_each_written_word_before_checking_its_result() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for (left, right, expected_format) in [
+            (T::Int8, T::UInt16, T::Int32),
+            (T::UInt16, T::UInt32, T::UInt32),
+            (T::UInt32, T::Int64, T::Int64),
+            (T::Int64, T::UInt64, T::UInt64),
+            (T::Int32, T::UInt32, T::UInt32),
+        ] {
+            let a = ProgramExpression::value(
+                left.value_from_term(OldMachineTerm::var(Variable(998380))),
+            );
+            let b = ProgramExpression::value(
+                right.value_from_term(OldMachineTerm::var(Variable(998381))),
+            );
+            for build in [
+                ProgramExpression::Add,
+                ProgramExpression::Subtract,
+                ProgramExpression::Multiply,
+                ProgramExpression::Divide,
+                ProgramExpression::Remainder,
+                ProgramExpression::BitwiseXor,
+            ] {
+                let expression = build(Box::new(a.clone()), Box::new(b.clone()));
+                let paths = evaluate(&expression);
+                for path in &paths {
+                    if let ExpressionOutcome::Value(value) = &path.outcome {
+                        assert_eq!(value.program_type(), expected_format.program_type());
+                        assert!(value.shared().is_some());
+                    }
+                }
+                let native = super::super::expression::evaluate_native_expression_paths(
+                    &ExecutionState::new(),
+                    &expression,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                assert_eq!(
+                    paths
+                        .into_iter()
+                        .map(ExecutionValuePath::into_native)
+                        .collect::<Vec<_>>(),
+                    native,
+                    "{expression:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn signed_word_execution_keeps_increment_guards_and_checked_negation() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let signed = MachineIntegerType::Int32;
+        let base = KernelTerm::variable(
+            crate::kernel::KernelType::Program(ProgramType::Int32),
+            Variable(998370),
+        );
+        let add = |left: KernelTerm, bits: u32| {
+            KernelTerm::machine_binary_shared(
+                signed,
+                Op::Add,
+                [left, KernelTerm::machine_word(signed, bits.into())],
+            )
+        };
+        let source = add(add(base, 3), 2);
+        let operand = || {
+            Box::new(ProgramExpression::Value(
+                ExecutionValue::Shared(source.clone()).into(),
+            ))
+        };
+        let one = || Box::new(ProgramExpression::value(int32(1)));
+        let min = || {
+            Box::new(ProgramExpression::value(ProgramValue::Int64(
+                OldMachineTerm::int64_constant(i64::MIN),
+            )))
+        };
+        for expression in [
+            ProgramExpression::Add(operand(), one()),
+            ProgramExpression::Multiply(operand(), one()),
+            ProgramExpression::Negate(operand()),
+            ProgramExpression::Negate(min()),
+        ] {
+            let paths = evaluate(&expression);
+            for path in &paths {
+                if let ExpressionOutcome::Value(value) = &path.outcome {
+                    assert!(value.shared().is_some());
+                }
+            }
+            let native = super::super::expression::evaluate_native_expression_paths(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(
+                paths
+                    .into_iter()
+                    .map(ExecutionValuePath::into_native)
+                    .collect::<Vec<_>>(),
+                native,
+                "{expression:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn retained_division_and_remainder_preserve_signed_exceptions_and_unsigned_domains() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [T::Int32, T::UInt32, T::Int64, T::UInt64] {
+            let word = |bits| {
+                ProgramExpression::Value(
+                    ExecutionValue::Shared(KernelTerm::machine_word(format, bits)).into(),
+                )
+            };
+            let variable = |id| {
+                ProgramExpression::value(format.value_from_term(OldMachineTerm::var(Variable(id))))
+            };
+            let bits = format.format().bits();
+            for (left, right) in [
+                (word(1 << (bits - 1)), word((1 << bits) - 1)),
+                (word(7), word(0)),
+                (word(7), word(3)),
+                (variable(998360), variable(998361)),
+            ] {
+                for build in [ProgramExpression::Divide, ProgramExpression::Remainder] {
+                    let expression = build(Box::new(left.clone()), Box::new(right.clone()));
+                    let paths = evaluate(&expression);
+                    assert!(paths.iter().all(|path| !matches!(
+                        path.outcome,
+                        ExpressionOutcome::Value(ExecutionValue::Native(_))
+                    )));
+                    let expected = super::super::expression::evaluate_native_expression_paths(
+                        &ExecutionState::new(),
+                        &expression,
+                        &PureFactContext::new(),
+                        &mut ExecutionBudget::new(),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        paths
+                            .into_iter()
+                            .map(ExecutionValuePath::into_native)
+                            .collect::<Vec<_>>(),
+                        expected,
+                        "{expression:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn c_shift_paths_check_the_full_count_before_forming_the_retained_word() {
+        use MachineIntegerType as T;
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = |format: MachineIntegerType, id| {
+            format.value_from_term(OldMachineTerm::var(Variable(id)))
+        };
+        for left in [
+            variable(T::Int32, 998350),
+            variable(T::UInt64, 998351),
+            ProgramValue::Int64(OldMachineTerm::int64_constant(-1)),
+            ProgramValue::Int32(OldMachineTerm::constant(i32::MAX as u32)),
+            ProgramValue::UInt8(OldMachineTerm::narrow_constant(T::UInt8, 3)),
+        ] {
+            for right in [
+                variable(T::Int64, 998352),
+                variable(T::UInt32, 998353),
+                ProgramValue::UInt64(OldMachineTerm::uint64_constant(1 << 32)),
+                ProgramValue::Int32(OldMachineTerm::constant(u32::MAX)),
+                ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
+            ] {
+                for build in [ProgramExpression::ShiftLeft, ProgramExpression::ShiftRight] {
+                    let expression = build(
+                        Box::new(ProgramExpression::value(left.clone())),
+                        Box::new(ProgramExpression::value(right.clone())),
+                    );
+                    let paths = evaluate(&expression);
+                    for path in &paths {
+                        if let ExpressionOutcome::Value(value) = &path.outcome {
+                            assert!(value.shared().is_some());
+                        }
+                    }
+                    let native = super::super::expression::evaluate_native_expression_paths(
+                        &ExecutionState::new(),
+                        &expression,
+                        &PureFactContext::new(),
+                        &mut ExecutionBudget::new(),
+                    )
+                    .unwrap();
+                    assert_eq!(
+                        paths
+                            .into_iter()
+                            .map(ExecutionValuePath::into_native)
+                            .collect::<Vec<_>>(),
+                        native,
+                        "{expression:?}"
+                    );
+                }
             }
         }
     }

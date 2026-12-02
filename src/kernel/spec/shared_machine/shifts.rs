@@ -61,64 +61,21 @@ fn with_count_width(
     (right_format, right): (MachineIntegerType, MachineOperandView<'_>),
     count_width: Option<u32>,
 ) -> Option<PreparedExpression> {
-    use crate::kernel::machine_integer::conversion::usual_arithmetic_format;
-    let format = usual_arithmetic_format(left_format, left_format)?;
-    let mut count_format = usual_arithmetic_format(right_format, right_format)?;
-    let left = convert(left_format, retained_operand(left_format, left), format)?;
-    let mut count = convert(
-        right_format,
-        retained_operand(right_format, right),
-        count_format,
-    )?;
-    let wide = format.format().bits() == 64;
-    if wide && count_format.format().bits() == 32 {
-        let target = if count_format.format().is_signed() {
-            MachineIntegerType::Int64
-        } else {
-            MachineIntegerType::UInt64
-        };
-        count = convert(count_format, count, target)?;
-        count_format = target;
-    }
-    let compare = |format, root: &KernelTerm, relation, n: u32| {
-        let bound = KernelTerm::machine_word(format, n.into());
-        crate::kernel::machine_integer::comparison::condition_for_operand_views(
-            format,
-            relation,
-            [
-                MachineOperandView::Shared(root),
-                MachineOperandView::Shared(&bound),
-            ],
-        )
-    };
+    let operands = ShiftOperands::new(left_format, left, right_format, right)?;
     let mut domain = Vec::new();
     let mut require_false = |condition: StoredConditionTerm| {
         if PureFactContext::decide_intrinsic_operand(condition.producer_view()) != Some(false) {
             domain.push(Proposition::condition_is(condition, false));
         }
     };
-    if count_format.format().is_signed() {
-        require_false(compare(count_format, &count, CompareRelation::LessThan, 0));
+    if let Some(negative) = operands.negative_count() {
+        require_false(negative);
     }
-    require_false(compare(
-        count_format,
-        &count,
-        CompareRelation::GreaterEqual,
-        count_width.unwrap_or(format.format().bits()),
-    ));
-    // Keep the wide count in its bounds; only the operation reads its low word.
-    if !wide && count_format.format().bits() == 64 {
-        count = convert(count_format, count, MachineIntegerType::UInt32)?;
-    }
-    if op == MachineBinaryOp::ShiftLeft && format.format().is_signed() {
-        require_false(compare(format, &left, CompareRelation::LessThan, 0));
+    require_false(operands.count_too_large(count_width.unwrap_or(operands.format.format().bits())));
+    if op == MachineBinaryOp::ShiftLeft && operands.format.format().is_signed() {
+        require_false(operands.negative_left());
         domain.push(Proposition::condition_is(
-            StoredConditionTerm::signed_shift_result_fits_views(
-                format,
-                MachineOperandView::Shared(&left),
-                MachineOperandView::Shared(&count),
-                !count_format.format().is_signed(),
-            ),
+            operands.signed_result_fits(),
             true,
         ));
     }
@@ -129,7 +86,205 @@ fn with_count_width(
         .into_iter()
         .collect();
     Some(PreparedExpression {
-        value: logical_binary(format, op, left, count),
+        value: operands.logical_result(op),
         obligations,
     })
+}
+
+/// The count is checked before narrowing to the shifted word's width.
+pub(in crate::kernel) struct ShiftOperands {
+    pub(in crate::kernel) format: MachineIntegerType,
+    count_format: MachineIntegerType,
+    left: KernelTerm,
+    checked_count: KernelTerm,
+    word_count: KernelTerm,
+}
+
+impl ShiftOperands {
+    pub(in crate::kernel) fn new(
+        left_format: MachineIntegerType,
+        left: MachineOperandView<'_>,
+        right_format: MachineIntegerType,
+        right: MachineOperandView<'_>,
+    ) -> Option<Self> {
+        use crate::kernel::machine_integer::conversion::usual_arithmetic_format;
+        let format = usual_arithmetic_format(left_format, left_format)?;
+        let mut count_format = usual_arithmetic_format(right_format, right_format)?;
+        let left = convert(left_format, retained_operand(left_format, left), format)?;
+        let mut count = convert(
+            right_format,
+            retained_operand(right_format, right),
+            count_format,
+        )?;
+        let wide = format.format().bits() == 64;
+        if wide && count_format.format().bits() == 32 {
+            let target = if count_format.format().is_signed() {
+                MachineIntegerType::Int64
+            } else {
+                MachineIntegerType::UInt64
+            };
+            count = convert(count_format, count, target)?;
+            count_format = target;
+        }
+        let word_count = if !wide && count_format.format().bits() == 64 {
+            convert(count_format, count.clone(), MachineIntegerType::UInt32)?
+        } else {
+            count.clone()
+        };
+        Some(Self {
+            format,
+            count_format,
+            left,
+            checked_count: count,
+            word_count,
+        })
+    }
+
+    fn compare(
+        format: MachineIntegerType,
+        root: &KernelTerm,
+        relation: CompareRelation,
+        bound: u32,
+    ) -> StoredConditionTerm {
+        let bound = KernelTerm::machine_word(format, bound.into());
+        crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            format,
+            relation,
+            [
+                MachineOperandView::Shared(root),
+                MachineOperandView::Shared(&bound),
+            ],
+        )
+    }
+
+    pub(in crate::kernel) fn negative_count(&self) -> Option<StoredConditionTerm> {
+        self.count_format.format().is_signed().then(|| {
+            Self::compare(
+                self.count_format,
+                &self.checked_count,
+                CompareRelation::LessThan,
+                0,
+            )
+        })
+    }
+
+    pub(in crate::kernel) fn count_too_large(&self, width: u32) -> StoredConditionTerm {
+        Self::compare(
+            self.count_format,
+            &self.checked_count,
+            CompareRelation::GreaterEqual,
+            width,
+        )
+    }
+
+    pub(in crate::kernel) fn negative_left(&self) -> StoredConditionTerm {
+        Self::compare(self.format, &self.left, CompareRelation::LessThan, 0)
+    }
+
+    /// Program paths record written machine comparisons in their fact index.
+    /// Specification domains may compare Integer observations of the same words.
+    fn program_compare(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        left: &KernelTerm,
+        right: KernelTerm,
+    ) -> StoredConditionTerm {
+        StoredConditionTerm::machine_compare_views(
+            format,
+            relation,
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(&right),
+            ],
+        )
+    }
+
+    pub(in crate::kernel) fn program_count_bounds(
+        &self,
+    ) -> (Option<StoredConditionTerm>, StoredConditionTerm) {
+        let check = |relation, bits| {
+            self.program_compare(
+                self.count_format,
+                relation,
+                &self.checked_count,
+                KernelTerm::machine_word(self.count_format, bits),
+            )
+        };
+        (
+            self.count_format
+                .format()
+                .is_signed()
+                .then(|| check(CompareRelation::LessThan, 0)),
+            check(
+                CompareRelation::GreaterEqual,
+                self.format.format().bits().into(),
+            ),
+        )
+    }
+
+    pub(in crate::kernel) fn program_negative_left(&self) -> StoredConditionTerm {
+        self.program_compare(
+            self.format,
+            CompareRelation::LessThan,
+            &self.left,
+            KernelTerm::machine_word(self.format, 0),
+        )
+    }
+
+    pub(in crate::kernel) fn program_signed_result_fits(&self) -> StoredConditionTerm {
+        if self.unsigned_count()
+            || self
+                .left
+                .machine_literal()
+                .is_some_and(|literal| literal.written_bits().1 == 0)
+        {
+            return self.signed_result_fits();
+        }
+        let (_, bound) = StoredConditionTerm::signed_shift_bound(
+            self.format,
+            MachineOperandView::Shared(&self.word_count),
+            false,
+        );
+        self.program_compare(self.format, CompareRelation::LessEqual, &self.left, bound)
+    }
+
+    pub(in crate::kernel) fn word_operands(&self) -> [MachineOperandView<'_>; 2] {
+        [
+            MachineOperandView::Shared(&self.left),
+            MachineOperandView::Shared(&self.word_count),
+        ]
+    }
+
+    pub(in crate::kernel) fn unsigned_count(&self) -> bool {
+        !self.count_format.format().is_signed()
+    }
+
+    pub(in crate::kernel) fn signed_result_fits(&self) -> StoredConditionTerm {
+        let [left, count] = self.word_operands();
+        StoredConditionTerm::signed_shift_result_fits_views(
+            self.format,
+            left,
+            count,
+            self.unsigned_count(),
+        )
+    }
+
+    fn logical_result(self, op: MachineBinaryOp) -> KernelTerm {
+        logical_binary(self.format, op, self.left, self.word_count)
+    }
+
+    pub(in crate::kernel) fn execution_result(self, op: MachineBinaryOp) -> KernelTerm {
+        let result = self.logical_result(op);
+        if let KernelTermNode::MachineBinary { arguments, .. } = result.node() {
+            if let Some(reduced) =
+                crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
+                    &result, arguments,
+                )
+            {
+                return reduced;
+            }
+        }
+        result
+    }
 }

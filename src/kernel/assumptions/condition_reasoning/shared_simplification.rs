@@ -112,7 +112,8 @@ impl PureFactContext {
                         arguments: [a, b],
                     } => {
                         let a = walk(facts, V::Shared(a), *op_format, memo);
-                        let b = walk(facts, V::Shared(b), *op_format, memo);
+                        let count_format = V::Shared(b).binary_right_format(*operator, *op_format);
+                        let b = walk(facts, V::Shared(b), count_format, memo);
                         retain(
                             crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
                                 *op_format,
@@ -128,18 +129,12 @@ impl PureFactContext {
                         operand: child,
                     } => {
                         let child = walk(facts, V::Shared(child), *op_format, memo);
-                        if let Some(literal) = child.operand_view().literal() {
-                            S::intern(
-                                format,
-                                OldMachineTerm::machine_unary(*op_format, *operator, literal),
-                            )
-                        } else {
-                            retain(KernelTerm::machine_unary_shared(
-                                *op_format,
-                                *operator,
-                                node(&child),
-                            ))
-                        }
+                        let child = node(&child);
+                        let unary =
+                            KernelTerm::machine_unary_shared(*op_format, *operator, child.clone());
+                        retain(crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
+                            &unary, std::slice::from_ref(&child),
+                        ).unwrap_or(unary))
                     }
                     KernelTermNode::MachineCast {
                         encoding,
@@ -311,6 +306,35 @@ mod tests {
             simplify(&true_path).operand_view().word32_constant(),
             Some(1)
         );
+    }
+
+    #[test]
+    fn simplifying_a_shift_reuses_its_independently_typed_count() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = |format: T, id| {
+            KernelTerm::variable(
+                crate::kernel::KernelType::Program(format.program_type()),
+                Variable(id),
+            )
+        };
+        for (format, count_format) in [(T::Int32, T::UInt64), (T::UInt64, T::Int32)] {
+            let count = variable(count_format, 1017181);
+            let shift = KernelTerm::machine_binary_shared(
+                format,
+                B::ShiftRight,
+                [variable(format, 1017180), count.clone()],
+            );
+            let before = KernelTermExport::machine_export_count();
+            let result = PureFactContext::new()
+                .simplify_machine_operand_under_assumptions(V::Shared(&shift), format);
+            let (_, B::ShiftRight, [_, V::Shared(actual)]) =
+                result.operand_view().binary().unwrap()
+            else {
+                panic!("expected a retained shift");
+            };
+            assert_eq!(actual, &count);
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+        }
     }
 
     #[test]

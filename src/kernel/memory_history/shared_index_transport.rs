@@ -23,7 +23,7 @@ pub(super) fn transport_framed_index(
     )
 }
 
-pub(super) fn normalize_exact_index(
+pub(in crate::kernel) fn normalize_exact_index(
     value: &SharedMachineIntegerTerm,
     assumptions: &PureFactContext,
 ) -> Option<SharedMachineIntegerTerm> {

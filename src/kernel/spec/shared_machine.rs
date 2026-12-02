@@ -8,6 +8,7 @@ mod casts;
 mod narrow;
 pub(in crate::kernel) use narrow::not as execution_narrow_not;
 mod shifts;
+pub(in crate::kernel) use shifts::ShiftOperands;
 mod wide;
 use casts::cast;
 pub(super) use casts::cast_in_evaluation;
@@ -125,22 +126,26 @@ pub(super) fn apply_values(
     if a.format().bits() == 128 || b.format().bits() == 128 {
         return wide::apply(operator, a, left, b, right, budget);
     }
+    let (format, [left, right]) = promoted_machine_operands((a, left), (b, right))?;
+    Some(apply(format, operator, left, right, budget))
+}
+
+/// C's usual arithmetic conversions over written machine operands. Each source
+/// is read in its own format before both operands acquire the result type.
+pub(in crate::kernel) fn promoted_machine_operands(
+    (a, left): (MachineIntegerType, MachineOperandView<'_>),
+    (b, right): (MachineIntegerType, MachineOperandView<'_>),
+) -> Option<(MachineIntegerType, [KernelTerm; 2])> {
     let format = crate::kernel::machine_integer::conversion::usual_arithmetic_format(a, b)?;
-    let promote = |source, value| {
-        let root = retained_operand(source, value);
+    let promote = |source, word| {
+        let root = retained_operand(source, word);
         if source == format {
             Some(root)
         } else {
             cast(&SpecValue::Shared(root), format.program_type())
         }
     };
-    Some(apply(
-        format,
-        operator,
-        promote(a, left)?,
-        promote(b, right)?,
-        budget,
-    ))
+    Some((format, [promote(a, left)?, promote(b, right)?]))
 }
 
 /// The execution producer uses the same retained tag-equation reader.

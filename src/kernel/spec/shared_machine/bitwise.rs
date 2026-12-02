@@ -37,11 +37,7 @@ pub(super) fn apply(
     left: &SpecValue,
     right: &SpecValue,
 ) -> Option<PreparedExpression> {
-    let (a, left) = left.machine()?;
-    let (b, right) = right.machine()?;
-    let format = crate::kernel::machine_integer::conversion::usual_arithmetic_format(a, b)?;
-    let left = promote(a, left, format)?;
-    let right = promote(b, right, format)?;
+    let (format, [left, right]) = promoted_machine_operands(left.machine()?, right.machine()?)?;
     Some(PreparedExpression {
         value: binary(format, op, left, right),
         obligations: Vec::new(),

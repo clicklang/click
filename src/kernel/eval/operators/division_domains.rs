@@ -1,17 +1,17 @@
 //! Native signed division records its ordinary domain, not an opaque overflow
 //! atom. The zero-divisor split has already happened on entry here.
 use super::*;
+use crate::kernel::execution_value::ExecutionValue;
 
 /// The XOR with a literal is zero exactly when the other operand equals
 /// that literal. A nonzero literal in an OR rules out zero directly.
 pub(super) fn decide_zero(
-    divisor: &OldMachineTerm,
+    divisor: MachineOperandView<'_>,
     zero: &StoredConditionTerm,
     assumptions: &PureFactContext,
     facts: &ExecutionFacts,
 ) -> Option<bool> {
-    let view = MachineOperandView::Old(divisor);
-    if let Some((format, operator, [left, right])) = view.binary() {
+    if let Some((format, operator, [left, right])) = divisor.binary() {
         if bitwise_excludes(format, divisor, false, assumptions, facts) {
             return Some(false);
         }
@@ -37,14 +37,14 @@ pub(super) fn decide_zero(
 
 fn bitwise_excludes(
     format: MachineIntegerType,
-    divisor: &OldMachineTerm,
+    divisor: MachineOperandView<'_>,
     minus_one: bool,
     assumptions: &PureFactContext,
     facts: &ExecutionFacts,
 ) -> bool {
     crate::kernel::proof::arithmetic_special::bitwise_divisor_excludes(
         format,
-        MachineOperandView::Old(divisor),
+        divisor,
         minus_one,
         |condition, truth| indexed_condition_value(assumptions, facts, &condition) == Some(truth),
     )
@@ -59,63 +59,199 @@ pub(super) fn apply_nonzero(
     assumptions: &PureFactContext,
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
-    let [minimum, minus_one] =
-        StoredConditionTerm::signed_division_exception_tests(format, &left, &right);
-    let safe = Proposition::signed_division_exclusion(format, &left, &right);
-    let exceptional = Proposition::And(
-        Box::new(Proposition::condition_is(minimum.clone(), true)),
-        Box::new(Proposition::condition_is(minus_one.clone(), true)),
-    );
-    let known = if assumptions.proves_exact(&safe) {
-        Some(false)
-    } else if assumptions.proves_exact(&exceptional) {
-        Some(true)
-    } else if bitwise_excludes(format, &right, true, assumptions, &facts) {
-        Some(false)
-    } else {
-        match (
-            decide_stored_with_facts(assumptions, &facts, &minimum),
-            decide_stored_with_facts(assumptions, &facts, &minus_one),
-        ) {
-            (Some(false), _) | (_, Some(false)) => Some(false),
-            (Some(true), Some(true)) => Some(true),
-            _ => None,
+    let domain =
+        SignedDivision::check(format, (&left).into(), (&right).into(), assumptions, &facts);
+    domain.paths(facts, obligations, assumptions, || match format {
+        MachineIntegerType::Int32 => int32(result(left, right)),
+        MachineIntegerType::Int64 => ProgramValue::Int64(result(left, right)),
+        _ => unreachable!("signed division width"),
+    })
+}
+
+struct SignedDivision {
+    format: MachineIntegerType,
+    known: Option<bool>,
+    safe: Proposition,
+    exceptional: Proposition,
+}
+
+impl SignedDivision {
+    fn check(
+        format: MachineIntegerType,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+        assumptions: &PureFactContext,
+        facts: &ExecutionFacts,
+    ) -> Self {
+        let [minimum, minus_one] =
+            StoredConditionTerm::signed_division_exception_views(format, left, right);
+        let safe = Proposition::Or(
+            Box::new(Proposition::condition_is(minimum.clone(), false)),
+            Box::new(Proposition::condition_is(minus_one.clone(), false)),
+        );
+        let exceptional = Proposition::And(
+            Box::new(Proposition::condition_is(minimum.clone(), true)),
+            Box::new(Proposition::condition_is(minus_one.clone(), true)),
+        );
+        let known = if assumptions.proves_exact(&safe) {
+            Some(false)
+        } else if assumptions.proves_exact(&exceptional) {
+            Some(true)
+        } else if bitwise_excludes(format, right, true, assumptions, &facts) {
+            Some(false)
+        } else {
+            match (
+                decide_stored_with_facts(assumptions, &facts, &minimum),
+                decide_stored_with_facts(assumptions, &facts, &minus_one),
+            ) {
+                (Some(false), _) | (_, Some(false)) => Some(false),
+                (Some(true), Some(true)) => Some(true),
+                _ => None,
+            }
+        };
+        Self {
+            format,
+            known,
+            safe,
+            exceptional,
         }
-    };
-    let behavior = UndefinedBehavior::SignedDivisionOverflow(format);
-    if known == Some(true) {
+    }
+
+    fn paths<V>(
+        self,
+        facts: ExecutionFacts,
+        obligations: Vec<ProofObligation>,
+        assumptions: &PureFactContext,
+        result: impl FnOnce() -> V,
+    ) -> Vec<ExpressionPath<V>> {
+        let Self {
+            format,
+            known,
+            safe,
+            exceptional,
+        } = self;
+        let behavior = UndefinedBehavior::SignedDivisionOverflow(format);
+        if known == Some(true) {
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::UndefinedBehavior(behavior),
+                facts,
+                obligations,
+            }];
+        }
+        let mut normal_facts = facts.clone();
+        if known.is_none() {
+            add_path_fact(&mut normal_facts, assumptions, safe)
+                .expect("unknown signed division has a normal path");
+        }
+        let mut paths = vec![ExpressionPath {
+            outcome: ExpressionOutcome::Value(result()),
+            facts: normal_facts,
+            obligations: obligations.clone(),
+        }];
+        if known.is_none() {
+            let mut bad = facts;
+            add_path_fact(&mut bad, assumptions, exceptional)
+                .expect("unknown signed division has an exceptional path");
+            paths.push(ExpressionPath {
+                outcome: ExpressionOutcome::UndefinedBehavior(behavior),
+                facts: bad,
+                obligations,
+            });
+        }
+        paths
+    }
+}
+
+pub(in crate::kernel::eval) fn retained_paths(
+    format: MachineIntegerType,
+    [left, right]: [MachineOperandView<'_>; 2],
+    value: ExecutionValue,
+    facts: ExecutionFacts,
+    mut obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<ExpressionPath<ExecutionValue>> {
+    let zero = KernelTerm::machine_word(format, 0);
+    let zero_view = MachineOperandView::Shared(&zero);
+    let equal =
+        |a, b| StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [a, b]);
+    let zero_divisor = equal(right, zero_view);
+    if !format.format().is_signed() {
+        unsigned_requirement(
+            &facts,
+            zero_divisor,
+            || equal(zero_view, right),
+            &mut obligations,
+        );
         return vec![ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(behavior),
+            outcome: ExpressionOutcome::Value(value),
             facts,
             obligations,
         }];
     }
-    let mut normal_facts = facts.clone();
-    if known.is_none() {
-        add_path_fact(&mut normal_facts, assumptions, safe)
-            .expect("unknown signed division has a normal path");
-    }
-    let value = match format {
-        MachineIntegerType::Int32 => int32(result(left, right)),
-        MachineIntegerType::Int64 => ProgramValue::Int64(result(left, right)),
-        _ => unreachable!("native signed division width"),
-    };
-    let mut paths = vec![ExpressionPath {
-        outcome: ExpressionOutcome::Value(value),
-        facts: normal_facts,
-        obligations: obligations.clone(),
-    }];
-    if known.is_none() {
-        let mut bad = facts;
-        add_path_fact(&mut bad, assumptions, exceptional)
-            .expect("unknown signed division has an exceptional path");
-        paths.push(ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(behavior),
-            facts: bad,
+    let nonzero = |facts, obligations| {
+        SignedDivision::check(format, left, right, assumptions, &facts).paths(
+            facts,
             obligations,
-        });
+            assumptions,
+            || value,
+        )
+    };
+    let decision = decide_zero(right, &zero_divisor, assumptions, &facts);
+    split_zero(
+        decision,
+        zero_divisor,
+        facts,
+        obligations,
+        assumptions,
+        nonzero,
+    )
+}
+
+pub(super) fn unsigned_requirement(
+    facts: &ExecutionFacts,
+    zero: StoredConditionTerm,
+    reverse: impl FnOnce() -> StoredConditionTerm,
+    obligations: &mut Vec<ProofObligation>,
+) {
+    let present = |condition| {
+        facts.contains_indexed_proposition(&Proposition::condition_is(condition, false))
+    };
+    if facts.is_empty() || !(present(zero.clone()) || present(reverse())) {
+        obligations.push(ProofObligation::nonzero_unsigned_divisor(zero));
     }
-    paths
+}
+
+pub(super) fn split_zero<V>(
+    decision: Option<bool>,
+    zero_divisor: StoredConditionTerm,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    nonzero: impl FnOnce(ExecutionFacts, Vec<ProofObligation>) -> Vec<ExpressionPath<V>>,
+) -> Vec<ExpressionPath<V>> {
+    match decision {
+        Some(false) => nonzero(facts, obligations),
+        Some(true) => vec![ExpressionPath {
+            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero),
+            facts,
+            obligations,
+        }],
+        None => {
+            let mut normal = facts.clone();
+            let mut invalid = facts;
+            add_condition_path_fact(&mut normal, assumptions, zero_divisor.clone(), false)
+                .expect("undecided divisor has a nonzero path");
+            add_condition_path_fact(&mut invalid, assumptions, zero_divisor, true)
+                .expect("undecided divisor has a zero path");
+            let mut paths = nonzero(normal, obligations.clone());
+            paths.push(ExpressionPath {
+                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero),
+                facts: invalid,
+                obligations,
+            });
+            paths
+        }
+    }
 }
 
 #[cfg(test)]

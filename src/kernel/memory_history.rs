@@ -6791,6 +6791,7 @@ pub(in crate::kernel) use shared_index_transport::{
     map_index_with_descent as map_shared_pointer_index_with_descent,
     map_index_with_fold as map_shared_pointer_index_with_fold,
     map_index_with_fold_and_cache as map_shared_machine_substitution_with_cache,
+    normalize_exact_index as normalize_exact_machine_operand,
     transported_scaled_index as rebuild_scaled_pointer_index,
 };
 use shared_index_transport::{

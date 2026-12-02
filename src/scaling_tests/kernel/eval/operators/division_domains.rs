@@ -76,7 +76,7 @@ fn literal_or_zero_check_ignores_related_and_unrelated_bounds() {
                 )
             });
             let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
-                decide_zero(&divisor, &zero, &facts, &ExecutionFacts::new())
+                decide_zero((&divisor).into(), &zero, &facts, &ExecutionFacts::new())
             });
             assert_eq!(decision, Some(false));
             work
@@ -143,10 +143,10 @@ fn computed_divisor_queries_use_indexed_operand_facts() {
             }
             let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
                 (
-                    decide_zero(&xor, &zero, &facts, &path),
-                    decide_zero(&or, &or_zero, &facts, &path),
-                    bitwise_excludes(format, &or, true, &facts, &path),
-                    bitwise_excludes(format, &xor, true, &facts, &path),
+                    decide_zero((&xor).into(), &zero, &facts, &path),
+                    decide_zero((&or).into(), &or_zero, &facts, &path),
+                    bitwise_excludes(format, (&or).into(), true, &facts, &path),
+                    bitwise_excludes(format, (&xor).into(), true, &facts, &path),
                 )
             });
             assert_eq!(result, (Some(false), Some(false), true, true));
