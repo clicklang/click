@@ -5875,7 +5875,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_expression<'a>(
 ) -> SpecExpression {
     let source = OldMachineTerm::Variable(from);
     let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to.into());
     rewrite
         .spec_expression(expression)
         .unwrap_or_else(|error| panic!("spec expression substitution refused: {error}"))
@@ -5888,7 +5888,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_spec_proposition<'a>(
 ) -> SpecProposition {
     let source = OldMachineTerm::Variable(from);
     let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to.into());
     rewrite
         .spec_proposition(proposition)
         .unwrap_or_else(|error| panic!("spec proposition substitution refused: {error}"))
@@ -5901,7 +5901,7 @@ fn substitute_bitvector_variable_in_spec_integer<'a>(
 ) -> SpecIntegerExpression {
     let source = OldMachineTerm::Variable(from);
     let mut rewrite =
-        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to);
+        crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(&source, to.into());
     rewrite
         .spec_integer_expression(expression)
         .unwrap_or_else(|error| panic!("spec Integer substitution refused: {error}"))
