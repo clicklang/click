@@ -1321,6 +1321,19 @@ impl StoredProgramPayload {
         };
         let carrier = MachineIntegerType::from_program_type(program_type).expect("machine carrier");
         let written = match word {
+            OldMachineTerm::PureFunctionApplication { ref name, .. }
+                if crate::kernel::primitives::float_conversion::numeric_float_conversion_types(
+                    name,
+                )
+                .is_none() =>
+            {
+                // An unsized argument stays in its written slot. Only the call
+                // result has the storage carrier supplied by the program value.
+                let root = KernelTermImport::default()
+                    .machine_arithmetic(carrier, &word)
+                    .unwrap_or_else(|| KernelTerm::owned_written_machine_operand(carrier, word));
+                return Self::Value(root.into());
+            }
             read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
                 WrittenMachineRead::from_word(read).expect("matched read"),
             ),

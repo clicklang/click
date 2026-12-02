@@ -98,7 +98,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                 KernelTermNode::Constructor(constructor) => constructor.fields.clone(),
                 KernelTermNode::AlgebraicCall(call) => call.arguments.clone(),
                 KernelTermNode::FloatCall(call) => call.arguments.clone(),
-                KernelTermNode::Call { arguments, .. } => arguments.clone(),
+                KernelTermNode::MachineWordCall { arguments, .. } | KernelTermNode::Call { arguments, .. } => arguments.clone(),
                 KernelTermNode::FloatClassify { operand, .. } | KernelTermNode::FloatConvert { operand, .. } | KernelTermNode::FloatNegate { operand } | KernelTermNode::BoolCast { operand, .. }
                 | KernelTermNode::ProgramParameter { operand }
                 | KernelTermNode::MachineObservation { operand, .. }
@@ -316,6 +316,7 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
                         arguments: arguments.each_ref().map(&get),
                     },
                 ),
+                KernelTermNode::MachineWordCall { name, arguments } => KernelTerm::machine_word_call(format, name.clone(), arguments.iter().map(&get).collect()),
                 KernelTermNode::Call { name, arguments } if term.ty() == &KernelType::Bool => {
                     KernelTerm::intern(
                         KernelType::Bool,

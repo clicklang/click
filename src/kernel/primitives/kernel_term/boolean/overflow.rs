@@ -286,10 +286,7 @@ mod tests {
                 OldMachineTerm::uint64_constant(u64::MAX),
             ),
         ] {
-            let retained = KernelTerm::intern(
-                KernelType::Program(format.program_type()),
-                KernelTermNode::WrittenMachine(KernelWrittenMachine::expression(format, &a)),
-            );
+            let retained = KernelTerm::written_machine_operand(format, &a);
             let args = [retained, KernelTermImport::default().machine(format, &b)];
             for op in operations() {
                 let expected =
