@@ -166,7 +166,7 @@ struct OpaqueImport {
     named_selection: Option<ResourceDescription>,
     named_ambiguous: bool,
     /// Only a checked control wrapper can supply this immutable entry load.
-    entry_count: Option<OldMachineTerm>,
+    entry_count: Option<StoredMachineTerm>,
     /// For a total acquired with a lock rather than at entry, the program
     /// point the lock started from.
     acquired_at: Option<crate::kernel::program_point::ProgramPointId>,
@@ -221,6 +221,18 @@ impl SymbolicPopulationCount {
 }
 
 impl OpaqueImport {
+    fn entry_word(&self) -> Option<&OldMachineTerm> {
+        self.entry_count.as_ref().map(StoredMachineTerm::old_form)
+    }
+
+    fn entry_count_variable(&self) -> Option<Variable> {
+        self.entry_count
+            .as_ref()?
+            .operand_view()
+            .variable()
+            .copied()
+    }
+
     fn symbolic_delta_word(&self) -> Option<(bool, OldMachineTerm)> {
         let (produce, word) = self.symbolic_delta.as_ref()?;
         Some((*produce, word.old_form().clone()))
@@ -619,8 +631,8 @@ impl CreationEvents {
     ) -> Result<OldMachineTerm, CreationRefusal> {
         if let Some(import) = self.0.opaque_imports.get(description) {
             return import
-                .entry_count
-                .clone()
+                .entry_word()
+                .cloned()
                 .ok_or(CreationRefusal::UnknownTotal);
         }
         let variable = *self
@@ -758,8 +770,8 @@ impl CreationEvents {
                 None => {
                     if let Some(existing) = events.0.opaque_imports.get(&description) {
                         existing
-                            .entry_count
-                            .clone()
+                            .entry_word()
+                            .cloned()
                             .ok_or("opaque population has no entry count witness")?
                     } else {
                         let mut counts = events
@@ -914,7 +926,7 @@ impl CreationEvents {
         }
         if let Some(existing) = self.0.opaque_imports.get(description) {
             if existing.owned_members == owned_members
-                && existing.entry_count == entry_count
+                && existing.entry_word() == entry_count.as_ref()
                 && existing
                     .entry_symbolic_members
                     .as_ref()
@@ -983,7 +995,7 @@ impl CreationEvents {
                 named_counts: PersistentMap::default(),
                 named_selection: None,
                 named_ambiguous: false,
-                entry_count,
+                entry_count: entry_count.map(StoredMachineTerm::from),
                 acquired_at,
                 retired_authority: false,
             },
@@ -1413,11 +1425,7 @@ impl CreationEvents {
             .iter()
             .find_map(|(description, import)| {
                 crate::instrumentation::record_deterministic_work(1);
-                matches!(
-                    &import.entry_count,
-                    Some(OldMachineTerm::RetainedVariable(entry)) if *entry.variable() == variable
-                )
-                .then_some(description)
+                (import.entry_count_variable() == Some(variable)).then_some(description)
             })
     }
 
@@ -1428,12 +1436,9 @@ impl CreationEvents {
     ) -> Option<crate::kernel::program_point::ProgramPointId> {
         self.0.opaque_imports.iter().find_map(|(_, import)| {
             crate::instrumentation::record_deterministic_work(1);
-            matches!(
-                &import.entry_count,
-                Some(OldMachineTerm::RetainedVariable(entry)) if *entry.variable() == variable
-            )
-            .then_some(import.acquired_at)
-            .flatten()
+            (import.entry_count_variable() == Some(variable))
+                .then_some(import.acquired_at)
+                .flatten()
         })
     }
 
@@ -1467,7 +1472,7 @@ impl CreationEvents {
             return None;
         }
         Some(SymbolicPopulationCount {
-            entry_count: import.entry_count.clone()?,
+            entry_count: import.entry_word()?.clone(),
             delta: i32::try_from(import.owned_members)
                 .ok()?
                 .checked_sub(i32::try_from(import.entry_owned_members).ok()?)?,
@@ -2210,10 +2215,7 @@ impl CreationEvents {
             && description.population_arity().is_none()
         {
             if produce && amount > 0 && !import.has_composable_symbolic_birth() {
-                let entry = import
-                    .entry_count
-                    .clone()
-                    .ok_or(CreationRefusal::UnknownTotal)?;
+                let entry = import.entry_word().ok_or(CreationRefusal::UnknownTotal)?;
                 let delta = i64::from(import.owned_members) - i64::from(import.entry_owned_members);
                 let zero_entry = assumptions.exact_written_condition_value(
                     &crate::kernel::StoredConditionTerm::int32_equal(
@@ -2226,7 +2228,7 @@ impl CreationEvents {
                     .map(|value| i64::from(value as i32))
                     .or_else(|| {
                         assumptions
-                            .indexed_constant_interval(&entry)
+                            .indexed_constant_interval(entry)
                             .map(|(_, high)| high)
                     });
                 let bounded = (zero_entry && delta + i64::from(amount) <= i64::from(i32::MAX))
@@ -2524,10 +2526,7 @@ impl CreationEvents {
         }
         let aggregate = import.named_counts.get(&scope).cloned().unwrap_or_default();
         if produce {
-            let entry = import
-                .entry_count
-                .clone()
-                .ok_or(CreationRefusal::UnknownTotal)?;
+            let entry = import.entry_word().ok_or(CreationRefusal::UnknownTotal)?;
             let current = if aggregate.delta >= 0 {
                 OldMachineTerm::add(
                     entry.clone(),
@@ -2744,10 +2743,7 @@ impl CreationEvents {
                     return Err(CreationRefusal::InvalidMember);
                 }
                 if produce {
-                    let entry = import
-                        .entry_count
-                        .clone()
-                        .ok_or(CreationRefusal::UnknownTotal)?;
+                    let entry = import.entry_word().ok_or(CreationRefusal::UnknownTotal)?;
                     let delta =
                         i64::from(import.owned_members) - i64::from(import.entry_owned_members);
                     let total = if delta >= 0 {
@@ -2763,10 +2759,10 @@ impl CreationEvents {
                             == Some(false)
                             || facts
                                 .equality_graph
-                                .signed_int32_interval(&entry)
+                                .signed_int32_interval(entry)
                                 .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
                             || facts
-                                .indexed_constant_interval(&entry)
+                                .indexed_constant_interval(entry)
                                 .is_some_and(|(_, high)| high + delta < i64::from(i32::MAX))
                             || entry
                                 .as_const()

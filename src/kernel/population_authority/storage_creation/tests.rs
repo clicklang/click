@@ -2021,6 +2021,57 @@ fn equal_symbolic_population_quantities_retain_each_branch_read() {
 }
 
 #[test]
+fn opaque_import_retains_the_first_entry_count_read_in_each_branch() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(998907));
+    let points = [
+        point.clone().for_exact_read(),
+        point.for_indexed_cell_read(),
+    ];
+    let [early, late] =
+        points.map(|point| OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32));
+    assert_eq!(early, late);
+    let description = member_description(AddressBase::ExternalArgument);
+    for order in [[&early, &late], [&late, &early]] {
+        let entry = CreationEvents::new();
+        let branches = order.map(|quantity| {
+            entry
+                .import_opaque_contract_population_inner(
+                    &description,
+                    0,
+                    Some(quantity.clone()),
+                    None,
+                    None,
+                )
+                .unwrap()
+        });
+        assert!(entry.observe_symbolic(&description).is_none());
+        for (index, branch) in branches.iter().enumerate() {
+            let replay = branch
+                .import_opaque_contract_population_inner(
+                    &description,
+                    0,
+                    Some(order[1 - index].clone()),
+                    None,
+                    None,
+                )
+                .unwrap();
+            let selected = replay.observe_symbolic(&description).unwrap();
+            let view = crate::kernel::MachineOperandView::from(&selected.entry_count);
+            let (point, selected_address, kind) = view.read_point().unwrap();
+            let written = crate::kernel::MachineOperandView::from(order[index]);
+            let (expected, _, _) = written.read_point().unwrap();
+            assert_eq!(selected_address, &address);
+            assert_eq!(LoadKind::Int32, kind);
+            assert!(point.written_read_key() == expected.written_read_key());
+        }
+    }
+}
+
+#[test]
 fn checked_member_exchange_requires_exact_field_free_anchor_and_holder() {
     let block = AddressBase::Heap(940_106);
     let established = CreationEvents::new()
