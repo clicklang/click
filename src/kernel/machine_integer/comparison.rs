@@ -1465,9 +1465,12 @@ fn comparison_view_at_format_from_operands(
         match side {
             IntegerTerm::Machine(machine)
                 if narrow
-                    && machine.operand_view().root_width().is_some_and(|width| {
-                        width != crate::kernel::CarrierWidth::of_machine_type(ty)
-                    }) =>
+                    && machine
+                        .operand_view_preserving_casts()
+                        .root_width()
+                        .is_some_and(|width| {
+                            width != crate::kernel::CarrierWidth::of_machine_type(ty)
+                        }) =>
             {
                 None
             }
@@ -1913,6 +1916,40 @@ mod borrowed_comparison_tests {
     }
 
     use crate::kernel::{CompareRelation as R, MachineOperandView, Variable};
+
+    #[test]
+    fn narrow_comparison_admission_reads_the_cast_destination_without_export() {
+        use crate::kernel::{KernelTerm, KernelType, SharedMachineIntegerTerm, Variable};
+        let _session = crate::kernel::VerificationSession::enter();
+        let observed = MachineIntegerType::Int8;
+        for destination in [MachineIntegerType::UInt8, MachineIntegerType::UInt16] {
+            let var = Variable(1_008_352);
+            for cast in [
+                KernelTerm::integer_to_machine(
+                    destination,
+                    KernelTerm::variable(KernelType::Integer, var),
+                )
+                .unwrap(),
+                KernelTerm::bool_cast(destination, KernelTerm::variable(KernelType::Bool, var))
+                    .unwrap(),
+            ] {
+                let root = cast.with_machine_observation_type(observed);
+                let term = IntegerTerm::Machine(
+                    SharedMachineIntegerTerm::from_shared(observed, root.clone()).unwrap(),
+                );
+                assert_eq!(
+                    comparison_view_at_format_from_operands(
+                        Relation::LessThan,
+                        &term,
+                        &IntegerTerm::constant_i64(2)
+                    )
+                    .is_some(),
+                    destination.format().bits() == observed.format().bits()
+                );
+                assert!(!root.has_cached_machine_leaf());
+            }
+        }
+    }
 
     #[test]
     fn promoted_variable_bounds_replay_at_the_written_machine_format() {

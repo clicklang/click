@@ -321,7 +321,8 @@ pub(crate) fn cast_operands(observed: &IntegerTerm) -> Vec<IntegerTerm> {
         return Vec::new();
     };
     use crate::kernel::MachineCastSpelling as E;
-    let Some((encoding, source, _, operand)) = machine.operand_view().cast() else {
+    let Some((encoding, source, _, operand)) = machine.operand_view_preserving_casts().cast()
+    else {
         return Vec::new();
     };
     let candidates = match encoding {
@@ -374,7 +375,7 @@ pub(crate) fn widened_narrow_word(
     let IntegerTerm::Machine(machine) = observed else {
         return None;
     };
-    let view = machine.operand_view();
+    let view = machine.operand_view_preserving_casts();
     match machine.ty().format().bits() {
         16 | 32 => Some(match view.cast() {
             Some((E::Generic, source, destination, operand))
@@ -411,7 +412,7 @@ pub(crate) fn narrow_widening(observed: &IntegerTerm, original: &IntegerTerm) ->
     if source.bits() >= 32 || destination == source || !destination.contains(source) {
         return false;
     }
-    match machine.operand_view().cast() {
+    match machine.operand_view_preserving_casts().cast() {
         Some((MachineCastSpelling::Generic, from, _, value)) => {
             from == operand.ty() && value.retain(operand.ty()) == *operand
         }
@@ -442,7 +443,7 @@ fn cast_of_written_sign_cast(
     else {
         return None;
     };
-    let (encoding, source, destination, _) = written.operand_view().cast()?;
+    let (encoding, source, destination, _) = written.operand_view_preserving_casts().cast()?;
     if encoding != MachineCastSpelling::Generic
         || source.format().bits() != 32
         || destination.format().bits() != 32
@@ -455,7 +456,8 @@ fn cast_of_written_sign_cast(
     {
         return None;
     }
-    if let crate::kernel::MachineOperandView::Shared(term) = written.operand_view() {
+    if let crate::kernel::MachineOperandView::Shared(term) = written.operand_view_preserving_casts()
+    {
         let converted = term.checking_legacy_machine_conversion(written.ty(), machine.ty());
         let exact = matches_kernel(machine, &converted);
         let numeric = match converted.node() {
@@ -510,7 +512,7 @@ fn cast_through_readings(
     // destination range, the conversion leaves that word unchanged.
     // The same bounds are still required.
     if let Some((MachineCastSpelling::Generic, through, destination, inner)) =
-        machine.operand_view().cast()
+        machine.operand_view_preserving_casts().cast()
         && destination == machine.ty()
         && through.format().bits() <= 32
         && through.format().contains(destination.format())
@@ -519,7 +521,8 @@ fn cast_through_readings(
     {
         return Some(format);
     }
-    if let crate::kernel::MachineOperandView::Shared(term) = operand.operand_view() {
+    if let crate::kernel::MachineOperandView::Shared(term) = operand.operand_view_preserving_casts()
+    {
         return cast_shared_operand(machine, operand, term);
     }
     if !operand.ty().accepts_cast_operand(operand.value()) {
@@ -542,7 +545,7 @@ fn cast_through_readings(
             .sign_cast32_operand()
             .is_some_and(|(_, word)| matches_word(machine, word))
         || machine
-            .operand_view()
+            .operand_view_preserving_casts()
             .written_word32()
             .is_some_and(|bits| converted.constant32() == Some(bits))
     {
@@ -593,7 +596,7 @@ fn cast_through_readings(
                 matches!(
                     value.numeric_value(),
                     crate::kernel::integer_c_value!(term) if matches_word(machine, term)
-                        || machine.operand_view().written_word32().is_some_and(|bits| term.constant32() == Some(bits))
+                        || machine.operand_view_preserving_casts().written_word32().is_some_and(|bits| term.constant32() == Some(bits))
                 )
             })
         {
@@ -610,7 +613,7 @@ fn cast_through_readings(
 }
 
 fn matches_word(machine: &crate::kernel::SharedMachineIntegerTerm, word: &OldMachineTerm) -> bool {
-    match machine.operand_view() {
+    match machine.operand_view_preserving_casts() {
         crate::kernel::MachineOperandView::Old(actual) => actual == word,
         crate::kernel::MachineOperandView::Shared(_) => {
             let expected = crate::kernel::KernelTerm::retained_machine_operand(
@@ -632,8 +635,10 @@ fn matches_kernel(
         machine.ty(),
         word.with_machine_observation_type(machine.ty()),
     );
-    let actual =
-        crate::kernel::KernelTerm::retained_machine_operand(machine.ty(), machine.operand_view());
+    let actual = crate::kernel::KernelTerm::retained_machine_operand(
+        machine.ty(),
+        machine.operand_view_preserving_casts(),
+    );
     let actual = crate::kernel::SharedMachineIntegerTerm::observe_shared(machine.ty(), actual);
     actual
         .zip(expected)
@@ -644,7 +649,7 @@ fn matches_converted_value(
     machine: &crate::kernel::SharedMachineIntegerTerm,
     value: &ProgramValue,
 ) -> bool {
-    if let Some(literal) = machine.operand_view().literal() {
+    if let Some(literal) = machine.operand_view_preserving_casts().literal() {
         return *value == machine.ty().value_from_term(literal);
     }
     matches!(value, crate::kernel::integer_c_value!(word) if value.program_type() == machine.ty().program_type() && matches_word(machine, word))
@@ -662,7 +667,7 @@ fn masked_narrowing(
         return false;
     }
     let Some((format, MachineBinaryOp::BitwiseAnd, [left, right])) =
-        machine.operand_view().binary()
+        machine.operand_view_preserving_casts().binary()
     else {
         return false;
     };
@@ -671,7 +676,9 @@ fn masked_narrowing(
     }
     let mask = (1u32 << machine.ty().format().bits()) - 1;
     let is_mask = |bits: crate::kernel::MachineOperandView<'_>| bits.written_word32() == Some(mask);
-    let source = operand.operand_view().retain(MachineIntegerType::Int32);
+    let source = operand
+        .operand_view_preserving_casts()
+        .retain(MachineIntegerType::Int32);
     (is_mask(right) && left.retain(MachineIntegerType::Int32) == source)
         || (is_mask(left) && right.retain(MachineIntegerType::Int32) == source)
 }
@@ -683,7 +690,10 @@ fn cast_shared_operand(
 ) -> Option<crate::kernel::MachineIntegerFormat> {
     use crate::kernel::{KernelTermNode as N, MachineBinaryOp, MachineCastSpelling as E};
     let (source, destination) = (operand.ty(), machine.ty());
-    if !operand.operand_view().accepts_cast_operand(source) {
+    if !operand
+        .operand_view_preserving_casts()
+        .accepts_cast_operand(source)
+    {
         return None;
     }
     let converted = term.checking_machine_cast(source, destination);
@@ -705,7 +715,7 @@ fn cast_shared_operand(
             return false;
         };
         machine
-            .operand_view()
+            .operand_view_preserving_casts()
             .written_word32()
             .is_some_and(|bits| literal.old_term().constant32() == Some(bits))
     };
@@ -729,7 +739,7 @@ fn cast_shared_operand(
         && !source.format().is_signed()
         && destination.format().bits() == 32
         && operand
-            .operand_view()
+            .operand_view_preserving_casts()
             .binary()
             .is_some_and(|(format, op, children)| {
                 format.format().bits() == 32
@@ -914,6 +924,45 @@ mod shared_operand_tests {
             }
         }
         None
+    }
+
+    #[test]
+    fn cast_identity_queries_keep_stored_integer_and_boolean_sources() {
+        use crate::kernel::{
+            KernelTerm, KernelType, MachineOperandView, SharedMachineIntegerTerm, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let var = Variable(1_008_351);
+        let source = MachineIntegerType::Int32;
+        for root in [
+            KernelTerm::integer_to_machine(source, KernelTerm::variable(KernelType::Integer, var))
+                .unwrap(),
+            KernelTerm::bool_cast(source, KernelTerm::variable(KernelType::Bool, var)).unwrap(),
+        ] {
+            let observed = IntegerTerm::Machine(
+                SharedMachineIntegerTerm::from_shared(source, root.clone()).unwrap(),
+            );
+            assert!(cast_operands(&observed).is_empty());
+            assert!(
+                matches!(widened_narrow_word(&observed), Some(MachineOperandView::Shared(operand)) if operand == &root)
+            );
+            for destination in super::super::FORMATS {
+                let candidate = root.checking_machine_cast(source, destination);
+                let converted = IntegerTerm::Machine(
+                    SharedMachineIntegerTerm::from_shared(destination, candidate).unwrap(),
+                );
+                let result = cast(&converted, &observed);
+                assert!(
+                    !root.has_cached_machine_leaf(),
+                    "{source:?} to {destination:?}"
+                );
+                assert_eq!(
+                    result,
+                    Some(destination.format()),
+                    "{source:?} to {destination:?}"
+                );
+            }
+        }
     }
 
     #[test]
