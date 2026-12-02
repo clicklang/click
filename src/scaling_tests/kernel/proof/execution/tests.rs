@@ -80,7 +80,7 @@ fn constructor_partition_transports_pointer_payloads_without_scanning_ambient_fa
         )],
     };
     let alias = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::address_equal(payload.clone(), program.clone()),
+        crate::kernel::StoredConditionTerm::address_equal(&payload.clone(), &program.clone()),
         true,
     );
     let env = crate::kernel::ExecutionEnvironment::new();
@@ -100,7 +100,7 @@ fn constructor_partition_transports_pointer_payloads_without_scanning_ambient_fa
             });
         let witness = Address::symbolic(fields[0][0].0);
         let transported = Proposition::condition_is(
-            crate::kernel::OldConditionTerm::address_equal(program.clone(), witness),
+            crate::kernel::StoredConditionTerm::address_equal(&program.clone(), &witness),
             true,
         );
         assert!(partition.facts_for_case(0).unwrap().available(&transported));
@@ -855,7 +855,7 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
-    use crate::kernel::{OldConditionTerm, Pointer, SpecPoint};
+    use crate::kernel::{Pointer, SpecPoint, StoredConditionTerm};
     let _session = crate::kernel::VerificationSession::enter();
     let owner = Address::symbolic(Variable(951_000));
     let alias = Address::symbolic(Variable(951_001));
@@ -891,7 +891,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
         memory = memory.store(owner.clone(), ProgramValue::UInt64(value.clone()));
         let state = ExecutionState::new().with_memory(memory.clone());
         let arm = parent.with_fact(Proposition::condition_is(
-            OldConditionTerm::address_equal(alias.clone(), owner.clone()),
+            StoredConditionTerm::address_equal(&alias.clone(), &owner.clone()),
             true,
         ));
         let check = |state: &ExecutionState, facts: &PureFactStore, spec: &SpecProposition| {

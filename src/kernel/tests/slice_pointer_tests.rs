@@ -292,7 +292,7 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
         .assume_condition_field(StoredConditionTerm::uint64_equal(count(n), count(m)), true);
     assert!(equal_counts.pointer_provenance_match(&s, &t));
     assert!(!equal_counts.pointer_provenance_match(&s, &t.as_ptr()));
-    let equality = OldConditionTerm::PointerEqual(Box::new(s.clone()), Box::new(t.clone()));
+    let equality = StoredConditionTerm::written_pointer_equal(&s.clone(), &t.clone());
     assert_eq!(empty.decide(&equality), None);
     assert_eq!(equal_counts.decide(&equality), Some(true));
     // Equal addresses in one provenance leave a slice equality open until
@@ -302,10 +302,10 @@ fn a_slice_matches_only_a_slice_of_a_known_equal_count() {
         .with_address(Address::symbolic(Variable(960_044)))
         .with_element_count(count(m));
     let addresses = empty.clone().assume_condition_field(
-        OldConditionTerm::address_equal(u.address().clone(), v.address().clone()),
+        StoredConditionTerm::address_equal(&u.address().clone(), &v.address().clone()),
         true,
     );
-    let equality = OldConditionTerm::PointerEqual(Box::new(u.clone()), Box::new(v.clone()));
+    let equality = StoredConditionTerm::written_pointer_equal(&u.clone(), &v.clone());
     assert_ne!(addresses.decide(&equality), Some(true));
     let both = addresses
         .clone()

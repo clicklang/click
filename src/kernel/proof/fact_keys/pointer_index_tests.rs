@@ -27,10 +27,7 @@ fn offset(
 }
 fn fact(offset: crate::kernel::AddressOffset) -> Proposition {
     Proposition::condition_is(
-        OldConditionTerm::AddressOffsetEqual(
-            Box::new(offset),
-            Box::new(AddressOffset::constant(0)),
-        ),
+        StoredConditionTerm::written_offset_equal(&offset, &AddressOffset::constant(0)),
         true,
     )
 }

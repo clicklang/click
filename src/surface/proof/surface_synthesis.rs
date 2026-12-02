@@ -2798,10 +2798,7 @@ fn synthesize_surface_bool(
         return raise_kernel_term(root, parameter_binding, state, bound_variables);
     }
     proposition_bool_value(synthesize_surface_atomic_proposition(
-        &Proposition::condition_is(
-            crate::surface::diagnostics::written_predicate_view(view).stored_field(),
-            true,
-        ),
+        &Proposition::condition_is(view.stored_field(), true),
         parameter_binding,
         state,
         bound_variables,
@@ -2891,17 +2888,8 @@ fn synthesize_surface_atomic_proposition(
             });
         }
         if operand.variable().is_some() || operand.is_bool_value_form() {
-            let term = match operand {
-                crate::kernel::BooleanOperandView::Shared(root) => {
-                    raise_kernel_term(root, parameter_binding, state, bound_variables)?
-                }
-                crate::kernel::BooleanOperandView::Native(condition) => synthesize_surface_bool(
-                    crate::kernel::BooleanOperandView::Native(condition),
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                )?,
-            };
+            let term =
+                raise_kernel_term(operand.root(), parameter_binding, state, bound_variables)?;
             let claim = bool_truth(term);
             return Some(if *value {
                 claim
@@ -3770,13 +3758,7 @@ pub(super) fn spell_conjunct_observations(goal: &Proposition, surface: &mut Synt
         (goal, SyntaxProposition::Comparison { left, right, .. }) => {
             use crate::kernel::BooleanOperandView as B;
             if let Proposition::ConditionIs(condition, _) = goal
-                && let Some((format, _, operands)) = match condition.operand_view() {
-                    B::Shared(root) => root.cached_condition_output().map_or_else(
-                        || B::Shared(root).comparison(),
-                        |native| B::Native(native).comparison(),
-                    ),
-                    view => view.comparison(),
-                }
+                && let Some((format, _, operands)) = condition.operand_view().comparison()
                 && matches!(
                     format,
                     MachineIntegerType::Int32 | MachineIntegerType::Int64

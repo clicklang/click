@@ -15,7 +15,7 @@ impl IntegerFoldIndexResult {
         let [start, end] = &self.bounds;
         match self.kind {
             KernelFoldIndex::Integer => {
-                // OldConditionTerm is still an explicit native proposition-output
+                // StoredConditionTerm is still an explicit native proposition-output
                 // boundary (10q); the retained endpoints themselves stay common.
                 let mut output = KernelTermExport::default();
                 let start = output.integer(start).expect("Integer fold start");

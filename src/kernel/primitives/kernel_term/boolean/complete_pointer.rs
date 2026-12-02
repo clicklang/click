@@ -300,15 +300,14 @@ mod tests {
             for b in &values {
                 let shared = [a.shared().clone(), b.shared().clone()];
                 assert_eq!(shared[0].condition_syntax_equal(&shared[1]), a == b);
-                let expected = OldConditionTerm::pointer_equal(a.clone(), b.clone());
+                let expected = StoredConditionTerm::reduced_pointer_equal(&a.clone(), &b.clone());
                 let root = KernelTerm::pointer_equal(shared);
                 assert_eq!(
                     format!("{:?}", KernelTermExport::stored_condition(&root).unwrap()),
                     format!("{expected:?}")
                 );
-                let native =
-                    OldConditionTerm::PointerEqual(Box::new(a.clone()), Box::new(b.clone()));
-                let root = KernelTermImport::default().condition(&native);
+                let native = StoredConditionTerm::written_pointer_equal(&a.clone(), &b.clone());
+                let root = KernelTermImport::default().stored_condition(&native);
                 let shared_condition = StoredConditionTerm::from_root(root.clone()).unwrap();
                 assert_eq!(
                     shared_condition.pointer_offset_sides(),
@@ -320,7 +319,7 @@ mod tests {
                 );
                 let stored = StoredConditionTerm::from(native.clone());
                 assert_eq!(stored.root(), Some(&root));
-                let OldConditionTerm::PointerEqual(left, right) = stored.old_form() else {
+                let Some([left, right]) = stored.operand_view().written_pointer_values() else {
                     panic!("expected complete pointer equality");
                 };
                 assert_eq!(left.shared(), a.shared());
@@ -364,7 +363,8 @@ mod tests {
                     .with_address(Address::from_integer_address(OldMachineTerm::var(read))),
             ),
         ] {
-            let expected = OldConditionTerm::pointer_equal(pointer.clone(), other.clone());
+            let expected =
+                StoredConditionTerm::reduced_pointer_equal(&pointer.clone(), &other.clone());
             for (operator, polarity) in [
                 (ComparisonOperator::Equal, true),
                 (ComparisonOperator::NotEqual, false),
@@ -398,12 +398,12 @@ mod tests {
                     AddressOffset::raw_add(AddressOffset::constant(1), AddressOffset::constant(2)),
                 ),
             ] {
-                let source = OldConditionTerm::PointerEqual(
-                    Box::new(value.clone()),
-                    Box::new(Pointer::new(
+                let source = StoredConditionTerm::written_pointer_equal(
+                    &value.clone(),
+                    &Pointer::new(
                         Address::symbolic(Variable(999111)),
                         ProgramType::Int32Pointer,
-                    )),
+                    ),
                 );
                 for nested in [false, true] {
                     let wrap = |atom: KernelTerm| {
@@ -416,7 +416,8 @@ mod tests {
                             atom
                         }
                     };
-                    let root = wrap(KernelTermImport::for_exact_field_inputs().condition(&source));
+                    let root =
+                        wrap(KernelTermImport::for_exact_field_inputs().stored_condition(&source));
                     let bits = OldMachineTerm::constant(3);
                     let expected =
                         crate::kernel::reasoning::substitute_bitvector_variable_in_condition(
@@ -469,16 +470,18 @@ mod tests {
         );
         let null = Pointer::new(Address::null(), ProgramType::Int32Pointer);
         for (left, right) in [(value.clone(), null.clone()), (null, value)] {
-            let expected =
-                OldConditionTerm::address_equal(left.address().clone(), right.address().clone());
+            let expected = StoredConditionTerm::address_equal(
+                &left.address().clone(),
+                &right.address().clone(),
+            );
             assert_eq!(
-                OldConditionTerm::pointer_equal(left.clone(), right.clone()),
+                StoredConditionTerm::reduced_pointer_equal(&left.clone(), &right.clone()),
                 expected
             );
             let shared =
                 KernelTerm::pointer_equal([&left, &right].map(|pointer| pointer.shared().clone()));
             assert_eq!(
-                format!("{:?}", KernelTermExport::condition(&shared).unwrap()),
+                format!("{:?}", KernelTermExport::stored_condition(&shared).unwrap()),
                 format!("{expected:?}")
             );
         }
@@ -491,10 +494,12 @@ mod tests {
             ProgramType::Int32Pointer,
         );
         let roots = [value.clone(), value].map(|value| {
-            KernelTermImport::default().condition(&OldConditionTerm::PointerEqual(
-                Box::new(value),
-                Box::new(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
-            ))
+            KernelTermImport::default().stored_condition(
+                &StoredConditionTerm::written_pointer_equal(
+                    &value,
+                    &Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                ),
+            )
         });
         assert_ne!(roots[0], roots[1]);
         assert!(
@@ -528,10 +533,12 @@ mod tests {
         let observed: Vec<_> = values
             .iter()
             .map(|value| {
-                let guard = KernelTermImport::default().condition(&OldConditionTerm::PointerEqual(
-                    Box::new(value.clone()),
-                    Box::new(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
-                ));
+                let guard = KernelTermImport::default().stored_condition(
+                    &StoredConditionTerm::written_pointer_equal(
+                        &value.clone(),
+                        &Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                    ),
+                );
                 SharedMachineIntegerTerm::observe_shared(
                     MachineIntegerType::Int32,
                     KernelTerm::machine_if_shared(
@@ -572,10 +579,12 @@ mod tests {
                     4,
                 ),
             );
-            KernelTermImport::default().condition(&OldConditionTerm::PointerEqual(
-                Box::new(Pointer::new(pointer, ProgramType::Int32Pointer)),
-                Box::new(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
-            ))
+            KernelTermImport::default().stored_condition(
+                &StoredConditionTerm::written_pointer_equal(
+                    &Pointer::new(pointer, ProgramType::Int32Pointer),
+                    &Pointer::new(Address::null(), ProgramType::Int32Pointer),
+                ),
+            )
         });
         for allowed in [false, true] {
             let loads = |_: &OldMachineTerm, _: &OldMachineTerm| allowed;

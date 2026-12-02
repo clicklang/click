@@ -21,13 +21,13 @@ enum MemoryMatchOperands<'a> {
     Exact,
 }
 
-fn memory_match_operands(condition: &OldConditionTerm) -> MemoryMatchOperands<'_> {
-    match condition {
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
+fn memory_match_operands(condition: &StoredConditionTerm) -> MemoryMatchOperands<'_> {
+    condition
+        .operand_view()
+        .written_offset_operands()
+        .map_or(MemoryMatchOperands::Exact, |[left, right]| {
             MemoryMatchOperands::Offsets(left, right)
-        }
-        _ => MemoryMatchOperands::Exact,
-    }
+        })
 }
 
 fn stored_word_match_operands(
@@ -66,12 +66,12 @@ impl PureFactContext {
             crate::instrumentation::record_deterministic_work(1);
             return self.condition_facts.stored_value(condition) == Some(value);
         }
-        self.has_matching_condition_fact_for_memory_resolution(condition.old_form(), value)
+        self.has_matching_condition_fact_for_memory_resolution(condition, value)
     }
 
     pub(in crate::kernel) fn has_matching_condition_fact_for_memory_resolution(
         &self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) -> bool {
         self.indexed_matching_condition_fact_for_memory_resolution(condition, value)
@@ -90,7 +90,7 @@ impl PureFactContext {
     /// the family's open facts. Every candidate still passes the memory matcher's checks.
     fn indexed_matching_condition_fact_for_memory_resolution(
         &self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) -> Option<bool> {
         let operands = memory_match_operands(condition);
@@ -188,7 +188,7 @@ impl PureFactContext {
                     *truth == value
                         && self.memory_operands_match(
                             stored_word_match_operands(&fact.0).map_or_else(
-                                || memory_match_operands(fact.0.old_form()),
+                                || memory_match_operands(&fact.0),
                                 |(format, relation, [left, right])| {
                                     MemoryMatchOperands::Words(format, relation, left, right)
                                 },
@@ -264,14 +264,14 @@ impl PureFactContext {
             );
         }
         fact.exact_syntax_match(target).unwrap_or_else(|| {
-            self.condition_matches_after_memory_resolution(fact.old_form(), &target.native())
+            self.condition_matches_after_memory_resolution(fact, &target.stored_field())
         })
     }
 
     fn condition_matches_after_memory_resolution(
         &self,
-        fact: &OldConditionTerm,
-        target: &OldConditionTerm,
+        fact: &StoredConditionTerm,
+        target: &StoredConditionTerm,
     ) -> bool {
         if fact == target {
             return true;
@@ -400,13 +400,13 @@ mod memory_condition_match_tests {
                 true
             )
         );
-        let offsets = OldConditionTerm::address_offset_equal(
-            AddressOffset::variable(Variable(960_006)),
-            AddressOffset::variable(Variable(960_007)),
+        let offsets = StoredConditionTerm::address_offset_equal(
+            &AddressOffset::variable(Variable(960_006)),
+            &AddressOffset::variable(Variable(960_007)),
         );
-        let reversed = OldConditionTerm::address_offset_equal(
-            AddressOffset::variable(Variable(960_007)),
-            AddressOffset::variable(Variable(960_006)),
+        let reversed = StoredConditionTerm::address_offset_equal(
+            &AddressOffset::variable(Variable(960_007)),
+            &AddressOffset::variable(Variable(960_006)),
         );
         assert!(
             PureFactContext::new()
@@ -475,9 +475,9 @@ mod memory_condition_match_tests {
                     CompareRelation::LessThan,
                     [V::Old(&left), V::Old(&right)],
                 ),
-                _ => OldConditionTerm::address_offset_equal(
-                    AddressOffset::scale_int32(left, 4),
-                    AddressOffset::scale_int32(right, 4),
+                _ => StoredConditionTerm::address_offset_equal(
+                    &AddressOffset::scale_int32(left, 4),
+                    &AddressOffset::scale_int32(right, 4),
                 ),
             }
         };
@@ -498,20 +498,14 @@ mod memory_condition_match_tests {
                         value
                     )
                 );
-                if kind < 2 {
-                    assert!(source.root().unwrap().cached_condition_output().is_none());
-                    assert!(goal.root().unwrap().cached_condition_output().is_none());
-                }
+                if kind < 2 {}
             }
             let held = PureFactContext::new().assume_condition_field(source, true);
             if let Some((format, relation, [left, right])) = goal.written_comparison_operands() {
                 assert!(held.indexed_word_match(format, relation, left, right, true));
             } else {
                 assert_eq!(
-                    held.indexed_matching_condition_fact_for_memory_resolution(
-                        goal.old_form(),
-                        true
-                    ),
+                    held.indexed_matching_condition_fact_for_memory_resolution(&goal, true),
                     Some(true)
                 );
             }
@@ -528,9 +522,9 @@ mod memory_condition_match_tests {
             match kind {
                 0 => StoredConditionTerm::signed_less_than(left, right),
                 1 => StoredConditionTerm::unsigned_less_than(left, right),
-                _ => OldConditionTerm::address_offset_equal(
-                    AddressOffset::scale_int32(left, 4),
-                    AddressOffset::scale_int32(right, 4),
+                _ => StoredConditionTerm::address_offset_equal(
+                    &AddressOffset::scale_int32(left, 4),
+                    &AddressOffset::scale_int32(right, 4),
                 ),
             }
         };
@@ -641,7 +635,7 @@ impl SelectedFacts<'_> {
         } else if view.is_bool_value_form() {
             self.known_boolean_field(field)
         } else {
-            return self.decide_selected_condition(field.old_form());
+            return self.decide_selected_condition(field);
         };
         known
             .or_else(|| {
@@ -669,7 +663,7 @@ impl SelectedFacts<'_> {
         match format {
             MachineIntegerType::Int64 => {
                 if let Some(pointer_equality) =
-                    OldConditionTerm::address_equality_as_pointer_equality(left, right)
+                    StoredConditionTerm::address_equality_as_pointer_equality(left, right)
                 {
                     return self.decide_selected_field(&pointer_equality);
                 }
@@ -773,9 +767,11 @@ impl SelectedFacts<'_> {
         }
     }
 
-    pub(crate) fn decide_selected_condition(&self, condition: &OldConditionTerm) -> Option<bool> {
-        let pair = WrittenPointerEquality::from_condition(condition)?;
-        self.decide_selected_pointer(&pair.stored(), pair)
+    pub(crate) fn decide_selected_condition(
+        &self,
+        condition: &StoredConditionTerm,
+    ) -> Option<bool> {
+        self.decide_selected_field(condition)
     }
 
     fn decide_selected_order_prefix(&self, view: BooleanOperandView<'_>) -> Option<bool> {
@@ -1008,17 +1004,17 @@ impl SelectedFacts<'_> {
                 .or_else(|| self.decide_selected_order_prefix(view))
                 .or_else(|| self.decide_selected_fact_or_order(view, false));
         }
-        self.decide_selected_condition_without_propositions(field.old_form())
+        self.decide_selected_condition_without_propositions(field)
     }
 
     fn decide_selected_condition_without_propositions(
         &self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
     ) -> Option<bool> {
         if let Some(value) = self.known_condition_value(condition) {
             return Some(value);
         }
-        let view = BooleanOperandView::Native(condition);
+        let view = condition.operand_view();
         self.decide_selected_order_prefix(view)
             .or_else(|| self.decide_selected_fact_or_order(view, false))
     }
@@ -1252,8 +1248,6 @@ fn selected_overflow_guards_keep_cited_antecedents_and_restricted_lookup() {
     });
     assert_eq!(result, Some(false));
     assert_eq!(premises, [source]);
-    assert!(guard.root().unwrap().cached_condition_output().is_none());
-    assert!(goal.root().unwrap().cached_condition_output().is_none());
 }
 
 #[cfg(test)]
@@ -1376,7 +1370,6 @@ mod retained_order_tests {
                 selected.decide_selected_field_without_propositions(&queried),
                 Some(value)
             );
-            assert!(query.cached_condition_output().is_none());
         }
         let unselected = parent.selected_for_test();
         assert_eq!(unselected.decide_selected_field(&queried), None);

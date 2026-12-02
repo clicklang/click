@@ -2713,13 +2713,6 @@ mod tests {
                 );
                 assert!(comparison_terms(&proposition).is_none());
             }
-            assert!(
-                condition
-                    .root()
-                    .unwrap()
-                    .cached_condition_output()
-                    .is_none()
-            );
         }
     }
 

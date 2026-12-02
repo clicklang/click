@@ -159,13 +159,15 @@ mod tests {
             );
             return;
         }
-        let actual = KernelTermExport::condition(result).unwrap();
+        let actual = crate::kernel::StoredConditionTerm::from_root(result.clone())
+            .ok_or("Boolean term")
+            .unwrap();
         // The baseline and the rewrite can intern the same stored predicate.
         // Reading the oracle must leave its native output cache cold.
-        let expected = expected.producer_view().native();
-        assert_eq!(&actual, expected.as_ref());
+
+        assert_eq!(&actual, expected);
         assert_eq!(format!("{actual:?}"), format!("{expected:?}"));
-        let expected_root = KernelTermImport::for_exact_field_inputs().condition(expected.as_ref());
+        let expected_root = KernelTermImport::for_exact_field_inputs().stored_condition(expected);
         assert_eq!(
             result.condition_storage_key(),
             expected_root.condition_storage_key()
@@ -472,7 +474,7 @@ mod tests {
         assert!(rewrite.shared_boolean_operand(&root).is_none());
         assert!(rewrite.refusal().is_none());
         let field = StoredConditionTerm::from_root(root.clone()).unwrap();
-        assert!(field.available_written().is_none());
+
         assert_eq!(
             rewrite
                 .rewrite_written_field(&field)
@@ -480,7 +482,7 @@ mod tests {
                 .constant(),
             Some(true)
         );
-        assert!(field.available_written().is_none());
+
         let empty = HashMap::new();
         let citations = ConditionFacts::default().with_inserted(field.clone(), false);
         assert_eq!(
@@ -491,17 +493,19 @@ mod tests {
                 .constant(),
             Some(false)
         );
-        assert!(field.available_written().is_none());
+
         for root in [
             KernelTerm::checked_call(
                 KernelType::Bool,
                 "unsupported_scalar_application".into(),
                 Vec::new(),
             ),
-            KernelTermImport::for_exact_field_inputs().condition(&OldConditionTerm::AddressEqual(
-                Box::new(Address::symbolic(Variable(998182))),
-                Box::new(Address::null()),
-            )),
+            KernelTermImport::for_exact_field_inputs().stored_condition(
+                &StoredConditionTerm::written_address_equal(
+                    &Address::symbolic(Variable(998182)),
+                    &Address::null(),
+                ),
+            ),
         ] {
             let mut rewrite = TermRewrite::empty();
             assert!(rewrite.shared_boolean_operand(&root).is_none());

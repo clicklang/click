@@ -67,7 +67,7 @@ fn a_value_of_an_abstract_type_lives_in_an_allocation_of_its_size() {
     let allocated = resolve_pending_heap_allocations(
         &allocated,
         &facts.clone().assume_proposition(Proposition::condition_is(
-            OldConditionTerm::address_equal(pending.address().clone(), Address::null()),
+            StoredConditionTerm::address_equal(&pending.address().clone(), &Address::null()),
             false,
         )),
     );

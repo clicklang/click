@@ -841,7 +841,6 @@ mod tests {
                     None => assert_eq!(root, &cast),
                 }
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
-                assert!(guard.cached_condition_output().is_none());
             }
         }
     }
@@ -988,7 +987,6 @@ mod tests {
             );
             assert_eq!(normalize_condition_without_assumptions(&stored), expected);
             assert_eq!(normalize_condition_without_assumptions(&written), expected);
-            assert!(root.cached_condition_output().is_none());
         }
     }
 
@@ -1024,7 +1022,6 @@ mod tests {
         };
         assert_eq!(evaluate_bitvector_constant(&word), None);
         assert_eq!(normalize_bitvector(&word), word);
-        assert!(root.cached_condition_output().is_none());
     }
 
     #[test]
@@ -1162,8 +1159,10 @@ mod tests {
                 ),
                 true,
             );
-            let equality =
-                Proposition::condition_is(OldConditionTerm::address_equal(source, target), true);
+            let equality = Proposition::condition_is(
+                StoredConditionTerm::address_equal(&source, &target),
+                true,
+            );
             let rewritten = rewrite_proposition_by_exact_equality(
                 &goal,
                 &equality,
@@ -1207,7 +1206,7 @@ mod tests {
             )
         };
         let equality = Proposition::condition_is(
-            OldConditionTerm::address_equal(source.clone(), target.clone()),
+            StoredConditionTerm::address_equal(&source.clone(), &target.clone()),
             true,
         );
         let goal = Proposition::And(
@@ -1269,13 +1268,13 @@ mod tests {
         let left = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(41)), 4);
         let right = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4);
         let equality = Proposition::condition_is(
-            OldConditionTerm::AddressOffsetEqual(Box::new(left.clone()), Box::new(right.clone())),
+            StoredConditionTerm::written_offset_equal(&left.clone(), &right.clone()),
             true,
         );
         let pointer = |offset| Address::new(AddressBase::ExternalArgument, offset);
         let null = Address::new("null".into(), AddressOffset::constant(0));
         let goal = Proposition::condition_is(
-            OldConditionTerm::address_equal(pointer(left), null.clone()),
+            StoredConditionTerm::address_equal(&pointer(left), &null.clone()),
             true,
         );
 
@@ -1286,7 +1285,10 @@ mod tests {
                 std::slice::from_ref(&equality),
             )
             .unwrap(),
-            Proposition::condition_is(OldConditionTerm::address_equal(pointer(right), null), true,),
+            Proposition::condition_is(
+                StoredConditionTerm::address_equal(&pointer(right), &null),
+                true,
+            ),
         );
     }
 
@@ -1329,7 +1331,7 @@ mod tests {
             true,
         );
         let data_is_alias = Proposition::condition_is(
-            OldConditionTerm::AddressOffsetEqual(Box::new(data_offset), Box::new(alias_offset)),
+            StoredConditionTerm::written_offset_equal(&data_offset, &alias_offset),
             true,
         );
         let available = [index_is_zero.clone(), data_is_alias.clone()];
@@ -1379,9 +1381,9 @@ mod tests {
             true,
         );
         let base_equality = Proposition::condition_is(
-            OldConditionTerm::AddressOffsetEqual(
-                Box::new(AddressOffset::scale_int32(source.clone(), 4)),
-                Box::new(AddressOffset::scale_int32(target.clone(), 4)),
+            StoredConditionTerm::written_offset_equal(
+                &AddressOffset::scale_int32(source.clone(), 4),
+                &AddressOffset::scale_int32(target.clone(), 4),
             ),
             true,
         );

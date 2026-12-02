@@ -473,7 +473,6 @@ mod tests {
                 };
                 assert_eq!(stored.root(), Some(&root));
                 assert_eq!(polarity, truth);
-                assert!(root.cached_condition_output().is_none());
             }
         }
     }

@@ -1114,9 +1114,9 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
     );
     let read = Address::loaded_value(&crate::kernel::intern_memory(SymbolicMemory::new()), &owner);
     let proposition = Proposition::condition_is(
-        OldConditionTerm::pointer_equal(
-            crate::kernel::Pointer::new(read, ProgramType::Int32Pointer),
-            crate::kernel::Pointer::new(data.clone(), ProgramType::Int32Pointer),
+        StoredConditionTerm::reduced_pointer_equal(
+            &crate::kernel::Pointer::new(read, ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(data.clone(), ProgramType::Int32Pointer),
         ),
         true,
     );
@@ -1172,9 +1172,9 @@ fn synthesizes_a_reassigned_pointer_parameter_at_entry() {
     );
     let current = Address::symbolic(Variable(44));
     let proposition = Proposition::condition_is(
-        OldConditionTerm::pointer_equal(
-            crate::kernel::Pointer::new(passed.clone(), ProgramType::Int32Pointer),
-            crate::kernel::Pointer::new(current.clone(), ProgramType::Int32Pointer),
+        StoredConditionTerm::reduced_pointer_equal(
+            &crate::kernel::Pointer::new(passed.clone(), ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(current.clone(), ProgramType::Int32Pointer),
         ),
         true,
     );
@@ -1211,15 +1211,12 @@ fn synthesizes_dynamically_indexed_pointer_offset_equality() {
     let data_offset = AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4);
     let index = OldMachineTerm::var(Variable(43));
     let proposition = Proposition::condition_is(
-        OldConditionTerm::AddressOffsetEqual(
-            Box::new(AddressOffset::raw_add(
+        StoredConditionTerm::written_offset_equal(
+            &AddressOffset::raw_add(
                 data_offset.clone(),
                 AddressOffset::scaled_int32_node(index.clone(), 4),
-            )),
-            Box::new(AddressOffset::raw_add(
-                owner_offset.clone(),
-                AddressOffset::constant(4),
-            )),
+            ),
+            &AddressOffset::raw_add(owner_offset.clone(), AddressOffset::constant(4)),
         ),
         true,
     );

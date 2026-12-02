@@ -2264,7 +2264,6 @@ mod unsigned_index_membership_tests {
         );
         assert_eq!(left.written_predicate_operand().as_ref(), &word);
         assert_eq!(right.written_predicate_operand().as_ref(), &end);
-        assert!(root.cached_condition_output().is_none());
 
         let context = PureFactContext::new().assume_condition_field(below(k, 4), true);
         let membership = PointerInRangeEvidence::for_pointer(&read, &range, &context)

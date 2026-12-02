@@ -29,7 +29,10 @@ fn fact(a: OldMachineTerm, b: OldMachineTerm) -> Proposition {
     Proposition::condition_is(StoredConditionTerm::uint64_equal(a, b), true)
 }
 fn alias(a: &Address, b: &Address) -> Proposition {
-    Proposition::condition_is(OldConditionTerm::address_equal(a.clone(), b.clone()), true)
+    Proposition::condition_is(
+        StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+        true,
+    )
 }
 fn proved(context: &PureFactContext, goal: &Proposition) -> bool {
     crate::kernel::reasoning::required_obligation_is_exactly_discharged(context, goal)
@@ -73,20 +76,20 @@ fn integer_address_coordinates_join_word_classes_and_follow_scoped_equalities() 
     // numeric coordinates. A bare address name cannot manufacture that domain.
     let original_domain = right.clone().with_address(decoded.clone());
     assert!(child.contains_known(&Proposition::condition_is(
-        OldConditionTerm::PointerEqual(Box::new(original_domain.clone()), Box::new(right.clone())),
+        StoredConditionTerm::written_pointer_equal(&original_domain.clone(), &right.clone()),
         true,
     )));
     assert!(child.contains_known(&Proposition::condition_is(
-        OldConditionTerm::pointer_equal(original_domain, right.clone()),
+        StoredConditionTerm::reduced_pointer_equal(&original_domain, &right.clone()),
         true,
     )));
     assert!(!child.contains_known(&Proposition::condition_is(
-        OldConditionTerm::address_equal(decoded, pointer),
+        StoredConditionTerm::address_equal(&decoded, &pointer),
         true,
     )));
     assert!(!child.pointer_provenance_match(&left, &right));
     assert!(!child.contains_known(&Proposition::condition_is(
-        OldConditionTerm::pointer_equal(left, right),
+        StoredConditionTerm::reduced_pointer_equal(&left, &right),
         true,
     )));
 }
@@ -115,7 +118,7 @@ fn equal_integer_address_words_do_not_merge_pointer_names_or_domains() {
     let q = Pointer::new(q, ProgramType::Int32Pointer);
     assert!(!context.pointer_provenance_match(&p, &q));
     assert!(!context.contains_known(&Proposition::condition_is(
-        OldConditionTerm::pointer_equal(p, q),
+        StoredConditionTerm::reduced_pointer_equal(&p, &q),
         true,
     )));
 }

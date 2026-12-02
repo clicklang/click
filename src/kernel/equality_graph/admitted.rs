@@ -120,7 +120,7 @@ pub(in crate::kernel) struct InputData {
     /// Exact equalities between two pointers of *different* blocks, indexed
     /// under each side and carrying the fact that states them. An equality
     /// inside one block is an `AddressOffsetEqual` that never reaches this
-    /// index (`OldConditionTerm::address_equal`), so an entry here always says
+    /// index (`StoredConditionTerm::address_equal`), so an entry here always says
     /// that two block spellings name one address. Derived incrementally from
     /// `condition_facts`, like every other index above, so asking what one
     /// pointer is proved equal to is a keyed lookup rather than a scan of

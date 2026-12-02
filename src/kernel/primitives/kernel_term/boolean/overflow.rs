@@ -144,7 +144,6 @@ mod tests {
                 panic!("expected the written overflow predicate as a Boolean word");
             };
             assert_eq!(value.root(), Some(&root));
-            assert!(root.cached_condition_output().is_none());
         }
     }
 
@@ -204,7 +203,7 @@ mod tests {
                         let [left, right] =
                             operands.map(MachineOperandView::written_predicate_operand);
                         assert_eq!(format!("{left:?} {right:?}"), format!("{a:?} {b:?}"));
-                        assert!(written.root().unwrap().cached_condition_output().is_none());
+
                         let args = [
                             KernelTermImport::default().machine(format, a),
                             KernelTermImport::default().machine(format, b),

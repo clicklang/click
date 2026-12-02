@@ -260,7 +260,9 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
                 // Use the field's written operands, even if it has a cached
                 // standalone output from a different producer.
                 collect_condition_atom_load_keys(
-                    &crate::kernel::KernelTermExport::condition(root).expect("selected guard"),
+                    &crate::kernel::StoredConditionTerm::from_root(root.clone())
+                        .ok_or("Boolean term")
+                        .expect("selected guard"),
                     keys,
                 );
             }

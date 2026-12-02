@@ -23,8 +23,10 @@ fn loop_view_partition_uses_alias_graph_without_scanning_ambient_ranges() {
         1,
     ));
     let target = source.with_offset(AddressOffset::constant(2));
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::address_equal(alias.clone(), target), true);
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_equal(&alias.clone(), &target),
+        true,
+    );
     let spec = ResourceSpec::new(
         ResourceTerm::Memory(
             MemorySegment::new(

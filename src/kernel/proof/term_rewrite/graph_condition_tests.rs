@@ -7,7 +7,7 @@ fn offset(id: u64) -> AddressOffset {
 }
 
 fn guard() -> StoredConditionTerm {
-    OldConditionTerm::address_offset_equal(offset(51), offset(52))
+    StoredConditionTerm::address_offset_equal(&offset(51), &offset(52))
 }
 
 fn choice() -> OldMachineTerm {
@@ -38,25 +38,26 @@ fn cited_graph_decides_stored_pointer_equations_at_either_polarity() {
         KernelTerm::address_offset_equal_raw(offsets.each_ref().map(|o| o.shared().clone())),
         KernelTerm::pointer_equal_raw(pointers.each_ref().map(|p| p.shared().clone())),
     ] {
-        let written = KernelTermExport::condition(&root).unwrap();
+        let written = crate::kernel::StoredConditionTerm::from_root(root.clone())
+            .ok_or("Boolean term")
+            .unwrap();
         let mut positive = EqualityGraph::default();
-        match &written {
-            OldConditionTerm::AddressEqual(a, b) => {
-                positive.add_equality(a, b);
-            }
-            OldConditionTerm::AddressOffsetEqual(a, b) => {
-                positive.add_offset_equality(a, b);
-            }
-            OldConditionTerm::PointerEqual(a, b) => positive.add_pointer_equality(a, b),
-        }
+        written
+            .with_written_pointer_equality(|pair| match pair {
+                WrittenPointerEquality::Address([a, b]) => {
+                    positive.add_equality(a, b);
+                }
+                WrittenPointerEquality::Offset([a, b]) => {
+                    positive.add_offset_equality(a, b);
+                }
+                WrittenPointerEquality::Pointer([a, b]) => positive.add_pointer_equality(a, b),
+            })
+            .unwrap();
         let empty = EqualityGraph::default();
         let mut negative = EqualityGraph::default();
-        assert!(negative.add_condition(
-            &StoredConditionTerm::from_native_input(written.clone()),
-            false
-        ));
+        assert!(negative.add_condition(&written, false));
         let facts = HashMap::new();
-        let direct = HashMap::from([(written.flipped(), false)]);
+        let direct = HashMap::from([(written.mirrored_pointer_equality().unwrap(), false)]);
         for truth in [true, false] {
             let goal = Proposition::condition_is(
                 StoredConditionTerm::from_root(root.clone()).unwrap(),
@@ -363,8 +364,10 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
         KernelTerm::address_offset_equal_raw(offsets.each_ref().map(|a| a.shared().clone())),
         KernelTerm::pointer_equal_raw(pointers.each_ref().map(|a| a.shared().clone())),
     ] {
-        let from = KernelTermExport::condition(&root).unwrap();
-        let reversed = from.flipped();
+        let from = crate::kernel::StoredConditionTerm::from_root(root.clone())
+            .ok_or("Boolean term")
+            .unwrap();
+        let reversed = from.mirrored_pointer_equality().unwrap();
         for truth in [false, true] {
             let goal = Proposition::condition_is(
                 StoredConditionTerm::from_root(root.clone()).unwrap(),
@@ -398,7 +401,7 @@ fn exact_bool_replacement_matches_stored_pointer_equalities_in_written_order() {
                     BooleanOperandView::Shared(&replacement).truth_claim(truth)
                 );
                 let mut rewrite = TermRewrite::for_condition_operands(
-                    BooleanOperandView::Native(&reversed),
+                    reversed.operand_view(),
                     BooleanOperandView::Shared(&replacement),
                 );
                 assert_eq!(rewrite.proposition(&goal), goal);
@@ -487,9 +490,6 @@ fn exact_equation_rewrites_shared_calls_and_preserves_both_polarities() {
             Proposition::condition_is(StoredConditionTerm::from_root(expected).unwrap(), truth)
         );
     }
-    for root in [&before, &after, &replacement, &subject, &other] {
-        assert!(root.cached_condition_output().is_none());
-    }
 }
 
 #[test]
@@ -520,8 +520,6 @@ fn algebraic_substitution_reaches_call_arguments_inside_boolean_equations() {
             rewritten,
             Proposition::condition_is(expected.clone(), polarity)
         );
-        assert!(subject.root().unwrap().cached_condition_output().is_none());
-        assert!(original.cached_condition_output().is_none());
     }
 }
 
@@ -544,7 +542,6 @@ fn collected_call_guard_uses_its_decided_value_for_either_polarity() {
             Proposition::condition_is(StoredConditionTerm::constant(truth), true)
         );
     }
-    assert!(call.cached_condition_output().is_none());
 }
 
 #[test]
@@ -601,6 +598,5 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
                 subject
             );
         }
-        assert!(subject.root().unwrap().cached_condition_output().is_none());
     }
 }

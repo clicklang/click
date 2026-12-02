@@ -149,9 +149,6 @@ pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<V
             return program_bool_cast_range_facts(written);
         }
         if root.requires_stored_boolean() {
-            if root.cached_condition_output().is_some() {
-                return program_bool_cast_range_facts(&root.boolean_value()?);
-            }
             return bool_cast_range_facts(&KernelTerm::boolean_cast(
                 MachineIntegerType::Int32,
                 root.clone(),

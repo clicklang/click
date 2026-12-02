@@ -44,9 +44,7 @@ fn an_index_sum_offset_reads_only_the_cited_premise_and_its_own_terms() {
     let mut shared = Vec::new();
     for size in [4, 16, 64] {
         let condition_source = address_goal(size, 1);
-        let Some((OldConditionTerm::AddressEqual(left, right), true)) =
-            condition_source.old_condition()
-        else {
+        let Some(([left, right], true)) = condition_source.written_address_equality() else {
             unreachable!("the goal is a pointer equality");
         };
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -72,9 +70,7 @@ fn offset_equality_work_is_linear_in_shared_offset_terms() {
     // sums with a constant byte added to one side.
     let pairs = |size: u64| {
         let condition_source = address_goal(size, 1);
-        let Some((OldConditionTerm::AddressEqual(left, right), true)) =
-            condition_source.old_condition()
-        else {
+        let Some(([left, right], true)) = condition_source.written_address_equality() else {
             unreachable!("the goal is a pointer equality");
         };
         let unequal = AddressOffset::raw_add(right.offset.clone(), AddressOffset::constant(1));

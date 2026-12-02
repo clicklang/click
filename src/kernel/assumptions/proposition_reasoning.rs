@@ -1138,8 +1138,7 @@ impl SelectedFacts<'_> {
             }
             Proposition::ConditionIs(field, true)
                 if field.producer_view().pointer_offsets().is_some()
-                    && let Some(OldConditionTerm::AddressOffsetEqual(left, right)) =
-                        field.try_old_form() =>
+                    && let Some([left, right]) = field.operand_view().written_offset_operands() =>
             {
                 crate::kernel::api::address_offset_equality_evidence(left, right, self)
                     .map(Box::new)
@@ -1806,9 +1805,7 @@ impl SelectedFacts<'_> {
             return evidence.checks(proposition, self);
         }
         if let AtomicPropositionDerivationEvidence::PointerOffsetMemoryDag(evidence) = evidence {
-            let Some((OldConditionTerm::AddressOffsetEqual(left, right), true)) =
-                proposition.old_condition()
-            else {
+            let Some(([left, right], true)) = proposition.written_offset_equality() else {
                 return false;
             };
             return evidence.checks(left, right, self);
@@ -3571,31 +3568,28 @@ impl PureFactContext {
             }
         }
         fn collect_pointer_condition_candidates(
-            pattern: &OldConditionTerm,
-            target: &OldConditionTerm,
+            pattern: &StoredConditionTerm,
+            target: &StoredConditionTerm,
             bound: Variable,
             candidates: &mut BTreeSet<StoredMachineTerm>,
         ) {
-            match (pattern, target) {
-                (
-                    OldConditionTerm::AddressOffsetEqual(pattern_left, pattern_right),
-                    OldConditionTerm::AddressOffsetEqual(target_left, target_right),
-                ) => {
-                    collect_offset_candidates(pattern_left, target_left, bound, candidates);
-                    collect_offset_candidates(pattern_right, target_right, bound, candidates);
-                    collect_offset_candidates(pattern_left, target_right, bound, candidates);
-                    collect_offset_candidates(pattern_right, target_left, bound, candidates);
-                }
-                (
-                    OldConditionTerm::AddressEqual(pattern_left, pattern_right),
-                    OldConditionTerm::AddressEqual(target_left, target_right),
-                ) => {
-                    collect_pointer_candidates(pattern_left, target_left, bound, candidates);
-                    collect_pointer_candidates(pattern_right, target_right, bound, candidates);
-                    collect_pointer_candidates(pattern_left, target_right, bound, candidates);
-                    collect_pointer_candidates(pattern_right, target_left, bound, candidates);
-                }
-                _ => {}
+            let (pattern, target) = (pattern.operand_view(), target.operand_view());
+            if let (Some([pattern_left, pattern_right]), Some([target_left, target_right])) = (
+                pattern.written_offset_operands(),
+                target.written_offset_operands(),
+            ) {
+                collect_offset_candidates(pattern_left, target_left, bound, candidates);
+                collect_offset_candidates(pattern_right, target_right, bound, candidates);
+                collect_offset_candidates(pattern_left, target_right, bound, candidates);
+                collect_offset_candidates(pattern_right, target_left, bound, candidates);
+            } else if let (Some([pattern_left, pattern_right]), Some([target_left, target_right])) = (
+                pattern.written_address_operands(),
+                target.written_address_operands(),
+            ) {
+                collect_pointer_candidates(pattern_left, target_left, bound, candidates);
+                collect_pointer_candidates(pattern_right, target_right, bound, candidates);
+                collect_pointer_candidates(pattern_left, target_right, bound, candidates);
+                collect_pointer_candidates(pattern_right, target_left, bound, candidates);
             }
         }
         fn visit_conclusion_conditions(
@@ -3719,22 +3713,25 @@ impl PureFactContext {
             return candidates;
         }
 
-        let condition = target.native();
+        let condition = target.stored_field();
         let mut variables = BTreeSet::new();
-        collect_condition_bitvector_variables(&condition, &mut variables);
+        collect_boolean_bitvector_variables(condition.operand_view(), &mut variables);
         candidates.extend(
             variables
                 .into_iter()
                 .map(|var| StoredMachineTerm::from(OldMachineTerm::var(var))),
         );
         if matches!(
-            condition.as_ref(),
-            OldConditionTerm::AddressEqual(..) | OldConditionTerm::AddressOffsetEqual(..)
+            condition.pointer_equality(),
+            Some(
+                crate::kernel::PointerEquality::Address(_)
+                    | crate::kernel::PointerEquality::Offset(_)
+            )
         ) {
             visit_conclusion_conditions(conclusion, |field| {
                 let view = field.producer_view();
                 if (view.pointer_addresses().is_some() || view.pointer_offsets().is_some())
-                    && let Some(pattern) = field.try_old_form()
+                    && let Some(pattern) = field.is_pointer_equality().then_some(field)
                 {
                     collect_pointer_condition_candidates(pattern, &condition, var, &mut candidates);
                 }
@@ -3889,29 +3886,29 @@ impl PureFactContext {
             };
         }
         fact.exact_syntax_match(target)
-            .unwrap_or_else(|| self.condition_matches(fact.old_form(), &target.native()))
+            .unwrap_or_else(|| self.condition_matches(fact, &target.stored_field()))
     }
 
     pub(in crate::kernel) fn condition_matches(
         &self,
-        fact: &OldConditionTerm,
-        target: &OldConditionTerm,
+        fact: &StoredConditionTerm,
+        target: &StoredConditionTerm,
     ) -> bool {
         if fact == target {
             return true;
         }
-        match (fact, target) {
-            // A pointer-value fact carries operand by operand, each pair one
-            // value as the state-modulo matchers read it: the same
-            // provenance, at a proven-equal address or as one complete read
-            // across the frame (`n->right` before a call, `old(n)->right`
-            // after it).
-            (
-                OldConditionTerm::PointerEqual(fact_left, fact_right),
-                OldConditionTerm::PointerEqual(target_left, target_right),
-            ) => {
-                let same = |fact: &crate::kernel::Pointer, target: &crate::kernel::Pointer| {
-                    fact == target
+        let (fact, target) = (fact.operand_view(), target.operand_view());
+        // A pointer-value fact carries operand by operand, each pair one
+        // value as the state-modulo matchers read it: the same
+        // provenance, at a proven-equal address or as one complete read
+        // across the frame (`n->right` before a call, `old(n)->right`
+        // after it).
+        if let (Some([fact_left, fact_right]), Some([target_left, target_right])) = (
+            fact.written_pointer_values(),
+            target.written_pointer_values(),
+        ) {
+            let same = |fact: &crate::kernel::Pointer, target: &crate::kernel::Pointer| {
+                fact == target
                         || fact.program_type() == target.program_type()
                             && self.pointer_provenance_match(fact, target)
                             && (crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
@@ -3923,33 +3920,28 @@ impl PureFactContext {
                                 target.address(),
                                 self,
                             ))
-                };
-                same(fact_left, target_left) && same(fact_right, target_right)
-                    || same(fact_left, target_right) && same(fact_right, target_left)
-            }
-            (
-                OldConditionTerm::AddressOffsetEqual(fact_left, fact_right),
-                OldConditionTerm::AddressOffsetEqual(target_left, target_right),
-            ) => {
-                let fact_left = fact_left.as_ref();
-                let fact_right = fact_right.as_ref();
-                let target_left = target_left.as_ref();
-                let target_right = target_right.as_ref();
-                fact_right == target_right
-                    && self.address_offsets_equal_for_transport(fact_left, target_left)
-                    || fact_right == target_left
-                        && self.address_offsets_equal_for_transport(fact_left, target_right)
-                    || fact_left == target_right
-                        && self.address_offsets_equal_for_transport(fact_right, target_left)
-                    || fact_left == target_left
-                        && self.address_offsets_equal_for_transport(fact_right, target_right)
-                    || self.address_offsets_state_equivalent(fact_left, target_left)
-                        && self.address_offsets_state_equivalent(fact_right, target_right)
-                    || self.address_offsets_state_equivalent(fact_left, target_right)
-                        && self.address_offsets_state_equivalent(fact_right, target_left)
-            }
-            _ => false,
+            };
+            return same(&fact_left, &target_left) && same(&fact_right, &target_right)
+                || same(&fact_left, &target_right) && same(&fact_right, &target_left);
         }
+        if let (Some([fact_left, fact_right]), Some([target_left, target_right])) = (
+            fact.written_offset_operands(),
+            target.written_offset_operands(),
+        ) {
+            return fact_right == target_right
+                && self.address_offsets_equal_for_transport(fact_left, target_left)
+                || fact_right == target_left
+                    && self.address_offsets_equal_for_transport(fact_left, target_right)
+                || fact_left == target_right
+                    && self.address_offsets_equal_for_transport(fact_right, target_left)
+                || fact_left == target_left
+                    && self.address_offsets_equal_for_transport(fact_right, target_right)
+                || self.address_offsets_state_equivalent(fact_left, target_left)
+                    && self.address_offsets_state_equivalent(fact_right, target_right)
+                || self.address_offsets_state_equivalent(fact_left, target_right)
+                    && self.address_offsets_state_equivalent(fact_right, target_left);
+        }
+        false
     }
 
     fn signed_add_overflow_operands_match(
@@ -4371,12 +4363,16 @@ impl PureFactContext {
             .any(|[a, b]| matches(a, b));
         #[cfg(debug_assertions)]
         crate::instrumentation::uncharged_debug_check(|| {
-            let scanned = self
-                .condition_facts
-                .scan_stored_for_upkeep()
-                .any(|(condition, value)| {
-                    *value && matches!(condition.try_old_form(), Some(OldConditionTerm::AddressOffsetEqual(a, b)) if matches(a, b))
-                });
+            let scanned =
+                self.condition_facts
+                    .scan_stored_for_upkeep()
+                    .any(|(condition, value)| {
+                        *value
+                            && condition
+                                .operand_view()
+                                .written_offset_operands()
+                                .is_some_and(|[a, b]| matches(a, b))
+                    });
             assert_eq!(
                 indexed, scanned,
                 "the offset-shape index disagrees with the scan for {left:?} == {right:?}"
@@ -4666,12 +4662,12 @@ impl PureFactContext {
             }
             // Full pointer equality entails address equality, while its
             // negation makes no claim about addresses.
-            if let Some(OldConditionTerm::PointerEqual(left, right)) = condition.try_old_form()
+            if let Some([left, right]) = condition.operand_view().written_pointer_values()
                 && *value
             {
-                let address = OldConditionTerm::address_equal(
-                    left.address().clone(),
-                    right.address().clone(),
+                let address = StoredConditionTerm::address_equal(
+                    &left.address().clone(),
+                    &right.address().clone(),
                 );
                 if condition_polarities.insert(canonical_contradiction_condition(&address), true)
                     == Some(false)
@@ -5148,15 +5144,6 @@ mod guided_condition_instantiation_tests {
         let Proposition::ConditionIs(pattern, _) = &body else {
             unreachable!()
         };
-        for condition in [pattern, &target, &wrong_kind] {
-            assert!(
-                condition
-                    .root()
-                    .unwrap()
-                    .cached_condition_output()
-                    .is_none()
-            );
-        }
     }
 
     #[test]
@@ -5258,9 +5245,7 @@ mod guided_condition_instantiation_tests {
                 ),
                 expected
             );
-            assert!(target.root().unwrap().cached_condition_output().is_none());
         }
-        assert!(pattern.root().unwrap().cached_condition_output().is_none());
     }
 
     // An equality of two model values (`node == Node(x)`, as a generic
@@ -5331,8 +5316,10 @@ mod annotated_alignment_conflict_tests {
         let class = crate::kernel::effective_type::CAccessClass::Struct(
             crate::kernel::effective_type::CStructClass::opaque("node"),
         );
-        let aligned =
-            Proposition::condition_is(OldConditionTerm::pointer_aligned(pointer.clone(), 8), true);
+        let aligned = Proposition::condition_is(
+            StoredConditionTerm::pointer_aligned(pointer.clone(), 8),
+            true,
+        );
         let masked_address = OldMachineTerm::uint64_bitwise_and(
             OldMachineTerm::object_pointer_address(pointer, Some(class)),
             OldMachineTerm::uint64_constant(7),
@@ -5400,10 +5387,13 @@ mod congruent_condition_conflict_tests {
     fn equal_address_alignment_conflicts_follow_merges() {
         let p = Address::symbolic(Variable(971_001));
         let q = Address::symbolic(Variable(971_002));
-        let equality =
-            Proposition::condition_is(OldConditionTerm::address_equal(p.clone(), q.clone()), true);
-        let aligned = Proposition::condition_is(OldConditionTerm::pointer_aligned(p, 8), true);
-        let not_aligned = Proposition::condition_is(OldConditionTerm::pointer_aligned(q, 8), false);
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
+            true,
+        );
+        let aligned = Proposition::condition_is(StoredConditionTerm::pointer_aligned(p, 8), true);
+        let not_aligned =
+            Proposition::condition_is(StoredConditionTerm::pointer_aligned(q, 8), false);
         for facts in [
             [equality.clone(), aligned.clone(), not_aligned.clone()],
             [aligned.clone(), not_aligned.clone(), equality.clone()],

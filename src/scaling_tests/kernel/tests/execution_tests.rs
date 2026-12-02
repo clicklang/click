@@ -37,9 +37,9 @@ fn direct_local_write_builds_borrow_obligation_without_visiting_aliases() {
         let mut assumptions = PureFactContext::new();
         for i in 0..count {
             assumptions = assumptions.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    slot.clone(),
-                    Address::symbolic(Variable(931_000 + i)),
+                StoredConditionTerm::address_equal(
+                    &slot.clone(),
+                    &Address::symbolic(Variable(931_000 + i)),
                 ),
                 true,
             );

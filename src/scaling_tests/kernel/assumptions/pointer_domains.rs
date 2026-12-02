@@ -21,9 +21,9 @@ fn pointer_domain_queries_read_cached_classes_without_alias_discovery() {
             let mut facts = PureFactContext::new();
             for i in 0..unrelated {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::pointer_equal(
-                        opaque(998_100 + 2 * i),
-                        opaque(998_101 + 2 * i),
+                    StoredConditionTerm::reduced_pointer_equal(
+                        &opaque(998_100 + 2 * i),
+                        &opaque(998_101 + 2 * i),
                     ),
                     true,
                 );
@@ -33,13 +33,13 @@ fn pointer_domain_queries_read_cached_classes_without_alias_discovery() {
             for i in 1..related {
                 let next = opaque(999_000 + i);
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::pointer_equal(previous, next.clone()),
+                    StoredConditionTerm::reduced_pointer_equal(&previous, &next.clone()),
                     true,
                 );
                 previous = next;
             }
             facts = facts.assume_condition_field(
-                OldConditionTerm::pointer_equal(previous, selected.clone()),
+                StoredConditionTerm::reduced_pointer_equal(&previous, &selected.clone()),
                 true,
             );
             let ((domain, work), map_work) = crate::persistent::measure_persistent_work(|| {

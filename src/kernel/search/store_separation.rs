@@ -102,9 +102,7 @@ pub(crate) fn element_address_disequality_indices(
     SharedMachineIntegerTerm,
     MachineIntegerType,
 )> {
-    let Some((crate::kernel::OldConditionTerm::AddressEqual(left, right), false)) =
-        goal.old_condition()
-    else {
+    let Some(([left, right], false)) = goal.written_address_equality() else {
         return None;
     };
     crate::kernel::reasoning::common_base_store_indices(left, right)

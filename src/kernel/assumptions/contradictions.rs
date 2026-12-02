@@ -616,7 +616,6 @@ mod tests {
                 .index(|| vec![(&second, false), (&stored, true)])
                 .is_contradictory()
         );
-        assert!(call.cached_condition_output().is_none());
     }
 
     #[test]
@@ -642,7 +641,6 @@ mod tests {
         assert!(!index.is_contradictory());
         index.adjust(&first, false);
         assert!(index.is_contradictory());
-        assert!(written.cached_condition_output().is_none());
     }
 
     #[test]

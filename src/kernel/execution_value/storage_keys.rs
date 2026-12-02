@@ -148,16 +148,18 @@ impl ConditionStorageKey {
                 )))
             }
             KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
-                if let Some(written) = root.cached_condition_output() {
-                    return Self::native(written);
-                }
                 Self::new(ConditionShape::Atom(
                     AtomicConditionKey::machine_predicate(BooleanOperandView::Shared(root))
                         .expect("machine predicate key"),
                 ))
             }
             _ if let Some(key) = root.value_predicate_key() => Self::new(ConditionShape::Atom(key)),
-            _ => Self::native(&BooleanOperandView::Shared(root).native()),
+            _ => Self::new(ConditionShape::Atom(
+                BooleanOperandView::Shared(root)
+                    .pointer_equality()
+                    .expect("pointer equality")
+                    .atomic_key(),
+            )),
         }
     }
     pub(in crate::kernel) fn call_identity(&self) -> Arc<PureApplicationIdentity> {
@@ -167,20 +169,7 @@ impl ConditionStorageKey {
         identity.clone()
     }
     fn stored(term: &StoredConditionTerm) -> Self {
-        match term.producer_view() {
-            BooleanOperandView::Shared(root) => root.condition_storage_key(),
-            BooleanOperandView::Native(written) => Self::native(written),
-        }
-    }
-
-    pub(in crate::kernel) fn native(term: &OldConditionTerm) -> Self {
-        let view = BooleanOperandView::Native(term);
-        let key = match view.call_identity() {
-            Some(identity) => AtomicConditionKey::Call(identity),
-            None => AtomicConditionKey::machine_predicate(view)
-                .unwrap_or_else(|| AtomicConditionKey::Written(term.clone())),
-        };
-        Self::new(ConditionShape::Atom(key))
+        term.operand_view().root().condition_storage_key()
     }
 }
 impl ConditionShape {
@@ -478,9 +467,7 @@ pub(in crate::kernel) fn clear_session_key_memos() {
 // A previously supplied Boolean word can carry the producer's exact spelling.
 // Only a call that would produce its own word takes the direct identity path.
 fn uses_nested_call_key(root: &KernelTerm) -> bool {
-    root.ty() == &KernelType::Bool
-        && matches!(root.node(), KernelTermNode::Call { .. })
-        && root.cached_condition_output().is_none()
+    root.ty() == &KernelType::Bool && matches!(root.node(), KernelTermNode::Call { .. })
 }
 
 pub(in crate::kernel) fn condition_for_root(source: &KernelTerm) -> ConditionStorageKey {

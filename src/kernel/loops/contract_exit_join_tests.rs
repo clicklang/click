@@ -318,7 +318,6 @@ fn loop_exit_constant_comparison_reads_a_stored_literal_source() {
         indexed_loop_exit_load_equality(&context, &load, &int32(7)),
         Some(true)
     );
-    assert!(source.root().unwrap().cached_condition_output().is_none());
 }
 
 #[test]

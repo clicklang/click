@@ -123,7 +123,7 @@ fn condition_kind(field: &crate::kernel::StoredConditionTerm) -> String {
     if view.algebraic_equality().is_some() {
         return "AlgebraicEqual".into();
     }
-    let debug = format!("{:?}", field.old_form());
+    let debug = format!("{field:?}");
     debug
         .split(|c: char| !c.is_alphanumeric())
         .next()

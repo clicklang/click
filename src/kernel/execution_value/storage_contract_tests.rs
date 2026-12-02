@@ -1079,7 +1079,7 @@ fn integer_condition_storage_keys_preserve_written_order_and_hash() {
         for (a, b) in [(&left, &right), (&right, &left)] {
             let root = operator.written(a.clone(), b.clone()).kernel_operand();
             let key = root.condition_storage_key();
-            assert!(root.cached_condition_output().is_none());
+
             let restored = KernelTermExport::stored_condition(&root).unwrap();
             let restored_key = restored.kernel_operand().condition_storage_key();
             assert_eq!(key, restored_key);
@@ -1132,14 +1132,11 @@ fn stored_float_guards_enter_propositions_and_boolean_arguments_as_cold_roots() 
             panic!("expected a symbolic Boolean argument");
         };
         assert_eq!(value.root(), Some(root));
-        assert!(field.available_written().is_none());
-        assert!(field.try_old_form().is_none());
-        assert!(root.cached_condition_output().is_none());
     }
 }
 
 #[test]
-fn boolean_address_predicate_owners_keep_the_root_after_a_compatibility_read() {
+fn boolean_address_predicate_owners_keep_the_root_after_rendering() {
     for warm in [false, true] {
         let weak = {
             let _session = VerificationSession::enter();
@@ -1148,10 +1145,7 @@ fn boolean_address_predicate_owners_keep_the_root_after_a_compatibility_read() {
             let root =
                 KernelTerm::address_equal_raw([left.shared().clone(), right.shared().clone()]);
             if warm {
-                root.retain_old_condition_output(OldConditionTerm::AddressEqual(
-                    Box::new(left),
-                    Box::new(right),
-                ));
+                let _ = format!("{:?}", BooleanOperandView::Shared(&root));
             }
             let execution = ExecutionValue::Shared(root.clone());
             let local = StoredExecutionValue::from(execution.clone());
@@ -1214,9 +1208,8 @@ fn boolean_value_owners_retain_and_release_the_machine_comparison_root() {
                     panic!("byte-sized Boolean word");
                 };
                 assert_eq!(value.root(), Some(&root));
-                assert!(value.available_written().is_none());
             }
-            assert!(root.cached_condition_output().is_none());
+
             assert_eq!(root.has_cached_machine_leaf(), warm);
             root.downgrade()
         };

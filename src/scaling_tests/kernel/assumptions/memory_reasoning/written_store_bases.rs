@@ -15,7 +15,7 @@ fn ownership_footprint_does_not_walk_pointer_aliases() {
             for i in 1..=size {
                 let base = if related { pointer(0) } else { pointer(2 * i) };
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::address_equal(base, pointer(2 * i + 1)),
+                    StoredConditionTerm::address_equal(&base, &pointer(2 * i + 1)),
                     true,
                 );
             }

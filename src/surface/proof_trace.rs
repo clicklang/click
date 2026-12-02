@@ -1345,7 +1345,7 @@ fn trace_text(text: &str, max_bytes: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::OldConditionTerm;
+    use crate::kernel::StoredConditionTerm;
     use crate::surface::tests::raw_machine_comparison;
 
     #[test]
@@ -1420,7 +1420,10 @@ mod tests {
         let read = Address::loaded_value(&memory, &address);
         let target = Address::function("callback");
         let fact = TraceFact {
-            kernel: Proposition::condition_is(OldConditionTerm::address_equal(read, target), true),
+            kernel: Proposition::condition_is(
+                StoredConditionTerm::address_equal(&read, &target),
+                true,
+            ),
         };
         let mut labels = MemoryStateLabels::default();
         let mut ordinary = String::new();
@@ -1471,7 +1474,7 @@ mod tests {
         let rid = Address::symbolic(crate::kernel::Variable(700_002));
         let facts = [a.clone(), b.clone()].map(|value| TraceFact {
             kernel: Proposition::condition_is(
-                OldConditionTerm::address_equal(value, rid.clone()),
+                StoredConditionTerm::address_equal(&value, &rid.clone()),
                 true,
             ),
         });
@@ -2100,12 +2103,12 @@ mod tests {
                     source_tactic_path: Some(vec![0]),
                     facts: vec![TraceFact {
                         kernel: Proposition::condition_is(
-                            OldConditionTerm::address_equal(
-                                Address::loaded_value(
+                            StoredConditionTerm::address_equal(
+                                &Address::loaded_value(
                                     &crate::kernel::intern_memory(SymbolicMemory::new()),
                                     &Address::null(),
                                 ),
-                                Address::null(),
+                                &Address::null(),
                             ),
                             true,
                         ),

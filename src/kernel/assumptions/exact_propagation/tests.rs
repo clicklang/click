@@ -40,7 +40,6 @@ fn watched_boolean_call_fires_without_materializing_its_condition() {
                 .is_empty()
         );
         assert_eq!(index.admit(&fact), vec![consequence]);
-        assert!(root.cached_condition_output().is_none());
     }
 }
 

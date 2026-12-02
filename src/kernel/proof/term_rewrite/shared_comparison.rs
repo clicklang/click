@@ -165,7 +165,7 @@ impl TermRewrite<'_> {
                 }
             }
             if !finish && let KernelTermNode::MachineIf { arguments } = term.node() {
-                let original = arguments[0].written_boolean_atom()?;
+                let original = crate::kernel::StoredConditionTerm::from_root(arguments[0].clone())?;
                 let preserve = self.preserves_machine_conditional(&original);
                 let condition = self.rewrite_conditional_guard(&original, preserve);
                 let guard = if condition
@@ -1065,7 +1065,7 @@ mod tests {
                         continue;
                     }
                     let truth = index != omitted;
-                    if let Some(native) = guard.try_old_form() {
+                    if let Some(native) = guard.is_pointer_equality().then_some(guard) {
                         conditions.insert(native.clone(), truth);
                     } else {
                         logical.insert(guard.clone(), truth);

@@ -3121,7 +3121,7 @@ mod tests {
             ),
         );
         let equality = Proposition::condition_is(
-            OldConditionTerm::address_equal(query.clone(), owner.offset_by_bytes(24)),
+            StoredConditionTerm::address_equal(&query.clone(), &owner.offset_by_bytes(24)),
             true,
         );
         let assumptions = PureFactContext::new().assume_proposition(equality);
@@ -3147,10 +3147,13 @@ mod tests {
         let query = Address::symbolic(Variable(989_103));
         let aliases = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::address_equal(query.clone(), narrow.clone()),
+                StoredConditionTerm::address_equal(&query.clone(), &narrow.clone()),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::address_equal(narrow, wide.clone()), true);
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&narrow, &wide.clone()),
+                true,
+            );
         let facts = aliases.clone().assume_condition_field(
             StoredConditionTerm::uint64_less_than(
                 index.clone(),
@@ -3237,7 +3240,10 @@ mod tests {
             1,
         ));
         let bounded = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::address_equal(temporary, selected), true)
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&temporary, &selected),
+                true,
+            )
             .assume_condition_field(
                 StoredConditionTerm::uint64_less_equal(
                     whole.clone(),
@@ -3323,19 +3329,19 @@ mod tests {
         );
         let facts = PureFactContext::new()
             .assume_condition_field(
-                OldConditionTerm::address_equal(parameter.clone(), parent),
+                StoredConditionTerm::address_equal(&parameter.clone(), &parent),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::address_equal(old_read.clone(), model.clone()),
+                StoredConditionTerm::address_equal(&old_read.clone(), &model.clone()),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::address_equal(cursor.clone(), old_read),
+                StoredConditionTerm::address_equal(&cursor.clone(), &old_read),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::address_equal(cursor.clone(), model.clone()),
+                StoredConditionTerm::address_equal(&cursor.clone(), &model.clone()),
                 true,
             );
         let range = |base: Address, start: u32, end: u32| {
@@ -3394,16 +3400,22 @@ mod tests {
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(100000)), 4),
         );
         let facts = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::address_equal(parameter, parent), true)
             .assume_condition_field(
-                OldConditionTerm::address_equal(old_read.clone(), model.clone()),
+                StoredConditionTerm::address_equal(&parameter, &parent),
                 true,
             )
             .assume_condition_field(
-                OldConditionTerm::address_equal(cursor.clone(), old_read.clone()),
+                StoredConditionTerm::address_equal(&old_read.clone(), &model.clone()),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::address_equal(cursor.clone(), model), true);
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&cursor.clone(), &old_read.clone()),
+                true,
+            )
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&cursor.clone(), &model),
+                true,
+            );
         let owner = |offset| {
             ResourceFact::own_memory(MemoryRange::new_with_element_width(
                 old_read.offset_by_bytes(offset),
@@ -3450,7 +3462,7 @@ mod tests {
         let resources = ResourceContext::new().unchecked_with_fact(view(&base, 0, 8));
         resources.synchronize_memory_equalities(&empty);
         let facts = empty.clone().assume_condition_field(
-            OldConditionTerm::address_equal(base.clone(), alias.clone()),
+            StoredConditionTerm::address_equal(&base.clone(), &alias.clone()),
             true,
         );
         assert!(resources.permits_memory_read(&alias, 8, &facts));
@@ -3503,10 +3515,13 @@ mod tests {
         let facts = empty
             .clone()
             .assume_condition_field(
-                OldConditionTerm::address_equal(displaced, middle.clone()),
+                StoredConditionTerm::address_equal(&displaced, &middle.clone()),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::address_equal(middle, alias.clone()), true);
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&middle, &alias.clone()),
+                true,
+            );
         assert!(
             resources
                 .concrete_write_entries(&alias, 4, &facts)
@@ -3576,10 +3591,13 @@ mod tests {
         let displaced = base.with_offset(AddressOffset::constant(8));
         let facts = empty
             .assume_condition_field(
-                OldConditionTerm::address_equal(displaced, middle.clone()),
+                StoredConditionTerm::address_equal(&displaced, &middle.clone()),
                 true,
             )
-            .assume_condition_field(OldConditionTerm::address_equal(middle, alias.clone()), true);
+            .assume_condition_field(
+                StoredConditionTerm::address_equal(&middle, &alias.clone()),
+                true,
+            );
         let interior = alias.with_offset(AddressOffset::constant(4));
         assert!(
             resources

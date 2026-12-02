@@ -2322,7 +2322,6 @@ mod tests {
             written,
         ));
         check(root.clone(), ProgramType::Bool, word);
-        assert!(root.cached_condition_output().is_none());
     }
 
     mod scaling_tests {

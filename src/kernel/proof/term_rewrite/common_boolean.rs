@@ -56,8 +56,6 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
             SharedAddressOffset::visit_pair(&offsets, |node| {
                 collect_common_offset_node_carriers(node, &mut variables);
             });
-        } else {
-            collect_condition_carriers(&leaf.native(), &mut variables);
         }
     }
     rewrite.reserve_source_variables(variables);
@@ -131,8 +129,7 @@ pub(in crate::kernel) fn substitute_pointer_boolean_value(
         if let Some(result) = rewrite.rewrite_float_predicate(B::Shared(leaf)).or_else(|| rewrite.rewrite_algebraic_equality(B::Shared(leaf))) {
             return Ok(result.kernel_operand());
         }
-        let native = B::Shared(leaf).native();
-        let result = rewrite.condition(&native);
+        let result = rewrite.rewrite_written_field(&B::Shared(leaf).stored_field());
         if rewrite.refusal().is_some() { return Err(()); }
         Ok(KernelTermImport::default().stored_condition(&result))
     }, |original, children| {
@@ -396,8 +393,6 @@ pub(super) fn folded_shared_machine_condition(guard: KernelTerm) -> KernelTerm {
         && super::folds_rewritten_comparison(*format, *relation)
     {
         guard = KernelTerm::boolean_comparison(*format, *relation, arguments.clone());
-    } else if let Some(native) = B::Shared(&guard).native_leaf() {
-        guard = folded_machine_condition(native.clone()).kernel_operand();
     }
     guard
 }

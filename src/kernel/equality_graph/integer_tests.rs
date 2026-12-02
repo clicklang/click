@@ -173,7 +173,6 @@ fn graph_admits_shared_order_and_overflow_without_exporting_their_operands() {
         for root in [&order, &overflow] {
             let field = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert!(graph.add_condition(&field, truth));
-            assert!(root.cached_condition_output().is_none());
         }
         assert!(graph.knows_machine_comparison(ty, CompareRelation::LessThan, views, truth));
         assert!(!graph.knows_machine_comparison(ty, CompareRelation::LessThan, views, !truth));

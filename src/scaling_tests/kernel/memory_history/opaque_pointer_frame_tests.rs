@@ -23,9 +23,9 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
                 ProgramValue::Int32(OldMachineTerm::constant(1)),
             );
             context = context.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    Address::symbolic(Variable(9_881_000 + 2 * index)),
-                    Address::symbolic(Variable(9_881_001 + 2 * index)),
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(9_881_000 + 2 * index)),
+                    &Address::symbolic(Variable(9_881_001 + 2 * index)),
                 ),
                 true,
             );
@@ -53,13 +53,13 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_303)), 4),
         );
         context = context.assume_condition_field(
-            OldConditionTerm::address_equal(write_alias.clone(), wide_address.clone()),
+            StoredConditionTerm::address_equal(&write_alias.clone(), &wide_address.clone()),
             true,
         );
         let parent = Address::symbolic(Variable(9_880_304));
         let parent_alias = Address::symbolic(Variable(9_880_305));
         context = context.assume_condition_field(
-            OldConditionTerm::address_equal(parent.clone(), parent_alias.clone()),
+            StoredConditionTerm::address_equal(&parent.clone(), &parent_alias.clone()),
             true,
         );
         let value = OldMachineTerm::IntegerAddress(
@@ -279,9 +279,9 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
                 ProgramValue::Int32(OldMachineTerm::constant(index)),
             );
             context = context.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    Address::symbolic(Variable(9_892_000 + 2 * u64::from(index))),
-                    Address::symbolic(Variable(9_892_001 + 2 * u64::from(index))),
+                StoredConditionTerm::address_equal(
+                    &Address::symbolic(Variable(9_892_000 + 2 * u64::from(index))),
+                    &Address::symbolic(Variable(9_892_001 + 2 * u64::from(index))),
                 ),
                 true,
             );
@@ -303,7 +303,7 @@ fn packed_word_transport_visits_only_the_selected_word_and_delta() {
             ProgramType::VoidPointer,
         );
         let source = Proposition::condition_is(
-            OldConditionTerm::PointerEqual(Box::new(value), Box::new(parent)),
+            StoredConditionTerm::written_pointer_equal(&value, &parent),
             true,
         );
         context = context.assume_proposition(source.clone());

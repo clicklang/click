@@ -74,7 +74,7 @@ impl TermRewrite<'_> {
         if let Some(variable) = view.variable() {
             return Some(self.rewrite_boolean_variable(*variable));
         }
-        let traverse = field.available_written().is_none() && view.is_bool_value_form();
+        let traverse = view.is_bool_value_form();
         if !traverse && exact.is_none() && self.algebraic.is_none() {
             return None;
         }
@@ -177,8 +177,7 @@ impl TermRewrite<'_> {
                 {
                     return Ok(rewritten.kernel_operand());
                 }
-                let written = KernelTermExport::condition(leaf).map_err(|_| ())?;
-                let rewritten = rewrite.condition(&written);
+                let rewritten = rewrite.condition(&BooleanOperandView::Shared(leaf).stored_field());
                 Ok(KernelTermImport::for_exact_field_inputs().stored_condition(&rewritten))
             },
             |term, children| {
@@ -351,7 +350,12 @@ mod tests {
         );
         for field in [overflow, comparison] {
             let root = field.root().expect("stored predicate");
-            assert_eq!(root.written_boolean_atom().unwrap().root(), Some(root));
+            assert_eq!(
+                crate::kernel::StoredConditionTerm::from_root(root.clone())
+                    .unwrap()
+                    .root(),
+                Some(root)
+            );
             let word = OldMachineTerm::If {
                 condition: field.clone(),
                 then_term: Box::new(OldMachineTerm::constant(1)),
@@ -364,7 +368,6 @@ mod tests {
                     OldMachineTerm::constant(result)
                 );
             }
-            assert!(root.cached_condition_output().is_none());
         }
     }
 
@@ -439,7 +442,6 @@ mod tests {
                             assert_eq!(actual, word);
                         }
                     }
-                    assert!(root.cached_condition_output().is_none());
                 }
             }
         }
@@ -549,7 +551,6 @@ mod tests {
         let result = TermRewrite::for_conditions_with_graph(&conditions, &ambient.equality_graph)
             .rewrite_written_field(&field);
         assert!(result.producer_view().syntax_equal(field.producer_view()));
-        assert!(root.cached_condition_output().is_none());
     }
 
     #[test]

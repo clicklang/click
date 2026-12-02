@@ -94,7 +94,7 @@ fn unfolding_a_slice_application_joins_both_components() {
     assert!(graph.are_equal(application.address(), body.address()));
     assert!(graph.knows_condition(&complete_equal(&application, &body), true));
 
-    let condition = OldConditionTerm::pointer_equal(application.clone(), body.clone());
+    let condition = StoredConditionTerm::reduced_pointer_equal(&application.clone(), &body.clone());
     assert!(condition.producer_view().pointer_values().is_some());
     let context = PureFactContext::new().assume_condition_field(condition, true);
     assert!(context.equality_graph.are_uint64_equal(

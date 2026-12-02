@@ -76,7 +76,7 @@ fn scaled_int32_literals_join_folded_constants_without_overflow() {
 #[test]
 fn scaled_int32_restriction_removes_only_unsupported_consequences() {
     let equality = StoredConditionTerm::int32_equal(scalar(1), scalar(2));
-    let explicit = OldConditionTerm::address_offset_equal(scaled(2, 4), offset(10));
+    let explicit = StoredConditionTerm::address_offset_equal(&scaled(2, 4), &offset(10));
     let context = PureFactContext::new()
         .assume_condition_field(equality.clone(), true)
         .assume_condition_field(explicit.clone(), true);
@@ -170,7 +170,6 @@ fn stored_unsigned_stride_names_the_same_byte_product() {
     let mut graph = EqualityGraph::default();
     assert!(graph.add_condition(&fact, false));
     assert!(graph.are_offsets_equal(&byte_product(1, 4, true), &scaled(1, 4)));
-    assert!(root.cached_condition_output().is_none());
 }
 
 /// Without the fact the two offsets differ where `x * 4` wraps, so nothing

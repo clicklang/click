@@ -73,7 +73,7 @@ fn stored_float_rewrite_probes_only_the_selected_predicate() {
             TermRewrite::for_decided_guards(&native, &facts).rewrite_written_field(&field)
         });
         assert_eq!(result.producer_view().constant(), Some(false));
-        assert!(root.cached_condition_output().is_none());
+
         work
     });
     assert!(work.iter().all(|&units| units <= work[0] + 8), "{work:?}");

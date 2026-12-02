@@ -67,8 +67,8 @@ fn frame_with_unrelated_allocations(unrelated: usize) -> ResourceContext {
         ])
 }
 
-fn address_equal(left: Address, right: Address) -> OldConditionTerm {
-    OldConditionTerm::AddressEqual(Box::new(left), Box::new(right))
+fn address_equal(left: Address, right: Address) -> StoredConditionTerm {
+    StoredConditionTerm::written_address_equal(&left, &right)
 }
 
 fn symbolic_base(identity: u64) -> Address {
@@ -1184,7 +1184,7 @@ fn parameter_validity_still_refuses_related_overlaps() {
         "a parameter pinned to the address of an owned one"
     );
     let equal_pointer = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_equal(parameter_base(other), parameter_base(target)),
+        StoredConditionTerm::address_equal(&parameter_base(other), &parameter_base(target)),
         true,
     );
     assert!(

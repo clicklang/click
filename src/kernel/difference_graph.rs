@@ -23,7 +23,7 @@
 use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_term;
 use crate::kernel::integer_exclusions::ExcludedIntegers;
-use crate::kernel::{Address, AddressOffset, OldConditionTerm, OldMachineTerm};
+use crate::kernel::{Address, AddressOffset, OldMachineTerm, StoredConditionTerm};
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, cast_term};
@@ -299,7 +299,7 @@ impl DifferenceGraph {
             } else {
                 self.assume_comparison_view(&view);
             }
-        } else if let Some(written) = field.try_old_form() {
+        } else if let Some(written) = field.is_pointer_equality().then_some(field) {
             self.assume_condition(written, value);
         }
     }
@@ -316,8 +316,8 @@ impl DifferenceGraph {
         }
     }
 
-    pub(crate) fn assume_condition(&mut self, condition: &OldConditionTerm, value: bool) {
-        if let OldConditionTerm::PointerEqual(a, b) = condition {
+    pub(crate) fn assume_condition(&mut self, condition: &StoredConditionTerm, value: bool) {
+        if let Some([a, b]) = condition.operand_view().written_pointer_values() {
             if value {
                 self.assume_stored_condition(
                     &crate::kernel::StoredConditionTerm::address_equal(a.address(), b.address()),
@@ -326,7 +326,7 @@ impl DifferenceGraph {
             }
             return;
         }
-        if let OldConditionTerm::AddressEqual(a, b) = condition {
+        if let Some([a, b]) = condition.operand_view().written_address_operands() {
             if !self.pointers.assume(a, b, value) {
                 self.contradictory = true;
             }
@@ -1205,7 +1205,7 @@ impl DifferenceGraph {
         field
             .producer_view()
             .constant()
-            .or_else(|| self.decide(field.try_old_form()?))
+            .or_else(|| self.decide(field.is_pointer_equality().then_some(field)?))
     }
 
     pub(in crate::kernel) fn decide_address_equality(
@@ -1245,12 +1245,13 @@ impl DifferenceGraph {
     }
 
     /// What the inserted facts decide about a written condition.
-    pub(crate) fn decide(&self, condition: &OldConditionTerm) -> Option<bool> {
-        match condition {
-            OldConditionTerm::AddressEqual(a, b) => self.decide_address_equality(a, b),
-            OldConditionTerm::AddressOffsetEqual(a, b) => self.decide_offset_equality(a, b),
-            OldConditionTerm::PointerEqual(..) => None,
+    pub(crate) fn decide(&self, condition: &StoredConditionTerm) -> Option<bool> {
+        let view = condition.operand_view();
+        if let Some([a, b]) = view.written_address_operands() {
+            return self.decide_address_equality(a, b);
         }
+        let [a, b] = view.written_offset_operands()?;
+        self.decide_offset_equality(a, b)
     }
 
     pub(in crate::kernel) fn decide_comparison_operands(
@@ -1767,7 +1768,11 @@ impl ContextDifferenceGraph {
             } else if let Some(view) = stored_graph_comparison(condition, value) {
                 order_domain(view.format).is_some() || view.format.format().bits() < 32
             } else {
-                !view.is_integer_comparison() && condition.try_old_form().is_some_and(expresses)
+                !view.is_integer_comparison()
+                    && condition
+                        .is_pointer_equality()
+                        .then_some(condition)
+                        .is_some_and(expresses)
             };
             if eligible {
                 let mut graph = graph.clone();
@@ -1817,10 +1822,13 @@ fn equality_domains(format: MachineIntegerType) -> &'static [Domain] {
 // Keep the existing native widening boundary for explicitly written inputs.
 // Shared inputs add only the two cast roots, retaining the operand DAGs.
 /// Whether difference logic reads anything from a fact about `condition`.
-fn expresses(condition: &OldConditionTerm) -> bool {
-    use OldConditionTerm as C;
-    matches!(condition, C::AddressEqual(..) | C::PointerEqual(..))
-        || offset_equality(condition).is_some()
+fn expresses(condition: &StoredConditionTerm) -> bool {
+    matches!(
+        condition.pointer_equality(),
+        Some(
+            crate::kernel::PointerEquality::Address(_) | crate::kernel::PointerEquality::Pointer(_)
+        )
+    ) || offset_equality(condition).is_some()
 }
 
 /// Signed overflow operations tracked by the difference graph.
@@ -2014,10 +2022,8 @@ fn scaled_offset(offset: &crate::kernel::AddressOffset) -> Option<ScaledOffset> 
 /// `a == b` for two pointer offsets as an index-domain equality: equal widths
 /// compare their values, and a constant byte offset that is a whole
 /// number of elements compares the value with that count.
-fn offset_equality(condition: &OldConditionTerm) -> Option<crate::kernel::StoredConditionTerm> {
-    let OldConditionTerm::AddressOffsetEqual(a, b) = condition else {
-        return None;
-    };
+fn offset_equality(condition: &StoredConditionTerm) -> Option<crate::kernel::StoredConditionTerm> {
+    let [a, b] = condition.operand_view().written_offset_operands()?;
     scaled_offset_equality(a, b)
 }
 

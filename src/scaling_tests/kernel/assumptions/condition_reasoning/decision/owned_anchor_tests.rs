@@ -8,11 +8,11 @@ fn pointer_decision_miss_does_not_walk_owned_anchor_aliases() {
             PureFactContext::new().assume_proposition(owner_of(&[left.clone(), pointer(3)]));
         for index in 0..size {
             facts = facts.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::address_equal(left.clone(), pointer(100 + index)),
+                StoredConditionTerm::address_equal(&left.clone(), &pointer(100 + index)),
                 true,
             ));
         }
-        let condition = OldConditionTerm::address_equal(left, right);
+        let condition = StoredConditionTerm::address_equal(&left, &right);
         let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
             facts.decide_boolean_operand(condition.producer_view())
         });
@@ -36,11 +36,11 @@ fn explicit_separation_decides_pointers_without_composition_discovery() {
             PureFactContext::new().assume_proposition(owner_of(&[left.clone(), right.clone()]));
         for index in 0..size {
             facts = facts.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::address_equal(left.clone(), pointer(100 + index)),
+                StoredConditionTerm::address_equal(&left.clone(), &pointer(100 + index)),
                 true,
             ));
         }
-        let condition = OldConditionTerm::address_equal(left.clone(), right.clone());
+        let condition = StoredConditionTerm::address_equal(&left.clone(), &right.clone());
         let _fast = crate::kernel::search::FastOperationScope::enter("explicit pointer separation");
         assert_eq!(
             facts.decide_boolean_operand(condition.producer_view()),
@@ -64,7 +64,7 @@ fn explicit_separation_decides_pointers_without_composition_discovery() {
         assert_eq!(decision, Some(false));
         assert_eq!(
             facts.decide_boolean_operand(
-                OldConditionTerm::address_equal(left.clone(), left).producer_view()
+                StoredConditionTerm::address_equal(&left.clone(), &left).producer_view()
             ),
             Some(true)
         );

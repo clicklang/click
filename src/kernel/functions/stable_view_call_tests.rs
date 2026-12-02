@@ -2889,7 +2889,8 @@ fn composite_view_body_check_does_not_try_pointer_aliases() {
     let q = Address::symbolic(Variable(94_101));
     let r = Address::symbolic(Variable(94_102));
     let s = Address::symbolic(Variable(94_103));
-    let equality = |a: &Address, b: &Address| OldConditionTerm::address_equal(a.clone(), b.clone());
+    let equality =
+        |a: &Address, b: &Address| StoredConditionTerm::address_equal(&a.clone(), &b.clone());
     let clause = |pointer: &Address| {
         Proposition::Implies(
             Box::new(Proposition::condition_is(equality(pointer, &r), true)),
@@ -3020,9 +3021,9 @@ fn local_storage_classification_does_not_restore_partial_or_aliased_authority() 
             "aliased_partial" | "aliased_whole" | "owner_with_alias_fact"
         ) {
             facts = facts.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    local.clone(),
-                    Address::symbolic(Variable(941_001)),
+                StoredConditionTerm::address_equal(
+                    &local.clone(),
+                    &Address::symbolic(Variable(941_001)),
                 ),
                 true,
             );

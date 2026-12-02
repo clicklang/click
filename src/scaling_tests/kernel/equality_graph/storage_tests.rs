@@ -22,14 +22,14 @@ fn automatic_storage_lookup_does_not_walk_alias_history() {
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 1024] {
         let mut facts = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(root.clone(), storage.clone()),
+            StoredConditionTerm::address_equal(&root.clone(), &storage.clone()),
             true,
         );
         for id in 1..=size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    root.clone(),
-                    Address::symbolic(Variable(897_000 + id)),
+                StoredConditionTerm::address_equal(
+                    &root.clone(),
+                    &Address::symbolic(Variable(897_000 + id)),
                 ),
                 true,
             );
@@ -61,27 +61,27 @@ fn declared_alignment_lookup_does_not_walk_alias_history() {
         let mut facts = PureFactContext::new();
         for id in 1..=size {
             facts = facts.assume_condition_field(
-                OldConditionTerm::address_equal(
-                    root.clone(),
-                    Address::symbolic(Variable(900_000 + id)),
+                StoredConditionTerm::address_equal(
+                    &root.clone(),
+                    &Address::symbolic(Variable(900_000 + id)),
                 ),
                 true,
             );
         }
         // Register after all equality merges as well as before them above.
-        facts =
-            facts.assume_condition_field(OldConditionTerm::pointer_aligned(root.clone(), 16), true);
+        facts = facts
+            .assume_condition_field(StoredConditionTerm::pointer_aligned(root.clone(), 16), true);
         let query = Address::symbolic(Variable(900_000 + size)).offset_by_bytes(8);
         let (_, units) = crate::instrumentation::measure_deterministic_work(|| {
             assert_eq!(
                 facts.decide_boolean_operand(
-                    OldConditionTerm::pointer_aligned(query.clone(), 8).producer_view()
+                    StoredConditionTerm::pointer_aligned(query.clone(), 8).producer_view()
                 ),
                 Some(true)
             );
             assert_eq!(
                 facts.decide_boolean_operand(
-                    OldConditionTerm::pointer_aligned(query, 16).producer_view()
+                    StoredConditionTerm::pointer_aligned(query, 16).producer_view()
                 ),
                 Some(false)
             );

@@ -11,12 +11,13 @@ impl PureFactContext {
     /// loaded pointer. Structurally different conditions never match.
     pub fn conditions_equal_modulo_proven_states(
         &self,
-        left: &OldConditionTerm,
-        right: &OldConditionTerm,
+        left: &StoredConditionTerm,
+        right: &StoredConditionTerm,
     ) -> bool {
-        if let (OldConditionTerm::PointerEqual(a, b), OldConditionTerm::PointerEqual(c, d)) =
-            (left, right)
-        {
+        if let (Some([a, b]), Some([c, d])) = (
+            left.operand_view().written_pointer_values(),
+            right.operand_view().written_pointer_values(),
+        ) {
             let same_value =
                 |a: &Pointer, b: &Pointer| {
                     self.pointer_provenance_match(a, b)
@@ -26,7 +27,7 @@ impl PureFactContext {
                         a.address(), b.address(), self,
                     ))
                 };
-            return same_value(a, c) && same_value(b, d);
+            return same_value(&a, &c) && same_value(&b, &d);
         }
         conditions_equal_with_load_atoms(left, right, &|left, right| {
             left == right || self.memory_loads_proven_equal(left, right)
@@ -46,7 +47,10 @@ impl PureFactContext {
         left: &StoredConditionTerm,
         right: &StoredConditionTerm,
     ) -> bool {
-        if let (Some(left), Some(right)) = (left.try_old_form(), right.try_old_form()) {
+        if let (Some(left), Some(right)) = (
+            left.is_pointer_equality().then_some(left),
+            right.is_pointer_equality().then_some(right),
+        ) {
             return self.conditions_equal_modulo_proven_states(left, right);
         }
         boolean_operands_equal_with_load_atoms(
@@ -68,16 +72,20 @@ impl PureFactContext {
         left: &StoredConditionTerm,
         right: &StoredConditionTerm,
     ) -> bool {
-        let (Some(left), Some(right)) = (left.try_old_form(), right.try_old_form()) else {
+        let (Some(left), Some(right)) = (
+            left.is_pointer_equality().then_some(left),
+            right.is_pointer_equality().then_some(right),
+        ) else {
             return boolean_operands_equal_with_load_atoms(
                 left.producer_view(),
                 right.producer_view(),
                 &|left, right| self.load_atoms_equal_modulo_origin_unchanged(left, right),
             );
         };
-        if let (OldConditionTerm::PointerEqual(a, b), OldConditionTerm::PointerEqual(c, d)) =
-            (left, right)
-        {
+        if let (Some([a, b]), Some([c, d])) = (
+            left.operand_view().written_pointer_values(),
+            right.operand_view().written_pointer_values(),
+        ) {
             let same_value =
                 |a: &Pointer, b: &Pointer| {
                     self.pointer_provenance_match(a, b)
@@ -87,7 +95,7 @@ impl PureFactContext {
                         a.address(), b.address(), self,
                     ))
                 };
-            return same_value(a, c) && same_value(b, d);
+            return same_value(&a, &c) && same_value(&b, &d);
         }
         conditions_equal_with_load_atoms(left, right, &|left, right| {
             self.load_atoms_equal_modulo_origin_unchanged(left, right)

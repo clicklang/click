@@ -30,7 +30,6 @@ enum HavocIdentityTask {
     Pointer(Address),
     PointerOffset(AddressOffset),
     Bitvector(OldMachineTerm),
-    Condition(OldConditionTerm),
     SharedCondition(KernelTerm),
     LeaveRegisteredLoad(Variable),
 }
@@ -541,14 +540,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     OldMachineTerm::BoolCast { to, value } => {
                         let _ = write!(identity, "tbcast{to:?}(");
                         tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(match value.producer_view() {
-                            BooleanOperandView::Native(written) => {
-                                HavocIdentityTask::Condition(written.clone())
-                            }
-                            BooleanOperandView::Shared(root) => {
-                                HavocIdentityTask::SharedCondition(root.clone())
-                            }
-                        });
+                        tasks.push(HavocIdentityTask::SharedCondition(value.kernel_operand()));
                     }
                     OldMachineTerm::If {
                         condition,
@@ -561,14 +553,9 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Text(","));
                         tasks.push(HavocIdentityTask::Bitvector(*then_term));
                         tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(match condition.producer_view() {
-                            BooleanOperandView::Native(written) => {
-                                HavocIdentityTask::Condition(written.clone())
-                            }
-                            BooleanOperandView::Shared(root) => {
-                                HavocIdentityTask::SharedCondition(root.clone())
-                            }
-                        });
+                        tasks.push(HavocIdentityTask::SharedCondition(
+                            condition.kernel_operand(),
+                        ));
                     }
                     OldMachineTerm::RangeFold {
                         start,
@@ -684,34 +671,29 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             ));
                         }
                     }
-                } else {
-                    tasks.push(HavocIdentityTask::Condition(view.native().into_owned()));
-                    continue;
-                }
-                crate::instrumentation::record_deterministic_work(1);
-            }
-            HavocIdentityTask::Condition(condition) => {
-                crate::instrumentation::record_deterministic_work(1);
-                match condition {
-                    OldConditionTerm::PointerEqual(left, right) => {
-                        let _ = write!(identity, "pveq({left:?},{right:?});");
-                    }
+                } else if let Some(pair) = view.pointer_equality() {
+                    pair.with_written(|pair| match pair {
+                        WrittenPointerEquality::Pointer([left, right]) => {
+                            let _ = write!(identity, "pveq({left:?},{right:?});");
+                        }
 
-                    OldConditionTerm::AddressOffsetEqual(left, right) => {
-                        identity.push_str("coe(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::PointerOffset(*right));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::PointerOffset(*left));
-                    }
-                    OldConditionTerm::AddressEqual(left, right) => {
-                        identity.push_str("cpe(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Pointer(*right));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Pointer(*left));
-                    }
+                        WrittenPointerEquality::Offset([left, right]) => {
+                            identity.push_str("coe(");
+                            tasks.push(HavocIdentityTask::Text(")"));
+                            tasks.push(HavocIdentityTask::PointerOffset(right.clone()));
+                            tasks.push(HavocIdentityTask::Text(","));
+                            tasks.push(HavocIdentityTask::PointerOffset(left.clone()));
+                        }
+                        WrittenPointerEquality::Address([left, right]) => {
+                            identity.push_str("cpe(");
+                            tasks.push(HavocIdentityTask::Text(")"));
+                            tasks.push(HavocIdentityTask::Pointer(right.clone()));
+                            tasks.push(HavocIdentityTask::Text(","));
+                            tasks.push(HavocIdentityTask::Pointer(left.clone()));
+                        }
+                    });
                 }
+                crate::instrumentation::record_deterministic_work(1);
             }
         }
     }
@@ -763,8 +745,6 @@ mod call_havoc_local_retention_tests {
                 expected
             );
         }
-        assert!(call.cached_condition_output().is_none());
-        assert!(guard.cached_condition_output().is_none());
     }
 
     #[test]
@@ -936,7 +916,7 @@ mod call_havoc_local_retention_tests {
                 ProgramValue::Int32(OldMachineTerm::constant(7)),
             );
         let facts = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(alias.clone(), pointer.offset_by_bytes(1)),
+            StoredConditionTerm::address_equal(&alias.clone(), &pointer.offset_by_bytes(1)),
             true,
         );
         let range = MemoryRange::new_with_element_width(alias, 0u32.into(), 1u32.into(), 1);
@@ -982,7 +962,7 @@ mod call_havoc_local_retention_tests {
             OldMachineTerm::constant(1),
         );
         let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-            OldConditionTerm::address_equal(symbolic, local.clone()),
+            StoredConditionTerm::address_equal(&symbolic, &local.clone()),
             true,
         ));
         let unrelated_range = MemoryRange::new(
@@ -12254,7 +12234,7 @@ mod contract_retirement_tests {
         let unrelated = Address::new(AddressBase::Heap(922_203), AddressOffset::constant(0));
         let assumptions = aliases.iter().fold(PureFactContext::new(), |facts, alias| {
             facts.assume_proposition(Proposition::condition_is(
-                OldConditionTerm::address_equal(alias.clone(), base.clone()),
+                StoredConditionTerm::address_equal(&alias.clone(), &base.clone()),
                 true,
             ))
         });
@@ -12408,7 +12388,7 @@ mod join_allocation_spelling_tests {
             AddressOffset::constant(0),
         );
         let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-            OldConditionTerm::address_equal(p.clone(), q.clone()),
+            StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
             true,
         ));
         assert!(!assumptions.is_inconsistent());
@@ -12431,11 +12411,11 @@ mod join_allocation_spelling_tests {
         let p = heap_base(924_021);
         let q = heap_base(924_025);
         assert_eq!(
-            OldConditionTerm::address_equal(p.clone(), q.clone()),
+            StoredConditionTerm::address_equal(&p.clone(), &q.clone()),
             crate::kernel::StoredConditionTerm::constant(false)
         );
         let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
-            OldConditionTerm::address_equal(p, q),
+            StoredConditionTerm::address_equal(&p, &q),
             true,
         ));
         assert!(assumptions.is_inconsistent());

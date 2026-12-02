@@ -980,7 +980,7 @@ fn borrow_certificate_recheck_scales_with_explicit_transition_delta() {
 
 #[test]
 fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
-    use crate::kernel::{Address, AddressOffset, OldConditionTerm};
+    use crate::kernel::{Address, AddressOffset, StoredConditionTerm};
     let p = Address::new("overlap".into(), AddressOffset::constant(0));
     let q = p.with_offset(AddressOffset::scale_int32(
         OldMachineTerm::var(Variable(600)),
@@ -1011,9 +1011,9 @@ fn offset_alias_overlap_uses_exact_bytes_and_ignores_unrelated_facts() {
             (-1, 2, true),
             (4_294_967_297, 8, false),
         ] {
-            let equality = OldConditionTerm::address_offset_equal(
-                q.offset.clone(),
-                AddressOffset::constant(offset),
+            let equality = StoredConditionTerm::address_offset_equal(
+                &q.offset.clone(),
+                &AddressOffset::constant(offset),
             );
             let context = assumptions
                 .clone()
@@ -1440,9 +1440,9 @@ fn writes_without_active_memory_borrows_do_not_walk_pointer_aliases() {
                 let mut facts = PureFactContext::new();
                 for index in 0..count {
                     facts = facts.assume_condition_field(
-                        OldConditionTerm::address_equal(
-                            base.clone(),
-                            Address::symbolic(Variable(980_001 + index as u64)),
+                        StoredConditionTerm::address_equal(
+                            &base.clone(),
+                            &Address::symbolic(Variable(980_001 + index as u64)),
                         ),
                         true,
                     );
@@ -1551,9 +1551,9 @@ fn returned_view_recovery_retains_the_constructed_frame_as_aliases_and_owners_gr
             for index in 0..count {
                 if aliases {
                     assumptions = assumptions.assume_condition_field(
-                        OldConditionTerm::address_equal(
-                            base.clone(),
-                            Address::symbolic(Variable(8_799_000 + u64::from(index))),
+                        StoredConditionTerm::address_equal(
+                            &base.clone(),
+                            &Address::symbolic(Variable(8_799_000 + u64::from(index))),
                         ),
                         true,
                     );

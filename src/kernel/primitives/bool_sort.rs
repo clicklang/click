@@ -22,9 +22,8 @@
 //! termination is checked where it is declared. No rule here reads an
 //! integer value of a `Bool`: the sort has none.
 
-use super::{OldConditionTerm, Proposition, PureFunctionArgument};
+use super::{Proposition, PureFunctionArgument, StoredConditionTerm};
 use crate::kernel::SharedPureApplication;
-use crate::kernel::StoredConditionTerm;
 
 impl SharedPureApplication {
     pub(in crate::kernel) fn map_arguments(
@@ -100,7 +99,7 @@ impl crate::kernel::OldMachineTerm {
     /// Cast a native predicate to its destination integer format.
     pub(crate) fn bool_cast(
         to: crate::kernel::MachineIntegerType,
-        value: OldConditionTerm,
+        value: StoredConditionTerm,
     ) -> Self {
         crate::instrumentation::record_deterministic_work(1);
         Self::bool_cast_raw(to, value)
@@ -117,12 +116,9 @@ impl crate::kernel::OldMachineTerm {
     /// Keep a producer's written cast, including a cast of a literal.
     pub(in crate::kernel) fn bool_cast_raw(
         to: super::MachineIntegerType,
-        value: OldConditionTerm,
+        value: StoredConditionTerm,
     ) -> Self {
-        Self::BoolCast {
-            to,
-            value: super::StoredConditionTerm::from_native_input(value),
-        }
+        Self::BoolCast { to, value: value }
     }
 
     pub(crate) fn bool_cast_stored(

@@ -367,14 +367,14 @@ fn retained_pointer_masks_admit_alignment_with_bounded_exports() {
             crate::kernel::proof::arithmetic_special::checked_pointer_alignment(&equality),
             Some((&pointer, 8))
         );
-        assert!(equality.available_written().is_none());
+
         let disequality =
             crate::kernel::IntegerComparisonOperator::NotEqual.written(a.clone(), b.clone());
         assert!(
             crate::kernel::proof::arithmetic_special::checked_pointer_alignment(&disequality)
                 .is_none()
         );
-        assert!(disequality.available_written().is_none());
+
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(

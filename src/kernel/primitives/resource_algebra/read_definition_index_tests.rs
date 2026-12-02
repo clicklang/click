@@ -37,9 +37,9 @@ fn class_candidates_follow_merges_and_removals_without_leaking_to_siblings() {
     let resources = ResourceContext::new().unchecked_with_fact(held.clone());
     resources.synchronize_memory_equalities(&facts);
     let extended = facts.clone().assume_proposition(Proposition::condition_is(
-        OldConditionTerm::pointer_equal(
-            Pointer::new(base, ProgramType::Int32Pointer),
-            Pointer::new(alias, ProgramType::Int32Pointer),
+        StoredConditionTerm::reduced_pointer_equal(
+            &Pointer::new(base, ProgramType::Int32Pointer),
+            &Pointer::new(alias, ProgramType::Int32Pointer),
         ),
         true,
     ));

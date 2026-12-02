@@ -3049,15 +3049,18 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             }
             // An opaque call argument can carry the variable.
             leaf.call_name().is_some()
-                || leaf
-                    .written_predicate_field()
-                    .is_some_and(|written| predicate_contains(&written, variable))
+                || leaf.pointer_equality().is_some_and(|pair| {
+                    pair.with_written(|pair| predicate_contains(pair, variable))
+                })
         })
     }
 
-    fn predicate_contains(condition: &OldConditionTerm, variable: Variable) -> bool {
-        match condition {
-            OldConditionTerm::PointerEqual(left, right) => {
+    fn predicate_contains(
+        pair: crate::kernel::WrittenPointerEquality<'_>,
+        variable: Variable,
+    ) -> bool {
+        match pair {
+            crate::kernel::WrittenPointerEquality::Pointer([left, right]) => {
                 left.pointers()
                     .chain(right.pointers())
                     .any(|p| integer_carrier_in_pointer(p, variable))
@@ -3067,11 +3070,11 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                         .any(|count| integer_carrier_in_machine_operand(count, variable))
             }
 
-            OldConditionTerm::AddressOffsetEqual(left, right) => {
+            crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
                 integer_carrier_in_pointer_offset(left, variable)
                     || integer_carrier_in_pointer_offset(right, variable)
             }
-            OldConditionTerm::AddressEqual(left, right) => {
+            crate::kernel::WrittenPointerEquality::Address([left, right]) => {
                 integer_carrier_in_pointer(left, variable)
                     || integer_carrier_in_pointer(right, variable)
             }
@@ -11006,9 +11009,9 @@ impl SingleCondition {
         }
     }
 
-    pub(super) fn try_written(&self) -> Option<&OldConditionTerm> {
+    pub(super) fn try_written(&self) -> Option<&StoredConditionTerm> {
         match self {
-            Self::Stored(condition) => condition.try_old_form(),
+            Self::Stored(condition) => condition.is_pointer_equality().then_some(condition),
             Self::AlgebraicEqual(..) => None,
         }
     }
@@ -11074,7 +11077,6 @@ pub(super) fn constant_spec_condition_value(proposition: &Proposition) -> Option
         return None;
     }
     if let Proposition::ConditionIs(condition, expected) = proposition
-        && condition.available_written().is_none()
         && let Some(KernelTermNode::BoolEqual { arguments }) =
             condition.root().map(KernelTerm::node)
         && arguments
@@ -11821,7 +11823,6 @@ mod shared_fold_operand_tests {
             &proposition,
             Variable(998005)
         ));
-        assert!(field.root().unwrap().cached_condition_output().is_none());
     }
 
     #[test]

@@ -640,13 +640,13 @@ mod tests {
                 to,
                 value: StoredConditionTerm::from_root(root.clone()).unwrap(),
             };
-            assert!(root.cached_condition_output().is_none());
+
             let shared = classes.intern_typed_machine(&cast, W::Bits32);
             let written =
                 T::bool_cast_stored(to, StoredConditionTerm::from_written_call(&application));
             let native = classes.intern_typed_machine(&written, W::Bits32);
             assert_eq!(shared, native);
-            assert!(root.cached_condition_output().is_none());
+
             shared
         };
         let x = T::var(Variable(995851));

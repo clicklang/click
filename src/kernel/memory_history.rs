@@ -6576,18 +6576,12 @@ pub(in crate::kernel) fn transport_framed_common_condition(
         _ => {
             let field = StoredConditionTerm::from_root(condition.clone())?;
             let mapped = transport_framed_atomic_condition(&field, after, assumptions)?;
-            Some(
-                if mapped
-                    .try_old_form()
-                    .is_some_and(|written| field.try_old_form() == Some(written))
-                {
-                    // Match the existing index mapper's unchanged-guard rule.
-                    condition.clone()
-                } else {
-                    crate::kernel::KernelTermImport::for_exact_field_inputs()
-                        .stored_condition(&mapped)
-                },
-            )
+            Some(if mapped.is_pointer_equality() && field == mapped {
+                // Match the existing index mapper's unchanged-guard rule.
+                condition.clone()
+            } else {
+                crate::kernel::KernelTermImport::for_exact_field_inputs().stored_condition(&mapped)
+            })
         }
     }
 }
@@ -7428,7 +7422,7 @@ fn effect_pointer_equality_retains_exact_loads_and_explicit_offset_facts() {
     let left = AddressOffset::variable(Variable(901));
     let right = AddressOffset::variable(Variable(902));
     let facts = PureFactContext::new().assume_condition_field(
-        OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
+        StoredConditionTerm::address_offset_equal(&left.clone(), &right.clone()),
         true,
     );
     assert!(program_pointer_offsets_proven_equal_for_effect(
@@ -7458,7 +7452,7 @@ fn effect_pointer_equality_does_not_use_general_context_inconsistency() {
     let facts = PureFactContext::new()
         .assume_condition_field(crate::kernel::StoredConditionTerm::constant(false), true);
     let goal = Proposition::condition_is(
-        OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
+        StoredConditionTerm::address_offset_equal(&left.clone(), &right.clone()),
         true,
     );
     assert!(
@@ -7579,7 +7573,7 @@ mod opaque_pointer_frame_tests {
         let before_value = observe(&entry);
         let after_value = observe(&exit);
         let result = Proposition::condition_is(
-            OldConditionTerm::pointer_equal(after_value.clone(), before_value),
+            StoredConditionTerm::reduced_pointer_equal(&after_value.clone(), &before_value),
             true,
         );
         let footprint =
@@ -7850,7 +7844,7 @@ mod opaque_pointer_frame_tests {
         let write = Address::symbolic(Variable(9_880_001));
         let argument = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(128));
         let alias = Proposition::condition_is(
-            OldConditionTerm::address_equal(write.clone(), argument.clone()),
+            StoredConditionTerm::address_equal(&write.clone(), &argument.clone()),
             true,
         );
         let separation = Proposition::ResourceSeparate {
@@ -7970,7 +7964,7 @@ mod opaque_pointer_frame_tests {
             .0;
         let pointer = Address::symbolic(variable);
         let source = Proposition::condition_is(
-            OldConditionTerm::address_equal(pointer.clone(), argument.clone()),
+            StoredConditionTerm::address_equal(&pointer.clone(), &argument.clone()),
             true,
         );
         let assumptions = PureFactContext::new()
@@ -8018,7 +8012,7 @@ mod opaque_pointer_frame_tests {
         let left_pointer = Address::symbolic(Variable(9_880_610));
         let right_pointer = Address::symbolic(Variable(9_880_611));
         let alias = Proposition::condition_is(
-            OldConditionTerm::address_equal(left_pointer.clone(), right_pointer.clone()),
+            StoredConditionTerm::address_equal(&left_pointer.clone(), &right_pointer.clone()),
             true,
         );
         let context = PureFactContext::new().assume_proposition(alias);
@@ -8086,7 +8080,7 @@ mod opaque_pointer_frame_tests {
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_402)), 4),
         );
         let alias = Proposition::condition_is(
-            OldConditionTerm::address_equal(write.clone(), address.clone()),
+            StoredConditionTerm::address_equal(&write.clone(), &address.clone()),
             true,
         );
         let context = PureFactContext::new().assume_proposition(alias);
@@ -8250,7 +8244,7 @@ mod opaque_pointer_frame_tests {
         let parent = Address::symbolic(Variable(9_880_501));
         let alias = Address::symbolic(Variable(9_880_502));
         let equality = Proposition::condition_is(
-            OldConditionTerm::address_equal(parent.clone(), alias.clone()),
+            StoredConditionTerm::address_equal(&parent.clone(), &alias.clone()),
             true,
         );
         let context = PureFactContext::new().assume_proposition(equality);
@@ -8511,7 +8505,7 @@ mod borrow_partition_tests {
         assert!(!witness.checks(&step, read.base(), 4, &missing));
         assert!(!witness.checks(&step, read.base(), 8, &context));
         let overlapping = context.assume_condition_field(
-            OldConditionTerm::address_equal(write.base().clone(), read.base().clone()),
+            StoredConditionTerm::address_equal(&write.base().clone(), &read.base().clone()),
             true,
         );
         assert!(!witness.checks(&step, read.base(), 4, &overlapping));
@@ -9105,7 +9099,7 @@ mod retained_boolean_dependency_tests {
         let mut cast_memories = Vec::new();
         collect_bitvector_read_points(&cast, &mut cast_memories);
         assert_eq!(cast_memories, common);
-        assert!(root.cached_condition_output().is_none());
+
         let memories = |points: &[ProgramPoint]| {
             points
                 .iter()
@@ -9157,11 +9151,10 @@ mod common_boolean_transport_tests {
         );
         assert_eq!(left.as_ref(), &expected_read);
         assert_eq!(right.as_ref(), &one);
-        assert!(transported.cached_condition_output().is_none());
 
         for source in [
-            OldConditionTerm::PointerEqual(
-                Box::new(Pointer::new(
+            StoredConditionTerm::written_pointer_equal(
+                &Pointer::new(
                     Address::new(
                         AddressBase::Symbolic(Variable(972_003)),
                         AddressOffset::scaled_int32_node(
@@ -9174,12 +9167,12 @@ mod common_boolean_transport_tests {
                         ),
                     ),
                     ProgramType::Int32Pointer,
-                )),
-                Box::new(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
+                ),
+                &Pointer::new(Address::null(), ProgramType::Int32Pointer),
             )
             .into(),
-            OldConditionTerm::AddressEqual(
-                Box::new(Address::new(
+            StoredConditionTerm::written_address_equal(
+                &Address::new(
                     AddressBase::Symbolic(Variable(972_003)),
                     AddressOffset::scaled_int32_node(
                         crate::kernel::OldMachineTerm::read_named(
@@ -9189,12 +9182,12 @@ mod common_boolean_transport_tests {
                         ),
                         4,
                     ),
-                )),
-                Box::new(Address::null()),
+                ),
+                &Address::null(),
             )
             .into(),
-            OldConditionTerm::AddressOffsetEqual(
-                Box::new(AddressOffset::raw_add(
+            StoredConditionTerm::written_offset_equal(
+                &AddressOffset::raw_add(
                     AddressOffset::constant(0),
                     AddressOffset::scaled_int32_node(
                         crate::kernel::OldMachineTerm::read_named(
@@ -9204,12 +9197,8 @@ mod common_boolean_transport_tests {
                         ),
                         4,
                     ),
-                )),
-                Box::new(AddressOffset::scaled_int64_node(
-                    OldMachineTerm::var(Variable(972_002)),
-                    8,
-                    true,
-                )),
+                ),
+                &AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(972_002)), 8, true),
             )
             .into(),
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -9322,8 +9311,7 @@ mod common_boolean_transport_tests {
                     transport_framed_common_condition(&source, &after, None),
                     Some(expected.clone())
                 );
-                assert!(source.cached_condition_output().is_none());
-                assert!(expected.cached_condition_output().is_none());
+
                 let fact = Proposition::condition_is(
                     StoredConditionTerm::from_root(source.clone()).unwrap(),
                     false,
@@ -9366,9 +9354,9 @@ mod common_boolean_transport_tests {
             )
             .with_element_count(OldMachineTerm::var(Variable(count)))
         };
-        let source = OldConditionTerm::PointerEqual(
-            Box::new(wide(972_010, 972_011)),
-            Box::new(wide(972_012, 972_013)),
+        let source = StoredConditionTerm::written_pointer_equal(
+            &wide(972_010, 972_011),
+            &wide(972_012, 972_013),
         );
         assert_eq!(
             transport_framed_atomic_condition(
@@ -9410,7 +9398,7 @@ mod common_boolean_transport_tests {
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
         );
-        let source = OldConditionTerm::PointerEqual(Box::new(slice.clone()), Box::new(other));
+        let source = StoredConditionTerm::written_pointer_equal(&slice.clone(), &other);
         assert_eq!(
             transport_framed_atomic_condition(&source.clone().into(), &after, None),
             Some(source.into())

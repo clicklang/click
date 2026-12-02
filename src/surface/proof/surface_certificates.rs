@@ -4639,7 +4639,7 @@ mod shared_goal_spelling_tests {
             negated_signed_order_parts(&negated),
             negated_signed_order_parts(&false_condition)
         );
-        assert!(goal.root().unwrap().cached_condition_output().is_none());
+
         assert!(!goal.root().unwrap().has_cached_machine_leaf());
     }
 }

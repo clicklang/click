@@ -266,14 +266,13 @@ mod tests {
             let query = op.written(left, right);
             let mut context = PureFactContext::new();
             context.condition_facts = context.condition_facts.with_inserted(source, truth);
-            assert!(query.root().unwrap().cached_condition_output().is_none());
+
             let repeated = context.clone().assume_condition_field(query.clone(), truth);
             assert!(
                 context
                     .condition_facts
                     .shares_root_with(&repeated.condition_facts)
             );
-            assert!(query.root().unwrap().cached_condition_output().is_none());
         }
     }
 
@@ -293,7 +292,7 @@ mod tests {
             KernelTerm::checked_call(crate::kernel::KernelType::Bool, "absent".into(), vec![]);
         let query = StoredConditionTerm::from_root(call.clone()).unwrap();
         assert!(!parent.shared_condition_variables.contains(&query));
-        assert!(call.cached_condition_output().is_none());
+
         assert_eq!(
             parent.singleton_condition_variable(Variable(994700)),
             Some((&first, true))

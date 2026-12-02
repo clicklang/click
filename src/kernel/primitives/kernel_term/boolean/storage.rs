@@ -74,18 +74,9 @@ impl StoredConditionTerm {
 }
 
 impl<'a> BooleanOperandView<'a> {
-    /// Compare the written syntax of Boolean operands in field order. A
-    /// nested shared atom uses its exported spelling, even when its producer
-    /// supplies a different standalone compatibility output.
+    /// Compare the written syntax of Boolean operands in field order.
     pub(in crate::kernel) fn cmp_written(self, other: Self) -> std::cmp::Ordering {
         use std::cmp::Ordering;
-        if let (Self::Native(left), Self::Native(right)) = (self, other) {
-            return if std::ptr::eq(left, right) {
-                Ordering::Equal
-            } else {
-                left.cmp(right)
-            };
-        }
         let mut pending = vec![(self, other)];
         let mut seen = std::collections::HashSet::new();
         let mut left_leaves = std::collections::HashMap::new();
@@ -147,92 +138,36 @@ impl<'a> BooleanOperandView<'a> {
     where
         'a: 'b,
     {
-        if let Self::Shared(root) = self
-            && let Some((operator, operands)) = root.cached_predicate_operands()
-        {
+        let root = self.root();
+        if let Some((operator, operands)) = root.cached_predicate_operands() {
             return ConditionIdentity::machine_predicate(operator, operands);
         }
-        match self {
-            Self::Native(value) => value.identity(),
-            Self::Shared(root) => match root.node() {
-                KernelTermNode::BoolLiteral(value) => ConditionIdentity::Constant(*value),
-                KernelTermNode::Variable(variable) => ConditionIdentity::Variable(variable),
-                _ => leaves
-                    .entry(root.id())
-                    .or_insert_with(|| {
-                        if let Some((operator, operands)) =
-                            crate::kernel::machine_integer::comparison::written_integer_comparison(
-                                self,
-                            )
-                        {
-                            return AtomicConditionKey::IntegerComparison(operator, operands);
-                        }
-                        AtomicConditionKey::machine_predicate(self).unwrap_or_else(|| {
-                            AtomicConditionKey::Written(
-                                KernelTermExport::condition(root).expect("written Boolean leaf"),
-                            )
-                        })
+        match root.node() {
+            KernelTermNode::BoolLiteral(value) => ConditionIdentity::Constant(*value),
+            KernelTermNode::Variable(variable) => ConditionIdentity::Variable(variable),
+            _ => leaves
+                .entry(root.id())
+                .or_insert_with(|| {
+                    if let Some(key) = root.value_predicate_key() {
+                        return key;
+                    }
+                    if let Some((operator, operands)) =
+                        crate::kernel::machine_integer::comparison::written_integer_comparison(self)
+                    {
+                        return AtomicConditionKey::IntegerComparison(operator, operands);
+                    }
+                    AtomicConditionKey::machine_predicate(self).unwrap_or_else(|| {
+                        self.pointer_equality()
+                            .expect("written Boolean leaf")
+                            .atomic_key()
                     })
-                    .identity(),
-            },
+                })
+                .identity(),
         }
     }
 }
 
 impl KernelTerm {
-    /// Preserve a binder or the exact written predicate used by machine guard readers.
-    pub(in crate::kernel) fn written_boolean_atom(&self) -> Option<StoredConditionTerm> {
-        if self.ty() == &KernelType::Bool
-            && matches!(
-                self.node(),
-                KernelTermNode::Variable(_)
-                    | KernelTermNode::BoolLiteral(_)
-                    | KernelTermNode::BoolCompare { .. }
-                    | KernelTermNode::BoolOverflow { .. }
-                    | KernelTermNode::FloatCompare { .. }
-                    | KernelTermNode::FloatClassify { .. }
-                    | KernelTermNode::AlgebraicEqual { .. }
-            )
-        {
-            return StoredConditionTerm::from_root(self.clone());
-        }
-        KernelTermExport::condition(self)
-            .ok()
-            .map(StoredConditionTerm::from_native_input)
-    }
-
-    /// Cache a requested native output. Its operands never own this root.
-    pub(crate) fn retain_old_condition_output(&self, value: OldConditionTerm) {
-        self.0
-            .machine_leaf
-            .0
-            .get_or_init(|| MachineLeaf::ConditionOutput(Box::new(value)));
-    }
-
-    pub(crate) fn cached_condition_output(&self) -> Option<&OldConditionTerm> {
-        match self.0.machine_leaf.0.get()? {
-            MachineLeaf::ConditionOutput(output) => Some(output),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn compatibility_condition_output(&self) -> Option<&OldConditionTerm> {
-        if let Some(output) = self.cached_condition_output() {
-            return Some(output);
-        }
-        if !matches!(
-            self.node(),
-            KernelTermNode::PointerEqual(_)
-                | KernelTermNode::AddressEqual { .. }
-                | KernelTermNode::AddressOffsetEqual { .. }
-        ) {
-            return None;
-        }
-        let output = KernelTermExport::condition(self).ok()?;
-        self.retain_old_condition_output(output);
-        self.cached_condition_output()
-    }
-
     pub(crate) fn old_boolean_value(&self) -> Option<&ProgramValue> {
         let PureFunctionArgument::Value(value) = self.old_boolean_argument()? else {
             unreachable!("Boolean storage descriptor")

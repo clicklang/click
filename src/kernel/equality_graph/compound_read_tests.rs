@@ -79,7 +79,7 @@ fn compound_read_queries_require_explicit_equations() {
             &expected
         ));
         let facts =
-            facts.assume_condition_field(OldConditionTerm::address_equal(slot, alias), true);
+            facts.assume_condition_field(StoredConditionTerm::address_equal(&slot, &alias), true);
         assert!(equal(
             &facts.equality_graph,
             format,

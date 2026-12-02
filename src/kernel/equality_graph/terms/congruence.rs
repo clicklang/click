@@ -7,9 +7,8 @@ use crate::kernel::WrittenPointerEquality;
 use crate::kernel::machine_integer::comparison::integer_comparison_field;
 use crate::kernel::machine_integer::representation;
 use crate::kernel::{
-    BitvectorUnaryOp as U, CarrierWidth as W, OldConditionTerm as C, OldMachineTerm as T,
-    ProgramType, ProgramValue, PureFunctionArgument as A, SharedPureApplication,
-    StoredConditionTerm,
+    BitvectorUnaryOp as U, CarrierWidth as W, OldMachineTerm as T, ProgramType, ProgramValue,
+    PureFunctionArgument as A, SharedPureApplication, StoredConditionTerm as C,
 };
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
@@ -2242,12 +2241,12 @@ impl TermClasses {
         &mut self,
         condition: &C,
     ) -> Option<u64> {
-        if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
-            return Some(self.pointer_equation_node(pair));
+        if let Some(node) =
+            condition.with_written_pointer_equality(|pair| self.pointer_equation_node(pair))
+        {
+            return Some(node);
         }
-        self.algebraic_condition_node(
-            crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()?,
-        )
+        self.algebraic_condition_node(condition.operand_view().written_algebraic_equality()?)
     }
 
     fn algebraic_condition_node(
@@ -2344,17 +2343,17 @@ impl TermClasses {
     }
 
     fn written_equality_kind(condition: &C) -> Option<ConditionKind> {
-        Some(match condition {
-            C::AddressEqual(..) => ConditionKind::AddressEq,
-            C::PointerEqual(..) => ConditionKind::PointerEq,
-            C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
+        Some(match condition.pointer_equality()? {
+            crate::kernel::PointerEquality::Address(_) => ConditionKind::AddressEq,
+            crate::kernel::PointerEquality::Pointer(_) => ConditionKind::PointerEq,
+            crate::kernel::PointerEquality::Offset(_) => ConditionKind::OffsetEq,
         })
     }
 
     pub(super) fn intern_bool_cast(
         &mut self,
         destination: MachineIntegerType,
-        guard: &StoredConditionTerm,
+        guard: &C,
         width: W,
     ) -> Option<u64> {
         if width != W::of_machine_type(destination) {
@@ -2382,10 +2381,7 @@ impl TermClasses {
         Some(cast)
     }
 
-    fn stored_bool_node(&mut self, value: &StoredConditionTerm) -> Option<u64> {
-        if let Some(written) = value.available_written() {
-            return self.bool_node(written);
-        }
+    fn stored_bool_node(&mut self, value: &C) -> Option<u64> {
         if let Some(application) = value
             .root()
             .and_then(|root| root.boolean_call_application())
@@ -2407,7 +2403,7 @@ impl TermClasses {
     /// Each node is interned once, so the work is the value's size. `None`
     /// for a condition the graph does not intern.
     pub(in crate::kernel::equality_graph) fn bool_node(&mut self, condition: &C) -> Option<u64> {
-        self.bool_operand_node(crate::kernel::BooleanOperandView::Native(condition))
+        self.bool_operand_node(condition.operand_view())
     }
 
     fn bool_operand_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {
@@ -2492,7 +2488,11 @@ impl TermClasses {
         if operand.float_predicate().is_some() {
             return None;
         }
-        self.written_equality_node(operand.written_predicate_field()?.as_ref())
+        Some(
+            operand
+                .pointer_equality()?
+                .with_written(|pair| self.pointer_equation_node(pair)),
+        )
     }
 
     /// Admit a fact about a `Bool` value: its class's truth, and for a true
@@ -2951,10 +2951,7 @@ impl TermClasses {
         let Some(node) = self.written_equality_node(condition) else {
             return false;
         };
-        let offsets = match condition {
-            C::AddressOffsetEqual(a, b) => Some([a.as_ref(), b.as_ref()]),
-            _ => None,
-        };
+        let offsets = condition.operand_view().written_offset_operands();
         self.knows_condition_node(node, value, offsets)
     }
     pub(in crate::kernel::equality_graph) fn knows_pointer_equation(

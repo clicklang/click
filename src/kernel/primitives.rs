@@ -1533,15 +1533,6 @@ pub enum OverflowOperation {
     ShiftLeft,
 }
 
-/// Compatibility representation for algebraic, floating-point and pointer predicates.
-#[derive(Clone, Debug)]
-pub enum OldConditionTerm {
-    AddressOffsetEqual(Box<AddressOffset>, Box<AddressOffset>),
-    AddressEqual(Box<Address>, Box<Address>),
-    /// Specification pointer equality includes the designated object and bounds.
-    PointerEqual(Box<Pointer>, Box<Pointer>),
-}
-
 /// A condition's identity: the condition itself, with a 32-bit equality's
 /// format read as `int32` (rule K6). Borrowed, so building it is one match
 /// on the root: no scan, no clone. Keep the original written order, including
@@ -1584,7 +1575,9 @@ enum ConditionIdentity<'a> {
 /// A retained call needs only its application identity to supply that view.
 #[derive(Debug)]
 pub(in crate::kernel) enum AtomicConditionKey {
-    Written(OldConditionTerm),
+    AddressEquality([Address; 2]),
+    OffsetEquality([AddressOffset; 2]),
+    PointerEquality([Pointer; 2]),
     MachinePredicate(BitvectorComparisonOp, Box<[OldMachineTerm; 2]>),
     FloatPredicate(
         KernelFloatType,
@@ -1600,7 +1593,9 @@ pub(in crate::kernel) enum AtomicConditionKey {
 impl AtomicConditionKey {
     fn identity(&self) -> ConditionIdentity<'_> {
         match self {
-            Self::Written(term) => term.identity(),
+            Self::AddressEquality([a, b]) => ConditionIdentity::AddressEqual(a, b),
+            Self::OffsetEquality([a, b]) => ConditionIdentity::AddressOffsetEqual(a, b),
+            Self::PointerEquality([a, b]) => ConditionIdentity::PointerEqual(a, b),
             Self::AlgebraicEquality([left, right]) => {
                 ConditionIdentity::AlgebraicEqual(left, right)
             }
@@ -1848,17 +1843,6 @@ impl CompareRelation {
     }
 }
 
-impl OldConditionTerm {
-    fn identity(&self) -> ConditionIdentity<'_> {
-        use ConditionIdentity as I;
-        match self {
-            Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
-            Self::AddressEqual(left, right) => I::AddressEqual(left, right),
-            Self::PointerEqual(left, right) => I::PointerEqual(left, right),
-        }
-    }
-}
-
 #[cfg(test)]
 impl StoredConditionTerm {
     /// A machine comparison as its fact identity reads it: its identity
@@ -1897,32 +1881,6 @@ impl StoredConditionTerm {
             left.term(format),
             right.term(format),
         ))
-    }
-}
-
-impl PartialEq for OldConditionTerm {
-    fn eq(&self, other: &Self) -> bool {
-        self.identity() == other.identity()
-    }
-}
-
-impl Eq for OldConditionTerm {}
-
-impl std::hash::Hash for OldConditionTerm {
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.identity().hash(state)
-    }
-}
-
-impl PartialOrd for OldConditionTerm {
-    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
-        Some(self.cmp(other))
-    }
-}
-
-impl Ord for OldConditionTerm {
-    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        self.identity().cmp(&other.identity())
     }
 }
 
@@ -5394,15 +5352,11 @@ impl AlgebraicTerm {
     /// condition is a constant or both branches are the same term.
     #[cfg(test)]
     pub(crate) fn if_then_else(
-        condition: OldConditionTerm,
+        condition: StoredConditionTerm,
         then_term: AlgebraicTerm,
         else_term: AlgebraicTerm,
     ) -> AlgebraicTerm {
-        Self::if_then_else_stored(
-            StoredConditionTerm::from_native_input(condition),
-            then_term,
-            else_term,
-        )
+        Self::if_then_else_stored(condition, then_term, else_term)
     }
 
     pub(crate) fn if_then_else_stored(
@@ -14850,13 +14804,6 @@ impl Term {
     /// Selected native payload views. Storage and producers retain their own
     /// carriers; structural consumers name the compatibility reading explicitly.
     #[cfg(test)]
-    pub(crate) fn old_condition(&self) -> Option<&OldConditionTerm> {
-        match self {
-            Self::Condition(value) => value.try_old_form(),
-            _ => None,
-        }
-    }
-    #[cfg(test)]
     pub(crate) fn bitvector_native(&self) -> Option<&OldMachineTerm> {
         match self {
             Self::Bitvector32(value) => Some(value.old_form()),
@@ -15201,6 +15148,27 @@ impl KernelProposition {
 
     /// The written Boolean literal and its asserted polarity. Compound
     /// conditions keep their spelling even when their value is known.
+    pub(crate) fn written_address_equality(&self) -> Option<([&Address; 2], bool)> {
+        let Self::ConditionIs(field, truth) = self else {
+            return None;
+        };
+        Some((field.operand_view().written_address_operands()?, *truth))
+    }
+
+    pub(crate) fn written_offset_equality(&self) -> Option<([&AddressOffset; 2], bool)> {
+        let Self::ConditionIs(field, truth) = self else {
+            return None;
+        };
+        Some((field.operand_view().written_offset_operands()?, *truth))
+    }
+
+    pub(crate) fn written_pointer_equality(&self) -> Option<([Pointer; 2], bool)> {
+        let Self::ConditionIs(field, truth) = self else {
+            return None;
+        };
+        Some((field.operand_view().written_pointer_values()?, *truth))
+    }
+
     pub(crate) fn literal_condition(&self) -> Option<(bool, bool)> {
         let Self::ConditionIs(condition, polarity) = self else {
             return None;
@@ -15266,17 +15234,6 @@ impl KernelProposition {
                 condition.producer_view(),
             )?;
         Some((operator, operands, *truth))
-    }
-
-    /// Compatibility inspection for predicates without a dedicated reader here.
-    pub(crate) fn old_condition(&self) -> Option<(&OldConditionTerm, &bool)> {
-        let Self::ConditionIs(condition, truth) = self else {
-            return None;
-        };
-        if condition.producer_view().overflow().is_some() {
-            return None;
-        }
-        Some((condition.try_old_form()?, truth))
     }
 
     /// The two ranges of a separation between two memory resources.

@@ -202,7 +202,7 @@ fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
         AddressOffset::constant(0),
     );
     let equality = Proposition::condition_is(
-        OldConditionTerm::address_equal(result.clone(), storage.clone()),
+        StoredConditionTerm::address_equal(&result.clone(), &storage.clone()),
         true,
     );
     let view = Proposition::MemoryLoadable {
@@ -269,7 +269,7 @@ fn loadability_transports_checked_aliases_without_scanning_unrelated_facts() {
     let after = before.without_local_block(&local.base);
     let context = PureFactContext::new()
         .assume_proposition(Proposition::condition_is(
-            OldConditionTerm::address_equal(result.clone(), local.clone()),
+            StoredConditionTerm::address_equal(&result.clone(), &local.clone()),
             true,
         ))
         .assume_proposition(Proposition::MemoryLoadable {
@@ -354,7 +354,7 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
     let write_base = parameter(95_001);
     let read = parameter(95_002);
     let owner = Address::symbolic(Variable(95_003));
-    let alias = OldConditionTerm::address_equal(write_base.clone(), owner.clone());
+    let alias = StoredConditionTerm::address_equal(&write_base.clone(), &owner.clone());
     for offset in [0, 8] {
         let write = write_base.offset_by_bytes(offset);
         let mut samples = Vec::new();
@@ -403,7 +403,7 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
             };
             assert!(!hop.checks(&wider_store, &read, 4, &assumptions));
             let equal = assumptions.assume_condition_field(
-                OldConditionTerm::address_equal(write.clone(), read.clone()),
+                StoredConditionTerm::address_equal(&write.clone(), &read.clone()),
                 true,
             );
             assert!(
@@ -806,7 +806,7 @@ fn written_store_separation_and_alias_refusal_ignore_unrelated_objects() {
     let pointer = |index: u64| Address::symbolic(Variable(97_100 + index));
     let equal = |left: &Address, right: &Address| {
         Proposition::condition_is(
-            OldConditionTerm::address_equal(left.clone(), right.clone()),
+            StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
             true,
         )
     };
@@ -872,7 +872,7 @@ fn stated_pointer_separation_lookup_visits_only_its_anchor_index() {
         };
         let left = pointer(1, false);
         let right = pointer(2, true);
-        let comparison = OldConditionTerm::address_equal(left.clone(), right.clone());
+        let comparison = StoredConditionTerm::address_equal(&left.clone(), &right.clone());
         let mut overhead = Vec::new();
         let mut proof_overhead = Vec::new();
         for size in [16u64, 64, 256, 1024] {
@@ -894,7 +894,7 @@ fn stated_pointer_separation_lookup_visits_only_its_anchor_index() {
             };
             let ((result, _work), work) = crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
-                    context.decide_pointer_disequality(comparison.old_form())
+                    context.decide_pointer_disequality(&comparison)
                 })
             });
             assert_eq!(result, Some(false));
@@ -936,10 +936,13 @@ fn kept_frame_class_lookup_adds_only_selected_physical_coverage() {
     let owner = pointer(951_003);
     let assumptions = PureFactContext::new()
         .assume_condition_field(
-            OldConditionTerm::address_equal(queried.clone(), middle.clone()),
+            StoredConditionTerm::address_equal(&queried.clone(), &middle.clone()),
             true,
         )
-        .assume_condition_field(OldConditionTerm::address_equal(middle, owner.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&middle, &owner.clone()),
+            true,
+        );
     let fact = |base| {
         ResourceFact::own_memory(MemoryRange::new_with_element_width(
             base,
@@ -993,18 +996,18 @@ fn rechecked_kept_frame_checks_selected_equality_without_rebuilding_foreign_inpu
         let inputs = || {
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
-                    OldConditionTerm::address_equal(queried.clone(), middle.clone()),
+                    StoredConditionTerm::address_equal(&queried.clone(), &middle.clone()),
                     true,
                 )
                 .assume_condition_field(
-                    OldConditionTerm::address_equal(middle.clone(), owner.clone()),
+                    StoredConditionTerm::address_equal(&middle.clone(), &owner.clone()),
                     true,
                 );
             for index in 0..size {
                 facts = facts.assume_condition_field(
-                    OldConditionTerm::address_equal(
-                        pointer(955_000 + index),
-                        pointer(957_000 + index),
+                    StoredConditionTerm::address_equal(
+                        &pointer(955_000 + index),
+                        &pointer(957_000 + index),
                     ),
                     true,
                 );

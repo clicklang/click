@@ -275,7 +275,7 @@ fn a_logical_read_of_a_stored_slice_names_its_read() {
         Some(s.as_ptr())
     );
     let equation = Proposition::condition_is(
-        OldConditionTerm::pointer_equal(s.clone(), read.clone()),
+        StoredConditionTerm::reduced_pointer_equal(&s.clone(), &read.clone()),
         true,
     );
     assert!(
@@ -285,7 +285,8 @@ fn a_logical_read_of_a_stored_slice_names_its_read() {
         "{:?}",
         path.facts
     );
-    let goal = Proposition::condition_is(OldConditionTerm::pointer_equal(read, s), true);
+    let goal =
+        Proposition::condition_is(StoredConditionTerm::reduced_pointer_equal(&read, &s), true);
     assert!(crate::kernel::eval::holds_by_read_over_write(&goal));
 }
 

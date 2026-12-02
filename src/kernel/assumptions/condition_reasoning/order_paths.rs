@@ -516,7 +516,7 @@ impl PureFactContext {
                     return Some(true);
                 }
                 if let Some(pointer_condition) =
-                    OldConditionTerm::address_equality_as_pointer_equality(left, right)
+                    StoredConditionTerm::address_equality_as_pointer_equality(left, right)
                 {
                     return self.decide_boolean_operand(pointer_condition.producer_view());
                 }
@@ -1018,7 +1018,8 @@ impl PureFactContext {
             });
         }
         if let Some(source) = order
-            .try_old_form()
+            .is_pointer_equality()
+            .then_some(order)
             .and_then(|written| self.observation_comparisons.source(written, true))
         {
             record_implicit_consulted_premises(self, source);
@@ -1078,7 +1079,8 @@ impl PureFactContext {
             ) == Some(true);
         }
         field
-            .try_old_form()
+            .is_pointer_equality()
+            .then_some(field)
             .is_some_and(|written| graph.decide(written) == Some(true))
     }
 
@@ -1802,8 +1804,10 @@ impl PureFactContext {
                             .and_then(|sources| sources.iter().next())
                             .cloned()
                             .or_else(|| {
-                                let fact =
-                                    OldConditionTerm::pointer_aligned(pointer.clone(), alignment);
+                                let fact = StoredConditionTerm::pointer_aligned(
+                                    pointer.clone(),
+                                    alignment,
+                                );
                                 (self.exact_written_condition_value(&fact) == Some(true))
                                     .then_some(fact)
                             })
@@ -1877,7 +1881,7 @@ impl PureFactContext {
         used: &mut crate::kernel::eval::pointer_tags::UsedFacts,
     ) -> Option<bool> {
         if let Some(pointer_condition) =
-            OldConditionTerm::address_equality_as_pointer_equality(left, right)
+            StoredConditionTerm::address_equality_as_pointer_equality(left, right)
         {
             return self.decide_citing(&pointer_condition, used);
         }
@@ -1960,11 +1964,11 @@ impl PureFactContext {
                         used,
                     ) == Some(false);
                 let both_aligned = self.decide_citing(
-                    &OldConditionTerm::pointer_aligned(left.pointer, alignment),
+                    &StoredConditionTerm::pointer_aligned(left.pointer, alignment),
                     used,
                 ) == Some(true)
                     && self.decide_citing(
-                        &OldConditionTerm::pointer_aligned(right.pointer, alignment),
+                        &StoredConditionTerm::pointer_aligned(right.pointer, alignment),
                         used,
                     ) == Some(true);
                 // Different low tags have different residues modulo alignment.
@@ -1984,7 +1988,7 @@ impl PureFactContext {
                     used,
                 ) == Some(false);
                 let aligned = self.decide_citing(
-                    &OldConditionTerm::pointer_aligned(form.pointer, alignment),
+                    &StoredConditionTerm::pointer_aligned(form.pointer, alignment),
                     used,
                 ) == Some(true);
                 // A non-null base aligned to `alignment` is at least
@@ -3627,9 +3631,9 @@ mod annotated_alignment_premise_tests {
         );
         assert_eq!(
             source,
-            OldConditionTerm::pointer_aligned(pointer.clone(), 8)
+            StoredConditionTerm::pointer_aligned(pointer.clone(), 8)
         );
-        let bare = OldConditionTerm::pointer_aligned(pointer.clone(), 4);
+        let bare = StoredConditionTerm::pointer_aligned(pointer.clone(), 4);
         let context = PureFactContext::new().assume_condition_field(source.clone(), true);
         assert_eq!(
             context.pointer_alignment_certificate_decision(&pointer, 4),

@@ -11979,12 +11979,18 @@ fn owned_cell_access_uses_transitive_graph_address_equality() {
         MemoryRange::new_with_element_width(a.clone(), 0u32.into(), 1u32.into(), 4),
     ));
     let facts = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::address_equal(a.clone(), b.clone()), true)
-        .assume_condition_field(OldConditionTerm::address_equal(c.clone(), d.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&a.clone(), &b.clone()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&c.clone(), &d.clone()),
+            true,
+        );
     assert!(!owner.permits_memory_read(&d, 4, &facts));
     let connected = facts
         .clone()
-        .assume_condition_field(OldConditionTerm::address_equal(b, c), true);
+        .assume_condition_field(StoredConditionTerm::address_equal(&b, &c), true);
     assert!(connected.pointers_known_equal(&a, &d));
     assert!(owner.permits_memory_read(&d, 4, &connected));
     assert!(owner.memory_write_range(&d, 4, &connected).is_some());
@@ -15302,7 +15308,7 @@ mod related_pointer_root_tests {
         let base = external(0);
         let assumptions = (1..=count).fold(PureFactContext::new(), |assumptions, index| {
             assumptions.assume_condition_field(
-                OldConditionTerm::address_equal(external(index), base.clone()),
+                StoredConditionTerm::address_equal(&external(index), &base.clone()),
                 true,
             )
         });
@@ -15480,7 +15486,7 @@ mod constructed_normalization_tests {
         let pointer = Address::symbolic(Variable(8_853_001));
         let alias = Address::symbolic(Variable(8_853_002));
         let facts = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(pointer.clone(), alias.clone()),
+            StoredConditionTerm::address_equal(&pointer.clone(), &alias.clone()),
             true,
         );
         let pieces = [

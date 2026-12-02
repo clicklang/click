@@ -519,22 +519,15 @@ mod offset_condition_tests {
                 kind,
             )
         };
-        let source = OldConditionTerm::AddressOffsetEqual(
-            Box::new(AddressOffset::scaled_int32_node(
-                read(998500, LoadKind::Int32),
-                4,
-            )),
-            Box::new(AddressOffset::scaled_int64_node(
-                read(998501, LoadKind::Bits64),
-                8,
-                false,
-            )),
+        let source = StoredConditionTerm::written_offset_equal(
+            &AddressOffset::scaled_int32_node(read(998500, LoadKind::Int32), 4),
+            &AddressOffset::scaled_int64_node(read(998501, LoadKind::Bits64), 8, false),
         );
-        let root = crate::kernel::KernelTermImport::default().condition(&source);
+        let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
         let mut expected = Vec::new();
         let mut actual = Vec::new();
         collect_condition_operand_memory_loads(
-            BooleanOperandView::Native(&source),
+            source.operand_view(),
             &current,
             &mut expected,
             &mut BTreeSet::new(),

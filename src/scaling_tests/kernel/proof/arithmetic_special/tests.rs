@@ -184,7 +184,7 @@ fn intrinsic_alignment_known_work_ignores_other_blocks_and_related_facts() {
             crate::kernel::primitives::register_block_alignment(&other, 16);
             for related in [block.clone(), other] {
                 context = context.assume_proposition(Proposition::condition_is(
-                    OldConditionTerm::pointer_aligned(
+                    StoredConditionTerm::pointer_aligned(
                         Address::new(related, AddressOffset::constant(i * 8)),
                         8,
                     ),
@@ -195,7 +195,7 @@ fn intrinsic_alignment_known_work_ignores_other_blocks_and_related_facts() {
         let goals =
             [(0, 8, true), (4, 8, false), (0, 16, true)].map(|(offset, alignment, truth)| {
                 Proposition::condition_is(
-                    OldConditionTerm::pointer_aligned(
+                    StoredConditionTerm::pointer_aligned(
                         Address::new(block.clone(), AddressOffset::constant(offset)),
                         alignment,
                     ),
@@ -225,7 +225,7 @@ fn symbolic_alignment_known_work_ignores_other_recorded_alignments() {
     let base: AddressBase = "symbolic-alignment-target".into();
     let at = |base, offset, alignment| {
         Proposition::condition_is(
-            OldConditionTerm::pointer_aligned(Address::new(base, offset), alignment),
+            StoredConditionTerm::pointer_aligned(Address::new(base, offset), alignment),
             true,
         )
     };

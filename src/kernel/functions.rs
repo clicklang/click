@@ -15289,19 +15289,14 @@ fn resource_body_fact_is_established(
     // logical read retains its own producer identity. Reuse only the exact
     // typed read relation already checked for contract facts: it requires
     // the same recorded state and address, or a checked stored value.
-    if let Some((OldConditionTerm::AddressEqual(left, right), true)) = (proposition).old_condition()
+    if let Some(([left, right], true)) = (proposition).written_address_equality()
         && crate::kernel::memory_history::pointer_read_has_recorded_value(left, right, established)
     {
         return true;
     }
-    if matches!(&proposition, condition_source_0 @ Proposition::ConditionIs(
-        _,
-        true,
-    ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::AddressOffsetEqual(left, right), _)) if (crate::kernel::memory_history::pointer_load_offset_proven_equal(
-        left,
-        right,
-        established,
-    )))) {
+    if let Some(([left, right], true)) = proposition.written_offset_equality()
+        && crate::kernel::memory_history::pointer_load_offset_proven_equal(left, right, established)
+    {
         return true;
     }
     // A field of an abstract type is read at the fold's state, while the

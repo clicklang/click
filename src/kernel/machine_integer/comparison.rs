@@ -10,8 +10,8 @@ pub(crate) use fact_identity::{FactOperand, fact_operand_identity};
 use super::{Relation, identity, range, representation};
 use crate::kernel::{
     BooleanOperandView, CompareRelation, IntegerComparisonOperator, IntegerTerm, KernelTerm,
-    KernelTermNode, MachineIntegerType, MachineOperandView, OldConditionTerm, OldMachineTerm,
-    Proposition, SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
+    KernelTermNode, MachineIntegerType, MachineOperandView, OldMachineTerm, Proposition,
+    SharedIntegerTerm, SharedMachineIntegerTerm, StoredConditionTerm,
 };
 
 /// A written comparison for structural matching. Unlike checking views, this
@@ -80,15 +80,7 @@ pub(crate) fn written_integer_comparison(
 pub(in crate::kernel) fn written_integer_comparison_roots(
     condition: BooleanOperandView<'_>,
 ) -> Option<(IntegerComparisonOperator, [&KernelTerm; 2])> {
-    match condition {
-        BooleanOperandView::Native(_) => None,
-        BooleanOperandView::Shared(root) => {
-            if let Some(native) = root.cached_condition_output() {
-                return written_integer_comparison_roots(BooleanOperandView::Native(native));
-            }
-            integer_comparison_field_roots(root)
-        }
-    }
+    integer_comparison_field_roots(condition.root())
 }
 
 /// A nested Boolean field takes its operator from its own node.
@@ -243,11 +235,6 @@ pub(crate) fn literal_machine_comparison_value(
 /// The value of a closed machine comparison, floating-point literal comparison,
 /// Boolean literal or equality of Boolean literals.
 pub(crate) fn closed_condition_value(condition: BooleanOperandView<'_>) -> Option<bool> {
-    if let BooleanOperandView::Shared(root) = condition
-        && let Some(native) = root.cached_condition_output()
-    {
-        return closed_condition_value(BooleanOperandView::Native(native));
-    }
     if let Some(value) = condition.constant() {
         return Some(value);
     }
@@ -1693,7 +1680,7 @@ fn narrow_promotion_keeps_the_shared_operand_below_its_widening() {
     let (source, operand) = left.narrow_widening32_operand().unwrap();
     assert_eq!(source, MachineIntegerType::UInt16);
     assert!(matches!(operand, MachineOperandView::Shared(root) if root == &sum));
-    assert!(premise.cached_condition_output().is_none());
+
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 

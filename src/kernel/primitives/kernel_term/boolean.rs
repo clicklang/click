@@ -10,17 +10,15 @@ mod storage;
 pub use complete_pointer::KernelPointerEquality;
 mod pointer_comparison;
 
-/// Borrow a Boolean root or an exact native compatibility payload. Inspecting
-/// this view never exports children, consults facts, or selects a branch.
+/// Borrow a Boolean root. Its typed readers keep the producer's operand order.
 #[derive(Clone, Copy)]
 pub(crate) enum BooleanOperandView<'a> {
     Shared(&'a KernelTerm),
-    Native(&'a OldConditionTerm),
 }
 
-impl<'a> From<&'a OldConditionTerm> for BooleanOperandView<'a> {
-    fn from(condition: &'a OldConditionTerm) -> Self {
-        Self::Native(condition)
+impl<'a> From<&'a StoredConditionTerm> for BooleanOperandView<'a> {
+    fn from(condition: &'a StoredConditionTerm) -> Self {
+        condition.operand_view()
     }
 }
 
@@ -91,7 +89,22 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 .field(right)
                 .finish();
         }
-        self.native().fmt(f)
+        if let Some(pair) = self.pointer_equality() {
+            return pair.with_written(|pair| match pair {
+                WrittenPointerEquality::Address([a, b]) => {
+                    f.debug_tuple("AddressEqual").field(a).field(b).finish()
+                }
+                WrittenPointerEquality::Offset([a, b]) => f
+                    .debug_tuple("AddressOffsetEqual")
+                    .field(a)
+                    .field(b)
+                    .finish(),
+                WrittenPointerEquality::Pointer([a, b]) => {
+                    f.debug_tuple("PointerEqual").field(a).field(b).finish()
+                }
+            });
+        }
+        f.debug_tuple("Bool").field(&self.root().ty()).finish()
     }
 }
 
@@ -138,9 +151,6 @@ impl<'a> BooleanOperandView<'a> {
         self,
         mut predicate: impl FnMut(Self) -> bool,
     ) -> bool {
-        if matches!(self, Self::Native(_)) {
-            return predicate(self);
-        }
         self.try_for_each_dependency_leaf(|leaf| if predicate(leaf) { Err(()) } else { Ok(()) })
             .is_err()
     }
@@ -214,12 +224,6 @@ impl<'a> BooleanOperandView<'a> {
             if let (Self::Shared(a), Self::Shared(b)) = (left, right)
                 && (a == b || !seen.insert((a.id(), b.id())))
             {
-                continue;
-            }
-            if let (Some(a), Some(b)) = (left.native_leaf(), right.native_leaf()) {
-                if a != b {
-                    return false;
-                }
                 continue;
             }
             match (left.constant(), right.constant()) {
@@ -361,7 +365,10 @@ impl<'a> BooleanOperandView<'a> {
                 (None, None) => {}
                 _ => return false,
             }
-            if left.native() != right.native() {
+            if !left
+                .stored_field()
+                .matches_written_field(&right.stored_field())
+            {
                 return false;
             }
         }
@@ -373,7 +380,6 @@ impl<'a> BooleanOperandView<'a> {
             Self::Shared(root) => {
                 StoredConditionTerm::from_root(root.clone()).expect("Boolean field")
             }
-            Self::Native(written) => StoredConditionTerm::from(written.clone()),
         }
     }
 
@@ -449,61 +455,29 @@ impl<'a> BooleanOperandView<'a> {
         ])
     }
 
-    pub(crate) fn native_leaf(self) -> Option<&'a OldConditionTerm> {
-        match self {
-            Self::Native(value) => Some(value),
-            Self::Shared(_) => None,
-        }
+    pub(crate) fn root(self) -> &'a KernelTerm {
+        let Self::Shared(root) = self;
+        root
     }
 
-    /// Explicit compatibility boundary for callers that still need a native
-    /// condition. Borrow existing leaves; only common compound roots export.
-    pub(crate) fn native(self) -> std::borrow::Cow<'a, OldConditionTerm> {
-        if let Self::Shared(root) = self
-            && let Some(value) = root.cached_condition_output()
-        {
-            return std::borrow::Cow::Borrowed(value);
+    pub(crate) fn pointer_equality(self) -> Option<PointerEquality<'a>> {
+        match self.root().node() {
+            KernelTermNode::AddressEqual { arguments, .. } => {
+                Some(PointerEquality::Address(arguments))
+            }
+            KernelTermNode::AddressOffsetEqual { arguments } => {
+                Some(PointerEquality::Offset(arguments))
+            }
+            KernelTermNode::PointerEqual(pair) => Some(PointerEquality::Pointer(pair.arguments())),
+            _ => None,
         }
-        if let Some(value) = self.native_leaf() {
-            return std::borrow::Cow::Borrowed(value);
-        }
-        let Self::Shared(root) = self else {
-            unreachable!()
-        };
-        std::borrow::Cow::Owned(KernelTermExport::condition(root).expect("Boolean operand"))
-    }
-
-    /// Select a written predicate for consumers that still need the old form.
-    pub(in crate::kernel) fn written_predicate_field(
-        self,
-    ) -> Option<std::borrow::Cow<'a, OldConditionTerm>> {
-        if self.float_predicate().is_some()
-            || self.algebraic_equality().is_some()
-            || self.is_bool_value_form()
-            || self.constant().is_some()
-            || self.variable().is_some()
-            || self.overflow().is_some()
-        {
-            return None;
-        }
-        Some(match self {
-            Self::Native(written) => std::borrow::Cow::Borrowed(written),
-            Self::Shared(root) => std::borrow::Cow::Owned(
-                KernelTermExport::condition(root).expect("Boolean predicate"),
-            ),
-        })
     }
 
     pub(crate) fn pointer_values(self) -> Option<[SharedPointer; 2]> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::PointerEqual(pair) = root.node()
-        {
-            return Some(pair.arguments().clone());
-        }
-        let OldConditionTerm::PointerEqual(a, b) = self.native_leaf()? else {
+        let PointerEquality::Pointer(pair) = self.pointer_equality()? else {
             return None;
         };
-        Some([a.shared().clone(), b.shared().clone()])
+        Some(pair.clone())
     }
 
     pub(crate) fn written_pointer_values(self) -> Option<[Pointer; 2]> {
@@ -512,59 +486,34 @@ impl<'a> BooleanOperandView<'a> {
     }
 
     pub(crate) fn pointer_addresses(self) -> Option<[SharedAddress; 2]> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::AddressEqual { arguments, .. } = root.node()
-        {
-            return Some(arguments.clone());
-        }
-        let OldConditionTerm::AddressEqual(a, b) = self.native_leaf()? else {
+        let PointerEquality::Address(pair) = self.pointer_equality()? else {
             return None;
         };
-        Some([a.shared().clone(), b.shared().clone()])
+        Some(pair.clone())
     }
 
     pub(crate) fn written_address_operands(self) -> Option<[&'a Address; 2]> {
-        match self {
-            Self::Shared(root) => {
-                let KernelTermNode::AddressEqual {
-                    arguments: [a, b], ..
-                } = root.node()
-                else {
-                    return None;
-                };
-                Some([a.written().ok()?, b.written().ok()?])
-            }
-            Self::Native(OldConditionTerm::AddressEqual(a, b)) => Some([a, b]),
-            _ => None,
-        }
+        let PointerEquality::Address([a, b]) = self.pointer_equality()? else {
+            return None;
+        };
+        Some([a.written().ok()?, b.written().ok()?])
     }
 
     pub(crate) fn written_offset_operands(self) -> Option<[&'a AddressOffset; 2]> {
-        match self {
-            Self::Shared(root) => {
-                let KernelTermNode::AddressOffsetEqual { arguments: [a, b] } = root.node() else {
-                    return None;
-                };
-                Some([
-                    AddressOffset::try_from_ref(a).ok()?,
-                    AddressOffset::try_from_ref(b).ok()?,
-                ])
-            }
-            Self::Native(OldConditionTerm::AddressOffsetEqual(a, b)) => Some([a, b]),
-            _ => None,
-        }
+        let PointerEquality::Offset([a, b]) = self.pointer_equality()? else {
+            return None;
+        };
+        Some([
+            AddressOffset::try_from_ref(a).ok()?,
+            AddressOffset::try_from_ref(b).ok()?,
+        ])
     }
 
     pub(crate) fn pointer_offsets(self) -> Option<[SharedAddressOffset; 2]> {
-        if let Self::Shared(root) = self
-            && let KernelTermNode::AddressOffsetEqual { arguments } = root.node()
-        {
-            return Some(arguments.clone());
-        }
-        let OldConditionTerm::AddressOffsetEqual(a, b) = self.native_leaf()? else {
+        let PointerEquality::Offset(pair) = self.pointer_equality()? else {
             return None;
         };
-        Some([a.shared().clone(), b.shared().clone()])
+        Some(pair.clone())
     }
 
     pub(crate) fn constant(self) -> Option<bool> {
@@ -617,7 +566,6 @@ impl<'a> BooleanOperandView<'a> {
                 KernelTermNode::IntegerCompare { operator, .. } => Some(*operator),
                 _ => None,
             },
-            Self::Native(_) => None,
         }
     }
 
@@ -721,7 +669,6 @@ impl<'a> BooleanOperandView<'a> {
                 )),
                 _ => None,
             },
-            Self::Native(_) => None,
         }
     }
 }
@@ -895,75 +842,10 @@ impl KernelTerm {
     }
 }
 
-impl KernelTermImport {
-    pub(crate) fn condition(&mut self, condition: &OldConditionTerm) -> KernelTerm {
-        use OldConditionTerm as Old;
-        crate::instrumentation::record_deterministic_work(1);
-        match condition {
-            Old::PointerEqual(a, b) => {
-                return KernelTerm::pointer_equal_raw([a.shared().clone(), b.shared().clone()]);
-            }
-            Old::AddressEqual(a, b) => {
-                return KernelTerm::address_equal_raw([a.shared().clone(), b.shared().clone()]);
-            }
-            Old::AddressOffsetEqual(a, b) => {
-                return KernelTerm::address_offset_equal_raw([
-                    a.shared().clone(),
-                    b.shared().clone(),
-                ]);
-            }
-        }
-    }
-}
-
 impl KernelTermExport {
     #[cfg(test)]
     pub(crate) fn stored_condition(term: &KernelTerm) -> Result<StoredConditionTerm, &'static str> {
-        if let KernelTermNode::BoolLiteral(value) = term.node() {
-            return Ok(StoredConditionTerm::constant(*value));
-        }
-        if term.requires_stored_boolean() {
-            return Ok(StoredConditionTerm::from_root(term.clone()).expect("Bool root"));
-        }
-        Self::condition(term).map(StoredConditionTerm::from_native_input)
-    }
-
-    pub(crate) fn condition(term: &KernelTerm) -> Result<OldConditionTerm, &'static str> {
-        use KernelTermNode as Node;
-        use OldConditionTerm as Old;
-        if term.ty() != &KernelType::Bool {
-            return Err("expected Bool kernel term");
-        }
-        crate::instrumentation::record_deterministic_work(1);
-        Ok(match term.node() {
-            Node::BoolOverflow { .. } => return Err("overflow tests require a stored operand"),
-            Node::PointerEqual(pair) => {
-                let [a, b] = pair.arguments();
-                Old::PointerEqual(Box::new(a.export()?), Box::new(b.export()?))
-            }
-            Node::AddressEqual {
-                arguments: [a, b], ..
-            } => Old::AddressEqual(Box::new(a.export()?), Box::new(b.export()?)),
-            Node::AddressOffsetEqual { arguments: [a, b] } => Old::AddressOffsetEqual(
-                Box::new(AddressOffset::try_from_shared(a.clone())?),
-                Box::new(AddressOffset::try_from_shared(b.clone())?),
-            ),
-            Node::BoolLiteral(_) => return Err("Boolean literals require a stored operand"),
-            Node::Variable(_) => return Err("Boolean variables require a stored operand"),
-            Node::BoolCompare { .. } => return Err("machine comparisons require a stored operand"),
-            Node::IntegerCompare { .. } => {
-                return Err("Integer comparisons require a stored operand");
-            }
-            Node::FloatCompare { .. }
-            | Node::FloatClassify { .. }
-            | Node::AlgebraicEqual { .. } => {
-                return Err("value predicates require a stored operand");
-            }
-            Node::BoolEqual { .. } => return Err("Boolean equalities require a stored operand"),
-            Node::BoolIf { .. } => return Err("Boolean conditionals require a stored operand"),
-            Node::Call { .. } => return Err("Boolean calls require a stored operand"),
-            _ => return Err("expected Bool kernel node"),
-        })
+        StoredConditionTerm::from_root(term.clone()).ok_or("Boolean term")
     }
 
     pub(in crate::kernel) fn condition_machine_operand(
@@ -1054,7 +936,7 @@ pub(super) fn written_substitution_result(root: &KernelTerm) -> String {
         ),
         KernelTermNode::Variable(variable) => format!("Variable({variable:?})"),
         KernelTermNode::BoolOverflow { .. } => format!("{:?}", BooleanOperandView::Shared(root)),
-        _ => format!("{:?}", KernelTermExport::condition(root).unwrap()),
+        _ => format!("{:?}", BooleanOperandView::Shared(root)),
     }
 }
 
@@ -1403,7 +1285,7 @@ mod tests {
                 panic!("expected the comparison as a Boolean word");
             };
             assert_eq!(value.root(), Some(&term));
-            assert!(term.cached_condition_output().is_none());
+
             let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
                 source,
                 crate::kernel::StoredConditionTerm::constant(false),
@@ -1418,7 +1300,6 @@ mod tests {
             drop(nested);
             let restored = KernelTermExport::stored_condition(&term).unwrap();
             assert_eq!(restored.root(), Some(&term));
-            assert!(KernelTermExport::condition(&term).is_err());
         }
     }
 

@@ -769,7 +769,7 @@ mod compound_observation_lookup_tests {
             };
             assert_eq!(*polarity, truth);
             assert_eq!(stored.root().unwrap().id(), source.root().unwrap().id());
-            assert!(source.available_written().is_none());
+
             assert!(
                 index
                     .integer_source(op, operands.each_ref(), !truth)
@@ -787,12 +787,12 @@ mod compound_observation_lookup_tests {
         let zero = OldMachineTerm::constant(0);
         for truth in [false, true] {
             for width in [4, 8] {
-                let source = OldConditionTerm::AddressOffsetEqual(
-                    Box::new(AddressOffset::int32_scaled(
+                let source = StoredConditionTerm::written_offset_equal(
+                    &AddressOffset::int32_scaled(
                         MachineOperandView::Shared(&root).retain(ty),
                         width,
-                    )),
-                    Box::new(AddressOffset::constant(0)),
+                    ),
+                    &AddressOffset::constant(0),
                 );
                 let mut index = ObservationComparisons::default();
                 let parent = index.clone();
@@ -1042,7 +1042,7 @@ impl PureFactContext {
             }
             return self.exact_written_condition_value(field);
         }
-        self.exact_condition_value(field.try_old_form()?)
+        self.exact_condition_value(field.is_pointer_equality().then_some(field)?)
     }
 
     /// Select an exact comparison premise from indexes already maintained by

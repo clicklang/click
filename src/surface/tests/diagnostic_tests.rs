@@ -66,9 +66,9 @@ fn full_and_concise_reports_keep_named_pointer_prerequisites() {
     };
     let pointer = |p: &Address| Pointer::new(p.clone(), ProgramType::Int32Pointer);
     let requirement = Proposition::condition_is(
-        OldConditionTerm::PointerEqual(
-            Box::new(pointer(&names.node)),
-            Box::new(pointer(&names.identity)),
+        StoredConditionTerm::written_pointer_equal(
+            &pointer(&names.node),
+            &pointer(&names.identity),
         ),
         true,
     );
@@ -1600,8 +1600,10 @@ fn empty_footprint_rejects_a_fact_aliased_write_and_effect_range() {
     );
     let before = SymbolicMemory::new().with_block(global.base.clone(), 4);
     let pre_state = ExecutionState::new().with_memory(before.clone());
-    let aliases_global =
-        Proposition::condition_is(OldConditionTerm::address_equal(alias.clone(), global), true);
+    let aliases_global = Proposition::condition_is(
+        StoredConditionTerm::address_equal(&alias.clone(), &global),
+        true,
+    );
     let recorded = [
         crate::kernel::RecordedWrites {
             accesses: [(alias.clone(), crate::kernel::AccessExtent::from(4))].into(),

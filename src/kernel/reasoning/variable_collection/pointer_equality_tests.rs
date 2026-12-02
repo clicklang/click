@@ -87,23 +87,23 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
         for (root, written, expected_free) in [
             (
                 offset_root,
-                OldConditionTerm::AddressOffsetEqual(a.into(), b.into()),
+                StoredConditionTerm::written_offset_equal(&a.into(), &b.into()),
                 BTreeSet::from([*bound, free]),
             ),
             (
                 pointer_root,
-                OldConditionTerm::PointerEqual(left.into(), right.into()),
+                StoredConditionTerm::written_pointer_equal(&left.into(), &right.into()),
                 BTreeSet::from([*bound, free, provenance, owner, start, count]),
             ),
         ] {
             let condition = StoredConditionTerm::from_root(root.clone()).unwrap();
-            let reference = collect(BooleanOperandView::Native(&written));
+            let reference = collect(written.operand_view());
             assert_eq!(reference.free, expected_free);
             assert_eq!(reference.machines, BTreeSet::from([acc, item]));
             assert_eq!(reference.maximum, item.0);
             for cached in [false, true] {
                 if cached {
-                    condition.old_form();
+                    let _ = format!("{:?}", condition.producer_view());
                 }
                 let view = condition.variable_collection_view();
                 assert!(matches!(view, BooleanOperandView::Shared(_)));
@@ -139,7 +139,7 @@ fn stored_pointer_and_offset_equality_collect_fold_and_pointer_domains_under_a_b
                 let mut binders = BTreeSet::new();
                 collect_proposition_bound_variables(&quantified, &mut binders);
                 assert_eq!(binders, BTreeSet::from([*bound, acc, item]));
-                assert_eq!(condition.available_written().is_some(), cached);
+
                 crate::instrumentation::with_run_work_limit(2, || {
                     let _scope = crate::instrumentation::CheckedCollectionScope::new();
                     assert_eq!(

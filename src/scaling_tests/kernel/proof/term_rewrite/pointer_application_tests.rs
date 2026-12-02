@@ -30,10 +30,7 @@ fn pure_pointer_dag_substitution_and_capture_collection_scale_linearly() {
             let mut captured = BTreeSet::new();
             crate::kernel::prelude::collect_proposition_capture_variables(
                 &Proposition::condition_is(
-                    OldConditionTerm::AddressEqual(
-                        Box::new(input.clone()),
-                        Box::new(input.clone()),
-                    ),
+                    StoredConditionTerm::written_address_equal(&input.clone(), &input.clone()),
                     true,
                 ),
                 &mut captured,

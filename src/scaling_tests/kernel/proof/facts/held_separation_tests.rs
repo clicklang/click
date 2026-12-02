@@ -74,7 +74,7 @@ fn held_separation_transitive_alias_uses_the_shared_resource_index() {
         };
         let link = |a, b| {
             Proposition::condition_is(
-                OldConditionTerm::address_equal(pointer(a), pointer(b)),
+                StoredConditionTerm::address_equal(&pointer(a), &pointer(b)),
                 true,
             )
         };

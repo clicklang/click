@@ -705,8 +705,6 @@ mod pointer_observation_tests {
             vec![import.machine(MachineIntegerType::Int32, &replacement)],
         );
         assert_eq!(root, &expected);
-        assert!(root.cached_condition_output().is_none());
-        assert!(call.cached_condition_output().is_none());
     }
 
     #[test]

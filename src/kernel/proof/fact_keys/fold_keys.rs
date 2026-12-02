@@ -382,9 +382,11 @@ impl RetainedIntegerKey {
                 );
             }
             _ => {
-                let condition = KernelTermExport::condition(condition).ok()?;
+                let condition = crate::kernel::StoredConditionTerm::from_root(condition.clone())
+                    .ok_or("Boolean term")
+                    .ok()?;
                 return alpha_condition_view_key::<false>(
-                    crate::kernel::BooleanOperandView::Native(&condition),
+                    condition.operand_view(),
                     bindings,
                     next_binder,
                 );

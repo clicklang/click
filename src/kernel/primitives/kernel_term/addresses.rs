@@ -927,12 +927,9 @@ mod tests {
                 assert_eq!(canonical.root(), Some(root));
                 assert!(!raw.has_cached_native_argument());
                 assert!(!root.has_cached_native_argument());
-                let written =
-                    OldConditionTerm::AddressEqual(Box::new(local), Box::new(other.clone()));
+                let written = StoredConditionTerm::written_address_equal(&local, &other.clone());
                 let guarded = OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(
-                        written.clone(),
-                    ),
+                    condition: written.clone(),
                     then_term: Box::new(OldMachineTerm::constant(1)),
                     else_term: Box::new(OldMachineTerm::constant(0)),
                 };
@@ -952,10 +949,7 @@ mod tests {
                     (Some(name), Some(ty))
                 );
                 if facts.is_empty() {
-                    facts = facts.with_inserted(
-                        StoredConditionTerm::from_native_input(written.clone()),
-                        false,
-                    );
+                    facts = facts.with_inserted(written.clone(), false);
                 }
                 assert_eq!(facts.stored_value(&stored), Some(false));
                 assert!(!root.has_cached_native_argument());
@@ -983,7 +977,7 @@ mod tests {
             let nested = stored.each_ref().map(|term| {
                 StoredConditionTerm::boolean_equal_raw(
                     StoredConditionTerm::constant(false),
-                    term.old_form().clone(),
+                    term.clone(),
                 )
             });
             assert_eq!(nested[0], nested[1]);
@@ -999,9 +993,7 @@ mod tests {
                 let operand = AlgebraicTerm {
                     algebraic_type: branch.algebraic_type.clone(),
                     node: AlgebraicTermNode::If {
-                        condition: crate::kernel::StoredConditionTerm::from_native_input(
-                            term.old_form().clone(),
-                        ),
+                        condition: term.clone(),
                         then_term: Box::new(branch.clone()),
                         else_term: Box::new(branch.clone()),
                     },
@@ -1111,17 +1103,15 @@ mod tests {
                 };
                 assert_eq!(binding.spelling(), Some(name));
                 assert_eq!(binding.program_type(), Some(ty));
-                let exported = KernelTermExport::condition(term.root().unwrap()).unwrap();
-                for written in [term.old_form(), &exported] {
-                    let OldConditionTerm::AddressEqual(local, _) = written else {
-                        panic!("expected address equality")
-                    };
-                    let AddressBase::AutomaticLocal { binding, .. } = &local.base else {
-                        panic!("expected local block")
-                    };
-                    assert_eq!(binding.spelling(), Some(name));
-                    assert_eq!(binding.program_type(), Some(ty));
-                }
+                let [local, _] = term
+                    .producer_view()
+                    .written_address_operands()
+                    .expect("address equality");
+                let AddressBase::AutomaticLocal { binding, .. } = &local.base else {
+                    panic!("expected local block");
+                };
+                assert_eq!(binding.spelling(), Some(name));
+                assert_eq!(binding.program_type(), Some(ty));
             }
         }
     }

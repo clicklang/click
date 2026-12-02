@@ -2368,11 +2368,9 @@ impl EqualityGraph {
     fn prepare_written_equality(
         &self,
         state: &mut EqualityGraphState,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
     ) {
-        if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
-            self.prepare_pointer_equation(state, pair);
-        }
+        condition.with_written_pointer_equality(|pair| self.prepare_pointer_equation(state, pair));
     }
 
     pub(in crate::kernel) fn add_bool_connective(
@@ -2433,7 +2431,7 @@ impl EqualityGraph {
         }) {
             return supported;
         }
-        let Some(condition) = condition.try_old_form() else {
+        let Some(condition) = condition.is_pointer_equality().then_some(condition) else {
             return false;
         };
         let mut state = self.state.lock().expect("equality graph");
@@ -2610,17 +2608,17 @@ impl EqualityGraph {
 
     pub(in crate::kernel) fn knows_condition(
         &self,
-        condition: &OldConditionTerm,
+        condition: &StoredConditionTerm,
         value: bool,
     ) -> bool {
         // True equations are represented directly by classes, never truth
         // nodes. A miss must not register an unrelated condition application.
-        if let Some(pair) = WrittenPointerEquality::from_condition(condition) {
-            return self.knows_pointer_equation(pair, value);
-        }
-        if let Some(operands) =
-            crate::kernel::BooleanOperandView::Native(condition).written_algebraic_equality()
+        if let Some(known) =
+            condition.with_written_pointer_equality(|pair| self.knows_pointer_equation(pair, value))
         {
+            return known;
+        }
+        if let Some(operands) = condition.operand_view().written_algebraic_equality() {
             return self.knows_algebraic_condition(operands, value);
         }
         let mut state = self.state.lock().expect("equality graph");
@@ -3869,9 +3867,9 @@ mod tests {
         assert_eq!(
             context
                 .selected_for_test()
-                .decide_selected_field(&OldConditionTerm::address_equal(
-                    at_offset(base.clone(), nested.clone()),
-                    at_offset(base.clone(), reordered.clone()),
+                .decide_selected_field(&StoredConditionTerm::address_equal(
+                    &at_offset(base.clone(), nested.clone()),
+                    &at_offset(base.clone(), reordered.clone())
                 )),
             Some(true)
         );
@@ -3883,9 +3881,9 @@ mod tests {
         assert_ne!(
             context
                 .selected_for_test()
-                .decide_selected_field(&OldConditionTerm::address_equal(
-                    at_offset(base.clone(), nested),
-                    at_offset(base, wrong),
+                .decide_selected_field(&StoredConditionTerm::address_equal(
+                    &at_offset(base.clone(), nested),
+                    &at_offset(base, wrong)
                 )),
             Some(true)
         );
@@ -3916,8 +3914,8 @@ mod tests {
         let z = AddressOffset::variable(Variable(11_023));
         let left = at_offset(block.clone(), x.clone());
         let middle = at_offset(block, y.clone());
-        let pointer_fact = OldConditionTerm::address_equal(left.clone(), middle.clone());
-        let offset_fact = OldConditionTerm::address_offset_equal(y.clone(), z.clone());
+        let pointer_fact = StoredConditionTerm::address_equal(&left.clone(), &middle.clone());
+        let offset_fact = StoredConditionTerm::address_offset_equal(&y.clone(), &z.clone());
         let trunk = PureFactContext::new().assume_condition_field(offset_fact.clone(), true);
         let branch = trunk
             .clone()
@@ -3961,9 +3959,9 @@ mod tests {
         let c = symbolic(11_042);
         let x = AddressOffset::variable(Variable(11_043));
         let y = AddressOffset::variable(Variable(11_044));
-        let offset_fact = OldConditionTerm::address_offset_equal(x.clone(), y.clone());
-        let ab = OldConditionTerm::address_equal(at(a.clone(), 0), at(b.clone(), 0));
-        let bc = OldConditionTerm::address_equal(at(b.clone(), 0), at(c.clone(), 0));
+        let offset_fact = StoredConditionTerm::address_offset_equal(&x.clone(), &y.clone());
+        let ab = StoredConditionTerm::address_equal(&at(a.clone(), 0), &at(b.clone(), 0));
+        let bc = StoredConditionTerm::address_equal(&at(b.clone(), 0), &at(c.clone(), 0));
         let trunk = PureFactContext::new().assume_condition_field(offset_fact.clone(), true);
         let branch = trunk
             .clone()
@@ -3989,8 +3987,8 @@ mod tests {
         let x = AddressOffset::variable(Variable(11_062));
         let y = AddressOffset::variable(Variable(11_063));
         let translated = AddressOffset::add(x.clone(), AddressOffset::constant(8));
-        let offset_fact = OldConditionTerm::address_offset_equal(translated, y.clone());
-        let pointer_fact = OldConditionTerm::address_equal(at(a.clone(), 0), at(b.clone(), 8));
+        let offset_fact = StoredConditionTerm::address_offset_equal(&translated, &y.clone());
+        let pointer_fact = StoredConditionTerm::address_equal(&at(a.clone(), 0), &at(b.clone(), 8));
         let trunk = PureFactContext::new().assume_condition_field(offset_fact.clone(), true);
         let branch = trunk
             .clone()
@@ -4002,7 +4000,7 @@ mod tests {
         assert!(branch.equality_graph.are_equal(&right, &left));
         assert_eq!(
             branch.decide_boolean_operand(
-                OldConditionTerm::address_equal(left.clone(), right.clone()).producer_view()
+                StoredConditionTerm::address_equal(&left.clone(), &right.clone()).producer_view()
             ),
             Some(true)
         );
@@ -4439,8 +4437,10 @@ mod tests {
         // Pointer comparison never searches memory history, even when a
         // separate frame derivation could prove the cell unchanged.
         assert!(!classes.are_equal(&left, &right));
-        let separated = PureFactContext::new()
-            .assume_condition_field(OldConditionTerm::address_equal(other, cell.clone()), false);
+        let separated = PureFactContext::new().assume_condition_field(
+            StoredConditionTerm::address_equal(&other, &cell.clone()),
+            false,
+        );
         let load = |pointer: &Address| {
             let AddressBase::Symbolic(variable) = &pointer.base else {
                 unreachable!()
@@ -4587,10 +4587,10 @@ mod tests {
         let y = at(symbolic(805), 0);
         let lp = named_load(&memory, &p);
         let lq = named_load(&memory, &q);
-        let address = OldConditionTerm::address_equal(p, q);
+        let address = StoredConditionTerm::address_equal(&p, &q);
         let selected = [
-            (OldConditionTerm::address_equal(lp, x.clone()), true),
-            (OldConditionTerm::address_equal(lq, y.clone()), true),
+            (StoredConditionTerm::address_equal(&lp, &x.clone()), true),
+            (StoredConditionTerm::address_equal(&lq, &y.clone()), true),
         ];
         let mut context = PureFactContext::new().assume_condition_field(address.clone(), true);
         for (condition, value) in &selected {
@@ -4796,9 +4796,9 @@ mod boolean_cast_dependency_tests {
         let _session = crate::kernel::VerificationSession::enter();
         let native = OldMachineTerm::bool_cast(
             MachineIntegerType::Int32,
-            OldConditionTerm::AddressEqual(
-                Box::new(Address::symbolic(Variable(999462))),
-                Box::new(Address::symbolic(Variable(999463))),
+            StoredConditionTerm::written_address_equal(
+                &Address::symbolic(Variable(999462)),
+                &Address::symbolic(Variable(999463)),
             ),
         );
         let root = KernelTermImport::default()

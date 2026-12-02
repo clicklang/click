@@ -1156,7 +1156,7 @@ fn branch_join_typed_agreement_checks_alias_premises_and_access_width() {
     let right = intern_memory(before.store(alias.clone(), one()));
     let bare = PureFactContext::new();
     let separated = bare.clone().assume_condition_field(
-        OldConditionTerm::address_equal(alias, at(cell.base.clone(), 8)),
+        StoredConditionTerm::address_equal(&alias, &at(cell.base.clone(), 8)),
         true,
     );
     let query = |facts: &PureFactContext, bytes| {
@@ -1403,7 +1403,6 @@ fn retained_boolean_dependencies_keep_read_order_and_opaque_calls() {
     assert_eq!(expected.len(), 2);
     assert_eq!(native, expected);
     assert_eq!(shared, expected);
-    assert!(root.cached_condition_output().is_none());
 }
 
 #[test]
@@ -1420,20 +1419,17 @@ fn shared_offset_condition_resource_reads_keep_native_right_first_order() {
             4,
         )
     };
-    let source = OldConditionTerm::AddressOffsetEqual(
-        Box::new(AddressOffset::raw_add(
-            offset("global:g"),
-            offset("global:h"),
-        )),
-        Box::new(offset("local:f:i")),
+    let source = StoredConditionTerm::written_offset_equal(
+        &AddressOffset::raw_add(offset("global:g"), offset("global:h")),
+        &offset("local:f:i"),
     );
-    let root = KernelTermImport::default().condition(&source);
+    let root = KernelTermImport::default().stored_condition(&source);
     let mut expected = Vec::new();
     let mut actual = Vec::new();
-    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut expected);
+    collect_condition_operand_reads(source.operand_view(), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
     assert_eq!(expected.len(), 3);
-    let OldConditionTerm::AddressOffsetEqual(left, right) = &source else {
+    let Some([left, right]) = source.operand_view().written_offset_operands() else {
         unreachable!()
     };
     let mut ordered = Vec::new();
@@ -1464,14 +1460,14 @@ fn raw_pointer_condition_reads_keep_block_and_displacement_order() {
     ));
     let mut right = Address::loaded_value(&memory, &at(block("local:f:pointer_right"), 0));
     right.set_offset(offset("local:f:i"));
-    let source = OldConditionTerm::AddressEqual(Box::new(left), Box::new(right));
-    let root = KernelTermImport::default().condition(&source);
+    let source = StoredConditionTerm::written_address_equal(&left, &right);
+    let root = KernelTermImport::default().stored_condition(&source);
     let mut expected = Vec::new();
     let mut actual = Vec::new();
-    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut expected);
+    collect_condition_operand_reads(source.operand_view(), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
     assert_eq!(expected.len(), 5);
-    let OldConditionTerm::AddressEqual(left, right) = &source else {
+    let Some([left, right]) = source.operand_view().written_address_operands() else {
         unreachable!()
     };
     let mut ordered = Vec::new();
@@ -1502,25 +1498,23 @@ fn complete_pointer_conditions_keep_read_order() {
     ));
     let mut right = Address::loaded_value(&memory, &at(block("local:f:pointer_right"), 0));
     right.set_offset(offset("local:f:i"));
-    let source = OldConditionTerm::PointerEqual(
-        Box::new(
-            Pointer::new(left, ProgramType::Int32Pointer).with_element_count(
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    Box::new(at(block("local:f:count"), 0)),
-                    LoadKind::Bits64,
-                ),
+    let source = StoredConditionTerm::written_pointer_equal(
+        &Pointer::new(left, ProgramType::Int32Pointer).with_element_count(
+            OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Box::new(at(block("local:f:count"), 0)),
+                LoadKind::Bits64,
             ),
         ),
-        Box::new(Pointer::new(right, ProgramType::Int32Pointer)),
+        &Pointer::new(right, ProgramType::Int32Pointer),
     );
-    let root = KernelTermImport::default().condition(&source);
+    let root = KernelTermImport::default().stored_condition(&source);
     let mut expected = Vec::new();
     let mut actual = Vec::new();
-    collect_condition_operand_reads(BooleanOperandView::Native(&source), &mut expected);
+    collect_condition_operand_reads(source.operand_view(), &mut expected);
     collect_condition_operand_reads(BooleanOperandView::Shared(&root), &mut actual);
     assert_eq!(expected.len(), 6);
-    let OldConditionTerm::PointerEqual(left, right) = &source else {
+    let Some([left, right]) = source.operand_view().written_pointer_values() else {
         unreachable!()
     };
     let mut ordered = Vec::new();

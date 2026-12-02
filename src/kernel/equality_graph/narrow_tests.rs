@@ -216,7 +216,7 @@ fn check_narrow_store_equation(format: Ty) {
             .machine_arithmetic(format, &read)
             .unwrap();
         let empty = PureFactContext::new().assume_condition_field(
-            OldConditionTerm::address_equal(pointer.clone(), query.clone()),
+            StoredConditionTerm::address_equal(&pointer.clone(), &query.clone()),
             true,
         );
         assert!(
@@ -257,7 +257,7 @@ fn check_narrow_store_equation(format: Ty) {
                 &stored
             ));
             let after_alias = before_alias.assume_condition_field(
-                OldConditionTerm::address_equal(pointer.clone(), query.clone()),
+                StoredConditionTerm::address_equal(&pointer.clone(), &query.clone()),
                 true,
             );
             assert!(narrow_equal(

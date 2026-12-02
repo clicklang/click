@@ -318,7 +318,7 @@ impl BitvectorUnaryOp {
 /// A comparison or overflow test of two machine-integer operands, at the
 /// format that reads them. Equality, hashing and order read a 32-bit
 /// equality's format as `int32` (rule K6, [`CompareRelation::fact_format`]),
-/// as [`OldConditionTerm`]'s do; the format itself is kept for presentation.
+/// as [`StoredConditionTerm`]'s do; the format itself is kept for presentation.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum BitvectorComparisonOp {
     Compare(MachineIntegerType, CompareRelation),
@@ -793,7 +793,7 @@ mod tests {
             let (operator, operands) = field.producer_view().machine_predicate().unwrap();
             assert_eq!(operator, op, "{op:?}");
             assert_eq!(operator.format(), op.format());
-            assert!(field.root().unwrap().cached_condition_output().is_none());
+
             for (written, operand) in [left, right].iter().zip(operands) {
                 assert!(
                     crate::kernel::machine_operand_syntax_cmp(

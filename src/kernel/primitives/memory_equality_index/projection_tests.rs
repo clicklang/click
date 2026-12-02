@@ -133,10 +133,13 @@ fn fixture() -> (
             ),
             true,
         )
-        .assume_condition_field(OldConditionTerm::address_equal(slot, middle.clone()), true);
+        .assume_condition_field(
+            StoredConditionTerm::address_equal(&slot, &middle.clone()),
+            true,
+        );
     let branch = sibling
         .clone()
-        .assume_condition_field(OldConditionTerm::address_equal(middle, alias), true);
+        .assume_condition_field(StoredConditionTerm::address_equal(&middle, &alias), true);
     (head, definition, memory, branch, sibling)
 }
 

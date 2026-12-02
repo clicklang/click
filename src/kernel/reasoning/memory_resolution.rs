@@ -1865,7 +1865,7 @@ fn memory_resolution_uses_graph_offset_congruence_in_branch_scope() {
         )
     };
     let named = AddressOffset::variable(Variable(91_100));
-    let named_fact = OldConditionTerm::address_offset_equal(offset(2), named.clone());
+    let named_fact = StoredConditionTerm::address_offset_equal(&offset(2), &named.clone());
     let scalar_fact = StoredConditionTerm::int32_equal(scalar(1), scalar(2));
     let parent = PureFactContext::new().assume_condition_field(named_fact.clone(), true);
     let branch = parent
@@ -1916,8 +1916,8 @@ fn memory_resolution_uses_pointer_classes_across_blocks() {
             AddressOffset::constant(offset),
         )
     };
-    let first = OldConditionTerm::address_equal(pointer(0, 0), pointer(1, 4));
-    let second = OldConditionTerm::address_equal(pointer(1, 4), pointer(2, 8));
+    let first = StoredConditionTerm::address_equal(&pointer(0, 0), &pointer(1, 4));
+    let second = StoredConditionTerm::address_equal(&pointer(1, 4), &pointer(2, 8));
     let parent = PureFactContext::new().assume_condition_field(first, true);
     let branch = parent.clone().assume_condition_field(second.clone(), true);
     assert!(!pointers_proven_equal_for_memory_resolution(
@@ -5387,7 +5387,7 @@ fn offset_resolution_does_not_promote_wrapped_index_equality() {
     );
     assert_ne!(
         assumptions.decide_boolean_operand(
-            OldConditionTerm::address_offset_equal(sum, other).producer_view()
+            StoredConditionTerm::address_offset_equal(&sum, &other).producer_view()
         ),
         Some(true)
     );

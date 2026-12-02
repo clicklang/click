@@ -531,9 +531,9 @@ mod shared_query_tests {
                 StoredConditionTerm::from_root(root.clone()).unwrap(),
                 false,
             );
-            assert!(root.cached_condition_output().is_none());
+
             let output = range_domain_query(&source).unwrap().stored_condition();
-            assert!(root.cached_condition_output().is_none());
+
             output
         });
         assert_eq!(outputs[0], outputs[1]);

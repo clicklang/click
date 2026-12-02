@@ -9,8 +9,8 @@ use crate::kernel::MachineUnaryOp;
 use crate::kernel::unary_term;
 use crate::kernel::{
     Address, AddressBase, AddressOffset, BitvectorBinaryOp, BitvectorComparisonOp,
-    BitvectorUnaryOp, ComparisonOperator, FloatClassification, MemoryRange, OldConditionTerm,
-    OldMachineTerm, Proposition, Variable,
+    BitvectorUnaryOp, ComparisonOperator, FloatClassification, MemoryRange, OldMachineTerm,
+    Proposition, StoredConditionTerm, Variable,
 };
 use crate::kernel::{
     AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerComparisonOperator, IntegerTerm,
@@ -604,24 +604,32 @@ fn memory_erased_float_operand_key(
 }
 
 #[cfg(test)]
-fn memory_erased_condition_key(condition: &OldConditionTerm) -> MemoryErasedConditionKey {
-    match condition {
-        OldConditionTerm::PointerEqual(left, right) => MemoryErasedConditionKey::PointerEqual(
-            memory_erased_pointer_key(left),
-            memory_erased_pointer_key(right),
-        ),
+fn memory_erased_condition_key(condition: &StoredConditionTerm) -> MemoryErasedConditionKey {
+    condition
+        .operand_view()
+        .pointer_equality()
+        .expect("pointer equality")
+        .with_written(|pair| match pair {
+            crate::kernel::WrittenPointerEquality::Pointer([left, right]) => {
+                MemoryErasedConditionKey::PointerEqual(
+                    memory_erased_pointer_key(left),
+                    memory_erased_pointer_key(right),
+                )
+            }
 
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            MemoryErasedConditionKey::AddressOffsetEqual(
-                memory_erased_address_offset_key(left),
-                memory_erased_address_offset_key(right),
-            )
-        }
-        OldConditionTerm::AddressEqual(left, right) => MemoryErasedConditionKey::AddressEqual(
-            memory_erased_address_key(left),
-            memory_erased_address_key(right),
-        ),
-    }
+            crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
+                MemoryErasedConditionKey::AddressOffsetEqual(
+                    memory_erased_address_offset_key(left),
+                    memory_erased_address_offset_key(right),
+                )
+            }
+            crate::kernel::WrittenPointerEquality::Address([left, right]) => {
+                MemoryErasedConditionKey::AddressEqual(
+                    memory_erased_address_key(left),
+                    memory_erased_address_key(right),
+                )
+            }
+        })
 }
 
 #[cfg(test)]
@@ -3271,37 +3279,44 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
         alpha_work_checkpoint(bindings, 1)?;
         return None;
     }
-    let field;
-    let condition = match operand {
-        BooleanOperandView::Shared(root) => {
-            // The enclosing field supplies the spelling used by this proof key.
-            field = crate::kernel::KernelTermExport::condition(root).ok()?;
-            &field
-        }
-        BooleanOperandView::Native(written) => written,
-    };
     alpha_work_checkpoint(bindings, 1)?;
-    Some(match condition {
-        OldConditionTerm::AddressOffsetEqual(left, right) => AlphaConditionKey::AddressOffsetEqual(
-            alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
-            alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
-        ),
-        OldConditionTerm::PointerEqual(left, right) => AlphaConditionKey::PointerEqual(
-            Box::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
-                &ProgramValue::Pointer((**left).clone()),
-                bindings,
-                next_binder,
-            )?),
-            Box::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
-                &ProgramValue::Pointer((**right).clone()),
-                bindings,
-                next_binder,
-            )?),
-        ),
-        OldConditionTerm::AddressEqual(left, right) => AlphaConditionKey::AddressEqual(
-            alpha_pointer_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
-            alpha_pointer_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
-        ),
+    operand.pointer_equality()?.with_written(|pair| {
+        Some(match pair {
+            crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
+                AlphaConditionKey::AddressOffsetEqual(
+                    alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(
+                        left,
+                        bindings,
+                        next_binder,
+                    )?,
+                    alpha_pointer_offset_key_with_bindings::<ALLOW_LOADS>(
+                        right,
+                        bindings,
+                        next_binder,
+                    )?,
+                )
+            }
+            crate::kernel::WrittenPointerEquality::Pointer([left, right]) => {
+                AlphaConditionKey::PointerEqual(
+                    Box::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
+                        &ProgramValue::Pointer(left.clone()),
+                        bindings,
+                        next_binder,
+                    )?),
+                    Box::new(alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
+                        &ProgramValue::Pointer(right.clone()),
+                        bindings,
+                        next_binder,
+                    )?),
+                )
+            }
+            crate::kernel::WrittenPointerEquality::Address([left, right]) => {
+                AlphaConditionKey::AddressEqual(
+                    alpha_pointer_key_with_bindings::<ALLOW_LOADS>(left, bindings, next_binder)?,
+                    alpha_pointer_key_with_bindings::<ALLOW_LOADS>(right, bindings, next_binder)?,
+                )
+            }
+        })
     })
 }
 
@@ -5514,7 +5529,7 @@ mod machine_quantifier_identity_tests {
                         &quantified(native.clone(), truth),
                         &quantified(stored.clone(), truth)
                     ));
-                    assert!(stored.root().unwrap().cached_condition_output().is_none());
+
                     assert!(
                         !propositions_are_alpha_equal(
                             &quantified(native, !truth),
@@ -5595,7 +5610,6 @@ fn assert_stored_proposition_keys(
             MemoryErasedPropositionKey::Condition(expected.clone(), truth),
         );
     }
-    assert!(root.cached_condition_output().is_none());
 }
 
 #[cfg(test)]
@@ -5684,9 +5698,6 @@ mod boolean_atom_tests {
                 Some(AlphaPropositionKey::Condition(expected.clone(), truth))
             );
         }
-        for root in [&equation, &negation, &call] {
-            assert!(root.cached_condition_output().is_none());
-        }
     }
 
     #[test]
@@ -5759,11 +5770,6 @@ mod algebraic_condition_tests {
             });
         assert_ne!(forward, reversed);
         assert_eq!(stored[0].cmp(&stored[1]), forward.cmp(&reversed));
-        assert!(
-            stored
-                .iter()
-                .all(|term| term.root().unwrap().cached_condition_output().is_none())
-        );
     }
 }
 
@@ -5776,18 +5782,18 @@ mod offset_condition_tests {
         let mut keys = Vec::new();
         for width in [1, 8] {
             for unsigned in [false, true] {
-                let source = OldConditionTerm::AddressOffsetEqual(
-                    Box::new(AddressOffset::raw_add(
+                let source = StoredConditionTerm::written_offset_equal(
+                    &AddressOffset::raw_add(
                         AddressOffset::constant(0),
                         AddressOffset::scaled_int64_node(
                             OldMachineTerm::var(Variable(998600)),
                             width,
                             unsigned,
                         ),
-                    )),
-                    Box::new(AddressOffset::constant(0)),
+                    ),
+                    &AddressOffset::constant(0),
                 );
-                let root = crate::kernel::KernelTermImport::default().condition(&source);
+                let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
                 let expected = memory_erased_condition_key(&source);
                 let actual = memory_erased_boolean_operand_key(
                     crate::kernel::BooleanOperandView::Shared(&root),
@@ -5813,18 +5819,18 @@ mod raw_pointer_condition_tests {
             AddressBase::ExternalObject(Variable(998610)),
             AddressBase::FunctionSymbolic(Variable(998610)),
         ] {
-            let source = OldConditionTerm::AddressEqual(
-                Box::new(Address::new(
+            let source = StoredConditionTerm::written_address_equal(
+                &Address::new(
                     block,
                     AddressOffset::scaled_int64_node(
                         OldMachineTerm::var(Variable(998611)),
                         8,
                         true,
                     ),
-                )),
-                Box::new(Address::null()),
+                ),
+                &Address::null(),
             );
-            let root = crate::kernel::KernelTermImport::default().condition(&source);
+            let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
             let actual =
                 memory_erased_boolean_operand_key(crate::kernel::BooleanOperandView::Shared(&root));
             assert_eq!(actual, memory_erased_condition_key(&source));
@@ -5855,8 +5861,8 @@ mod complete_pointer_condition_tests {
                 OldMachineTerm::constant(4),
             ))),
         ] {
-            let source = OldConditionTerm::PointerEqual(Box::new(value), Box::new(a.clone()));
-            let root = crate::kernel::KernelTermImport::default().condition(&source);
+            let source = StoredConditionTerm::written_pointer_equal(&value, &a.clone());
+            let root = crate::kernel::KernelTermImport::default().stored_condition(&source);
             let actual =
                 memory_erased_boolean_operand_key(crate::kernel::BooleanOperandView::Shared(&root));
             assert_eq!(actual, memory_erased_condition_key(&source));

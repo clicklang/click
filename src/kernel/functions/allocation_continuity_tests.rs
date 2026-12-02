@@ -364,7 +364,7 @@ fn continuity_requires_both_the_allocation_base_and_size() {
             &OldMachineTerm::constant(4),
             &assumptions,
         ),
-        AllocationContinuity::Undecided(OldConditionTerm::address_equal(input, other)),
+        AllocationContinuity::Undecided(StoredConditionTerm::address_equal(&input, &other)),
     );
 }
 
@@ -467,9 +467,10 @@ fn allocation_companion_returns_through_a_proven_alias_only() {
     let alias = Address::symbolic(Variable(984_001));
     let output = ResourceFact::own_allocation(alias.clone(), 4);
     let missing = PureFactContext::new();
-    let proven = missing
-        .clone()
-        .assume_condition_field(OldConditionTerm::address_equal(alias, base.clone()), true);
+    let proven = missing.clone().assume_condition_field(
+        StoredConditionTerm::address_equal(&alias, &base.clone()),
+        true,
+    );
     let caller_events = caller.population_effects.creation.as_ref().unwrap();
     for (facts, accepted) in [(&missing, false), (&proven, true)] {
         let returned = transfer_population_call_facts(
@@ -506,8 +507,10 @@ fn a_return_alias_does_not_recreate_a_retired_cleanup_anchor() {
     callee.retire_population_storage(&base.base).unwrap();
     let alias = Address::symbolic(Variable(984_002));
     let output = ResourceFact::own_allocation(alias.clone(), 4);
-    let facts = PureFactContext::new()
-        .assume_condition_field(OldConditionTerm::address_equal(alias, base.clone()), true);
+    let facts = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::address_equal(&alias, &base.clone()),
+        true,
+    );
     let returned = transfer_population_call_facts(
         callee.clone(),
         &callee,

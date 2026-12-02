@@ -905,10 +905,7 @@ fn pointer_comparison_spelling_does_not_export_bounds_payloads() {
         let arguments = [ProgramExpression::value(ProgramValue::Pointer(
             value.clone(),
         ))];
-        let root = KernelTermImport::default().condition(&OldConditionTerm::PointerEqual(
-            Box::new(value.clone()),
-            Box::new(value),
-        ));
+        let root = StoredConditionTerm::written_pointer_equal(&value, &value).kernel_operand();
         let exports = KernelTermExport::machine_export_count();
         let (surface, work) = crate::instrumentation::measure_deterministic_work(|| {
             raise_kernel_term(

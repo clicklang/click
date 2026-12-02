@@ -878,11 +878,13 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
     if view.algebraic_equality().is_some() {
         return "algebraic equality";
     }
-    match view.native().as_ref() {
-        OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
-        OldConditionTerm::AddressOffsetEqual(_, _) => "pointer-offset equality",
-        OldConditionTerm::AddressEqual(_, _) => "pointer equality",
-    }
+    view.pointer_equality()
+        .expect("pointer equality")
+        .with_written(|pair| match pair {
+            crate::kernel::WrittenPointerEquality::Pointer([_, _]) => "pointer value equality",
+            crate::kernel::WrittenPointerEquality::Offset([_, _]) => "pointer-offset equality",
+            crate::kernel::WrittenPointerEquality::Address([_, _]) => "pointer equality",
+        })
 }
 
 /// A fact's shape with every memory label fresh: two facts that differ only
@@ -9142,17 +9144,6 @@ fn describe_pointer_value(value: &crate::kernel::Pointer) -> String {
     }
 }
 
-/// Nested shared predicates may carry a producer's selected operand spelling.
-pub(super) fn written_predicate_view(view: BooleanOperandView<'_>) -> BooleanOperandView<'_> {
-    match view {
-        BooleanOperandView::Shared(root) => root
-            .cached_condition_output()
-            .map(BooleanOperandView::Native)
-            .unwrap_or(view),
-        other => other,
-    }
-}
-
 fn describe_condition_with_context(
     view: BooleanOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
@@ -9160,7 +9151,6 @@ fn describe_condition_with_context(
     if let Some(logical) = describe_logical_condition(view) {
         return logical;
     }
-    let view = written_predicate_view(view);
     if let Some((format, relation, operands)) = view.comparison() {
         let [left, right] = operands;
         let symbol = relation.program_symbol();
@@ -9199,24 +9189,26 @@ fn describe_condition_with_context(
     if let Some(predicate) = view.float_predicate() {
         return describe_float_condition(predicate);
     }
-    match view.native().as_ref() {
-        OldConditionTerm::PointerEqual(left, right) => format!(
-            "{} == {}",
-            describe_pointer_value(left),
-            describe_pointer_value(right)
-        ),
+    view.pointer_equality()
+        .expect("pointer equality")
+        .with_written(|pair| match pair {
+            crate::kernel::WrittenPointerEquality::Pointer([left, right]) => format!(
+                "{} == {}",
+                describe_pointer_value(left),
+                describe_pointer_value(right)
+            ),
 
-        OldConditionTerm::AddressOffsetEqual(left, right) => format!(
-            "{} == {}",
-            describe_pointer_offset(left),
-            describe_pointer_offset(right)
-        ),
-        OldConditionTerm::AddressEqual(left, right) => format!(
-            "{} == {}",
-            describe_pointer(left, parameter_binding),
-            describe_pointer(right, parameter_binding)
-        ),
-    }
+            crate::kernel::WrittenPointerEquality::Offset([left, right]) => format!(
+                "{} == {}",
+                describe_pointer_offset(left),
+                describe_pointer_offset(right)
+            ),
+            crate::kernel::WrittenPointerEquality::Address([left, right]) => format!(
+                "{} == {}",
+                describe_pointer(left, parameter_binding),
+                describe_pointer(right, parameter_binding)
+            ),
+        })
 }
 
 fn describe_overflow_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
@@ -9893,10 +9885,7 @@ mod wide_pointer_description_tests {
         };
         let (s, t) = (slice(985_500, 985_501), slice(985_502, 985_503));
         let described = describe_condition_with_context(
-            BooleanOperandView::Native(&OldConditionTerm::PointerEqual(
-                Box::new(s.clone()),
-                Box::new(t.clone()),
-            )),
+            (StoredConditionTerm::written_pointer_equal(&s.clone(), &t.clone())).operand_view(),
             ParameterBinding::default(),
         );
         assert_eq!(
@@ -9906,10 +9895,7 @@ mod wide_pointer_description_tests {
         );
         assert!(described.contains(" == "), "{described}");
         let thin = describe_condition_with_context(
-            BooleanOperandView::Native(&OldConditionTerm::PointerEqual(
-                Box::new(s.as_ptr()),
-                Box::new(t.as_ptr()),
-            )),
+            (StoredConditionTerm::written_pointer_equal(&s.as_ptr(), &t.as_ptr())).operand_view(),
             ParameterBinding::default(),
         );
         assert!(!thin.contains("from_raw_parts"), "{thin}");

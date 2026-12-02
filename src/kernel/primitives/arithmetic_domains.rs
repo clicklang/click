@@ -2,7 +2,7 @@
 //! operation's explicit operands; deciding these propositions is separate.
 use super::*;
 
-impl OldConditionTerm {
+impl StoredConditionTerm {
     /// The two ordinary equalities describing the exceptional signed quotient
     /// or remainder pair. C promotes narrow operands before reaching this helper.
     pub(crate) fn signed_division_exception_tests(
@@ -52,7 +52,7 @@ impl Proposition {
         right: &OldMachineTerm,
     ) -> Self {
         let [minimum, minus_one] =
-            OldConditionTerm::signed_division_exception_tests(format, left, right);
+            StoredConditionTerm::signed_division_exception_tests(format, left, right);
         Self::Or(
             Box::new(Self::condition_is(minimum, false)),
             Box::new(Self::condition_is(minus_one, false)),
