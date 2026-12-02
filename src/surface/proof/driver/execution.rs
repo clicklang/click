@@ -2622,6 +2622,18 @@ fn try_check_structural_function_proof_inner<'a>(
                 }
                 proof = proof.with_execution_tactic_index(*index)?;
                 let scope = proof.begin_open(resource.clone(), *source_index)?;
+                if let Some(terminal) = driven!(try_finish_through_open_scope(
+                    &scope,
+                    body,
+                    continuation,
+                    staged_expansion_capture.as_mut(),
+                    proof_site.as_ref(),
+                    owning_source_index,
+                )) {
+                    proof = terminal;
+                    current = &DONE_PROOF;
+                    continue;
+                }
                 let scope = driven!(advance_checked_open_scope(
                     scope,
                     body,
@@ -6360,6 +6372,102 @@ fn advance_linear_open_scope<'a>(
         }
     }
     Ok(Ok(scope))
+}
+
+/// A direct split in a function's resource scope can finish one arm
+/// while its sibling restores the instance and takes the outer continuation.
+#[allow(clippy::too_many_arguments)]
+fn try_finish_through_open_scope<'a>(
+    scope: &ProofScope<'a>,
+    body: &InternalProofNode,
+    outside: &InternalProofNode,
+    expansion_capture: Option<&mut ExpansionCapture>,
+    proof_site: Option<&ProofSite>,
+    owning_source_index: usize,
+) -> Driven<Option<Proof<'a>>> {
+    if !scope.has_named_restoration() {
+        return Ok(Ok(None));
+    }
+    let InternalProofNode::If {
+        index,
+        condition,
+        ensuring,
+        then_branch,
+        else_branch,
+        continuation,
+        ..
+    } = body
+    else {
+        return Ok(Ok(None));
+    };
+    let arms = [then_branch.as_ref(), else_branch.as_ref()];
+    let (finishing_then, site) = match arms.map(direct_finish_site) {
+        [Some(site), None] => (true, site),
+        [None, Some(site)] => (false, site),
+        _ => return Ok(Ok(None)),
+    };
+    let mut capture = expansion_capture.as_deref().cloned();
+    let scope = scope.with_execution_tactic_index(*index)?;
+    let scope = if ensuring.is_some() {
+        scope.prepare_entry_interface()?
+    } else {
+        scope
+    };
+    let (split, record) = scope.split_execution_if(condition.clone())?;
+    let private = driven!(advance_finishing_function_arm(
+        split.focus_execution_if_arm(&record, finishing_then)?,
+        None,
+        arms[usize::from(!finishing_then)],
+        site,
+        0,
+        capture.as_mut(),
+        proof_site,
+        owning_source_index,
+        0,
+    ));
+    let private = scope.restore_open_split_arm(private, false)?;
+    let continuing = driven!(advance_focused_execution_region(
+        private.focus_execution_if_arm(&record, !finishing_then)?,
+        None,
+        arms[usize::from(finishing_then)],
+        capture.as_mut(),
+        proof_site,
+        owning_source_index,
+        0,
+    ));
+    let continuing = if let Some(assertions) = ensuring {
+        continuing.check_sole_arm_interface(assertions)?
+    } else {
+        continuing
+    };
+    let continuing = driven!(advance_focused_execution_region(
+        continuing,
+        None,
+        continuation,
+        capture.as_mut(),
+        proof_site,
+        owning_source_index,
+        0,
+    ));
+    if continuing.is_at_function_exit() {
+        return Ok(Ok(None));
+    }
+    let continuing = scope.restore_open_split_arm(continuing, true)?;
+    let continuing = driven!(advance_focused_execution_region(
+        continuing,
+        None,
+        outside,
+        capture.as_mut(),
+        proof_site,
+        owning_source_index,
+        0,
+    ));
+    let terminal = driven!(finish_terminal_if_arm(continuing));
+    let closed = scope.finish_open_split(&record, terminal)?;
+    if let (Some(destination), Some(capture)) = (expansion_capture, capture) {
+        *destination = capture;
+    }
+    Ok(Ok(Some(closed)))
 }
 
 /// Run the continuing arm's tail in the same resource scope, then let

@@ -342,8 +342,11 @@ several continuing constructors. The continuation runs once on the joined
 state. A direct `if`, `cases`, or `match` arm in `maintain` can finish the
 iteration. In a maintenance `match`, multiple continuing constructors can
 share one checked continuation while finishing constructors prove the
-iteration separately. Routing through other nested scopes remains part of
-this design.
+iteration separately. In a function's resource scope, a direct logical arm
+can finish when all paths complete execution within the scope. With a named
+resource, a direct proof `if` can also leave one continuing arm that restores
+the resource and carries on outside the block. Routing through other nested
+scopes remains part of this design.
 See [the current tactic reference](../reference/tactics/index.md#what-facts-survive-a-join).
 
 ## Observable facts

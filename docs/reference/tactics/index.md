@@ -759,7 +759,7 @@ carries fields: each arm supplies the instance it has bound to `name`, the join
 gives `name` a fresh model, and the interface's `fact` entries are what the
 proof knows about it (`mdtests/branch_ensuring_named_resource.md`).
 
-Write `finish();` in the initial tactic sequence of a direct C branch arm.
+Write `finish();` directly in a C branch arm.
 Its remaining tactics can step through the rest of the C arm and the shared
 code privately. They prove the function's postconditions or, in `maintain`,
 finish the enclosing iteration. Only an arm that rejoins owes the branch's
@@ -3107,7 +3107,10 @@ the shared returned state can rejoin inside the scope as well. See
 A direct `finish()` arm of `if`, `cases`, or
 `match` can prove the enclosing function's goals when the remaining execution
 of each path is proved within the scope. The resource is restored on every
-exit. See `mdtests/finishing_inside_with_checks_resource_restoration.md`.
+exit. A direct proof `if` on a named resource can also leave a continuing
+arm that restores the resource and carries on outside the block. See
+`mdtests/finishing_inside_with_checks_resource_restoration.md` and
+`mdtests/finishing_with_arm_leaves_an_outer_continuation.md`.
 
 **Failure, checking, and tools:**
 

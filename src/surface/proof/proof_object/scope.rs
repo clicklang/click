@@ -870,6 +870,79 @@ impl<'a> ProofScope<'a> {
         }
     }
 
+    /// Restore the resource on one checked path without replacing its split
+    /// lineage. The containing `with` certificate is assembled at the join.
+    pub(in crate::surface::proof) fn restore_open_split_arm(
+        &self,
+        arm: Proof<'a>,
+        emit_fold: bool,
+    ) -> Result<Proof<'a>, ClickError> {
+        let ProofScopeStructure::Open {
+            resource,
+            source_index,
+            restoration,
+        } = self.structure.as_ref()
+        else {
+            return Err(self.root.step_error("expected a resource scope"));
+        };
+        if emit_fold && let OpenResourceRestoration::Named(instance) = restoration {
+            return if arm.holds_open_instance(instance)? {
+                Ok(arm)
+            } else {
+                arm.apply_explicit_open_instance_fold(resource, instance)
+            };
+        }
+        let mut scope = self.clone();
+        scope.body = arm.clone();
+        let restored = scope.close_open_scope_from(&arm, resource, *source_index, restoration)?;
+        Ok(arm.with_kernel_state(restored.state))
+    }
+
+    pub(in crate::surface::proof) fn has_named_restoration(&self) -> bool {
+        matches!(
+            self.structure.as_ref(),
+            ProofScopeStructure::Open {
+                restoration: OpenResourceRestoration::Named(_),
+                ..
+            }
+        )
+    }
+
+    /// Both arms have restored the open resource. Record the shared suffix
+    /// in its sole reachable arm, after that arm's explicit restoration.
+    pub(in crate::surface::proof) fn finish_open_split(
+        &self,
+        record: &ExecutionProofCaseSplit<'a>,
+        terminal: Proof<'a>,
+    ) -> Result<Proof<'a>, ClickError> {
+        let ProofScopeStructure::Open { resource, .. } = self.structure.as_ref() else {
+            return Err(self.root.step_error("expected a resource scope"));
+        };
+        let [left, right] =
+            terminal.partition_steps_since(&record.marker, record.split, record.arm_branches)?;
+        let scope_step = record.case_condition.step(
+            None,
+            ProofCertificate::from_steps(left)?,
+            ProofCertificate::from_steps(right)?,
+        );
+        let closed = terminal.join_focused_execution_if_terminal(record)?;
+        let node = ProofNode::step_child(
+            &self.root.node,
+            closed.focused_branch_id(),
+            Arc::new(ProofStep::Open {
+                resource: resource.clone(),
+                proof: Box::new(ProofCertificate::from_steps(vec![scope_step])?),
+                deferred_tail: None,
+            }),
+        );
+        Ok(Proof {
+            site: self.root.site.clone(),
+            context: self.root.context.clone(),
+            state: closed.state,
+            node,
+        })
+    }
+
     /// Closes this `with` scope from `body`, this scope's body or one that
     /// has gone on to prove a body fact the closing fold leaves open; the
     /// recorded scope keeps this scope's own body. At function exit the
