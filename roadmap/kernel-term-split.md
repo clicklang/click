@@ -1250,6 +1250,10 @@ Integer observations of addresses share a key by numeric address and keep the
 selected object declaration. A sibling memory store can advance without changing
 the address or written read point recovered from another branch.
 
+Preservation and resource field lookup tables keep their selected retained
+values. Native and typed probes share the same keys. Each selected value keeps
+its own written point, and nested scopes restore the caller's observations.
+
 Stored binary operations with written leaves keep their operator, format and
 two typed operands. Unsized argument slots use the same producer and can
 compare or hash it before any caller requests a written machine word.
