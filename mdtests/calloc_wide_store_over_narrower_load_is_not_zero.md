@@ -26,5 +26,5 @@ int32 f() {
 ```
 
 ```expect
-fail: result == 0; left side evaluated to at(statement(4).exit, r), right side evaluated to 0
+fail: result == 0; left side evaluated to at(statement(3).exit, p[1]), right side evaluated to 0
 ```

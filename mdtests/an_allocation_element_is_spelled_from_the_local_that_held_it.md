@@ -1,12 +1,11 @@
 # An address inside an allocation is spelled from the local that held it
 
 After `free(p)` no local holds the allocation, but `p` held it at recorded
-points. The refusal's goal, its premises and its proof context all name
-values by what a local held at a recorded point, written by the statement
-that point ends: the value read is `at(statement(4).exit, r)`, the freed
-allocation is `at(statement(1).exit, p)`, and the byte the store changed, five
-bytes into it, is `*((char *)at(statement(1).exit, p) + 5)`, rather than
-report-local `<pointer A>` placeholders.
+points. The refusal's goal names the value read by what a local held at a
+recorded point: the element is read at the point the byte store left it,
+written by the statement that point ends, through the local `p` that held
+the allocation, `at(statement(3).exit, p[k])`, rather than a report-local
+`<pointer A>` placeholder.
 
 ```c filename=an_allocation_element_is_spelled_from_the_local_that_held_it.c
 int32 f(int32 k) {
@@ -31,5 +30,5 @@ int32 f(int32 k) {
 ```
 
 ```expect
-fail: goal: at(statement(4).exit, r) == 0
+fail: goal: at(statement(3).exit, p[k]) == 0
 ```

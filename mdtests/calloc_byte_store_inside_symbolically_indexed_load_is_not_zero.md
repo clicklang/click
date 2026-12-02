@@ -28,5 +28,5 @@ int32 f(int32 k) {
 ```
 
 ```expect
-fail: result == 0; left side evaluated to at(statement(4).exit, r), right side evaluated to 0
+fail: result == 0; left side evaluated to at(statement(3).exit, p[k]), right side evaluated to 0
 ```
