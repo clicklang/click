@@ -10,7 +10,7 @@ use crate::kernel::{MachineBinaryOp, MachineIntegerType};
 fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
     use crate::kernel::Variable;
     for size in [16, 64, 256, 1024] {
-        let mut operand = OldMachineTerm::Variable(Variable(149_002));
+        let mut operand = OldMachineTerm::var(Variable(149_002));
         for _ in 0..size {
             operand = OldMachineTerm::Binary {
                 format: MachineIntegerType::Int64,
@@ -42,7 +42,7 @@ fn wide_cast_construction_and_validation_do_constant_work_on_large_operands() {
 fn symbolic_modulo_conversion_work_is_independent_of_operand_depth() {
     for right_nested in [false, true] {
         for size in [16, 64, 256, 1024] {
-            let mut term = OldMachineTerm::Variable(super::super::super::Variable(138_002));
+            let mut term = OldMachineTerm::var(super::super::super::Variable(138_002));
             for _ in 0..size {
                 let one = OldMachineTerm::uint64_constant(1);
                 term = if right_nested {
@@ -154,13 +154,13 @@ fn sign_cast_construction_and_word_reads_do_constant_work_on_deep_operands() {
     use crate::kernel::Variable;
     let mut observe_works = Vec::new();
     for size in [16, 64, 256, 1024] {
-        let mut operand = OldMachineTerm::Variable(Variable(149_003));
+        let mut operand = OldMachineTerm::var(Variable(149_003));
         for _ in 0..size {
             operand = binary_node!(
                 Int32,
                 Add,
                 Box::new(operand),
-                Box::new(OldMachineTerm::Variable(Variable(149_004))),
+                Box::new(OldMachineTerm::var(Variable(149_004))),
             );
         }
         let (cast, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -238,13 +238,13 @@ fn sign_cast_construction_and_word_reads_do_constant_work_on_deep_operands() {
 fn narrow_widening_construction_and_word_reads_do_constant_work_on_deep_operands() {
     use crate::kernel::Variable;
     for size in [16, 64, 256, 1024] {
-        let mut sum = OldMachineTerm::Variable(Variable(149_005));
+        let mut sum = OldMachineTerm::var(Variable(149_005));
         for _ in 0..size {
             sum = binary_node!(
                 Int32,
                 Add,
                 Box::new(sum),
-                Box::new(OldMachineTerm::Variable(Variable(149_006))),
+                Box::new(OldMachineTerm::var(Variable(149_006))),
             );
         }
         // A narrow value over a deep word: the C narrowing of the sum.
@@ -350,7 +350,7 @@ fn wide_address(terms: u64) -> crate::kernel::Address {
     for term in 0..terms {
         offset = AddressOffset::add(
             offset,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(149_100 + term)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(149_100 + term)), 4),
         );
     }
     crate::kernel::Address::new(

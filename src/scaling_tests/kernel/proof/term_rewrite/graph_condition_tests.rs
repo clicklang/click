@@ -49,7 +49,7 @@ fn graph_condition_reduction_scales_with_the_expression_not_ambient_facts() {
 fn int32_guard_queries_ignore_unrelated_graph_equalities() {
     for size in [16u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
-        let var = |id| OldMachineTerm::Variable(Variable(id));
+        let var = |id| OldMachineTerm::var(Variable(id));
         let mut graph = EqualityGraph::default();
         graph.add_int32_equality(&var(1), &var(2));
         for i in 0..size {

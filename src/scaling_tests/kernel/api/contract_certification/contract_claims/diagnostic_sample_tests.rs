@@ -8,7 +8,7 @@ fn contract_refusal_sample_ignores_unprinted_facts() {
         for index in 0..size {
             context = context.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(650_000 + index)),
+                    OldMachineTerm::var(Variable(650_000 + index)),
                     OldMachineTerm::constant(1000),
                 ),
                 true,

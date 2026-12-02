@@ -9,7 +9,7 @@ fn return_join_visits_fact_suffixes() {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(id))),
+                left: Box::new(OldMachineTerm::var(Variable(id))),
                 right: Box::new(OldMachineTerm::constant(0)),
             },
             true,

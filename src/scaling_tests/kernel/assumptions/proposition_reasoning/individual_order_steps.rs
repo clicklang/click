@@ -25,7 +25,7 @@ fn individual_order_steps_keep_growing_shared_endpoints() {
                     .assume_condition_field(
                         StoredConditionTerm::signed_less_equal(
                             0u32.into(),
-                            OldMachineTerm::Variable(Variable(996000 + index)),
+                            OldMachineTerm::var(Variable(996000 + index)),
                         ),
                         true,
                     )

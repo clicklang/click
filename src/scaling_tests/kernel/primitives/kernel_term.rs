@@ -69,7 +69,7 @@ fn machine_term_bridge_is_linear_in_explicit_tree_size() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(920_000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut bits = OldMachineTerm::Variable(Variable(921_000));
+            let mut bits = OldMachineTerm::var(Variable(921_000));
             for i in 0..size {
                 bits = OldMachineTerm::Binary {
                     format: MachineIntegerType::Int32,
@@ -103,7 +103,7 @@ fn specialized_cast_bridge_is_linear_beside_unrelated_terms() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(930_000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut bits = OldMachineTerm::Variable(Variable(931_000));
+            let mut bits = OldMachineTerm::var(Variable(931_000));
             for _ in 0..size {
                 bits = OldMachineTerm::legacy_cast(
                     MachineCastSpelling::UInt32From64,
@@ -136,7 +136,7 @@ fn machine_observation_bridge_scales_with_its_explicit_operand() {
             .map(|i| KernelTerm::variable(KernelType::Integer, Variable(940_000 + i)))
             .collect::<Vec<_>>();
         for size in [16, 64, 256] {
-            let mut bits = OldMachineTerm::Variable(Variable(941_000));
+            let mut bits = OldMachineTerm::var(Variable(941_000));
             for _ in 0..size {
                 bits = OldMachineTerm::Binary {
                     format: MachineIntegerType::Int32,
@@ -577,8 +577,8 @@ fn conditional_observation_retyping_matches_native_import_without_expanding_dags
     let _session = crate::kernel::VerificationSession::enter();
     let unsigned = MachineIntegerType::UInt32;
     let signed = MachineIntegerType::Int32;
-    let a = OldMachineTerm::Variable(Variable(995910));
-    let b = OldMachineTerm::Variable(Variable(995911));
+    let a = OldMachineTerm::var(Variable(995910));
+    let b = OldMachineTerm::var(Variable(995911));
     let guard = StoredConditionTerm::unsigned_less_equal(a.clone(), b.clone());
     let native = OldMachineTerm::If {
         condition: guard.clone(),
@@ -1168,7 +1168,7 @@ fn common_boolean_identity_visits_shared_connectives_once() {
             KernelTermImport::default().condition(&OldConditionTerm::Compare {
                 format,
                 relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(964_099))),
+                left: Box::new(OldMachineTerm::var(Variable(964_099))),
                 right: Box::new(OldMachineTerm::constant(1)),
             })
         };
@@ -1268,7 +1268,7 @@ fn boolean_substitution_reuses_overlapping_arithmetic_operands() {
                 crate::kernel::reasoning::substitute_bitvector_variable_in_common_condition(
                     &condition,
                     source,
-                    &OldMachineTerm::Variable(Variable(971_152)),
+                    &OldMachineTerm::var(Variable(971_152)),
                 )
                 .unwrap();
             assert_ne!(result, condition);

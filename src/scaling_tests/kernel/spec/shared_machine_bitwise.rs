@@ -8,7 +8,7 @@ fn retained_bitwise_masks_scale_without_exporting_prefixes() {
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
         let mut root: SpecValue =
-            ProgramValue::UInt64(OldMachineTerm::Variable(Variable(993470))).into();
+            ProgramValue::UInt64(OldMachineTerm::var(Variable(993470))).into();
         let mask: SpecValue = ProgramValue::UInt64(OldMachineTerm::uint64_constant(!3)).into();
         let tag: SpecValue = ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)).into();
         let exports = KernelTermExport::machine_export_count();
@@ -37,10 +37,10 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
         let mut root = KernelTermImport::default()
-            .machine(format, &OldMachineTerm::Variable(Variable(993480)));
+            .machine(format, &OldMachineTerm::var(Variable(993480)));
         for index in 1..size {
             let next = KernelTermImport::default()
-                .machine(format, &OldMachineTerm::Variable(Variable(993480 + index)));
+                .machine(format, &OldMachineTerm::var(Variable(993480 + index)));
             root = KernelTerm::machine_binary_shared(
                 format,
                 MachineBinaryOp::BitwiseXor,
@@ -49,7 +49,7 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
         }
         let left: SpecValue = root.into();
         let right: SpecValue =
-            ProgramValue::UInt32(OldMachineTerm::Variable(Variable(993480))).into();
+            ProgramValue::UInt32(OldMachineTerm::var(Variable(993480))).into();
         let mut execution = ExecutionBudget::new();
         let budget = SpecEvaluation::logical(&mut execution);
         let exports = KernelTermExport::machine_export_count();
@@ -64,7 +64,7 @@ fn retained_xor_normalizes_only_its_selected_component_without_exports() {
         let expected = OldMachineTerm::bitwise_xor_at(
             format,
             native,
-            OldMachineTerm::Variable(Variable(993480)),
+            OldMachineTerm::var(Variable(993480)),
         );
         assert_eq!(
             SpecValue::from(result.value).into_native(),
@@ -85,14 +85,14 @@ fn retained_tag_facts_use_constant_work_in_growing_contexts() {
     for size in [16u64, 64, 256] {
         let _session = VerificationSession::enter();
         let f = MachineIntegerType::UInt64;
-        let word = OldMachineTerm::Variable(Variable(995610));
-        let tag = OldMachineTerm::Variable(Variable(995611));
+        let word = OldMachineTerm::var(Variable(995610));
+        let tag = OldMachineTerm::var(Variable(995611));
         let mut context = PureFactContext::new();
         for n in 0..size {
             for variable in [Variable(995612 + n), Variable(995610)] {
                 context = context.assume_condition_field(
                     StoredConditionTerm::unsigned_less_equal(
-                        OldMachineTerm::Variable(variable),
+                        OldMachineTerm::var(variable),
                         OldMachineTerm::uint32_constant(1000 + n as u32),
                     ),
                     true,
@@ -133,7 +133,7 @@ fn retained_bitwise_operations_do_not_export_growing_arithmetic_operands() {
             let _session = VerificationSession::enter();
             let mut root = KernelTerm::retained_machine_operand(
                 f,
-                MachineOperandView::Old(&OldMachineTerm::Variable(Variable(995615))),
+                MachineOperandView::Old(&OldMachineTerm::var(Variable(995615))),
             );
             let one = KernelTerm::retained_machine_operand(
                 f,
@@ -141,7 +141,7 @@ fn retained_bitwise_operations_do_not_export_growing_arithmetic_operands() {
                     &crate::kernel::machine_integer::range::constant_word(f, &1.into()).unwrap(),
                 ),
             );
-            let right = input(f, &OldMachineTerm::Variable(Variable(995616)), true);
+            let right = input(f, &OldMachineTerm::var(Variable(995616)), true);
             let exports = KernelTermExport::machine_export_count();
             let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
                 for _ in 0..size {

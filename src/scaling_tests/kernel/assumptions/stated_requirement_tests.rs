@@ -15,7 +15,7 @@ fn stated_query_work_is_independent_of_unrelated_facts() {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(300))),
+                left: Box::new(OldMachineTerm::var(Variable(300))),
                 right: Box::new(OldMachineTerm::constant(5)),
             },
             true,
@@ -29,7 +29,7 @@ fn stated_query_work_is_independent_of_unrelated_facts() {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(Variable(20_000 + index))),
+                left: Box::new(OldMachineTerm::var(Variable(20_000 + index))),
                 right: Box::new(OldMachineTerm::constant(index as u32)),
             },
             true,
@@ -129,7 +129,7 @@ fn stated_index_keys_each_fact_once_and_only_when_asked() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.7s in the parallel gate"]
 fn a_32_bit_equality_is_one_fact_at_either_signedness() {
-    let x = OldMachineTerm::Variable(Variable(31_000));
+    let x = OldMachineTerm::var(Variable(31_000));
     let equality = |format, right: u32| OldConditionTerm::Compare {
         format,
         relation: CompareRelation::Equal,
@@ -148,7 +148,7 @@ fn a_32_bit_equality_is_one_fact_at_either_signedness() {
                     OldConditionTerm::Compare {
                         format: MachineIntegerType::UInt32,
                         relation: CompareRelation::Equal,
-                        left: Box::new(OldMachineTerm::Variable(Variable(
+                        left: Box::new(OldMachineTerm::var(Variable(
                             32_000 + u64::from(index),
                         ))),
                         right: Box::new(OldMachineTerm::constant(index)),
@@ -192,7 +192,7 @@ fn a_32_bit_equality_is_one_fact_at_either_signedness() {
 fn arithmetic_evaluation_domains_do_not_force_unrelated_stated_facts() {
     use crate::kernel::machine_integer::{Operation, definedness};
     let format = MachineIntegerType::Int32;
-    let index = OldMachineTerm::Variable(Variable(880_000));
+    let index = OldMachineTerm::var(Variable(880_000));
     let exact = Operation::Add.exact(
         IntegerTerm::from_machine(format, index.clone()).unwrap(),
         IntegerTerm::constant(1.into()),

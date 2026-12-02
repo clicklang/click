@@ -8,8 +8,8 @@ use super::*;
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn uint64_successor_certificates_require_the_strict_guard_and_ignore_unrelated_facts() {
-    let i = OldMachineTerm::Variable(Variable(980001));
-    let n = OldMachineTerm::Variable(Variable(980002));
+    let i = OldMachineTerm::var(Variable(980001));
+    let n = OldMachineTerm::var(Variable(980002));
     let next = OldMachineTerm::uint64_add(i.clone(), OldMachineTerm::uint64_constant(1));
     let guard = Proposition::condition_is(
         StoredConditionTerm::uint64_less_than(i.clone(), n.clone()),
@@ -32,7 +32,7 @@ fn uint64_successor_certificates_require_the_strict_guard_and_ignore_unrelated_f
         premises.extend((0..size).map(|k| {
             Proposition::condition_is(
                 StoredConditionTerm::uint64_less_than(
-                    OldMachineTerm::Variable(Variable(990000 + k)),
+                    OldMachineTerm::var(Variable(990000 + k)),
                     OldMachineTerm::uint64_constant(17),
                 ),
                 true,
@@ -73,8 +73,8 @@ fn uint64_successor_certificates_require_the_strict_guard_and_ignore_unrelated_f
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn uint64_truncation_certificates_require_full_width_bounds() {
-    let i = OldMachineTerm::Variable(Variable(981011));
-    let n = OldMachineTerm::Variable(Variable(981012));
+    let i = OldMachineTerm::var(Variable(981011));
+    let n = OldMachineTerm::var(Variable(981012));
     let low_i = OldMachineTerm::uint32_from_64(i.clone());
     let low_n = OldMachineTerm::uint32_from_64(n.clone());
     let guard = Proposition::condition_is(
@@ -98,7 +98,7 @@ fn uint64_truncation_certificates_require_full_width_bounds() {
         available.extend((0..size).map(|k| {
             Proposition::condition_is(
                 StoredConditionTerm::uint64_less_equal(
-                    OldMachineTerm::Variable(Variable(982000 + k)),
+                    OldMachineTerm::var(Variable(982000 + k)),
                     OldMachineTerm::uint64_constant(1000),
                 ),
                 true,
@@ -172,7 +172,7 @@ fn uint64_truncation_certificates_require_full_width_bounds() {
 fn retained_conditional_sums_normalize_from_selected_conditions() {
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
     use crate::kernel::proof::PureFactStore;
-    let selected_index = OldMachineTerm::Variable(Variable(994_001));
+    let selected_index = OldMachineTerm::var(Variable(994_001));
     let guard = Proposition::condition_is(
         StoredConditionTerm::uint64_equal(
             selected_index.clone(),

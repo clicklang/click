@@ -33,7 +33,7 @@ fn retained_materialization_equality_keeps_growing_indices_shared() {
     let root = |v| {
         KernelTerm::retained_machine_operand(
             format,
-            MachineOperandView::Old(&OldMachineTerm::Variable(Variable(v))),
+            MachineOperandView::Old(&OldMachineTerm::var(Variable(v))),
         )
     };
     let mut samples = Vec::new();

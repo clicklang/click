@@ -335,7 +335,7 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
                     relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::Variable(variable)),
+                    left: Box::new(OldMachineTerm::var(variable)),
                     right: Box::new(load.clone()),
                 },
                 true,
@@ -348,7 +348,7 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
             OldConditionTerm::Compare {
                 format: MachineIntegerType::Int32,
                 relation: CompareRelation::Equal,
-                left: Box::new(OldMachineTerm::Variable(reads[0].0)),
+                left: Box::new(OldMachineTerm::var(reads[0].0)),
                 right: Box::new(reads[1].1.clone()),
             },
             true,
@@ -359,7 +359,7 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
                 Int32,
                 Add,
                 Box::new(sum),
-                Box::new(OldMachineTerm::Variable(*variable)),
+                Box::new(OldMachineTerm::var(*variable)),
             )
         });
         let goal = Proposition::condition_is(

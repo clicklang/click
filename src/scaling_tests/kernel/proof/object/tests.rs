@@ -464,7 +464,7 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
                 .map(|i| Proposition::Predicate {
                     name: format!("unrelated_match_{i}"),
                     arguments: vec![Term::Bitvector32(
-                        OldMachineTerm::Variable(Variable(i)).into(),
+                        OldMachineTerm::var(Variable(i)).into(),
                     )],
                 })
                 .collect::<Vec<_>>(),
@@ -475,8 +475,8 @@ fn pure_match_and_payload_freshening_ignore_unrelated_facts() {
                 ProofObligation::Proposition(PropositionObligation::new(
                     Proposition::condition_is(
                         crate::kernel::StoredConditionTerm::int32_equal(
-                            OldMachineTerm::Variable(Variable(1)),
-                            OldMachineTerm::Variable(Variable(1)),
+                            OldMachineTerm::var(Variable(1)),
+                            OldMachineTerm::var(Variable(1)),
                         ),
                         true,
                     ),
@@ -547,7 +547,7 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
     let binder = Variable(186);
     let body = Proposition::Predicate {
         name: "holds".into(),
-        arguments: vec![Term::Bitvector32(OldMachineTerm::Variable(binder).into())],
+        arguments: vec![Term::Bitvector32(OldMachineTerm::var(binder).into())],
     };
     let goal = crate::kernel::quantifiers::test_forall(
         Default::default(),
@@ -560,7 +560,7 @@ fn typed_universal_intro_adds_fresh_bounds_without_scanning_ambient_facts() {
             .map(|index| {
                 Proposition::condition_is(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(if related {
+                        OldMachineTerm::var(if related {
                             binder
                         } else {
                             Variable(700_000 + index)
@@ -727,13 +727,13 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
             )
         };
         let distinct = goal(OldMachineTerm::constant(1));
-        let symbolic = goal(OldMachineTerm::Variable(Variable(970103)));
+        let symbolic = goal(OldMachineTerm::var(Variable(970103)));
         let mut samples = [Vec::new(), Vec::new()];
         for size in [0, 16, 64, 256] {
             let facts = (0..size)
                 .flat_map(|index| {
                     [
-                        goal(OldMachineTerm::Variable(Variable(970104 + index))),
+                        goal(OldMachineTerm::var(Variable(970104 + index))),
                         Proposition::Predicate {
                             name: format!("unrelated_{index}"),
                             arguments: vec![],
@@ -846,7 +846,7 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt64;
-        let dividend = OldMachineTerm::Variable(Variable(970500));
+        let dividend = OldMachineTerm::var(Variable(970500));
         let strict_bound = |left, right| {
             Proposition::condition_is(
                 StoredConditionTerm::machine_compare(
@@ -869,7 +869,7 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
                 [
                     strict_bound(
                         dividend.clone(),
-                        OldMachineTerm::Variable(Variable(971000 + index)),
+                        OldMachineTerm::var(Variable(971000 + index)),
                     ),
                     Proposition::Predicate {
                         name: format!("unrelated_{index}"),
@@ -905,8 +905,8 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let dividend = OldMachineTerm::Variable(Variable(975_500));
-        let divisor = OldMachineTerm::Variable(Variable(975_501));
+        let dividend = OldMachineTerm::var(Variable(975_500));
+        let divisor = OldMachineTerm::var(Variable(975_501));
         let relation = |relation, left, right| {
             Proposition::condition_is(
                 StoredConditionTerm::machine_compare(ty, relation, left, right),
@@ -936,7 +936,7 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
                     relation(
                         CompareRelation::LessThan,
                         divisor.clone(),
-                        OldMachineTerm::Variable(Variable(976_000 + index)),
+                        OldMachineTerm::var(Variable(976_000 + index)),
                     ),
                     Proposition::Predicate {
                         name: format!("unrelated_{index}"),
@@ -977,8 +977,8 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
     for size in [8, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let ty = MachineIntegerType::Int32;
-        let n = OldMachineTerm::Variable(Variable(977_500));
-        let d = OldMachineTerm::Variable(Variable(977_501));
+        let n = OldMachineTerm::var(Variable(977_500));
+        let d = OldMachineTerm::var(Variable(977_501));
         let zero = OldMachineTerm::constant(0);
         let relation = |relation, left, right, truth| {
             Proposition::condition_is(
@@ -1005,7 +1005,7 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
             facts.push(relation(
                 CompareRelation::LessThan,
                 d.clone(),
-                OldMachineTerm::Variable(Variable(978_000 + index)),
+                OldMachineTerm::var(Variable(978_000 + index)),
                 true,
             ));
             facts.push(Proposition::Predicate {
@@ -1045,8 +1045,8 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
 fn unchanged_machine_fold_known_work_ignores_context_growth() {
     use crate::kernel::{CompareRelation, MachineIntegerType, OldConditionTerm};
     let _session = crate::kernel::VerificationSession::enter();
-    let seed = OldMachineTerm::Variable(Variable(984_001));
-    let end = OldMachineTerm::Variable(Variable(984_002));
+    let seed = OldMachineTerm::var(Variable(984_001));
+    let end = OldMachineTerm::var(Variable(984_002));
     let accumulator = Variable(984_003);
     let item = Variable(984_004);
     let comparison = |relation, left, right| {
@@ -1062,7 +1062,7 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
                     comparison(
                         CompareRelation::LessEqual,
                         end.clone(),
-                        OldMachineTerm::Variable(Variable(985_000 + index)),
+                        OldMachineTerm::var(Variable(985_000 + index)),
                     ),
                     Proposition::Predicate {
                         name: format!("unrelated_{index}"),
@@ -1079,7 +1079,7 @@ fn unchanged_machine_fold_known_work_ignores_context_growth() {
                 initial: Box::new(seed.clone()),
                 accumulator,
                 item,
-                body: Box::new(OldMachineTerm::Variable(body)),
+                body: Box::new(OldMachineTerm::var(body)),
             };
             let goal = comparison(CompareRelation::Equal, fold, seed.clone());
             let proof = known_computation_proof(goal, facts.clone());
@@ -1102,7 +1102,7 @@ fn unfolded_machine_range_known_work_ignores_context_growth() {
     use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType, OldConditionTerm};
     let _session = crate::kernel::VerificationSession::enter();
     let ty = MachineIntegerType::UInt64;
-    let input = OldMachineTerm::Variable(Variable(996_001));
+    let input = OldMachineTerm::var(Variable(996_001));
     let word = OldMachineTerm::uint64_constant;
     let guard = StoredConditionTerm::machine_compare(
         ty,
@@ -1294,7 +1294,7 @@ fn known_quantified_identity_uses_selected_keys() {
                 name: "quantified_identity".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::var(Variable(
                             binder,
                         ))))
                         .into(),
@@ -1376,7 +1376,7 @@ fn apply_fact_quantified_sources_use_selected_alpha_keys() {
                 name: "selected_body".into(),
                 arguments: vec![
                     Term::ProgramValue(
-                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+                        (crate::kernel::ProgramValue::Int32(OldMachineTerm::var(Variable(
                             binder,
                         ))))
                         .into(),
@@ -1467,7 +1467,7 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
                     OldMachineTerm::Binary {
                         format: crate::kernel::MachineIntegerType::Int32,
                         op: crate::kernel::MachineBinaryOp::Add,
-                        left: Box::new(OldMachineTerm::Variable(Variable(989_000 + id))),
+                        left: Box::new(OldMachineTerm::var(Variable(989_000 + id))),
                         right: Box::new(OldMachineTerm::constant(1)),
                     },
                     OldMachineTerm::constant(bound),
@@ -1587,8 +1587,8 @@ fn automatic_object_separation_ignores_ambient_address_facts() {
 fn selected_match_conditionals_known_work_ignores_context_growth() {
     use crate::kernel::{CompareRelation, MachineIntegerType, OldConditionTerm};
     let _session = crate::kernel::VerificationSession::enter();
-    let payload = OldMachineTerm::Variable(Variable(986_000));
-    let expected = OldMachineTerm::Variable(Variable(986_001));
+    let payload = OldMachineTerm::var(Variable(986_000));
+    let expected = OldMachineTerm::var(Variable(986_001));
     let compare = |relation, left, right| {
         StoredConditionTerm::machine_compare(MachineIntegerType::Int32, relation, left, right)
     };
@@ -1612,7 +1612,7 @@ fn selected_match_conditionals_known_work_ignores_context_growth() {
                         compare(
                             CompareRelation::LessEqual,
                             payload.clone(),
-                            OldMachineTerm::Variable(Variable(987_000 + index)),
+                            OldMachineTerm::var(Variable(987_000 + index)),
                         ),
                         true,
                     ),
@@ -1659,7 +1659,7 @@ fn pointer_index_projection_looks_up_only_its_full_width_bound() {
     use crate::kernel::proof::fact_reasoning::{known_bridge_leaf, pointer_projection_source};
     use crate::kernel::{AddressOffset, OldConditionTerm, VerificationSession};
     let _session = VerificationSession::enter();
-    let index = OldMachineTerm::Variable(Variable(970_020));
+    let index = OldMachineTerm::var(Variable(970_020));
     let narrow = AddressOffset::scaled_int32_node(OldMachineTerm::uint32_from_64(index.clone()), 4);
     let wide = AddressOffset::scaled_int64_node(index.clone(), 4, true);
     let at_parameter =
@@ -1719,8 +1719,8 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
         ProgramValue,
     };
     let _session = crate::kernel::VerificationSession::enter();
-    let payload = OldMachineTerm::Variable(Variable(986_001));
-    let binding = OldMachineTerm::Variable(Variable(986_002));
+    let payload = OldMachineTerm::var(Variable(986_001));
+    let binding = OldMachineTerm::var(Variable(986_002));
     let field = |term| AlgebraicValue::Program(ProgramValue::Int32(term));
     let mut scrutinee =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
@@ -1753,7 +1753,7 @@ fn known_constructor_order_looks_up_only_the_selected_payload_bound() {
         for index in 0..size {
             premises.push(bound(payload.clone(), 100 + index));
             premises.push(bound(
-                OldMachineTerm::Variable(Variable(987_000 + u64::from(index))),
+                OldMachineTerm::var(Variable(987_000 + u64::from(index))),
                 9,
             ));
         }

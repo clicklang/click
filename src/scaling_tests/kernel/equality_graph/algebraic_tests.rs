@@ -83,7 +83,7 @@ fn scalar_conflict_queries_and_selected_merges_skip_ambient_facts() {
         for index in 0..size {
             base = base.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(1000 + index)),
+                    OldMachineTerm::var(Variable(1000 + index)),
                     OldMachineTerm::constant(7),
                 ),
                 true,
@@ -170,8 +170,8 @@ fn constructor_class_joins_skip_ambient_constructor_classes() {
             crate::instrumentation::measure_deterministic_work(|| {
                 graph.add_algebraic_equality(&variable(&ty, 100), &variable(&ty, 101));
                 assert!(graph.are_int32_equal(
-                    &OldMachineTerm::Variable(Variable(10000)),
-                    &OldMachineTerm::Variable(Variable(10001)),
+                    &OldMachineTerm::var(Variable(10000)),
+                    &OldMachineTerm::var(Variable(10001)),
                 ));
             })
         });
@@ -204,8 +204,8 @@ fn constructor_class_chains_join_fields_in_linear_work() {
             }
         });
         assert!(graph.are_int32_equal(
-            &OldMachineTerm::Variable(Variable(10000)),
-            &OldMachineTerm::Variable(Variable(10000 + size - 1)),
+            &OldMachineTerm::var(Variable(10000)),
+            &OldMachineTerm::var(Variable(10000 + size - 1)),
         ));
         work
     });

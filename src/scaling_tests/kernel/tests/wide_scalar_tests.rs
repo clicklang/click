@@ -13,7 +13,7 @@ fn wide_scalar_observation_work_scales_with_explicit_values() {
                 .map(|index| {
                     IntegerTerm::from_machine(
                         MachineIntegerType::UInt128,
-                        OldMachineTerm::Variable(Variable(149_000 + index)),
+                        OldMachineTerm::var(Variable(149_000 + index)),
                     )
                     .unwrap()
                 })
@@ -34,7 +34,7 @@ fn wide_scalar_observation_work_scales_with_explicit_values() {
 #[test]
 fn wide_scalar_root_validation_does_not_scan_legacy_operand_trees() {
     for size in [16, 64, 256, 1024] {
-        let mut term = OldMachineTerm::Variable(Variable(148_006));
+        let mut term = OldMachineTerm::var(Variable(148_006));
         for _ in 0..size {
             term = OldMachineTerm::Binary {
                 format: MachineIntegerType::UInt64,
@@ -100,7 +100,7 @@ fn selected_wide_read_value_keeps_alias_authority_and_scales_with_unrelated_cell
     let alias = OldConditionTerm::address_equal(read_pointer.clone(), owned_pointer.clone());
     let selected = PureFactContext::new().assume_condition_field(alias, true);
     let bits = OldMachineTerm::uint64_add(
-        OldMachineTerm::Variable(Variable(78_103)),
+        OldMachineTerm::var(Variable(78_103)),
         OldMachineTerm::uint64_constant(0x1_0000_0001),
     );
     let kept = CallKeptOwnership::new(
@@ -242,7 +242,7 @@ fn selected_wide_read_congruence_preserves_history_width_and_scales() {
             );
             selected = selected.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(82_000 + u64::from(index))),
+                    OldMachineTerm::var(Variable(82_000 + u64::from(index))),
                     OldMachineTerm::constant(index),
                 ),
                 true,
@@ -250,7 +250,7 @@ fn selected_wide_read_congruence_preserves_history_width_and_scales() {
         }
         memory = memory.store(
             owned_pointer.clone(),
-            ProgramValue::UInt64(OldMachineTerm::Variable(Variable(
+            ProgramValue::UInt64(OldMachineTerm::var(Variable(
                 90_000 + u64::from(count),
             ))),
         );

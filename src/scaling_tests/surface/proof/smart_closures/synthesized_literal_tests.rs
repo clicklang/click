@@ -44,7 +44,7 @@ fn speculative_solve_premise_spelling_declines_large_components_without_renderin
                     raw_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
-                        &OldMachineTerm::Variable(Variable(8_179_000 + index)),
+                        &OldMachineTerm::var(Variable(8_179_000 + index)),
                         &OldMachineTerm::constant(0),
                     ),
                     true,

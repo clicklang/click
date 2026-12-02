@@ -221,7 +221,7 @@ fn mixed_integer_descriptor_identity_survives_handle_drop_without_exports() {
     let make_observation = |format| {
         IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             format,
-            OldMachineTerm::Variable(variable),
+            OldMachineTerm::var(variable),
         ))
     };
     let mut measured = Vec::new();

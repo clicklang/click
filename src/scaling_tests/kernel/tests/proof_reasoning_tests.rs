@@ -14,7 +14,7 @@ fn nested_solve_derivations_keep_rule_temporaries_off_the_recursive_stack() {
         .spawn(|| {
             let samples = [1, 2, 4, 8].map(|depth| {
                 let variable = Variable(98_000);
-                let value = OldMachineTerm::Variable(variable);
+                let value = OldMachineTerm::var(variable);
                 let positive = Proposition::condition_is(
                     StoredConditionTerm::signed_less_than(
                         OldMachineTerm::constant(0),
@@ -87,8 +87,8 @@ fn nested_solve_derivations_keep_rule_temporaries_off_the_recursive_stack() {
 #[test]
 fn algebraic_constructor_injectivity_ignores_unrelated_facts() {
     let algebraic_type = maybe_int32_type();
-    let left = OldMachineTerm::Variable(Variable(89_100));
-    let right = OldMachineTerm::Variable(Variable(89_101));
+    let left = OldMachineTerm::var(Variable(89_100));
+    let right = OldMachineTerm::var(Variable(89_101));
     let goal = Proposition::condition_is(
         StoredConditionTerm::int32_equal(left.clone(), right.clone()),
         true,
@@ -258,13 +258,13 @@ fn exact_contradiction_lookup_scales_near_linearly() {
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(100_000 + index as u64)),
+                        OldMachineTerm::var(Variable(100_000 + index as u64)),
                         OldMachineTerm::constant(index as u32),
                     ),
                     true,
                 );
             }
-            let contradiction_left = OldMachineTerm::Variable(Variable(200_000));
+            let contradiction_left = OldMachineTerm::var(Variable(200_000));
             let contradiction_right = OldMachineTerm::constant(7);
             assumptions = assumptions
                 .assume_condition_field(
@@ -297,7 +297,7 @@ fn exact_contradiction_lookup_scales_near_linearly() {
 fn known_scalar_queries_have_bounded_work_beside_growing_classes() {
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |i| OldMachineTerm::Variable(Variable(991_000 + i));
+        let var = |i| OldMachineTerm::var(Variable(991_000 + i));
         let sum = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let mut context = PureFactContext::new();
         for i in 0..size {
@@ -305,7 +305,7 @@ fn known_scalar_queries_have_bounded_work_beside_growing_classes() {
                 .assume_condition_field(StoredConditionTerm::int32_equal(var(i), var(i + 1)), true);
             context = context.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(992_000 + i)),
+                    OldMachineTerm::var(Variable(992_000 + i)),
                     OldMachineTerm::constant(i as u32),
                 ),
                 true,
@@ -331,15 +331,15 @@ fn known_scalar_queries_have_bounded_work_beside_growing_classes() {
 fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
     use crate::kernel::assumptions::exact_signed_constant;
 
-    let pinned = OldMachineTerm::Variable(Variable(230_000));
-    let reversed = OldMachineTerm::Variable(Variable(230_001));
-    let wide = OldMachineTerm::Variable(Variable(230_002));
-    let unpinned = OldMachineTerm::Variable(Variable(230_003));
+    let pinned = OldMachineTerm::var(Variable(230_000));
+    let reversed = OldMachineTerm::var(Variable(230_001));
+    let wide = OldMachineTerm::var(Variable(230_002));
+    let unpinned = OldMachineTerm::var(Variable(230_003));
     let mut samples = Vec::new();
     for size in [8_u32, 16, 32, 64] {
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
-            let other = OldMachineTerm::Variable(Variable(231_000 + u64::from(index)));
+            let other = OldMachineTerm::var(Variable(231_000 + u64::from(index)));
             // Unrelated constant equalities, unrelated order facts, and
             // facts that mention the queried terms without pinning them.
             assumptions = assumptions
@@ -403,8 +403,8 @@ fn exact_signed_constant_is_a_keyed_lookup_among_unrelated_facts() {
 
 #[test]
 fn increment_upper_bound_direct_lookup_ignores_unrelated_order_facts() {
-    let value = OldMachineTerm::Variable(Variable(207_200));
-    let upper = OldMachineTerm::Variable(Variable(207_201));
+    let value = OldMachineTerm::var(Variable(207_200));
+    let upper = OldMachineTerm::var(Variable(207_201));
     let samples = [8, 16, 32, 64]
         .into_iter()
         .map(|size| {
@@ -412,8 +412,8 @@ fn increment_upper_bound_direct_lookup_ignores_unrelated_order_facts() {
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(207_300 + index as u64)),
-                        OldMachineTerm::Variable(Variable(207_400 + index as u64)),
+                        OldMachineTerm::var(Variable(207_300 + index as u64)),
+                        OldMachineTerm::var(Variable(207_400 + index as u64)),
                     ),
                     true,
                 );
@@ -453,7 +453,7 @@ fn structured_obligation_emission_scales_flat_in_unrelated_facts() {
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
                     StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::Variable(Variable(96_100 + index as u64)),
+                        OldMachineTerm::var(Variable(96_100 + index as u64)),
                         OldMachineTerm::constant(1_000),
                     ),
                     true,
@@ -462,14 +462,14 @@ fn structured_obligation_emission_scales_flat_in_unrelated_facts() {
             let structured = Proposition::Implies(
                 Box::new(Proposition::condition_is(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(96_001)),
+                        OldMachineTerm::var(Variable(96_001)),
                         OldMachineTerm::constant(10),
                     ),
                     true,
                 )),
                 Box::new(Proposition::condition_is(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(96_002)),
+                        OldMachineTerm::var(Variable(96_002)),
                         OldMachineTerm::constant(10),
                     ),
                     true,
@@ -501,9 +501,9 @@ fn order_path_decision_scales_flat_in_unrelated_propositions() {
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|size| {
-            let a = OldMachineTerm::Variable(Variable(97_101));
-            let b = OldMachineTerm::Variable(Variable(97_102));
-            let c = OldMachineTerm::Variable(Variable(97_103));
+            let a = OldMachineTerm::var(Variable(97_101));
+            let b = OldMachineTerm::var(Variable(97_102));
+            let c = OldMachineTerm::var(Variable(97_103));
             let mut assumptions = PureFactContext::new()
                 .assume_condition_field(
                     StoredConditionTerm::signed_less_equal(a.clone(), b.clone()),
@@ -512,7 +512,7 @@ fn order_path_decision_scales_flat_in_unrelated_propositions() {
                 .assume_condition_field(StoredConditionTerm::signed_less_equal(b, c.clone()), true);
             for index in 0..size {
                 let guard = StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(97_200 + index as u64)),
+                    OldMachineTerm::var(Variable(97_200 + index as u64)),
                     OldMachineTerm::constant(10),
                 );
                 assumptions = assumptions
@@ -521,8 +521,8 @@ fn order_path_decision_scales_flat_in_unrelated_propositions() {
                         Box::new(Proposition::condition_is(guard, true)),
                         Box::new(Proposition::condition_is(
                             StoredConditionTerm::signed_less_equal(
-                                OldMachineTerm::Variable(Variable(97_400 + index as u64)),
-                                OldMachineTerm::Variable(Variable(97_600 + index as u64)),
+                                OldMachineTerm::var(Variable(97_400 + index as u64)),
+                                OldMachineTerm::var(Variable(97_600 + index as u64)),
                             ),
                             true,
                         )),
@@ -673,7 +673,7 @@ fn forall_integer_instantiation_charges_shared_replacement_only_once() {
 fn loadability_same_base_span_graph_queries_scale_without_fact_index() {
     let memory = SymbolicMemory::new();
     let base = Address::symbolic(Variable(90_310));
-    let var = |id| OldMachineTerm::Variable(Variable(id));
+    let var = |id| OldMachineTerm::var(Variable(id));
     let bytes = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
     for size in [16u64, 64, 256, 512] {
         let fact = Proposition::MemoryLoadable {
@@ -718,8 +718,8 @@ fn consistent_order_context_scales_near_linearly() {
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(95_000 + index as u64)),
-                        OldMachineTerm::Variable(Variable(96_000 + index as u64)),
+                        OldMachineTerm::var(Variable(95_000 + index as u64)),
+                        OldMachineTerm::var(Variable(96_000 + index as u64)),
                     ),
                     true,
                 );
@@ -748,13 +748,13 @@ fn fixed_overflow_decision_scales_near_linearly_with_unrelated_order_facts() {
     let samples = [16, 32, 64, 128]
         .into_iter()
         .map(|size| {
-            let x = OldMachineTerm::Variable(Variable(94_001));
-            let y = OldMachineTerm::Variable(Variable(94_002));
+            let x = OldMachineTerm::var(Variable(94_001));
+            let y = OldMachineTerm::var(Variable(94_002));
             let mut assumptions = PureFactContext::new();
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
                     StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::Variable(Variable(94_100 + index as u64)),
+                        OldMachineTerm::var(Variable(94_100 + index as u64)),
                         OldMachineTerm::constant(1_000),
                     ),
                     true,
@@ -800,7 +800,7 @@ fn fixed_overflow_decision_scales_near_linearly_with_unrelated_order_facts() {
 /// was quadratic. The decision is still made: an unbounded base is refused.
 #[test]
 fn increment_chain_add_work_does_not_grow_with_earlier_increments() {
-    let base = OldMachineTerm::Variable(Variable(95_001));
+    let base = OldMachineTerm::var(Variable(95_001));
     let bounded = PureFactContext::new()
         .assume_condition_field(
             StoredConditionTerm::signed_greater_equal(base.clone(), OldMachineTerm::constant(0)),
@@ -875,7 +875,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
             let data = Address::new("quantified-data".into(), AddressOffset::constant(0));
             let fact_index = Variable(94_500);
             let target_index = Variable(94_501);
-            let length = OldMachineTerm::Variable(Variable(94_502));
+            let length = OldMachineTerm::var(Variable(94_502));
             let guarded_fact = forall_int32(
                 fact_index,
                 Proposition::Implies(
@@ -883,13 +883,13 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                         Box::new(Proposition::condition_is(
                             StoredConditionTerm::signed_less_equal(
                                 OldMachineTerm::constant(0),
-                                OldMachineTerm::Variable(fact_index),
+                                OldMachineTerm::var(fact_index),
                             ),
                             true,
                         )),
                         Box::new(Proposition::condition_is(
                             StoredConditionTerm::signed_less_than(
-                                OldMachineTerm::Variable(fact_index),
+                                OldMachineTerm::var(fact_index),
                                 length.clone(),
                             ),
                             true,
@@ -899,7 +899,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                         StoredConditionTerm::int32_equal(
                             OldMachineTerm::read_named(
                                 ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-                                Box::new(data.offset_by_int32_elements(OldMachineTerm::Variable(
+                                Box::new(data.offset_by_int32_elements(OldMachineTerm::var(
                                     fact_index,
                                 ))),
                                 crate::kernel::LoadKind::Int32,
@@ -923,7 +923,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                         Box::new(Proposition::condition_is(
                             StoredConditionTerm::signed_less_equal(
                                 OldMachineTerm::constant(0),
-                                OldMachineTerm::Variable(unrelated_index),
+                                OldMachineTerm::var(unrelated_index),
                             ),
                             true,
                         )),
@@ -932,7 +932,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                                 OldMachineTerm::read_named(
                                     ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
                                     Box::new(unrelated.offset_by_int32_elements(
-                                        OldMachineTerm::Variable(unrelated_index),
+                                        OldMachineTerm::var(unrelated_index),
                                     )),
                                     crate::kernel::LoadKind::Int32,
                                 ),
@@ -947,13 +947,13 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
                 .assume_condition_field(
                     StoredConditionTerm::signed_less_equal(
                         OldMachineTerm::constant(0),
-                        OldMachineTerm::Variable(target_index),
+                        OldMachineTerm::var(target_index),
                     ),
                     true,
                 )
                 .assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(target_index),
+                        OldMachineTerm::var(target_index),
                         length,
                     ),
                     true,
@@ -961,7 +961,7 @@ fn quantified_fact_query_scales_near_linearly_with_unrelated_quantified_facts() 
             let target = Proposition::MemoryLoadable {
                 point: Default::default(),
                 memory: memory.clone(),
-                base: data.offset_by_int32_elements(OldMachineTerm::Variable(target_index)),
+                base: data.offset_by_int32_elements(OldMachineTerm::var(target_index)),
                 bytes: (OldMachineTerm::constant(4)).into(),
                 wide: false,
             };
@@ -992,8 +992,8 @@ fn long_order_path_decision_scales_near_linearly_with_path_length() {
             for index in 0..size {
                 assumptions = assumptions.assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(96_000 + index as u64)),
-                        OldMachineTerm::Variable(Variable(96_001 + index as u64)),
+                        OldMachineTerm::var(Variable(96_000 + index as u64)),
+                        OldMachineTerm::var(Variable(96_001 + index as u64)),
                     ),
                     true,
                 );
@@ -1001,8 +1001,8 @@ fn long_order_path_decision_scales_near_linearly_with_path_length() {
             let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
                 assumptions.decide_boolean_operand(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(96_000)),
-                        OldMachineTerm::Variable(Variable(96_000 + size as u64)),
+                        OldMachineTerm::var(Variable(96_000)),
+                        OldMachineTerm::var(Variable(96_000 + size as u64)),
                     )
                     .producer_view(),
                 )
@@ -1067,7 +1067,7 @@ fn theory_capable_order_endpoints_scale_near_linearly() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn direct_constant_lookup_ignores_unrelated_condition_facts() {
-    let var = |id| OldMachineTerm::Variable(Variable(id));
+    let var = |id| OldMachineTerm::var(Variable(id));
     for size in [16u64, 64, 256, 1024] {
         let mut context = PureFactContext::new()
             .assume_condition_field(
@@ -1119,7 +1119,7 @@ fn direct_constant_lookup_ignores_unrelated_condition_facts() {
 
 #[test]
 fn direct_constant_lookup_declines_chains_until_the_endpoint_is_stated() {
-    let var = |id| OldMachineTerm::Variable(Variable(400_000 + id));
+    let var = |id| OldMachineTerm::var(Variable(400_000 + id));
     for size in [16u64, 64, 256] {
         let mut context = PureFactContext::new();
         for index in 0..size {
@@ -1156,9 +1156,9 @@ fn direct_constant_lookup_declines_chains_until_the_endpoint_is_stated() {
 fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
     for shared in [false, true] {
         let guarded = |index: u64| {
-            let old = OldMachineTerm::Variable(Variable(98_000 + index));
-            let delta = OldMachineTerm::Variable(Variable(98_500 + index));
-            let new = OldMachineTerm::Variable(Variable(99_000 + index));
+            let old = OldMachineTerm::var(Variable(98_000 + index));
+            let delta = OldMachineTerm::var(Variable(98_500 + index));
+            let new = OldMachineTerm::var(Variable(99_000 + index));
             Proposition::Implies(
                 Box::new(Proposition::condition_is(
                     StoredConditionTerm::written_overflow(
@@ -1186,7 +1186,7 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
         };
         let goal = Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(99_000)),
+                OldMachineTerm::var(Variable(99_000)),
                 OldMachineTerm::constant(1),
             ),
             true,
@@ -1194,7 +1194,7 @@ fn guarded_implication_lookup_is_keyed_by_consequent_operands() {
         let bound = |value: u32| {
             Proposition::condition_is(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(97_900)),
+                    OldMachineTerm::var(Variable(97_900)),
                     OldMachineTerm::constant(value),
                 ),
                 true,
@@ -1262,8 +1262,8 @@ fn state_substitution_of_an_absent_variable_is_memoized() {
 
 #[test]
 fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
-    let x = OldMachineTerm::Variable(Variable(990_000));
-    let y = OldMachineTerm::Variable(Variable(990_001));
+    let x = OldMachineTerm::var(Variable(990_000));
+    let y = OldMachineTerm::var(Variable(990_001));
     let low_word_only = PureFactContext::new().assume_proposition(Proposition::condition_is(
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int32,
@@ -1296,7 +1296,7 @@ fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
         for index in 0..size {
             facts = facts.assume_proposition(Proposition::condition_is(
                 StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::Variable(Variable(991_000 + index)),
+                    OldMachineTerm::var(Variable(991_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 ),
                 true,
@@ -1364,7 +1364,7 @@ fn uint64_arithmetic_constant_queries_ignore_unrelated_context() {
 
 #[test]
 fn wide_constant_arithmetic_work_scales_with_selected_expression() {
-    let variable = OldMachineTerm::Variable(Variable(993_000));
+    let variable = OldMachineTerm::var(Variable(993_000));
     let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
         StoredConditionTerm::uint64_equal(variable.clone(), OldMachineTerm::uint64_constant(9)),
         true,
@@ -1393,7 +1393,7 @@ fn wide_constant_arithmetic_work_scales_with_selected_expression() {
 
 #[test]
 fn pointer_association_selected_guard_work_ignores_ambient_facts() {
-    let i = OldMachineTerm::Variable(Variable(198201));
+    let i = OldMachineTerm::var(Variable(198201));
     let defined = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(i.clone(), OldMachineTerm::constant(4)),
         false,
@@ -1415,7 +1415,7 @@ fn pointer_association_selected_guard_work_ignores_ambient_facts() {
         ambient.extend((0..count).map(|n| {
             Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(199000 + n)),
+                    OldMachineTerm::var(Variable(199000 + n)),
                     OldMachineTerm::constant(n as u32),
                 ),
                 true,
@@ -1448,7 +1448,7 @@ fn pointer_association_selected_guard_work_ignores_ambient_facts() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn uint64_pointer_association_selected_guard_work_ignores_other_facts() {
-    let i = OldMachineTerm::Variable(Variable(198301));
+    let i = OldMachineTerm::var(Variable(198301));
     let goal_condition = OldConditionTerm::address_offset_equal(
         AddressOffset::raw_add(
             AddressOffset::scale_int64(i.clone(), 1, true),
@@ -1472,7 +1472,7 @@ fn uint64_pointer_association_selected_guard_work_ignores_other_facts() {
     };
     let bound = bound_of(&goal_condition);
     let other_bound = |n: u64| {
-        let j = OldMachineTerm::Variable(Variable(199500 + n));
+        let j = OldMachineTerm::var(Variable(199500 + n));
         bound_of(&OldConditionTerm::address_offset_equal(
             AddressOffset::raw_add(
                 AddressOffset::scale_int64(j.clone(), 1, true),
@@ -1496,7 +1496,7 @@ fn uint64_pointer_association_selected_guard_work_ignores_other_facts() {
                 } else {
                     Proposition::condition_is(
                         StoredConditionTerm::int32_equal(
-                            OldMachineTerm::Variable(Variable(199000 + n)),
+                            OldMachineTerm::var(Variable(199000 + n)),
                             OldMachineTerm::constant(n as u32),
                         ),
                         true,
@@ -1599,7 +1599,7 @@ fn native_loadability_window_query_work_ignores_unrelated_views() {
 fn native_loadability_prefix_coverage_ignores_unrelated_addresses() {
     let memory = SymbolicMemory::new();
     let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let requested = OldMachineTerm::Variable(Variable(973_103));
+    let requested = OldMachineTerm::var(Variable(973_103));
     let mut expected = None;
     for count in [16, 64, 256, 1024] {
         let mut context = PureFactContext::new();
@@ -1785,8 +1785,8 @@ fn restricting_model_support_ignores_unselected_scalar_graph_edges() {
         for i in 0..size {
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(100000 + 2 * i)),
-                    OldMachineTerm::Variable(Variable(100001 + 2 * i)),
+                    OldMachineTerm::var(Variable(100000 + 2 * i)),
+                    OldMachineTerm::var(Variable(100001 + 2 * i)),
                 ),
                 true,
             );
@@ -1797,8 +1797,8 @@ fn restricting_model_support_ignores_unselected_scalar_graph_edges() {
         assert!(selected.contains_known(&equality));
         assert!(!selected.contains_known(&Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(100000)),
-                OldMachineTerm::Variable(Variable(100001)),
+                OldMachineTerm::var(Variable(100000)),
+                OldMachineTerm::var(Variable(100001)),
             ),
             true
         )));
@@ -1829,11 +1829,11 @@ fn call_input_retention_does_not_derive_memory_or_scan_unrelated_facts() {
         wide: false,
     };
     let known = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(OldMachineTerm::Variable(Variable(990_000)), 1u32.into()),
+        StoredConditionTerm::int32_equal(OldMachineTerm::var(Variable(990_000)), 1u32.into()),
         true,
     );
     let missing = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(OldMachineTerm::Variable(Variable(990_001)), 1u32.into()),
+        StoredConditionTerm::int32_equal(OldMachineTerm::var(Variable(990_001)), 1u32.into()),
         true,
     );
     let disjunction = Proposition::Or(Box::new(known.clone()), Box::new(missing.clone()));
@@ -1846,7 +1846,7 @@ fn call_input_retention_does_not_derive_memory_or_scan_unrelated_facts() {
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(991_000 + index)),
+                    OldMachineTerm::var(Variable(991_000 + index)),
                     0u32.into(),
                 ),
                 true,
@@ -1896,7 +1896,7 @@ fn finite_forall_requested_prefix_has_constant_work_across_domain_sizes() {
             k,
             Proposition::Implies(
                 Box::new(int32_half_open_bound(
-                    &OldMachineTerm::Variable(k),
+                    &OldMachineTerm::var(k),
                     0,
                     width,
                 )),
@@ -2002,7 +2002,7 @@ fn decide_work_over_related_facts(shape: RelatedFacts, n: usize) -> (usize, usiz
 }
 
 fn related_variable(id: usize) -> OldMachineTerm {
-    OldMachineTerm::Variable(Variable(91_000 + id as u64))
+    OldMachineTerm::var(Variable(91_000 + id as u64))
 }
 
 /// `x0 < x1 < ... < xn`, asked both ways along the chain and against an
@@ -2236,7 +2236,7 @@ fn a_decision_that_spends_its_fuel_ends_undecided_and_is_not_memoized() {
 /// Direct interval summaries ignore unrelated conditions, including compound endpoints.
 #[test]
 fn direct_compound_interval_ignores_unrelated_facts() {
-    let variable = |id: u64| OldMachineTerm::Variable(Variable(94_000 + id));
+    let variable = |id: u64| OldMachineTerm::var(Variable(94_000 + id));
     let x = OldMachineTerm::multiply(variable(0), variable(2));
     let mut visited = Vec::new();
     for size in [16u64, 64, 256] {
@@ -2298,7 +2298,7 @@ fn integer_match_rewrite_lookup_scales_with_its_selected_sources() {
                             maybe_constructor(
                                 &ty,
                                 "Some",
-                                vec![ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+                                vec![ProgramValue::Int32(OldMachineTerm::var(Variable(
                                     100_000 + index,
                                 )))],
                             )
@@ -2321,7 +2321,7 @@ fn integer_match_rewrite_lookup_scales_with_its_selected_sources() {
                         binding_names: Default::default(),
                         variant: "Some".into(),
                         bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                            OldMachineTerm::Variable(Variable(200_000)),
+                            OldMachineTerm::var(Variable(200_000)),
                         ))],
                         body: crate::kernel::IntegerTerm::constant_i64(1).into(),
                     },

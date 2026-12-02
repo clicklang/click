@@ -9,7 +9,7 @@ fn memory_order_queries_scale_across_growing_prefixes_and_fact_contexts() {
         let mut root =
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(993211));
         let target =
-            IntegerTerm::from_machine(format, OldMachineTerm::Variable(Variable(993212))).unwrap();
+            IntegerTerm::from_machine(format, OldMachineTerm::var(Variable(993212))).unwrap();
         let mut facts = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -17,7 +17,7 @@ fn memory_order_queries_scale_across_growing_prefixes_and_fact_contexts() {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::signed_less_equal(
                         0u32.into(),
-                        OldMachineTerm::Variable(Variable(994000 + index)),
+                        OldMachineTerm::var(Variable(994000 + index)),
                     ),
                     true,
                 );
@@ -109,12 +109,12 @@ fn aligned_shared_sums_check_selected_read_authority_in_linear_work() {
     fn sample(size: usize, unrelated: usize) -> usize {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let write_index = OldMachineTerm::Variable(Variable(996_001));
+        let write_index = OldMachineTerm::var(Variable(996_001));
         let base = Address::new("framed-sums".into(), AddressOffset::constant(0));
         let pointers: Vec<_> = (0..size)
             .map(|index| {
                 base.offset_by_elements(
-                    OldMachineTerm::Variable(Variable(996_100 + index as u64)),
+                    OldMachineTerm::var(Variable(996_100 + index as u64)),
                     4,
                 )
             })
@@ -130,7 +130,7 @@ fn aligned_shared_sums_check_selected_read_authority_in_linear_work() {
         for index in 0..size {
             context = context.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(996_100 + index as u64)),
+                    OldMachineTerm::var(Variable(996_100 + index as u64)),
                     write_index.clone(),
                 ),
                 true,
@@ -158,7 +158,7 @@ fn aligned_shared_sums_check_selected_read_authority_in_linear_work() {
                     4,
                 );
                 KernelTermImport::default()
-                    .machine_arithmetic(format, &OldMachineTerm::Variable(name))
+                    .machine_arithmetic(format, &OldMachineTerm::var(name))
                     .unwrap()
             };
             left = KernelTerm::machine_binary_shared(

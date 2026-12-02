@@ -9,8 +9,8 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 #[test]
 fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
     use crate::kernel::{OldConditionTerm, StoredConditionTerm};
-    let a = OldMachineTerm::Variable(Variable(200));
-    let b = OldMachineTerm::Variable(Variable(201));
+    let a = OldMachineTerm::var(Variable(200));
+    let b = OldMachineTerm::var(Variable(201));
     let one = OldMachineTerm::constant(1);
     let goal = Proposition::condition_is(
         StoredConditionTerm::signed_add_overflows(
@@ -40,7 +40,7 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
         for i in 0..n {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::signed_less_equal(
-                    OldMachineTerm::Variable(Variable(1000 + i)),
+                    OldMachineTerm::var(Variable(1000 + i)),
                     OldMachineTerm::constant(100),
                 ),
                 true,
@@ -317,7 +317,7 @@ fn return_proposition_context_validation_scales_with_introductions() {
             .map(|i| {
                 Proposition::condition_is(
                     crate::kernel::StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(i)),
+                        OldMachineTerm::var(Variable(i)),
                         OldMachineTerm::constant(i as u32),
                     ),
                     true,
@@ -518,7 +518,7 @@ fn return_instance_folds_are_indexed_and_do_not_copy_sibling_traces() {
             .unwrap();
         let extra = Proposition::condition_is(
             crate::kernel::StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(1000)),
+                OldMachineTerm::var(Variable(1000)),
                 OldMachineTerm::constant(9),
             ),
             true,
@@ -798,7 +798,7 @@ fn interface_abstraction_work_scales_with_unrelated_locals_and_memory() {
 #[test]
 fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
     use crate::kernel::OldConditionTerm;
-    let x = OldMachineTerm::Variable(Variable(910_000));
+    let x = OldMachineTerm::var(Variable(910_000));
     let strong = Proposition::condition_is(
         StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
         true,
@@ -822,7 +822,7 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(920_000 + index)),
+                    OldMachineTerm::var(Variable(920_000 + index)),
                     OldMachineTerm::constant(100),
                 ),
                 true,
@@ -884,7 +884,7 @@ fn interface_aliased_wide_read_preserves_scope_history_and_scales() {
             memory = memory.store(owner.offset_by_bytes((index + 1) * 8), int32(index));
             parent = parent.with_fact(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(952_000 + u64::from(index))),
+                    OldMachineTerm::var(Variable(952_000 + u64::from(index))),
                     OldMachineTerm::constant(index),
                 ),
                 true,
@@ -1265,7 +1265,7 @@ fn taking_a_constructor_arm_reuses_its_constructed_fact_context() {
                     arguments: (0..count)
                         .map(|i| {
                             crate::kernel::PureFunctionArgument::Value(ProgramValue::Int32(
-                                OldMachineTerm::Variable(Variable(8_100_000 + i)),
+                                OldMachineTerm::var(Variable(8_100_000 + i)),
                             ))
                         })
                         .collect(),

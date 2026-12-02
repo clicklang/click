@@ -115,7 +115,7 @@ fn returned_symbolic_cell_rejoins_without_scanning_unrelated_ownership() {
     let mut samples = Vec::new();
     for size in [4_u64, 16, 64, 256] {
         let base = Address::symbolic(Variable(987_400));
-        let index = OldMachineTerm::Variable(Variable(987_401));
+        let index = OldMachineTerm::var(Variable(987_401));
         let middle = OldMachineTerm::add(index.clone(), 1u32.into());
         let end = OldMachineTerm::add(index.clone(), 2u32.into());
         let range = |base, start, end| {

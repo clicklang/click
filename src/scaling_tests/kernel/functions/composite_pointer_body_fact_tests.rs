@@ -11,9 +11,9 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 #[test]
 fn fold_copied_wide_word_preserves_scope_width_and_scales() {
     let _session = crate::kernel::VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(710_000));
-    let copied = OldMachineTerm::Variable(Variable(710_001));
-    let changed = OldMachineTerm::Variable(Variable(710_002));
+    let word = OldMachineTerm::var(Variable(710_000));
+    let copied = OldMachineTerm::var(Variable(710_001));
+    let changed = OldMachineTerm::var(Variable(710_002));
     let address = OldMachineTerm::IntegerAddress(
         Box::new(Address::symbolic(Variable(710_003))),
         crate::kernel::AddressObjectClass::NONE,
@@ -77,7 +77,7 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int64,
                     relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::Variable(Variable(720_000 + index))),
+                    left: Box::new(OldMachineTerm::var(Variable(720_000 + index))),
                     right: Box::new(OldMachineTerm::uint64_constant(index)),
                 },
                 true,
@@ -105,8 +105,8 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
 )]
 fn a_narrow_equality_between_wide_words_is_not_an_alias() {
     let _session = crate::kernel::VerificationSession::enter();
-    let word = OldMachineTerm::Variable(Variable(730_000));
-    let copied = OldMachineTerm::Variable(Variable(730_001));
+    let word = OldMachineTerm::var(Variable(730_000));
+    let copied = OldMachineTerm::var(Variable(730_001));
     let address = OldMachineTerm::IntegerAddress(
         Box::new(Address::symbolic(Variable(730_003))),
         crate::kernel::AddressObjectClass::NONE,
@@ -155,7 +155,7 @@ fn fold_nonnull_fact_uses_an_exact_composite_pointer_alias() {
     let model = Address::symbolic(Variable(700));
     let program = Address::new(
         AddressBase::Symbolic(Variable(701)),
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(702)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(702)), 4),
     );
     let null = Address::null();
     let alias = pointer_fact(&model, &program, true);
@@ -372,7 +372,7 @@ fn numeric_resource_facts_do_not_repeat_the_canonical_read_walk() {
         let input = |name| {
             Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(name)), 4),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
             )
         };
         let word = input(719_100);

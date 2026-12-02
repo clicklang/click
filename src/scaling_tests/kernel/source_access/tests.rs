@@ -14,7 +14,7 @@ fn source_reference_selected_observation_merge_does_not_scan_ambient_facts() {
                 OldConditionTerm::Compare {
                     format: MachineIntegerType::Int32,
                     relation: CompareRelation::Equal,
-                    left: Box::new(OldMachineTerm::Variable(Variable(index))),
+                    left: Box::new(OldMachineTerm::var(Variable(index))),
                     right: Box::new(OldMachineTerm::constant(7)),
                 },
                 true,

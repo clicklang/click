@@ -10,7 +10,7 @@ use super::*;
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
     for size in [16u64, 64, 256, 512] {
-        let scalar = |id| OldMachineTerm::Variable(Variable(92_000 + id));
+        let scalar = |id| OldMachineTerm::var(Variable(92_000 + id));
         let offset = |id| AddressOffset::scale_int32(scalar(id), 4);
         let named = AddressOffset::variable(Variable(94_000));
         let mut context = PureFactContext::new().assume_condition_field(
@@ -43,11 +43,11 @@ fn memory_resolution_graph_offset_queries_scale_without_legacy_fact_index() {
 fn stored_load_alias_lookup_ignores_unrelated_cells() {
     let target = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(8_991_001)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(8_991_001)), 4),
     );
     let alias = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(8_991_002)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(8_991_002)), 4),
     );
     let assumptions = PureFactContext::new().assume_condition_field(
         OldConditionTerm::address_offset_equal(target.offset.clone(), alias.offset.clone()),
@@ -160,8 +160,8 @@ fn interior_base_alias_frames_only_distinct_objects_and_is_indexed() {
 #[test]
 fn mixed_index_offsets_work_ignores_unrelated_facts() {
     use crate::kernel::{IntegerTerm, MachineIntegerType};
-    let wide = OldMachineTerm::Variable(Variable(82001));
-    let narrow = OldMachineTerm::Variable(Variable(82002));
+    let wide = OldMachineTerm::var(Variable(82001));
+    let narrow = OldMachineTerm::var(Variable(82002));
     let native = AddressOffset::scale_int64(wide.clone(), 1, true);
     let signed = AddressOffset::scale_int32(narrow.clone(), 1);
     let fact = crate::kernel::IntegerComparisonOperator::Equal.written(
@@ -396,7 +396,7 @@ fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
             for extra in 0..unrelated {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(1019000 + extra as u64)),
+                        OldMachineTerm::var(Variable(1019000 + extra as u64)),
                         OldMachineTerm::constant(3),
                     ),
                     true,
@@ -436,7 +436,7 @@ fn wide_offset_step_retains_dags_and_ignores_unrelated_facts() {
 fn a_byte_product_comparison_ignores_unrelated_bounded_indices() {
     let mut samples = Vec::new();
     for size in [16u64, 64, 256, 512] {
-        let scalar = |id| OldMachineTerm::Variable(Variable(96_000 + id));
+        let scalar = |id| OldMachineTerm::var(Variable(96_000 + id));
         let bounds = |context: PureFactContext, id| {
             context
                 .assume_condition_field(

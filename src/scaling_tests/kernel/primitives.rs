@@ -6,7 +6,7 @@ use super::*;
 
 /// A `uint8` value `depth` additions deep over one variable.
 fn deep_uint8_value(depth: u64) -> OldMachineTerm {
-    let mut value = OldMachineTerm::Variable(Variable(930_000));
+    let mut value = OldMachineTerm::var(Variable(930_000));
     for _ in 0..depth {
         value = OldMachineTerm::Binary {
             format: MachineIntegerType::UInt8,

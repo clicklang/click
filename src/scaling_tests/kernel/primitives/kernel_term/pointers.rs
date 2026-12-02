@@ -141,7 +141,7 @@ fn wide_pointer_component_reads_stay_flat() {
         let unrelated = (0..size)
             .map(|index| {
                 element_source()
-                    .with_element_count(OldMachineTerm::Variable(Variable(1000200 + index)))
+                    .with_element_count(OldMachineTerm::var(Variable(1000200 + index)))
             })
             .collect::<Vec<_>>();
         let mut count =

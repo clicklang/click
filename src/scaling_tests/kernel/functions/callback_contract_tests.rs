@@ -370,7 +370,7 @@ fn callback_fact_lookup_scales_with_calls_not_unrelated_supported_facts() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn contract_refinement_work_is_flat_in_unrelated_facts() {
-    let variable = |index| OldMachineTerm::Variable(Variable(index));
+    let variable = |index| OldMachineTerm::var(Variable(index));
     let bound =
         StoredConditionTerm::signed_less_than(variable(70_001), OldMachineTerm::constant(10));
     let equality = StoredConditionTerm::int32_equal(variable(70_002), variable(70_003));
@@ -424,7 +424,7 @@ fn contract_refinement_work_is_flat_in_unrelated_facts() {
                 );
                 assumptions = assumptions.assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(71_000 + index as u64)),
+                        OldMachineTerm::var(Variable(71_000 + index as u64)),
                         OldMachineTerm::constant(index as u32 + 1),
                     ),
                     true,

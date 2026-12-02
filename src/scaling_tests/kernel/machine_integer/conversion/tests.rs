@@ -14,7 +14,7 @@ fn conversion_root_queries_retain_shared_prefixes() {
             KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(982100));
         let narrow = IntegerTerm::from_machine(
             MachineIntegerType::Int8,
-            OldMachineTerm::Variable(Variable(982101)),
+            OldMachineTerm::var(Variable(982101)),
         )
         .unwrap();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -63,7 +63,7 @@ fn cast_rule_keeps_shared_operand_prefixes() {
                 source,
                 OldMachineTerm::PureFunctionApplication {
                     name: "cast_opaque_word".to_string(),
-                    arguments: vec![OldMachineTerm::Variable(Variable(982108))],
+                    arguments: vec![OldMachineTerm::var(Variable(982108))],
                 },
             )
             .unwrap();

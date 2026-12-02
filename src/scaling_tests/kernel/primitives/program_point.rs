@@ -517,7 +517,7 @@ fn fold_cell_instantiation_keeps_the_entry_point_across_disjoint_stores() {
     let accumulator = Variable(38_231);
     let item = Variable(38_232);
     let symbolic_cell = cell.with_offset(AddressOffset::scale_int32(
-        OldMachineTerm::Variable(item),
+        OldMachineTerm::var(item),
         4,
     ));
     let read = |source: &ProgramPoint, address: &Address| {

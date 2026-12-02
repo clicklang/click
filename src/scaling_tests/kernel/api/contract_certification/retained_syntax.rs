@@ -81,7 +81,7 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
     let mut previous = None;
     for depth in [8, 32, 128] {
         let _session = VerificationSession::enter();
-        let mut source = OldMachineTerm::Variable(Variable(995953));
+        let mut source = OldMachineTerm::var(Variable(995953));
         for _ in 0..depth {
             source = crate::kernel::KernelFloatType::Float32.written_negate(&source);
         }

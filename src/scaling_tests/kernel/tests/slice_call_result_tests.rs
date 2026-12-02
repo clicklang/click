@@ -20,7 +20,7 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
             others.push(named_slice(bytes(), variable));
             context = context.assume_condition_field(
                 StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::Variable(variable.element_count()),
+                    OldMachineTerm::var(variable.element_count()),
                     OldMachineTerm::uint64_constant(index),
                 ),
                 true,
@@ -29,7 +29,7 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
         let variable = Variable(964_900);
         let context = context.assume_condition_field(
             StoredConditionTerm::uint64_equal(
-                OldMachineTerm::Variable(variable.element_count()),
+                OldMachineTerm::var(variable.element_count()),
                 OldMachineTerm::uint64_constant(7),
             ),
             true,
@@ -45,7 +45,7 @@ fn a_named_slice_ignores_unrelated_slices_and_facts() {
         });
         assert_eq!(
             slice.len(),
-            Some(&OldMachineTerm::Variable(variable.element_count()))
+            Some(&OldMachineTerm::var(variable.element_count()))
         );
         assert_eq!(decided, Some(true));
         assert_eq!(others.len() as u64, size);

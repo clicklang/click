@@ -8,7 +8,7 @@ fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
             let mut costs = Vec::new();
             for size in [0, 32, 128] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let selector = OldMachineTerm::Variable(Variable(996_001));
+                let selector = OldMachineTerm::var(Variable(996_001));
                 let mut facts = PureFactContext::new().assume_condition_field(
                     StoredConditionTerm::uint32_equal(
                         selector.clone(),
@@ -19,7 +19,7 @@ fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
                 for index in 0..size {
                     facts = facts.assume_condition_field(
                         StoredConditionTerm::uint32_equal(
-                            OldMachineTerm::Variable(Variable(997_000 + index)),
+                            OldMachineTerm::var(Variable(997_000 + index)),
                             if aliases {
                                 selector.clone()
                             } else {

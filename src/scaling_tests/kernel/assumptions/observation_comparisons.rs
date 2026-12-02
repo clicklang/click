@@ -12,7 +12,7 @@ fn native_order_sources_do_not_add_native_query_work() {
         let operand_at = |id: u64| OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: crate::kernel::MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::Variable(Variable(989_200 + id))),
+            left: Box::new(OldMachineTerm::var(Variable(989_200 + id))),
             right: Box::new(OldMachineTerm::constant(1)),
         };
         for id in 0..size {
@@ -193,7 +193,7 @@ fn common_call_fact_queries_do_not_scan_growing_source_buckets() {
             );
             context = context.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(995840 + n as u64)),
+                    OldMachineTerm::var(Variable(995840 + n as u64)),
                     OldMachineTerm::constant(n),
                 ),
                 true,
@@ -236,7 +236,7 @@ fn cancelled_compound_lookup_ignores_unrelated_facts_without_exports() {
         let sum = OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Add,
-            left: OldMachineTerm::Variable(Variable(992_000 + id)).into(),
+            left: OldMachineTerm::var(Variable(992_000 + id)).into(),
             right: OldMachineTerm::constant(1).into(),
         };
         let leaf = |bound| {
@@ -288,7 +288,7 @@ fn compound_native_sum_cancellation_reads_selected_operands_once() {
     for size in [8, 16, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let sum = |id| {
-            (0..size).fold(OldMachineTerm::Variable(Variable(id)), |left, _| {
+            (0..size).fold(OldMachineTerm::var(Variable(id)), |left, _| {
                 OldMachineTerm::Binary {
                     format: MachineIntegerType::Int32,
                     op: MachineBinaryOp::Add,
@@ -303,8 +303,8 @@ fn compound_native_sum_cancellation_reads_selected_operands_once() {
         );
         let reduced = Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(996_000)),
-                OldMachineTerm::Variable(Variable(996_001)),
+                OldMachineTerm::var(Variable(996_000)),
+                OldMachineTerm::var(Variable(996_001)),
             ),
             true,
         );

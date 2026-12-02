@@ -10,13 +10,13 @@ fn signed_range_admission_ignores_unrelated_facts() {
         for id in 0..size {
             parent = parent.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(740_000 + id)),
+                    OldMachineTerm::var(Variable(740_000 + id)),
                     OldMachineTerm::constant(7),
                 ),
                 true,
             );
         }
-        let x = OldMachineTerm::Variable(Variable(750_000));
+        let x = OldMachineTerm::var(Variable(750_000));
         let query =
             StoredConditionTerm::unsigned_less_equal(x.clone(), OldMachineTerm::constant(256));
         let expected = Proposition::condition_is(
@@ -60,7 +60,7 @@ fn signed_range_decision_retains_shared_operands_without_history_or_exports() {
                 );
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(770_000 + id)),
+                        OldMachineTerm::var(Variable(770_000 + id)),
                         OldMachineTerm::constant(7),
                     ),
                     true,

@@ -75,7 +75,7 @@ fn signed_product_bound_checks_only_the_exact_guards() {
     let _session = VerificationSession::enter();
     let ty = MachineIntegerType::Int32;
     let observed =
-        |id| IntegerTerm::from_machine(ty, OldMachineTerm::Variable(Variable(id))).unwrap();
+        |id| IntegerTerm::from_machine(ty, OldMachineTerm::var(Variable(id))).unwrap();
     let x = observed(995725);
     let y = observed(995726);
     let maximum = IntegerTerm::constant_i64(i64::from(i32::MAX));
@@ -127,8 +127,8 @@ fn shift_definedness_bridges_read_only_the_exact_count_bounds() {
         (MachineIntegerType::Int64, MachineIntegerType::UInt64),
     ] {
         let _session = VerificationSession::enter();
-        let count = OldMachineTerm::Variable(Variable(995760));
-        let other = OldMachineTerm::Variable(Variable(995761));
+        let count = OldMachineTerm::var(Variable(995760));
+        let other = OldMachineTerm::var(Variable(995761));
         let width = unsigned.format().bits();
         let maximum = signed.format().bounds().1;
         let observe = |ty, op, left, right| {
@@ -412,13 +412,13 @@ fn finite_float_reflexivity_uses_one_exact_classification() {
     let finite = |id| {
         Proposition::condition_is(
             crate::kernel::KernelFloatType::Float32.classification(
-                OldMachineTerm::Variable(Variable(id)),
+                OldMachineTerm::var(Variable(id)),
                 FloatClassification::Finite,
             ),
             true,
         )
     };
-    let operand = OldMachineTerm::Variable(Variable(996800));
+    let operand = OldMachineTerm::var(Variable(996800));
     let goal = Proposition::condition_is(
         crate::kernel::KernelFloatType::Float32.comparison(
             operand.clone(),
@@ -539,7 +539,7 @@ fn non_numeric_arm_equations_use_only_the_written_guard() {
 fn odd_wrapping_product_reads_only_the_operand_disequality() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::UInt32;
-    let word = |id| OldMachineTerm::Variable(Variable(id));
+    let word = |id| OldMachineTerm::var(Variable(id));
     let x = word(996901);
     let differs = |operand, literal| {
         Proposition::condition_is(

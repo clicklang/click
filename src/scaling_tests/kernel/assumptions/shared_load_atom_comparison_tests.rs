@@ -30,7 +30,7 @@ fn growing_shared_state_comparisons_reuse_syntax_but_recheck_loads() {
                             left: Box::new(if structural {
                                 read
                             } else {
-                                OldMachineTerm::Variable(variable)
+                                OldMachineTerm::var(variable)
                             }),
                             right: Box::new(OldMachineTerm::constant(0)),
                         },
