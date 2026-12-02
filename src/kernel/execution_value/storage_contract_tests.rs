@@ -110,6 +110,15 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
             let cell = StoredMemoryValue::from(word.clone());
             assert_eq!(cell.identity(), &ProgramStorageKey::native(word));
             assert_eq!(hash(&cell), hash(word));
+            let mut locals = crate::kernel::LocalEnvironment::new();
+            locals.set("pointer_word", word.clone());
+            let local = locals.get("pointer_word").expect("selected local");
+            assert!(local.matches_native(word));
+            let StoredProgramPayload::PointerInteger { output, .. } = &local.0.value else {
+                panic!("retained complete local word");
+            };
+            assert!(output.get().is_none());
+            assert_eq!(local.native_payload(), Some(word));
             let StoredProgramPayload::PointerInteger { output, .. } = &cell.0.value else {
                 panic!("retained complete word");
             };

@@ -748,6 +748,10 @@ impl StoredKey {
     fn for_payload(payload: &StoredProgramPayload) -> Self {
         use crate::kernel::primitives::WrittenWordSlot;
 
+        if matches!(payload, StoredProgramPayload::PointerInteger { .. }) {
+            return Self::Native(payload.key());
+        }
+
         let StoredProgramPayload::Machine {
             carrier, written, ..
         } = payload
@@ -822,7 +826,9 @@ impl StoredExecutionValue {
     pub fn pointer(&self) -> Option<&Pointer> {
         match &self.0.value {
             StoredProgramPayload::Value(value) => value.pointer(),
-            StoredProgramPayload::Machine { .. } => None,
+            StoredProgramPayload::Machine { .. } | StoredProgramPayload::PointerInteger { .. } => {
+                None
+            }
         }
     }
 
@@ -908,10 +914,13 @@ impl From<ExecutionValue> for StoredExecutionValue {
             value
         };
         let held_word_fingerprint = match &value {
-            ExecutionValue::Native(crate::kernel::integer_c_value!(word)) => {
-                Some(crate::kernel::held_term_fingerprint(word))
-            }
-            _ => None,
+            ExecutionValue::Native(value) => match value.numeric_value() {
+                crate::kernel::integer_c_value!(word) => {
+                    Some(crate::kernel::held_term_fingerprint(word))
+                }
+                _ => None,
+            },
+            ExecutionValue::Shared(_) => None,
         };
         Self(std::sync::Arc::new(StoredValueData {
             word_output: Default::default(),
@@ -1704,6 +1713,10 @@ impl StoredProgramPayload {
         let ExecutionValue::Native(value) = value else {
             return Self::Value(value);
         };
+        let value = match value {
+            ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
+            value => value,
+        };
         let program_type = value.program_type();
         let (crate::kernel::integer_c_value!(word)) = value else {
             return Self::Value(value.into());
@@ -1724,23 +1737,23 @@ impl StoredProgramPayload {
         }
     }
 
+    fn pointer_integer(word: PointerIntegerValue) -> Self {
+        Self::PointerInteger {
+            word: WrittenPointerInteger {
+                numeric: RetainedProgramValue::from_payload(Self::memory((*word.numeric).into())),
+                pointer: word.pointer,
+                kind: word.kind,
+            },
+            output: Default::default(),
+        }
+    }
+
     fn new(value: ExecutionValue) -> Self {
         let ExecutionValue::Native(native) = value else {
             return Self::Value(value);
         };
         let native = match native {
-            ProgramValue::PointerInteger(word) => {
-                return Self::PointerInteger {
-                    word: WrittenPointerInteger {
-                        numeric: RetainedProgramValue::from_payload(Self::memory(
-                            (*word.numeric).into(),
-                        )),
-                        pointer: word.pointer,
-                        kind: word.kind,
-                    },
-                    output: Default::default(),
-                };
-            }
+            ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
             native => native,
         };
         if let Some(FloatOperandView::Native(format, word)) = FloatOperandView::from_value(&native)
