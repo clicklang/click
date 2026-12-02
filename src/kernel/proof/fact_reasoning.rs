@@ -16,6 +16,7 @@ pub(crate) use known_bridges::{
 use crate::kernel::CompareRelation;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::*;
 
 pub(crate) fn normalizes_context_free(goal: &Proposition) -> bool {
@@ -3160,7 +3161,7 @@ mod tests {
         );
 
         let unchanged = OriginsUnchanged::new(&assumptions)
-            .decide(OldMachineTerm::var(left), OldMachineTerm::var(right));
+            .decide(&OldMachineTerm::var(left), &OldMachineTerm::var(right));
         assert!(
             unchanged,
             "the effect fact should transport the preserved cell"
@@ -3202,8 +3203,8 @@ mod tests {
         );
         let (changed_unchanged, events) = crate::instrumentation::collect(|| {
             OriginsUnchanged::new(&PureFactContext::new()).decide(
-                OldMachineTerm::var(changed_left),
-                OldMachineTerm::var(changed_right),
+                &OldMachineTerm::var(changed_left),
+                &OldMachineTerm::var(changed_right),
             )
         });
         assert!(
@@ -3716,7 +3717,74 @@ fn bridged_by_load_variable_edges<S: ScalarReadBridgeSide>(
 /// that framing shows unchanged between their origin states.
 struct OriginsUnchanged<'a> {
     assumptions: &'a PureFactContext,
-    decided: std::collections::HashMap<(OldMachineTerm, OldMachineTerm), bool>,
+    decided: std::collections::HashMap<(OriginEndpointKey, OriginEndpointKey), bool>,
+}
+
+/// A framing result depends on the chosen origin, even when the read's
+/// numeric identity ignores which written point supplied it.
+struct OriginEndpointKey {
+    operand: ScalarAtom,
+    point: Option<ProgramPoint>,
+}
+impl OriginEndpointKey {
+    fn new(word: &OldMachineTerm) -> Option<Self> {
+        let operand = ScalarAtom::read_operand(word)?;
+        let point = match word {
+            OldMachineTerm::MemoryLoad(point, _, _) => Some(point.point().clone()),
+            _ => None,
+        };
+        Some(Self { operand, point })
+    }
+}
+impl PartialEq for OriginEndpointKey {
+    fn eq(&self, other: &Self) -> bool {
+        self.operand == other.operand
+            && self.point.as_ref().map(ProgramPoint::written_read_key)
+                == other.point.as_ref().map(ProgramPoint::written_read_key)
+    }
+}
+impl Eq for OriginEndpointKey {}
+impl std::hash::Hash for OriginEndpointKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::hash::Hash::hash(&self.operand, state);
+        std::hash::Hash::hash(
+            &self.point.as_ref().map(ProgramPoint::written_read_key),
+            state,
+        );
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn framing_memo_distinguishes_written_origins_with_the_same_numeric_read() {
+    for first_exact in [false, true] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(998954));
+        let read = |exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32)
+        };
+        let [first, second] = [first_exact, !first_exact].map(read);
+        assert_eq!(first, second);
+        let mut results = std::collections::HashMap::new();
+        results.insert(OriginEndpointKey::new(&first).unwrap(), true);
+        results.insert(OriginEndpointKey::new(&second).unwrap(), false);
+        assert_eq!(
+            results.get(&OriginEndpointKey::new(&first).unwrap()),
+            Some(&true)
+        );
+        assert_eq!(
+            results.get(&OriginEndpointKey::new(&second).unwrap()),
+            Some(&false)
+        );
+    }
 }
 
 impl<'a> OriginsUnchanged<'a> {
@@ -3727,12 +3795,17 @@ impl<'a> OriginsUnchanged<'a> {
         }
     }
 
-    fn decide(&mut self, left: OldMachineTerm, right: OldMachineTerm) -> bool {
-        let key = (left, right);
+    fn decide(&mut self, left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
+        let (Some(left_key), Some(right_key)) =
+            (OriginEndpointKey::new(left), OriginEndpointKey::new(right))
+        else {
+            return false;
+        };
+        let key = (left_key, right_key);
         if let Some(decided) = self.decided.get(&key) {
             return *decided;
         }
-        let decided = self.compute(&key.0, &key.1);
+        let decided = self.compute(left, right);
         self.decided.insert(key, decided);
         decided
     }
@@ -3789,7 +3862,7 @@ fn origin_renamings<S: ScalarReadBridgeSide>(
         }
         let candidate = endpoint.scalar_read().expect("filtered by the caller");
         if candidate != variable
-            && origins.decide(variable.clone(), candidate)
+            && origins.decide(&variable, &candidate)
             && !forms.contains(endpoint)
         {
             forms.push(endpoint.clone());
@@ -3815,7 +3888,7 @@ fn bridged_with_origins<S: ScalarReadBridgeSide>(
     // when the premise equates them directly, the origins-unchanged proof is
     // the whole content.
     if let (Some(start_variable), Some(goal_variable)) = (start.scalar_read(), goal.scalar_read())
-        && origins.decide(start_variable, goal_variable)
+        && origins.decide(&start_variable, &goal_variable)
     {
         return true;
     }

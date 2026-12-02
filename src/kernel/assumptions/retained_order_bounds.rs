@@ -2,14 +2,16 @@
 //! views; a consumer requiring a written output exports that selected value.
 use super::checked_scalar_facts::ScalarOperandKey as Key;
 use super::*;
-use crate::kernel::MachineOperandView as V;
 use crate::kernel::machine_integer::{
     Relation,
-    comparison::{NativeComparisonView, comparison_field_view},
+    comparison::{ComparisonOperand, NativeComparisonView, comparison_field_view},
 };
+use crate::kernel::{MachineOperandView as V, StoredMachineTerm};
 use crate::persistent::{PersistentMap, PersistentSet};
 
 type BoundKey = (Key, Key, bool, bool);
+// The numeric edge can name a different written operand in each premise.
+type BoundSources = PersistentMap<Proposition, [StoredMachineTerm; 2]>;
 
 pub(super) fn order_view<'a>(
     condition: impl Into<BooleanOperandView<'a>>,
@@ -27,7 +29,7 @@ pub(super) fn order_view<'a>(
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct Bounds {
-    entries: PersistentMap<BoundKey, PersistentSet<Proposition>>,
+    entries: PersistentMap<BoundKey, BoundSources>,
     // Original true signed <=/< sources, retained separately from normalized
     // reversed/negated edges for the memory-containment premise rule.
     written_signed: PersistentMap<BoundKey, PersistentSet<Proposition>>,
@@ -38,13 +40,14 @@ impl Bounds {
     ) -> impl Iterator<Item = (V<'_>, V<'_>, bool, bool, &Proposition)> {
         self.entries
             .iter()
-            .map(|((own, other, strict, forward), sources)| {
+            .map(|((_, _, strict, forward), sources)| {
+                let (source, [own, other]) = sources.iter().next().expect("bound source");
                 (
                     own.operand_view(),
                     other.operand_view(),
                     *strict,
                     *forward,
-                    sources.iter().next().expect("bound source"),
+                    source,
                 )
             })
     }
@@ -95,7 +98,7 @@ impl OrderBoundIndex {
             .get(&left)?
             .entries
             .get(&(left, right, strict, true))?
-            .iter()
+            .keys()
             .next()
     }
 
@@ -108,12 +111,28 @@ impl OrderBoundIndex {
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
+        let [written_left, written_right] = view.operands.each_ref().map(|operand| {
+            if let ComparisonOperand::Observation(observation) = operand
+                && let Some(root) = observation.written_root()
+            {
+                return StoredMachineTerm::from_root(root.clone()).expect("order operand");
+            }
+            StoredMachineTerm::new(view.format, operand.boxed_value().clone())
+        });
         let strict = view.relation == Relation::Less;
         let written_signed = matches!(source, Proposition::ConditionIs(condition, true)
             if crate::kernel::machine_integer::comparison::structural_boolean_comparison_view(condition.producer_view())
                 .is_some_and(|view| view.format == MachineIntegerType::Int32 && !view.negated
                     && matches!(view.relation, CompareRelation::LessThan | CompareRelation::LessEqual)));
-        for (own, other, forward) in [(left, right, true), (right, left, false)] {
+        for (own, other, forward, written) in [
+            (
+                left,
+                right,
+                true,
+                [written_left.clone(), written_right.clone()],
+            ),
+            (right, left, false, [written_right, written_left]),
+        ] {
             let key = Key::for_format(view.format, own);
             let canonical = Key::canonical(view.format, own);
             let bound = (
@@ -127,12 +146,8 @@ impl OrderBoundIndex {
             {
                 let mut bounds = self.endpoints.get(&endpoint).cloned().unwrap_or_default();
                 let sources = bounds.entries.get(&bound).cloned().unwrap_or_default();
-                let sources = sources.with_value(source.clone());
-                bounds.entries = if sources.is_empty() {
-                    bounds.entries.without_key(&bound)
-                } else {
-                    bounds.entries.with_inserted(bound.clone(), sources)
-                };
+                let sources = sources.with_inserted(source.clone(), written.clone());
+                bounds.entries = bounds.entries.with_inserted(bound.clone(), sources);
                 if written_signed {
                     let sources = bounds
                         .written_signed
@@ -194,5 +209,73 @@ impl OrderEdgeIndex {
         } else {
             self.endpoints.with_inserted(from, edges)
         };
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn equal_order_bound_keys_keep_each_branch_admitted_read() {
+    for exact_first in [false, true] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(9182));
+        let format = MachineIntegerType::Int32;
+        let right = OldMachineTerm::Variable(Variable(9183));
+        let read = |exact| {
+            let selected = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            OldMachineTerm::read_named(selected, address.clone(), LoadKind::Int32)
+        };
+        let [first, second] = [exact_first, !exact_first].map(read);
+        assert_eq!(first, second);
+        let source = |left| {
+            Proposition::condition_is(
+                StoredConditionTerm::written_machine_comparison(
+                    format,
+                    CompareRelation::LessThan,
+                    [V::Old(left), V::Old(&right)],
+                ),
+                true,
+            )
+        };
+        let [first_source, second_source] = [&first, &second].map(source);
+        let adjust = |index: &mut OrderBoundIndex, left, source| {
+            index.adjust(
+                &NativeComparisonView {
+                    format,
+                    relation: Relation::Less,
+                    operands: [
+                        ComparisonOperand::Written(left),
+                        ComparisonOperand::Written(&right),
+                    ],
+                },
+                source,
+            );
+        };
+        let mut original = OrderBoundIndex::default();
+        adjust(&mut original, &first, &first_source);
+        let mut sibling = OrderBoundIndex::default();
+        adjust(&mut sibling, &second, &second_source);
+        for (index, expected) in [(&sibling, !exact_first), (&original, exact_first)] {
+            let bound = index.get(&second).expect("equal bound endpoint");
+            let (left, _, strict, forward, premise) =
+                bound.sourced_operands().next().expect("admitted bound");
+            assert!(strict && forward);
+            assert_eq!(
+                left.written_read_parts().unwrap().0.is_exact_read(),
+                expected
+            );
+            assert!(std::ptr::eq(
+                premise,
+                index
+                    .exact_source(V::Old(&first), V::Old(&right), true)
+                    .unwrap(),
+            ));
+        }
     }
 }

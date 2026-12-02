@@ -1,6 +1,7 @@
 use super::primitives::*;
 use super::reasoning::*;
 use super::resource_tracker::cell_source::*;
+use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::{BitvectorUnaryOp, MachineCastSpelling, cast_term};
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{ExecutionFactSource, ExecutionValue};
@@ -1041,20 +1042,22 @@ thread_local! {
     static CHECKED_CALL_EVENT_SCOPES: std::cell::RefCell<Vec<CheckedCallEventScopeFrame>> =
         const { std::cell::RefCell::new(Vec::new()) };
     static CHECKED_ORIGIN_LOAD_EQUALITIES_IN_PROGRESS: std::cell::RefCell<
-        BTreeSet<(OldMachineTerm, OldMachineTerm)>,
+        BTreeSet<(ScalarAtom, ScalarAtom)>,
     > = const { std::cell::RefCell::new(BTreeSet::new()) };
 }
 
 struct CheckedOriginLoadEqualityGuard {
-    query: (OldMachineTerm, OldMachineTerm),
+    query: (ScalarAtom, ScalarAtom),
 }
 
 impl CheckedOriginLoadEqualityGuard {
     fn enter(left: &OldMachineTerm, right: &OldMachineTerm) -> Option<Self> {
+        let left = ScalarAtom::read_operand(left)?;
+        let right = ScalarAtom::read_operand(right)?;
         let query = if left <= right {
-            (left.clone(), right.clone())
+            (left, right)
         } else {
-            (right.clone(), left.clone())
+            (right, left)
         };
         CHECKED_ORIGIN_LOAD_EQUALITIES_IN_PROGRESS.with(|queries| {
             let inserted = queries.borrow_mut().insert(query.clone());
