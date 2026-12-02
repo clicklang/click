@@ -1205,6 +1205,10 @@ Difference graph nodes and residue lookups use typed keys after a borrowed
 fingerprint probe. Selected arithmetic keeps the retained root as the exact
 match witness, and a sibling admission leaves the earlier index unchanged.
 
+Supplied machine observations keep a typed written slot alongside their
+numeric identity. A selected call recovers its own argument read point. Mixed
+arithmetic can use the observation without exporting the shared operand DAG.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
