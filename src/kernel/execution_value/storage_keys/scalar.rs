@@ -224,13 +224,9 @@ impl ArgumentKey {
         pending: &mut Vec<(&'a ScalarStorageKey, &'a OldMachineTerm)>,
     ) -> bool {
         match (self, value) {
-            (
-                Self::Algebraic(key),
-                PureFunctionArgument::Algebraic(AlgebraicTerm {
-                    algebraic_type,
-                    node: crate::kernel::AlgebraicTermNode::Variable(variable),
-                }),
-            ) => key.matches_native_variable(algebraic_type, *variable),
+            (Self::Algebraic(key), PureFunctionArgument::Algebraic(value)) => {
+                key.matches_native_term(value)
+            }
             (
                 Self::Program(ProgramStorageKey::Scalar(ty, key)),
                 PureFunctionArgument::Value(value),
@@ -536,6 +532,61 @@ impl ScalarStorageKey {
                     },
                 ) if (spelling, from, to) == (written_spelling, written_from, written_to) => {
                     pending.push((child, value));
+                }
+                (
+                    ScalarShape::Match(scrutinee, arms),
+                    OldMachineTerm::AlgebraicMatch {
+                        scrutinee: written,
+                        arms: written_arms,
+                    },
+                ) if arms.len() == written_arms.len() => {
+                    if !scrutinee.matches_native_term(written) {
+                        return false;
+                    }
+                    for (arm, written_arm) in arms.iter().zip(written_arms).rev() {
+                        if arm.variant != written_arm.variant
+                            || arm.bindings.len() != written_arm.bindings.len()
+                            || !arm
+                                .bindings
+                                .iter()
+                                .zip(&written_arm.bindings)
+                                .all(|(binding, word)| binding.matches_native_field(word))
+                        {
+                            return false;
+                        }
+                        pending.push((&arm.body, &written_arm.body));
+                    }
+                }
+                (
+                    ScalarShape::Fold(children, acc, index),
+                    OldMachineTerm::RangeFold {
+                        start,
+                        end,
+                        initial,
+                        accumulator,
+                        item,
+                        body,
+                    },
+                ) if (acc, index) == (accumulator, item) => {
+                    pending.extend(
+                        children
+                            .iter()
+                            .zip([start, end, initial, body].map(Box::as_ref))
+                            .rev(),
+                    );
+                }
+                (
+                    ScalarShape::If(condition, children),
+                    OldMachineTerm::If {
+                        condition: written,
+                        then_term,
+                        else_term,
+                    },
+                ) if *condition == ConditionStorageKey::stored(written) => {
+                    pending.extend([
+                        (&children[1], else_term.as_ref()),
+                        (&children[0], then_term.as_ref()),
+                    ]);
                 }
                 (
                     ScalarShape::Application(name, keys),

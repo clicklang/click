@@ -48,6 +48,39 @@ impl AlgebraicStorageKey {
             && matches!(&key_var.0.node, Node::Atom(Atom::Variable(found)) if *found == variable)
     }
 
+    pub(super) fn matches_native_term(&self, value: &AlgebraicTerm) -> bool {
+        match &value.node {
+            AlgebraicTermNode::Variable(variable) => {
+                self.matches_native_variable(&value.algebraic_type, *variable)
+            }
+            _ => *self == Self::native(value),
+        }
+    }
+
+    pub(super) fn matches_native_field(&self, value: &AlgebraicValue) -> bool {
+        if let AlgebraicValue::Program(program) = value
+            && let (crate::kernel::integer_c_value!(OldMachineTerm::Variable(variable))) = program
+            && crate::kernel::registered_load_kind_for_variable(variable).is_none()
+        {
+            let Node::List(parts) = &self.0.node else {
+                return false;
+            };
+            let [tag, payload] = parts.as_slice() else {
+                return false;
+            };
+            let Node::List(payload) = &payload.0.node else {
+                return false;
+            };
+            let [_, key] = payload.as_slice() else {
+                return false;
+            };
+            return matches!(tag.0.node, Node::Atom(Atom::Tag(0)))
+                && matches!(&key.0.node, Node::Atom(Atom::Program(ProgramStorageKey::Scalar(ty, key)))
+                    if *ty == program.program_type() && key.atom() == Some(&ScalarAtom::Variable(*variable)));
+        }
+        *self == Self::native_field(value)
+    }
+
     fn atom(value: Atom) -> Self {
         Self::new(Node::Atom(value))
     }
