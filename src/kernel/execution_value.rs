@@ -1341,6 +1341,19 @@ impl StoredProgramPayload {
         let ExecutionValue::Native(native) = value else {
             return Self::Value(value);
         };
+        if let Some(FloatOperandView::Native(format, word)) = FloatOperandView::from_value(&native)
+        {
+            let root = match word {
+                OldMachineTerm::FloatArithmetic(operation) if operation.format() == format => {
+                    operation.root()
+                }
+                OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {
+                    KernelTermImport::default().float(format, word)
+                }
+                _ => return Self::Value(native.into()),
+            };
+            return Self::Value(root.into());
+        }
         let program_type = native.program_type();
         let (crate::kernel::integer_c_value!(word)) = native else {
             return Self::Value(native.into());
