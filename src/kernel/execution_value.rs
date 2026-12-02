@@ -1455,7 +1455,10 @@ impl RetainedProgramValue {
     /// Naming a pointer-sized integer uses its numeric word. Other values
     /// keep the producer selected by the declaration or recorded point.
     pub(crate) fn numeric_value(&self) -> Self {
-        let written = match self.value() {
+        let StoredProgramPayload::Value(value) = &self.0.value else {
+            return self.clone();
+        };
+        let written = match value {
             ExecutionValue::Native(value) => Some(value),
             ExecutionValue::Shared(root) => match root.written_argument() {
                 Some(PureFunctionArgument::Value(value)) => Some(value),
