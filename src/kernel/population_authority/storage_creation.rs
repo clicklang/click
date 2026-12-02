@@ -3658,8 +3658,8 @@ impl CreationEvents {
         // direct zero proof; an explicit current-count-zero fact also works.
         let consumed = symbolic
             .symbolic_delta
-            .map(|(_, quantity)| quantity)
-            .unwrap_or(OldMachineTerm::constant(symbolic.delta.unsigned_abs()));
+            .map(|(_, quantity)| quantity.old_form().clone())
+            .unwrap_or_else(|| OldMachineTerm::constant(symbolic.delta.unsigned_abs()));
         let current =
             OldMachineTerm::subtract(symbolic.entry_count.old_form().clone(), consumed.clone());
         if !same_quantity(symbolic.entry_count.old_form(), &consumed, assumptions)

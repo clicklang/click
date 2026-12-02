@@ -52,7 +52,7 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
         .unwrap();
     let facts = PureFactContext::new().assume_condition_field(
         crate::kernel::StoredConditionTerm::int32_equal(
-            entry.observe_symbolic(&description).unwrap().entry_count,
+            entry.observe_symbolic(&description).unwrap().written_entry_count(),
             OldMachineTerm::constant(0),
         ),
         true,
@@ -755,7 +755,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                 .0;
             assert_eq!(
                 born.observe_symbolic(&description).unwrap().symbolic_delta,
-                Some((true, total.clone()))
+                Some((true, total.clone().into()))
             );
             assert_eq!(
                 born.0.opaque_holders.get(&child.0.opaque_actor),
@@ -813,7 +813,7 @@ fn opaque_repeated_symbolic_births_compose_and_return_without_scanning_unrelated
                     .observe_symbolic(&description)
                     .unwrap()
                     .symbolic_delta,
-                Some((true, total.clone()))
+                Some((true, total.clone().into()))
             );
             facts = facts.assume_condition_field(
                 StoredConditionTerm::signed_greater_equal(
@@ -929,7 +929,7 @@ fn imported_named_consumption_counts_identities_and_ignores_unrelated_state() {
         let entry = entry
             .import_observable_named_authority(&description)
             .unwrap();
-        let count = entry.observe_symbolic(&description).unwrap().entry_count;
+        let count = entry.observe_symbolic(&description).unwrap().written_entry_count();
         let (_, work) = crate::persistent::measure_persistent_work(|| {
             assert!(
                 entry
@@ -946,7 +946,7 @@ fn imported_named_consumption_counts_identities_and_ignores_unrelated_state() {
             );
             assert_eq!(
                 one.observe_symbolic(&description).unwrap().symbolic_delta,
-                Some((false, OldMachineTerm::constant(1)))
+                Some((false, 1u32.into()))
             );
             assert_eq!(
                 one.checked_imported_instance_consumption(&left)
@@ -955,7 +955,7 @@ fn imported_named_consumption_counts_identities_and_ignores_unrelated_state() {
             );
             let two = one.checked_imported_instance_consumption(&right).unwrap();
             let observed = two.observe_symbolic(&description).unwrap();
-            assert_eq!(observed.entry_count, count);
+            assert_eq!(observed.written_entry_count(), count);
             assert_eq!(observed.entry_owned_members, 2);
             assert_eq!(
                 two.0
@@ -968,7 +968,7 @@ fn imported_named_consumption_counts_identities_and_ignores_unrelated_state() {
             );
             assert_eq!(
                 observed.symbolic_delta,
-                Some((false, OldMachineTerm::constant(2)))
+                Some((false, 2u32.into()))
             );
             assert!(
                 !two.owns_population_member(&description),
@@ -1036,7 +1036,7 @@ fn imported_named_lifecycle_keeps_entry_bounds_and_scales_with_unrelated_imports
                 entry = entry.import_observable_named_authority(&unrelated).unwrap();
             }
             let entry = entry.import_observable_named_authority(&scope).unwrap();
-            let count = entry.observe_symbolic(&scope).unwrap().entry_count;
+            let count = entry.observe_symbolic(&scope).unwrap().written_entry_count();
             let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
                 StoredConditionTerm::signed_add_overflows(
                     count.clone(),
@@ -1091,11 +1091,11 @@ fn imported_named_lifecycle_keeps_entry_bounds_and_scales_with_unrelated_imports
                     .checked_imported_instance_consumption(&second)
                     .unwrap();
                 let observed = spent.observe_symbolic(&scope).unwrap();
-                assert_eq!(observed.entry_count, count);
+                assert_eq!(observed.written_entry_count(), count);
                 assert_eq!(observed.entry_owned_members, 2);
                 assert_eq!(
                     observed.combined_delta(),
-                    Some((false, OldMachineTerm::constant(2)))
+                    Some((false, 2u32.into()))
                 );
                 if wildcard {
                     let exact_count = spent.observe_exact_member(&exact).unwrap();

@@ -7036,7 +7036,7 @@ fn evaluate_resource_count_paths(
                         && symbolic.delta > 0
                     {
                         let numerical = OldMachineTerm::constant(symbolic.delta as u32);
-                        let [left, right] = [quantity.operand_view(), numerical.into()];
+                        let [left, right] = [quantity.operand_view(), (&numerical).into()];
                         let overflow = StoredConditionTerm::machine_overflows_views(
                             MachineIntegerType::Int32,
                             OverflowOperation::Add,
