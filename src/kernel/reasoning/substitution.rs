@@ -11372,7 +11372,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
             pointee_constant: false,
             explicit_qualification: false,
         });
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
+        crate::kernel::evaluate_checked_resource_value(
             &state,
             &expression,
             Some(&state),
@@ -11380,6 +11380,7 @@ fn float_conversion_substitution_matches_direct_constant_cast() {
         )
         .unwrap()
         .0
+        .into_native()
     };
     let sources = [
         crate::kernel::int8(u32::MAX),

@@ -30,6 +30,17 @@ fn retained_range_and_allocation_handoffs_ignore_growing_operand_dags() {
                 let token = ResourceFact::own_designated_allocation(pointer.clone(), &bytes);
                 if ty == MachineIntegerType::Int32 {
                     assert!(range.wide_bounds().is_none());
+                    let end = KernelTerm::machine_word(MachineIntegerType::UInt64, 10);
+                    let mixed = MemoryRange::from_retained_bounds(
+                        &pointer,
+                        root.clone().into(),
+                        end.into(),
+                        4,
+                    )
+                    .unwrap();
+                    let (lower, _) = mixed.retained_bounds();
+                    assert!(matches!(lower.root().unwrap().node(),
+                        KernelTermNode::MachineCast { operand, .. } if operand == &root));
                 } else {
                     assert!(range.int32_bounds().is_none());
                     assert!(bytes.int32_bytes().is_none());

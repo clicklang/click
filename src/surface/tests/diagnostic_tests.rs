@@ -2118,7 +2118,7 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
             value_type: ProgramType::Int32,
             exact: true,
         };
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
+        crate::kernel::evaluate_checked_resource_value(
             state,
             &expression,
             Some(state),
@@ -2126,6 +2126,7 @@ fn address_mismatch_diagnostic_compares_selected_read_points() {
         )
         .unwrap()
         .0
+        .into_native()
     };
     let left = read(&first, 0);
     let right = read(&first, 4);

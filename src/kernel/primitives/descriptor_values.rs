@@ -352,7 +352,7 @@ impl StoredProgramValue {
                 return None;
             };
             let carrier = MachineIntegerType::from_program_type(self.program_type())?;
-            return carrier.constant_from_term(&OldMachineTerm::Constant { format, bits });
+            return KernelMachineLiteral::from_term_bits(format, bits).constant_at(carrier);
         }
         let (format, word) = self.value().written_machine()?;
         word.written_input_view()
