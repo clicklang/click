@@ -77,5 +77,5 @@ int32 count_down(int32 n) {
 ```
 
 ```expect
-fail: to_integer(at(iteration, k) - 1) == to_integer
+fail: to_integer(at(iteration, k) - 1) == n
 ```
