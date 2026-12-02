@@ -2759,10 +2759,6 @@ impl<'a> TermRewrite<'a> {
         rewrite
     }
 
-    pub(crate) fn for_bits(from: &'a OldMachineTerm, to: &'a OldMachineTerm) -> Self {
-        Self::for_machine_operands(MachineOperandView::Old(from), MachineOperandView::Old(to))
-    }
-
     fn for_bits_with_budget(
         from: MachineOperandView<'a>,
         to: MachineOperandView<'a>,
@@ -2855,34 +2851,23 @@ impl<'a> TermRewrite<'a> {
     }
 
     /// Ordinary substitution accepts either written operands or shared roots.
-    pub(crate) fn for_machine_operands(
-        from: MachineOperandView<'a>,
-        to: MachineOperandView<'a>,
+    pub(crate) fn for_bits(
+        from: impl Into<MachineOperandView<'a>>,
+        to: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         let _collection_scope = crate::instrumentation::CheckedCollectionScope::new();
-        Self::for_bits_with_budget(from, to, false)
+        Self::for_bits_with_budget(from.into(), to.into(), false)
     }
 
     /// Construct the checked machine rewrite used by range-fold laws. Setup
     /// collection and the subsequent traversal share the tactic's bounded
     /// work state, so a partial term is never accepted as a checked result.
-    pub(crate) fn for_bits_checked(from: &'a OldMachineTerm, to: &'a OldMachineTerm) -> Self {
-        Self::for_machine_operand_checked(from, MachineOperandView::Old(to))
-    }
-
-    pub(crate) fn for_machine_operand_checked(
-        from: &'a OldMachineTerm,
-        to: MachineOperandView<'a>,
-    ) -> Self {
-        Self::for_machine_operands_checked(MachineOperandView::Old(from), to)
-    }
-
-    pub(crate) fn for_machine_operands_checked(
-        from: MachineOperandView<'a>,
-        to: MachineOperandView<'a>,
+    pub(crate) fn for_bits_checked(
+        from: impl Into<MachineOperandView<'a>>,
+        to: impl Into<MachineOperandView<'a>>,
     ) -> Self {
         let _collection_scope = crate::instrumentation::CheckedCollectionScope::new();
-        let mut rewrite = Self::for_bits_with_budget(from, to, true);
+        let mut rewrite = Self::for_bits_with_budget(from.into(), to.into(), true);
         rewrite.enforce_integer_work_limit = true;
         rewrite.integer_work_exhausted |= crate::instrumentation::checked_collection_exhausted();
         rewrite
@@ -4247,7 +4232,7 @@ impl<'a> TermRewrite<'a> {
                     self.reserve_source_variables(variables);
                 }
                 let base = self.pointer(base);
-                let bytes = self.bits(bytes.old_form());
+                let bytes = self.loadable_byte_count(bytes, *wide);
                 if self.checked_work_exhausted() {
                     return exhausted_proposition();
                 }
@@ -4255,14 +4240,7 @@ impl<'a> TermRewrite<'a> {
                     memory: memory.clone(),
                     point: point.clone(),
                     base,
-                    bytes: crate::kernel::StoredMachineTerm::new(
-                        if *wide {
-                            crate::kernel::MachineIntegerType::UInt64
-                        } else {
-                            crate::kernel::MachineIntegerType::Int32
-                        },
-                        bytes,
-                    ),
+                    bytes,
                     wide: *wide,
                 }
             }
@@ -4442,9 +4420,21 @@ impl<'a> TermRewrite<'a> {
         }
         let result = match term {
             Term::Algebraic(v) => Term::Algebraic(self.algebraic(v.old_form()).into()),
-            Term::Bitvector32(v) => Term::Bitvector32(v.map_native(|word| self.bits(word))),
+            Term::Bitvector32(v) => {
+                Term::Bitvector32(self.stored_machine_word(v, MachineIntegerType::Int32))
+            }
             Term::Integer(v) => Term::Integer(self.stored_integer(v)),
-            Term::ProgramValue(v) => Term::ProgramValue(self.value(v.old_form()).into()),
+            Term::ProgramValue(v) => {
+                if let Some((_, MachineOperandView::Shared(root))) = v.value().machine()
+                    && let Some(rewritten) = self.shared_machine_operand(root)
+                {
+                    Term::ProgramValue(ExecutionValue::Shared(rewritten).into())
+                } else if self.checked_work_exhausted() {
+                    return exhausted_term(term);
+                } else {
+                    Term::ProgramValue(self.value(v.old_form()).into())
+                }
+            }
             Term::Condition(v) => Term::Condition(
                 self.rewrite_boolean_field(v)
                     .or_else(|| self.rewrite_stored_boolean_call(v))
@@ -4573,6 +4563,38 @@ impl<'a> TermRewrite<'a> {
     fn rewrite_stored_integer_root(&mut self, root: &KernelTerm) -> Option<KernelTerm> {
         self.visit();
         self.shared_fold_integer_child(root)
+    }
+
+    pub(in crate::kernel) fn loadable_byte_count(
+        &mut self,
+        word: &StoredMachineTerm,
+        wide: bool,
+    ) -> StoredMachineTerm {
+        let format = if wide {
+            MachineIntegerType::UInt64
+        } else {
+            MachineIntegerType::Int32
+        };
+        self.stored_machine_word(word, format)
+    }
+
+    fn stored_machine_word(
+        &mut self,
+        word: &StoredMachineTerm,
+        format: MachineIntegerType,
+    ) -> StoredMachineTerm {
+        if let Some(root) = word.root() {
+            if let Some(rewritten) = self.shared_machine_operand(root) {
+                return StoredMachineTerm::from_value(
+                    rewritten.with_machine_observation_type(format).into(),
+                )
+                .expect("rewritten machine operand");
+            }
+            if self.refusal().is_some() {
+                return word.clone();
+            }
+        }
+        StoredMachineTerm::new(format, self.bits(word.old_form()))
     }
 
     fn rewrite_sequence_value(&mut self, value: &ExecutionValue) -> ExecutionValue {
@@ -11939,4 +11961,48 @@ mod pointer_association_boundary_tests {
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
+}
+
+#[test]
+fn checked_word_rewrite_preserves_the_memory_loadable_point_and_width_operand() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let leaf =
+        |id| KernelTermImport::default().machine(format, &OldMachineTerm::Variable(Variable(id)));
+    let [a, b, c] = [991_935, 991_936, 991_937].map(leaf);
+    let sum = |x, y| KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [x, y]);
+    let bytes = StoredMachineTerm::from_value(sum(a.clone(), b.clone()).into()).unwrap();
+    let memory = SymbolicMemory::new();
+    let point = ProgramPoint::starting_at(&memory).path_link().clone();
+    let base = Address::symbolic(Variable(991_938));
+    let goal = Proposition::MemoryLoadable {
+        memory: memory.clone(),
+        point: point.clone(),
+        base: base.clone(),
+        bytes,
+        wide: true,
+    };
+    let mut rewrite = TermRewrite::for_bits_checked(
+        MachineOperandView::Shared(&a),
+        MachineOperandView::Shared(&c),
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let Proposition::MemoryLoadable {
+        memory: result_memory,
+        point: result_point,
+        base: result_base,
+        bytes,
+        wide,
+    } = rewrite.proposition(&goal)
+    else {
+        panic!("expected loadable goal")
+    };
+    assert!(rewrite.changed && rewrite.refusal().is_none());
+    assert!(wide);
+    assert_eq!(
+        (result_memory, result_point.id(), result_base),
+        (memory, point.id(), base)
+    );
+    assert_eq!(bytes.root(), Some(&sum(c.clone(), b)));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }

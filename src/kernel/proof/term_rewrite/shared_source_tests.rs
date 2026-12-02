@@ -58,7 +58,7 @@ fn retained_sources_match_native_syntax_without_export() {
                 let changed = baseline.changed;
                 let refusal = baseline.refusal();
                 let exports = KernelTermExport::machine_export_count();
-                let mut rewrite = TermRewrite::for_machine_operands_checked(
+                let mut rewrite = TermRewrite::for_bits_checked(
                     MachineOperandView::Shared(&retained),
                     MachineOperandView::Old(&replacement),
                 );
@@ -79,7 +79,7 @@ fn retained_sources_match_native_syntax_without_export() {
                     MachineOperandView::Shared(&retained_replacement),
                 ] {
                     let exports = KernelTermExport::machine_export_count();
-                    let mut rewrite = TermRewrite::for_machine_operands_checked(
+                    let mut rewrite = TermRewrite::for_bits_checked(
                         MachineOperandView::Shared(&retained),
                         target,
                     );
@@ -133,10 +133,8 @@ fn retained_sources_preserve_fold_shadowing_capture_and_refusal() {
             MachineOperandView::Shared(&retained_replacement),
         ] {
             let exports = KernelTermExport::machine_export_count();
-            let mut rewrite = TermRewrite::for_machine_operands_checked(
-                MachineOperandView::Shared(&retained),
-                target,
-            );
+            let mut rewrite =
+                TermRewrite::for_bits_checked(MachineOperandView::Shared(&retained), target);
             assert_eq!(rewrite.integer(&goal), expected);
             assert_eq!(rewrite.changed, changed);
             assert_eq!(rewrite.refusal(), refusal);

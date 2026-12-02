@@ -1998,7 +1998,7 @@ mod call_tests {
             let mut noop = TermRewrite::for_bits_checked(&missing, &to);
             assert_eq!(noop.shared_machine_operand(&root), Some(root.clone()));
             assert_eq!(noop.refusal(), None);
-            let mut exact = TermRewrite::for_machine_operands_checked(
+            let mut exact = TermRewrite::for_bits_checked(
                 MachineOperandView::Shared(&root),
                 MachineOperandView::Old(&to),
             );
