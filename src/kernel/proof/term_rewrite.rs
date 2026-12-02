@@ -7897,6 +7897,18 @@ impl<'a> TermRewrite<'a> {
             .unwrap_or_else(|| {
                 crate::kernel::load_term_access_width(memory.shared_memory(), pointer, kind)
             });
+        // Changing the address changes which cell's last write matters. A
+        // registered observation supplies the point at which to select it.
+        if use_origin
+            && memory.is_cell_version()
+            && (self.pointer_variable.is_some()
+                || self.pointer_exact.is_some()
+                || self.pointer_offset_exact.is_some())
+            && let Some(origin) = observation.as_ref().and_then(|read| read.origin.as_ref())
+            && let Some(version) = origin.unchanged_since(&rewritten, bytes)
+        {
+            return Some(exact(&version, &rewritten, kind, bytes));
+        }
         // Exact reads keep their written point. A pointer equality
         // can also keep the point of an indexed store read.
         // The store receipt applies only to the original address.

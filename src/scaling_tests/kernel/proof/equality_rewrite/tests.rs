@@ -42,28 +42,29 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
                     IntegerTerm::constant_i64(index as i64),
                 ));
             }
-            let read = |memory: &SymbolicMemory, pointer: &Address, kind| {
+            let defining = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new());
+            let observed = crate::kernel::ProgramPoint::starting_at(&memory);
+            let read = |point: &crate::kernel::ProgramPoint, pointer: &Address, kind| {
                 OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                    &crate::kernel::ProgramPoint::starting_at(memory),
-                    pointer,
-                    kind,
-                    1,
+                    point, pointer, kind, 1,
                 ))
             };
-            // The read identity preserves only its original cell. The observed
-            // origin is needed when the equality exposes the alias address.
+            // Only the original cell has a value defined at the earlier point.
+            // After rewriting the address, select its version at the observation.
             let source =
                 OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                    &crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
+                    &defining,
                     &p,
                     LoadKind::UInt8,
                     1,
-                    &crate::kernel::ProgramPoint::starting_at(&memory),
+                    &observed,
                 ));
-            let target = read(&memory, &q, LoadKind::UInt8);
-            let later = memory.clone().store(q.clone(), crate::kernel::uint8(99));
+            let target = read(&observed, &q, LoadKind::UInt8);
+            let later = crate::kernel::ProgramPoint::starting_at(
+                &memory.clone().store(q.clone(), crate::kernel::uint8(99)),
+            );
             let other_memory_state = read(&later, &q, LoadKind::UInt8);
-            let other_kind = read(&memory, &q, LoadKind::Int8);
+            let other_kind = read(&observed, &q, LoadKind::Int8);
             let mut work = 0;
             for ty in [
                 MachineIntegerType::Int32,
