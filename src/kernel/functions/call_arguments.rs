@@ -26,6 +26,14 @@ pub(crate) trait ContractArgumentValue {
 
     fn coerced(&self, parameter: &ProgramParameter) -> Option<ExecutionValue> {
         if let Some(value) = self.retained()
+            && matches!(parameter.program_type(), ProgramType::SlicePointer(_))
+            && value.program_type() == parameter.program_type()
+            && parameter.pointee_class().is_none()
+            && value.shared_pointer().is_some()
+        {
+            return Some(value.clone());
+        }
+        if let Some(value) = self.retained()
             && value.shared().is_some()
             && let Some((format, word)) = value.written_machine()
             && format.program_type() == parameter.program_type()
