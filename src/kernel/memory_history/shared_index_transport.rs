@@ -733,6 +733,21 @@ mod tests {
             } else {
                 OldMachineTerm::uint64_constant(1)
             };
+            let zero = if ty == MachineIntegerType::Int64 {
+                OldMachineTerm::int64_constant(0)
+            } else {
+                OldMachineTerm::uint64_constant(0)
+            };
+            parity(
+                ty,
+                &OldMachineTerm::Unary {
+                    format: ty,
+                    op: crate::kernel::MachineUnaryOp::BitwiseNot,
+                    operand: Box::new(null.clone()),
+                },
+                &after,
+                None,
+            );
             let compound = OldMachineTerm::Binary {
                 format: ty,
                 op: MachineBinaryOp::Add,
@@ -746,7 +761,7 @@ mod tests {
                 MachineBinaryOp::BitwiseAnd,
                 MachineBinaryOp::BitwiseOr,
             ] {
-                for other in [one.clone(), compound.clone()] {
+                for other in [zero.clone(), one.clone(), compound.clone()] {
                     parity(
                         ty,
                         &OldMachineTerm::Binary {

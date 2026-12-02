@@ -1272,6 +1272,39 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
+    /// An old shift may spell its count at a different width from the word.
+    /// Use the count's explicit format when present. A bare old variable
+    /// has no independently written format and inherits the operator's.
+    pub(in crate::kernel) fn binary_right_format(
+        self,
+        operator: MachineBinaryOp,
+        format: MachineIntegerType,
+    ) -> MachineIntegerType {
+        if !operator.is_shift() {
+            return format;
+        }
+        let written = match self {
+            Self::Shared(root) => match root.ty() {
+                KernelType::Program(ty) => MachineIntegerType::from_program_type(*ty),
+                _ => None,
+            },
+            Self::Old(
+                OldMachineTerm::Binary { format, .. }
+                | OldMachineTerm::Unary { format, .. }
+                | OldMachineTerm::Cast { to: format, .. }
+                | OldMachineTerm::BoolCast { to: format, .. }
+                | OldMachineTerm::IntegerToMachine {
+                    destination: format,
+                    ..
+                },
+            ) => Some(*format),
+            Self::Old(OldMachineTerm::PureApplicationCount(_)) => Some(MachineIntegerType::UInt64),
+            Self::Old(OldMachineTerm::MemoryLoad(_, _, kind)) => kind.written_integer_format(),
+            Self::Old(word) => word.written_literal_bits().map(|(written, _)| written),
+        };
+        written.unwrap_or(format)
+    }
+
     pub(crate) fn binary(self) -> Option<(MachineIntegerType, MachineBinaryOp, [Self; 2])> {
         if let Some(value) = self.retained_native_input() {
             return Self::Old(value).binary();
@@ -1997,14 +2030,14 @@ mod tests {
 
     #[test]
     fn wide_shifts_require_a_literal_count_that_fits_the_width() {
-        use MachineIntegerType::{Int64, UInt64};
+        use MachineIntegerType::{Int32, Int64, UInt64};
         let _session = crate::kernel::VerificationSession::enter();
         for format in [Int64, UInt64] {
-            for (count, expected) in [
-                (OldMachineTerm::constant(63), Some(1)),
-                (OldMachineTerm::uint64_constant(64), None),
-                (OldMachineTerm::int64_constant(-1), None),
-                (OldMachineTerm::uint64_constant(1 << 32), None),
+            for (count, count_format, expected) in [
+                (OldMachineTerm::constant(63), Int32, Some(1)),
+                (OldMachineTerm::uint64_constant(64), UInt64, None),
+                (OldMachineTerm::int64_constant(-1), Int64, None),
+                (OldMachineTerm::uint64_constant(1 << 32), UInt64, None),
                 (
                     OldMachineTerm::Binary {
                         format: UInt64,
@@ -2012,6 +2045,7 @@ mod tests {
                         left: Box::new(OldMachineTerm::uint64_constant(1)),
                         right: Box::new(OldMachineTerm::uint64_constant(0)),
                     },
+                    UInt64,
                     None,
                 ),
             ] {
@@ -2022,6 +2056,20 @@ mod tests {
                     right: Box::new(count),
                 };
                 let root = KernelTermImport::default().machine(format, &term);
+                let arithmetic = KernelTermImport::default()
+                    .machine_arithmetic(format, &term)
+                    .unwrap();
+                let observed =
+                    KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&term));
+                for path in [&root, &arithmetic, &observed] {
+                    let KernelTermNode::MachineBinary { arguments, .. } = path.node() else {
+                        panic!("expected shift")
+                    };
+                    assert_eq!(
+                        arguments[1].ty(),
+                        &KernelType::Program(count_format.program_type())
+                    );
+                }
                 let operand = MachineOperandView::Shared(&root);
                 if format == Int64 {
                     assert_eq!(operand.int64_constant(), expected.map(|_| -1));
@@ -2029,6 +2077,40 @@ mod tests {
                     assert_eq!(operand.uint64_constant(), expected);
                 }
             }
+        }
+    }
+
+    #[test]
+    fn mixed_width_shift_keeps_the_count_read_at_its_own_type_and_point() {
+        use MachineIntegerType::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::at(&intern_memory(SymbolicMemory::new()));
+        let address = Address::symbolic(Variable(10994032));
+        for (format, kind, count_format) in [
+            (Int64, LoadKind::Int32, Int32),
+            (UInt64, LoadKind::UInt32, UInt32),
+            (
+                UInt32,
+                LoadKind::of_type(ProgramType::Int64).unwrap(),
+                Int64,
+            ),
+        ] {
+            let count = OldMachineTerm::read_named(point.clone(), address.clone(), kind);
+            let expression = OldMachineTerm::Binary {
+                format,
+                op: MachineBinaryOp::ShiftRight,
+                left: Box::new(OldMachineTerm::var(Variable(10994033))),
+                right: Box::new(count.clone()),
+            };
+            let root = KernelTermImport::default().machine(format, &expression);
+            let KernelTermNode::MachineBinary { arguments, .. } = root.node() else {
+                panic!("retained shift");
+            };
+            assert_eq!(
+                arguments[1].ty(),
+                &KernelType::Program(count_format.program_type())
+            );
+            assert_eq!(arguments[1].machine_read_leaf(), Some(&count));
         }
     }
 
