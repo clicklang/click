@@ -1157,6 +1157,11 @@ Floating call slots retain their program carrier and written read point.
 Stored machine choices, folds and matches retain the selected operands and
 binding declarations. A sibling memory branch can advance without changing the
 binding names that another branch raises from an equal memory key.
+[PR 5059](https://github.com/clicklang/click/pull/5059)
+
+A native arithmetic lookup uses the retained typed import to check a
+fingerprint match. Signed and unsigned probes reuse the same written syntax
+within one verification session.
 
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
