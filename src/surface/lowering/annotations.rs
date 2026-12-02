@@ -7303,19 +7303,18 @@ impl AnnotationLowerer<'_> {
                 // recorded state, which holds its own ledger and authority.
                 // It is read there, as a field or instance under `at` is.
                 if let Some(state) = environment.reference_state.as_ref() {
-                    let (value, obligations) =
-                        crate::kernel::program_evaluate_speprogram_expression_at_state(
-                            state,
-                            &count,
-                            None,
-                            &crate::kernel::PureFactContext::new(),
-                        )?;
-                    if !obligations.is_empty() {
+                    let path = crate::kernel::evaluate_speprogram_expression_path(
+                        state,
+                        &count,
+                        None,
+                        &crate::kernel::PureFactContext::new(),
+                    )?;
+                    if !path.obligations.is_empty() {
                         return Err(
                             "`count(...)` at a recorded state must not owe obligations".to_string()
                         );
                     }
-                    return Ok(SpecExpression::value(value));
+                    return Ok(SpecExpression::value(path.value));
                 }
                 // A count named at the function entry is the entry's
                 // population, which the kernel evaluates at the entry state.

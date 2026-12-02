@@ -123,6 +123,49 @@ fn a_named_slice_rebuilds_from_its_components() {
 #[test]
 fn slice_operations_refuse_operands_of_the_wrong_kind() {
     let _session = VerificationSession::enter();
+    let count_root = KernelTerm::checked_call(
+        KernelType::Program(ProgramType::UInt64),
+        "slice_count".into(),
+        vec![],
+    );
+    let thin_pointer = Pointer::new(
+        Address::symbolic(Variable(968025)),
+        ProgramType::UInt8Pointer,
+    );
+    let wide = KernelTerm::shared_pointer_value(
+        thin_pointer.shared().with_element_count(count_root.clone()),
+    );
+    let source = || {
+        Box::new(SpecExpression::Value(
+            SpecValue::Shared(wide.clone()).into(),
+        ))
+    };
+    assert_eq!(
+        evaluated(&SpecExpression::PointerOffset {
+            pointer: source(),
+            elements: value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+            byte_width: 1,
+        }),
+        Err(RuntimeError::ThinPointerRequired {
+            operation: "pointer arithmetic"
+        })
+    );
+    let SpecValue::Shared(bounded) = evaluated_value(&SpecExpression::Subobject {
+        pointer: source(),
+        width: 3,
+    })
+    .unwrap() else {
+        panic!("captured bounded slice")
+    };
+    let Some(crate::kernel::MachineOperandView::Shared(actual_count)) =
+        bounded.pointer_payload().unwrap().element_count_operand()
+    else {
+        panic!("captured count")
+    };
+    assert_eq!(actual_count, &count_root);
+    assert!(!count_root.has_cached_native_argument());
+    assert!(!wide.has_cached_native_argument());
+
     assert_eq!(
         evaluated(&SpecExpression::SliceLength(value(thin(968_020)))),
         Err(RuntimeError::TypeMismatch)

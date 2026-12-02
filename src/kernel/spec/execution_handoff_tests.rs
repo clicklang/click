@@ -453,6 +453,83 @@ fn algebraic_lowering_retains_program_envelopes_and_handoff_roots() {
 }
 
 #[test]
+fn specification_subobject_keeps_the_read_while_changing_its_bounds() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let pointer = Pointer::new(
+        Address::symbolic(Variable(999988)),
+        ProgramType::Int32Pointer,
+    )
+    .with_bounds_owner(Some(Address::symbolic(Variable(999989))));
+    let cell = Address::symbolic(Variable(999990));
+    let point = crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let root = KernelTerm::shared_pointer_read(
+        pointer.shared().clone(),
+        point.clone(),
+        cell.shared().clone(),
+    );
+    let expression = SpecExpression::Subobject {
+        pointer: Box::new(SpecExpression::Value(
+            SpecValue::Shared(root.clone()).into(),
+        )),
+        width: 11,
+    };
+    let evaluate = |expression, disabled| {
+        let mut execution = ExecutionBudget::new();
+        let mut budget = SpecEvaluation::logical(&mut execution);
+        budget.machine_result_production_disabled = disabled;
+        evaluate_spec_expression_paths_with_bindings_in(
+            &ExecutionState::new(),
+            expression,
+            &PureFactContext::new(),
+            &BTreeMap::new(),
+            &mut budget,
+        )
+        .unwrap()
+    };
+    let actual = evaluate(&expression, false).pop().unwrap();
+    let output = actual.value.shared().unwrap();
+    let crate::kernel::KernelTermNode::PointerRead {
+        point: at,
+        address,
+        value,
+    } = output.node()
+    else {
+        panic!("selected pointer read")
+    };
+    assert_eq!(at.read_version_id(), point.read_version_id());
+    assert_eq!(address, cell.shared());
+    let bounds = value.node().array.bounds().unwrap();
+    assert_eq!(bounds.start, *pointer.address().shared());
+    assert_eq!(bounds.written_width().written_word32(), Some(11));
+    assert_eq!(
+        value.node().array.owner(),
+        pointer.shared().node().array.owner()
+    );
+    assert!(!root.has_cached_native_argument());
+    assert!(!output.has_cached_native_argument());
+    let old = evaluate(&expression, true).pop().unwrap();
+    assert!(matches!(
+        old.value,
+        SpecValue::Native(ProgramValue::Pointer(_))
+    ));
+    assert_eq!(actual.value.into_native(), old.value.into_native());
+    let wrong = KernelTerm::checked_call(
+        KernelType::Program(ProgramType::Int32),
+        "integer_not_pointer".into(),
+        vec![],
+    );
+    let refused = SpecExpression::Subobject {
+        pointer: Box::new(SpecExpression::Value(
+            SpecValue::Shared(wrong.clone()).into(),
+        )),
+        width: 11,
+    };
+    assert!(evaluate(&refused, false).is_empty());
+    assert!(!wrong.has_cached_native_argument());
+    assert!(!wrong.has_cached_machine_leaf());
+}
+
+#[test]
 fn pointer_lowering_keeps_producers_and_complete_metadata() {
     let _session = crate::kernel::VerificationSession::enter();
     let class = crate::kernel::effective_type::CAccessClass::Scalar(

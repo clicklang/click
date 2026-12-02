@@ -3842,12 +3842,12 @@ pub(crate) fn program_evaluate_retained_spec_expression(
         .map(|path| path.map_value(|value| value.common_operand()))
 }
 
-fn evaluate_speprogram_expression_path(
+pub(crate) fn evaluate_speprogram_expression_path(
     state: &ExecutionState,
     expression: &SpecExpression,
     entry_state: Option<&ExecutionState>,
     assumptions: &PureFactContext,
-) -> Result<super::spec::SpecExpressionPath, String> {
+) -> Result<crate::kernel::LoweredTermPath<crate::kernel::ExecutionValue>, String> {
     let lowering_assumptions = assumptions
         .clone()
         .allow_symbolic_contract_loads()

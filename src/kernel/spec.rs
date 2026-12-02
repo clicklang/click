@@ -8223,6 +8223,19 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             )?
             .into_iter()
             .filter_map(|mut path| {
+                let ty = path.value.program_type();
+                if !ty.is_pointer() && !ty.is_slice_pointer() {
+                    return None;
+                }
+                if !budget.machine_result_production_disabled
+                    && let Some(root) = path.value.shared()
+                    && let Some(pointer) = root.pointer_payload()
+                {
+                    path.value = root
+                        .with_pointer_payload(pointer.with_subobject_width(*width))
+                        .into();
+                    return Some(path);
+                }
                 let ProgramValue::Pointer(value) = path.value.into_native() else {
                     return None;
                 };
@@ -9137,10 +9150,8 @@ fn evaluate_spec_pointer_offset_paths_in(
         assumptions,
         budget,
     )? {
-        let ProgramValue::Pointer(pointer) = pointer_path.value.into_native() else {
-            continue;
-        };
-        if pointer.is_wide() {
+        let ty = pointer_path.value.program_type();
+        if ty.is_slice_pointer() {
             budget
                 .dropped_runtime_error
                 .get_or_insert(RuntimeError::ThinPointerRequired {
@@ -9148,6 +9159,12 @@ fn evaluate_spec_pointer_offset_paths_in(
                 });
             continue;
         }
+        if !ty.is_pointer() {
+            continue;
+        }
+        let ProgramValue::Pointer(pointer) = pointer_path.value.into_native() else {
+            continue;
+        };
         let element_assumptions = assumptions_with_path_context(
             assumptions,
             &pointer_path.facts,

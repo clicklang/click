@@ -173,21 +173,26 @@ pub(super) struct TraceForgottenCell {
 /// entry state supplies the state; the outcome supplies the produced value.
 pub(super) struct TraceLoad {
     pub target: String,
-    pub value: crate::kernel::ProgramValue,
-    pub address: crate::kernel::ProgramValue,
+    pub value: crate::kernel::StoredProgramValue,
+    pub address: crate::kernel::StoredProgramValue,
     pub memory: SharedMemory,
 }
 
 impl TraceLoad {
     fn append(&self, output: &mut String, labels: &mut MemoryStateLabels, indent: &str) {
         let retained_state = labels.memory_state_name(self.memory.memory());
-        let identity =
-            |value: &crate::kernel::ProgramValue, labels: &mut MemoryStateLabels| match value {
-                crate::kernel::ProgramValue::Pointer(pointer) => {
-                    labels.pointer_value_name(pointer.address())
-                }
-                _ => render::render_program_value_labeled(value, labels),
-            };
+        let identity = |value: &crate::kernel::StoredProgramValue,
+                        labels: &mut MemoryStateLabels| {
+            if let Some(pointer) = value.root().and_then(|root| root.pointer_payload())
+                && let Ok(address) = pointer.node().address.written()
+            {
+                return labels.pointer_value_name(address);
+            }
+            if let Some(pointer) = value.pointer() {
+                return labels.pointer_value_name(pointer.address());
+            }
+            render::source_stored_value(value, labels)
+        };
         let value = identity(&self.value, labels);
         let address = identity(&self.address, labels);
         output.push_str(&format!(
@@ -1365,6 +1370,48 @@ mod tests {
     }
 
     use crate::kernel::{Address, AddressBase, AddressOffset, OldMachineTerm, SymbolicMemory};
+
+    #[test]
+    fn a_load_trace_names_captured_pointer_values_without_native_output() {
+        use crate::kernel::{
+            ExecutionValue, KernelTerm, Pointer, ProgramPoint, ProgramType, Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::starting_at(&memory);
+        let root = |id, ty| {
+            let pointer = Pointer::new(Address::symbolic(Variable(id)), ty);
+            KernelTerm::shared_pointer_read(
+                pointer.shared().clone(),
+                point.clone(),
+                Address::symbolic(Variable(id + 2)).shared().clone(),
+            )
+        };
+        let function_type = ProgramType::FunctionPointer(ProgramType::function_pointer_signature(
+            ProgramType::Void,
+            &[],
+        ));
+        let value = root(303_010, function_type);
+        let address = root(303_011, ProgramType::VoidPointer);
+        let trace = TraceLoad {
+            target: "callback".into(),
+            value: ExecutionValue::Shared(value.clone()).into(),
+            address: ExecutionValue::Shared(address.clone()).into(),
+            memory: crate::kernel::intern_memory_ref(&memory),
+        };
+        let mut labels = MemoryStateLabels::default();
+        let state = labels.memory_state_name(&memory);
+        let mut output = String::new();
+        trace.append(&mut output, &mut labels, "");
+        assert_eq!(
+            output,
+            format!(
+                "\nproduces callback = value#1\nread: load_function_pointer(value#2) in {state}"
+            )
+        );
+        assert!(!value.has_cached_native_argument());
+        assert!(!address.has_cached_native_argument());
+    }
 
     #[test]
     fn admitted_read_equalities_share_the_fact_printer_and_read_labels() {

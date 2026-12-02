@@ -11751,7 +11751,10 @@ impl ExecutionState {
     /// The value one scalar local or parameter holds now, by name: a stored
     /// local's slot cell, or a logical parameter's binding, which no store
     /// can change. Nothing when a stored slot's cell is not known.
-    pub(crate) fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
+    pub(crate) fn retained_scalar_local_value(
+        &self,
+        name: impl Into<BindingName>,
+    ) -> Option<ExecutionValue> {
         let name = name.into();
         match self.locals.binding(&name)? {
             LocalBinding::Object {
@@ -11762,11 +11765,16 @@ impl ExecutionState {
             } => self
                 .state_at()
                 .memory
-                .known_value(slot)
-                .or_else(|| Some(value.clone().into_native())),
-            LocalBinding::Object { slot, .. } => self.state_at().memory.known_value(slot),
+                .known_retained_value(slot)
+                .or_else(|| Some(value.clone().into_value())),
+            LocalBinding::Object { slot, .. } => self.state_at().memory.known_retained_value(slot),
             _ => None,
         }
+    }
+
+    pub(crate) fn scalar_local_value(&self, name: impl Into<BindingName>) -> Option<ProgramValue> {
+        self.retained_scalar_local_value(name)
+            .map(ExecutionValue::into_native)
     }
 
     /// The values held by memory-resident scalar locals at offset zero.

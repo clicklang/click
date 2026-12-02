@@ -273,18 +273,6 @@ pub(super) fn source_machine_word(
     )
 }
 
-/// The total source spelling of one C value.
-pub(super) fn source_value(
-    value: &crate::kernel::ProgramValue,
-    labels: &mut MemoryStateLabels,
-) -> String {
-    bounded(
-        printer(labels, Mode::Source)
-            .cvalue(value, 0)
-            .map_or_else(|| "…".into(), |value| value.text),
-    )
-}
-
 pub(in crate::surface) fn source_stored_value(
     value: &crate::kernel::StoredProgramValue,
     labels: &mut MemoryStateLabels,
