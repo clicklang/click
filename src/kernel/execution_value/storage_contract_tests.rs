@@ -13,6 +13,39 @@ fn retained(value: &ProgramValue) -> StoredExecutionValue {
     ExecutionValue::Shared(root).into()
 }
 
+#[test]
+fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
+    let _session = VerificationSession::enter();
+    let operand = KernelTerm::variable(KernelType::Integer, Variable(997549));
+    let make = |destination| {
+        ProgramValue::UInt64(OldMachineTerm::IntegerToMachine {
+            value: SharedIntegerTerm::from_root(operand.clone()),
+            destination,
+        })
+    };
+    let destinations = [MachineIntegerType::Int32, MachineIntegerType::UInt32];
+    let [signed, unsigned] = destinations.map(|destination| {
+        let original = make(destination);
+        let stored = RetainedProgramValue::from(original.clone());
+        let root = stored.producer_root().expect("stored typed conversion");
+        let KernelTermNode::IntegerToMachine {
+            operand: selected,
+            destination: written,
+        } = root.node()
+        else {
+            panic!("integer conversion");
+        };
+        assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt64));
+        assert_eq!(selected.id(), operand.id());
+        assert_eq!(*written, destination);
+        assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
+        assert!(stored.0.word_output.get().is_none());
+        assert_eq!(stored.old_form(), &original);
+        stored
+    });
+    assert_ne!(signed.storage_key(), unsigned.storage_key());
+}
+
 fn memory_matrix(values: &[ProgramValue]) {
     let native: Vec<_> = values
         .iter()

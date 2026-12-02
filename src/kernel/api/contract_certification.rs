@@ -1511,6 +1511,47 @@ pub(crate) fn program_function_contract_entry_with_refusal(
     })
 }
 
+/// The span and optional pointer coverage claimed by a slice parameter,
+/// before these facts are filed in the caller’s assumption indexes.
+pub(in crate::kernel) fn slice_parameter_entry_facts(
+    slice: &crate::kernel::SharedPointer,
+    element: crate::kernel::SliceElement,
+) -> Result<(Proposition, Option<Proposition>), ContractEntryRefusal> {
+    let Some(length) = slice.len().cloned().and_then(StoredMachineTerm::from_root) else {
+        return Err(ContractEntryRefusal::Internal(
+            "slice entry argument has no element count".into(),
+        ));
+    };
+    let pointer = slice
+        .as_ptr()
+        .export()
+        .expect("retained thin slice pointer");
+    let width = element
+        .thin_pointer_type()
+        .pointee_type()
+        .expect("a slice's thin part has a pointee")
+        .byte_width();
+    let span = Proposition::condition_is(
+        StoredConditionTerm::unsigned_word64_order_views(
+            CompareRelation::LessEqual,
+            length.operand_view(),
+            MachineOperandView::Old(&OldMachineTerm::uint64_constant(
+                i64::MAX as u64 / u64::from(width),
+            )),
+        ),
+        true,
+    );
+    let coverage = pointer.opaque_coverage_fact(&MemoryRange::from_bound_operands(
+        pointer.address().clone(),
+        StoredMachineTerm::from_root(KernelTerm::machine_word(MachineIntegerType::UInt64, 0))
+            .expect("UInt64"),
+        length,
+        width,
+        RangeIndexKind::UInt64,
+    ));
+    Ok((span, coverage))
+}
+
 /// Builds the assumptions an exact contract certification runs under, or says
 /// why it could not. The failure text is reported to the user: certification
 /// with no paths and no reason is a dead end for whoever wrote the contract,
@@ -1581,10 +1622,8 @@ fn program_function_contract_entry_facts(
     ] {
         for parameter in parameters {
             if let Some(bytes) = parameter.fixed_reference_bounds {
-                let pointer_value = entry_state
-                    .locals
-                    .get_native(parameter.binding_name().clone());
-                let Some(ProgramValue::Pointer(pointer)) = pointer_value.as_deref() else {
+                let pointer_value = entry_state.locals.get(parameter.binding_name().clone());
+                let Some(pointer) = pointer_value.and_then(|value| value.pointer()) else {
                     return Err(ContractEntryRefusal::Internal(
                         "array reference entry argument is not a pointer value".into(),
                     ));
@@ -1604,42 +1643,15 @@ fn program_function_contract_entry_facts(
             let ProgramType::SlicePointer(element) = parameter.program_type() else {
                 continue;
             };
-            let slice_value = entry_state
-                .locals
-                .get_native(parameter.binding_name().clone());
-            let Some(ProgramValue::Pointer(slice)) = slice_value.as_deref() else {
+            let slice_value = entry_state.locals.get(parameter.binding_name().clone());
+            let Some(slice) = slice_value.and_then(|value| value.shared_pointer()) else {
                 return Err(ContractEntryRefusal::Internal(
                     "slice entry argument is not a pointer value".into(),
                 ));
             };
-            let Some(length) = slice.len() else {
-                return Err(ContractEntryRefusal::Internal(
-                    "slice entry argument has no element count".into(),
-                ));
-            };
-            let pointer = &slice.as_ptr();
-            let width = element
-                .thin_pointer_type()
-                .pointee_type()
-                .expect("a slice's thin part has a pointee")
-                .byte_width();
-            assumptions = entry_facts.assume(
-                assumptions,
-                ContractEntryFactOrigin::Span,
-                Proposition::condition_is(
-                    StoredConditionTerm::uint64_less_equal(
-                        length.clone(),
-                        OldMachineTerm::uint64_constant(i64::MAX as u64 / u64::from(width)),
-                    ),
-                    true,
-                ),
-            );
-            if let Some(coverage) = pointer.opaque_coverage_fact(&MemoryRange::new_wide(
-                pointer.address().clone(),
-                OldMachineTerm::uint64_constant(0),
-                length.clone(),
-                width,
-            )) {
+            let (span, coverage) = slice_parameter_entry_facts(slice, element)?;
+            assumptions = entry_facts.assume(assumptions, ContractEntryFactOrigin::Span, span);
+            if let Some(coverage) = coverage {
                 assumptions =
                     entry_facts.assume(assumptions, ContractEntryFactOrigin::Bounds, coverage);
             }

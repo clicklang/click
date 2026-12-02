@@ -232,6 +232,11 @@ impl ScalarStorageKey {
                 let (load, kind) = read.identity();
                 Self::from_atom(ScalarAtom::Read(load, kind))
             }
+            WrittenWordSlot::Address(address, _, _) => Self::integer_address(address),
+            WrittenWordSlot::IntegerConversion(value, destination, _) => {
+                Self::integer_conversion(value, *destination)
+            }
+            WrittenWordSlot::FloatArithmetic(operation, _) => operation.storage_key().clone(),
             WrittenWordSlot::Produced(producer) => producer.storage_key().clone(),
             WrittenWordSlot::Other(word) => Self::native(word),
         }
@@ -278,6 +283,13 @@ impl ScalarStorageKey {
             })
             .collect();
         Self::new(ScalarShape::Call(application.name().to_owned(), slots))
+    }
+
+    pub(in crate::kernel) fn integer_conversion(
+        value: &SharedIntegerTerm,
+        destination: MachineIntegerType,
+    ) -> Self {
+        Self::new(ScalarShape::IntegerConversion(value.clone(), destination))
     }
 
     pub(in crate::kernel) fn integer_address(address: &Address) -> Self {
@@ -643,6 +655,9 @@ impl ScalarStorageKey {
                 ScalarShape::Atom(ScalarAtom::ApplicationCount(count.application.identity()))
             }
             KernelTermNode::ThreadHandle(id) => ScalarShape::Atom(ScalarAtom::ThreadHandle(*id)),
+            node if let Some(slot) = node.written_word_slot() => {
+                return Self::for_written_slot(slot);
+            }
             node if let Some((name, slots)) = node.written_word_slots() => {
                 Self::written_call_shape(name, slots)
             }
