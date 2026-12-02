@@ -1348,6 +1348,10 @@ the comparison memo use typed operand identities. The recursion guard keeps
 the written carrier so a narrow comparison can still consult its promoted
 form.
 
+The checked completion index files literal outcomes by their typed carrier,
+written format and bits. A complete pointer-sized word keeps its pointer and
+tag in the key. Compound results bypass the literal index.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
