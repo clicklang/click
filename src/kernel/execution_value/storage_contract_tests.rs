@@ -260,6 +260,60 @@ fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
 }
 
 #[test]
+fn word_call_storage_borrows_unsized_arguments_and_their_exact_read_points() {
+    let _session = VerificationSession::enter();
+    let variable = Variable(998895);
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let address = Address::symbolic(Variable(998896));
+    for exact_first in [false, true] {
+        let cell = |exact| {
+            let selected = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            let call = OldMachineTerm::PureFunctionApplication {
+                name: "word_source".into(),
+                arguments: vec![
+                    OldMachineTerm::Variable(variable),
+                    OldMachineTerm::read_named(selected, address.clone(), LoadKind::Bits64),
+                ],
+            };
+            StoredMemoryValue::from(ProgramValue::UInt8(call))
+        };
+        let first = cell(exact_first);
+        let second = cell(!exact_first);
+        assert_eq!(first, second);
+        let exports = KernelTermExport::machine_export_count();
+        for (cell, exact) in [(second, !exact_first), (first, exact_first)] {
+            let stored = StoredMachineTerm::from_value(cell.into_value()).unwrap();
+            let root = stored.root().expect("retained call spelling");
+            assert_eq!(root.ty(), &KernelType::Program(ProgramType::UInt8));
+            let (name, slots) = stored.operand_view().word_call().unwrap();
+            assert_eq!(name, "word_source");
+            let mut slots = slots.iter();
+            assert!(
+                matches!(slots.next(), Some(MachineOperandView::Old(OldMachineTerm::Variable(v))) if *v == variable)
+            );
+            let Some(MachineOperandView::Old(OldMachineTerm::MemoryLoad(
+                selected,
+                cell,
+                LoadKind::Bits64,
+            ))) = slots.next()
+            else {
+                panic!("written read argument");
+            };
+            assert_eq!(selected.is_exact_read(), exact);
+            assert_eq!(cell.address(), &address);
+            assert!(slots.next().is_none());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
 fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
     let _session = VerificationSession::enter();
     let mut values = vec![ProgramValue::Void];

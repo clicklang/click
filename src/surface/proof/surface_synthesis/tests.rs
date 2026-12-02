@@ -6583,6 +6583,45 @@ fn common_float_arithmetic_round_trips_existing_operators() {
 }
 
 #[test]
+fn pure_machine_layout_calls_raise_to_the_written_query() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for (producer, source) in [
+        ("sizeof<T>", "sizeof(T)"),
+        ("alignof<T>", "alignof(T)"),
+        ("offsetof<L, field>", "offsetof(L, field)"),
+    ] {
+        let word = OldMachineTerm::PureFunctionApplication {
+            name: producer.into(),
+            arguments: vec![],
+        };
+        let root =
+            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, &word);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let raised = raise_kernel_term(
+            &root,
+            ParameterBinding::default(),
+            &ExecutionState::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert_eq!(diagnostics::describe_contract_expression(&raised), source);
+        let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) = raised else {
+            panic!("layout query program value");
+        };
+        assert_eq!(value.root(), Some(&root));
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert_eq!(value.old_form(), &ProgramValue::UInt64(word));
+    }
+}
+
+#[test]
 fn numeric_float_cast_spellings_match_native_conversions_and_round_trip() {
     let _session = crate::kernel::VerificationSession::enter();
     let sources = [

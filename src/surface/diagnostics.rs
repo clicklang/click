@@ -6065,6 +6065,11 @@ pub(super) fn describe_execution_value(
     {
         return format!("{bits}u32");
     }
+    if let Some((name, arguments)) = word.word_call()
+        && let Some(spelling) = crate::kernel::layout_term_spelling(name, arguments.len())
+    {
+        return crate::languages::display_source_names(&spelling).into_owned();
+    }
     let spelled = describe_machine_word(word, format, parameter_binding);
     let suffix = match format {
         T::Int32 => return spelled,

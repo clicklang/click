@@ -17696,20 +17696,22 @@ impl TypeParameterName {
     /// type's size.
     /// The type whose `sizeof(T)` `term` is, for a type of abstract size.
     pub fn of_size_term(term: &OldMachineTerm) -> Option<Self> {
-        let OldMachineTerm::PureFunctionApplication { name, arguments } = term else {
-            return None;
-        };
+        let (name, words) = MachineOperandView::from(term).word_call()?;
         let type_name = name.strip_prefix("sizeof<")?.strip_suffix('>')?;
-        if !arguments.is_empty() {
+        if words.len() != 0 {
             return None;
         }
         let parameter = Self::intern(type_name);
-        (parameter.has_abstract_size() && parameter.size_term() == *term).then_some(parameter)
+        parameter.has_abstract_size().then_some(parameter)
+    }
+
+    fn size_call_name(self) -> String {
+        format!("sizeof<{}>", self.name())
     }
 
     pub fn size_term(self) -> OldMachineTerm {
         OldMachineTerm::PureFunctionApplication {
-            name: format!("sizeof<{}>", self.name()),
+            name: self.size_call_name(),
             arguments: Vec::new(),
         }
     }
