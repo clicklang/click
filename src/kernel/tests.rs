@@ -139,7 +139,7 @@ pub(in crate::kernel) fn explicit_frame_between(
     let new = observe(&exit);
     let condition = match (new.numeric_value(), old.numeric_value()) {
         (ProgramValue::Parameter(a), ProgramValue::Parameter(b)) => {
-            OldConditionTerm::AlgebraicEqual(a.clone(), b.clone()).into()
+            StoredConditionTerm::algebraic_equal(a, b)
         }
         (ProgramValue::Pointer(a), ProgramValue::Pointer(b)) => {
             OldConditionTerm::pointer_equal(a.clone(), b.clone())

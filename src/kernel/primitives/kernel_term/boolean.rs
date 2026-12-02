@@ -65,6 +65,22 @@ impl std::fmt::Debug for BooleanOperandView<'_> {
                 .field("right", right.as_ref())
                 .finish();
         }
+        if let Some(predicate) = self.float_predicate() {
+            let name = match predicate.operands().next().expect("float operand").format() {
+                KernelFloatType::Float32 => "Float32",
+                KernelFloatType::Float64 => "Float64",
+            };
+            let written =
+                predicate.map_operands(|operand| operand.written_operand().expect("float operand"));
+            return f.debug_tuple(name).field(&written).finish();
+        }
+        if let Some([left, right]) = self.written_algebraic_equality() {
+            return f
+                .debug_tuple("AlgebraicEqual")
+                .field(left)
+                .field(right)
+                .finish();
+        }
         self.native().fmt(f)
     }
 }
@@ -342,7 +358,7 @@ impl<'a> BooleanOperandView<'a> {
         true
     }
 
-    pub(in crate::kernel) fn stored_field(self) -> StoredConditionTerm {
+    pub(crate) fn stored_field(self) -> StoredConditionTerm {
         match self {
             Self::Shared(root) => {
                 StoredConditionTerm::from_root(root.clone()).expect("Boolean field")
@@ -392,45 +408,35 @@ impl<'a> BooleanOperandView<'a> {
         }
     }
 
+    pub(crate) fn is_value_predicate(self) -> bool {
+        matches!(self, Self::Shared(root) if matches!(root.node(),
+            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } | KernelTermNode::AlgebraicEqual { .. }))
+    }
+
     pub(crate) fn algebraic_equality(self) -> Option<[KernelTerm; 2]> {
         if let Self::Shared(root) = self
             && let KernelTermNode::AlgebraicEqual { arguments } = root.node()
         {
             return Some(arguments.clone());
         }
-        let OldConditionTerm::AlgebraicEqual(a, b) = self.native_leaf()? else {
-            return None;
-        };
-        Some([
-            KernelTermImport::for_exact_field_inputs().algebraic(a),
-            KernelTermImport::for_exact_field_inputs().algebraic(b),
-        ])
+        None
     }
 
     /// Borrow the written operands for keys that compare algebraic term syntax.
     pub(crate) fn written_algebraic_equality(self) -> Option<[&'a AlgebraicTerm; 2]> {
-        let native = match self {
-            Self::Native(condition) => condition,
-            Self::Shared(root) => {
-                let KernelTermNode::AlgebraicEqual {
-                    arguments: [left, right],
-                } = root.node()
-                else {
-                    return None;
-                };
-                let Some(condition) = root.cached_condition_output() else {
-                    return Some([
-                        left.algebraic_native_term()?,
-                        right.algebraic_native_term()?,
-                    ]);
-                };
-                condition
-            }
+        let Self::Shared(root) = self else {
+            return None;
         };
-        match native {
-            OldConditionTerm::AlgebraicEqual(left, right) => Some([left, right]),
-            _ => None,
-        }
+        let KernelTermNode::AlgebraicEqual {
+            arguments: [left, right],
+        } = root.node()
+        else {
+            return None;
+        };
+        Some([
+            left.algebraic_native_term()?,
+            right.algebraic_native_term()?,
+        ])
     }
 
     pub(crate) fn native_leaf(self) -> Option<&'a OldConditionTerm> {
@@ -464,7 +470,9 @@ impl<'a> BooleanOperandView<'a> {
     pub(in crate::kernel) fn written_predicate_field(
         self,
     ) -> Option<std::borrow::Cow<'a, OldConditionTerm>> {
-        if self.is_bool_value_form()
+        if self.float_predicate().is_some()
+            || self.algebraic_equality().is_some()
+            || self.is_bool_value_form()
             || self.constant().is_some()
             || self.variable().is_some()
             || self.overflow().is_some()
@@ -491,6 +499,11 @@ impl<'a> BooleanOperandView<'a> {
         Some([a.shared().clone(), b.shared().clone()])
     }
 
+    pub(crate) fn written_pointer_values(self) -> Option<[Pointer; 2]> {
+        let [left, right] = self.pointer_values()?;
+        Some([left.export().ok()?, right.export().ok()?])
+    }
+
     pub(crate) fn pointer_addresses(self) -> Option<[SharedAddress; 2]> {
         if let Self::Shared(root) = self
             && let KernelTermNode::AddressEqual { arguments, .. } = root.node()
@@ -501,6 +514,38 @@ impl<'a> BooleanOperandView<'a> {
             return None;
         };
         Some([a.shared().clone(), b.shared().clone()])
+    }
+
+    pub(crate) fn written_address_operands(self) -> Option<[&'a Address; 2]> {
+        match self {
+            Self::Shared(root) => {
+                let KernelTermNode::AddressEqual {
+                    arguments: [a, b], ..
+                } = root.node()
+                else {
+                    return None;
+                };
+                Some([a.written().ok()?, b.written().ok()?])
+            }
+            Self::Native(OldConditionTerm::AddressEqual(a, b)) => Some([a, b]),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn written_offset_operands(self) -> Option<[&'a AddressOffset; 2]> {
+        match self {
+            Self::Shared(root) => {
+                let KernelTermNode::AddressOffsetEqual { arguments: [a, b] } = root.node() else {
+                    return None;
+                };
+                Some([
+                    AddressOffset::try_from_ref(a).ok()?,
+                    AddressOffset::try_from_ref(b).ok()?,
+                ])
+            }
+            Self::Native(OldConditionTerm::AddressOffsetEqual(a, b)) => Some([a, b]),
+            _ => None,
+        }
     }
 
     pub(crate) fn pointer_offsets(self) -> Option<[SharedAddressOffset; 2]> {
@@ -840,12 +885,6 @@ impl KernelTermImport {
                 relation: *relation,
                 arguments: [self.machine(*format, left), self.machine(*format, right)],
             },
-
-            Old::Float32(value) => return self.float_condition(KernelFloatType::Float32, value),
-            Old::Float64(value) => return self.float_condition(KernelFloatType::Float64, value),
-            Old::AlgebraicEqual(left, right) => Node::AlgebraicEqual {
-                arguments: [self.algebraic(left), self.algebraic(right)],
-            },
         };
         KernelTerm::intern(KernelType::Bool, node)
     }
@@ -898,11 +937,11 @@ impl KernelTermExport {
             Node::IntegerCompare { .. } => {
                 return Err("Integer comparisons require a stored operand");
             }
-            Node::FloatCompare { .. } | Node::FloatClassify { .. } => Self::float_condition(term)?,
-            Node::AlgebraicEqual { arguments } => Old::AlgebraicEqual(
-                Box::new(Self::default().algebraic(&arguments[0])?),
-                Box::new(Self::default().algebraic(&arguments[1])?),
-            ),
+            Node::FloatCompare { .. }
+            | Node::FloatClassify { .. }
+            | Node::AlgebraicEqual { .. } => {
+                return Err("value predicates require a stored operand");
+            }
             Node::BoolEqual { .. } => return Err("Boolean equalities require a stored operand"),
             Node::BoolIf { .. } => return Err("Boolean conditionals require a stored operand"),
             Node::Call { .. } => return Err("Boolean calls require a stored operand"),

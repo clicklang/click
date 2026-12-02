@@ -140,9 +140,14 @@ fn structural_read_comparison_forms_scale_with_selected_observations() {
 /// cost in the reads compared and none in the memory's other cells.
 #[test]
 fn algebraic_read_comparison_forms_scale_with_selected_observations() {
-    fn work(selected: u64, unrelated: u64) -> usize {
+    fn work(sample: u64, selected: u64, unrelated: u64) -> usize {
         let _session = VerificationSession::enter();
-        let address = |index| Address::new(AddressBase::Heap(index), AddressOffset::constant(0));
+        let address = |index| {
+            Address::new(
+                AddressBase::Heap(1000 * sample + index),
+                AddressOffset::constant(0),
+            )
+        };
         // A library instance, as Surface registers it: opaque, of fixed width.
         TypeParameterName::declare_library_instance("SliceIter<uint8>");
         let algebraic_type = AlgebraicType {
@@ -154,7 +159,7 @@ fn algebraic_read_comparison_forms_scale_with_selected_observations() {
         };
         let stored = |index| AlgebraicTerm {
             algebraic_type: algebraic_type.clone(),
-            node: AlgebraicTermNode::Variable(Variable(991_000 + index)),
+            node: AlgebraicTermNode::Variable(Variable(991_000 + 1000 * sample + index)),
         };
         let mut memory = SymbolicMemory::new();
         for index in 0..selected + unrelated {
@@ -174,31 +179,41 @@ fn algebraic_read_comparison_forms_scale_with_selected_observations() {
                     },
                 };
                 Proposition::condition_is(
-                    OldConditionTerm::AlgebraicEqual(Box::new(read), Box::new(stored(index))),
+                    crate::kernel::StoredConditionTerm::algebraic_equal(&read, &stored(index)),
                     true,
                 )
             })
             .collect();
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for (index, goal) in (0..).zip(&goals) {
-                assert_eq!(
-                    comparison_form(goal),
-                    Some(Proposition::condition_is(
-                        OldConditionTerm::AlgebraicEqual(
-                            Box::new(stored(index)),
-                            Box::new(stored(index))
-                        ),
-                        true,
-                    ))
-                );
-            }
+        let expected: Vec<_> = (0..selected)
+            .map(|index| {
+                let value = stored(index);
+                Proposition::condition_is(
+                    crate::kernel::StoredConditionTerm::algebraic_equal(&value, &value),
+                    true,
+                )
+            })
+            .collect();
+        // Appending a store can populate the storage key of a preceding cell.
+        // Give the selected stored values the same initial key state in every
+        // sample. The read predicates and comparison-form index remain cold.
+        let mut keys = KernelTermImport::for_exact_field_inputs();
+        for index in 0..selected {
+            let root = keys.algebraic(&stored(index));
+            crate::kernel::execution_value::storage_keys::algebraic_for_root(&root);
+        }
+        let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            goals
+                .iter()
+                .map(comparison_form)
+                .collect::<Option<Vec<_>>>()
         });
+        assert_eq!(resolved.as_ref(), Some(&expected));
         work
     }
-    let costs = [4, 8, 16, 32].map(|n| work(n, 0));
+    let costs = [4, 8, 16, 32].map(|n| work(n, n, 0));
     assert!(costs[0] > 0);
     assert!(costs.windows(2).all(|p| p[1] <= 3 * p[0]), "{costs:?}");
-    let ambient = [0, 8, 32, 128].map(|n| work(8, n));
+    let ambient = [0, 8, 32, 128].map(|n| work(100 + n, 8, n));
     assert!(
         ambient.iter().all(|cost| *cost == ambient[0]),
         "{ambient:?}"

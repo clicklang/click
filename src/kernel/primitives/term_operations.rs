@@ -690,48 +690,6 @@ impl OldMachineTerm {
         float64_bits_as_const(self)
     }
 
-    pub(crate) fn float32_negate(value: Self) -> Self {
-        match float32_bits_as_const(&value) {
-            Some(value) => Self::constant(value ^ 0x8000_0000),
-            None => Self::Float32Negate(Box::new(value)),
-        }
-    }
-
-    pub(crate) fn float64_negate(value: Self) -> Self {
-        match float64_bits_as_const(&value) {
-            Some(value) => Self::uint64_constant(value ^ 0x8000_0000_0000_0000),
-            None => Self::Float64Negate(Box::new(value)),
-        }
-    }
-
-    pub(crate) fn float32_binary(left: Self, right: Self, operator: FloatBinaryOperator) -> Self {
-        match (float32_bits_as_const(&left), float32_bits_as_const(&right)) {
-            (Some(left), Some(right)) => {
-                Self::constant(
-                    float_binary_bits(u64::from(left), u64::from(right), 8, 23, operator) as u32,
-                )
-            }
-            _ => Self::Float32Binary {
-                operator,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
-        }
-    }
-
-    pub(crate) fn float64_binary(left: Self, right: Self, operator: FloatBinaryOperator) -> Self {
-        match (float64_bits_as_const(&left), float64_bits_as_const(&right)) {
-            (Some(left), Some(right)) => {
-                Self::uint64_constant(float_binary_bits(left, right, 11, 52, operator))
-            }
-            _ => Self::Float64Binary {
-                operator,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
-        }
-    }
-
     pub fn var(var: Variable) -> Self {
         Self::Variable(var)
     }
@@ -748,6 +706,7 @@ impl OldMachineTerm {
             native_constant!(_, _) => None,
 
             bits32_constant!(value) => Some(constant_u32(*value)),
+            Self::FloatArithmetic(_) => None,
             Self::Variable(_)
             | Self::MemoryLoad(_, _, _)
             | Self::IntegerAddress(_, _)
@@ -765,11 +724,7 @@ impl OldMachineTerm {
             | cast_term!(UInt64FromInt32, _)
             | cast_term!(UInt64FromInt64, _)
             | crate::kernel::binary_wide_term!(..)
-            | crate::kernel::unary_wide_term!(..)
-            | Self::Float32Negate(_)
-            | Self::Float32Binary { .. }
-            | Self::Float64Negate(_)
-            | Self::Float64Binary { .. } => None,
+            | crate::kernel::unary_wide_term!(..) => None,
             Self::Binary {
                 format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                 op,
@@ -1440,18 +1395,13 @@ enum DecodedFloat {
 fn float32_bits_as_const(term: &OldMachineTerm) -> Option<u32> {
     match term {
         bits32_constant!(value) => Some(constant_u32(*value)),
-        OldMachineTerm::Float32Negate(value) => Some(float32_bits_as_const(value)? ^ 0x8000_0000),
-        OldMachineTerm::Float32Binary {
-            operator,
-            left,
-            right,
-        } => Some(float_binary_bits(
-            u64::from(float32_bits_as_const(left)?),
-            u64::from(float32_bits_as_const(right)?),
-            8,
-            23,
-            *operator,
-        ) as u32),
+        OldMachineTerm::FloatArithmetic(operation)
+            if operation.format() == crate::kernel::KernelFloatType::Float32 =>
+        {
+            crate::kernel::FloatOperandView::Shared(&operation.root())
+                .closed_arithmetic_bits()
+                .map(|bits| bits as u32)
+        }
         OldMachineTerm::If {
             condition,
             then_term,
@@ -1468,20 +1418,11 @@ fn float32_bits_as_const(term: &OldMachineTerm) -> Option<u32> {
 fn float64_bits_as_const(term: &OldMachineTerm) -> Option<u64> {
     match term {
         uint64_constant!(value) => Some(constant_u64(*value)),
-        OldMachineTerm::Float64Negate(value) => {
-            Some(float64_bits_as_const(value)? ^ 0x8000_0000_0000_0000)
+        OldMachineTerm::FloatArithmetic(operation)
+            if operation.format() == crate::kernel::KernelFloatType::Float64 =>
+        {
+            crate::kernel::FloatOperandView::Shared(&operation.root()).closed_arithmetic_bits()
         }
-        OldMachineTerm::Float64Binary {
-            operator,
-            left,
-            right,
-        } => Some(float_binary_bits(
-            float64_bits_as_const(left)?,
-            float64_bits_as_const(right)?,
-            11,
-            52,
-            *operator,
-        )),
         OldMachineTerm::If {
             condition,
             then_term,
@@ -2758,14 +2699,7 @@ impl OldConditionTerm {
             )),
             Self::AddressOffsetEqual(left, right) => (left == right).then_some(true),
             Self::AddressEqual(left, right) => (left == right).then_some(true),
-            _ => None,
         }
-    }
-
-    pub(crate) fn literal_float_comparison_value(&self) -> Option<bool> {
-        let (format, operator, [left, right]) =
-            BooleanOperandView::Native(self).float_comparison()?;
-        Some(format.compare_bits(left.literal_bits()?, right.literal_bits()?, operator))
     }
 }
 
@@ -3010,6 +2944,20 @@ impl AddressOffset {
 }
 
 impl StoredConditionTerm {
+    /// The program pointer reduction compares integer-derived addresses as unsigned words.
+    pub(crate) fn reduced_pointer_equal(left: &Pointer, right: &Pointer) -> StoredConditionTerm {
+        if matches!(
+            left.equality_kind(right),
+            PointerEqualityKind::IntegerAddress
+        ) {
+            return StoredConditionTerm::uint64_equal(
+                OldMachineTerm::integer_address(left.address().clone()),
+                OldMachineTerm::integer_address(right.address().clone()),
+            );
+        }
+        StoredConditionTerm::pointer_equal(left, right)
+    }
+
     pub(crate) fn int64_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         if left == right {
             return Self::constant(true);
@@ -3017,7 +2965,7 @@ impl StoredConditionTerm {
         match distinct_word64_equality(left, right) {
             Word64Equality::Constant(value) => Self::constant(value),
             Word64Equality::Null(address) => {
-                OldConditionTerm::address_equal(*address, Address::null())
+                StoredConditionTerm::address_equal(&address, &Address::null())
             }
             Word64Equality::Alignment(condition) => condition,
             Word64Equality::Words(left, right) => Self::written_word_comparison(
@@ -3106,18 +3054,15 @@ impl OldConditionTerm {
     ) -> Option<StoredConditionTerm> {
         match (left, right) {
             (OldMachineTerm::IntegerAddress(left, _), OldMachineTerm::IntegerAddress(right, _)) => {
-                Some(Self::address_equal(
-                    left.as_ref().clone(),
-                    right.as_ref().clone(),
-                ))
+                Some(StoredConditionTerm::address_equal(left, right))
             }
             (OldMachineTerm::IntegerAddress(pointer, _), other)
             | (other, OldMachineTerm::IntegerAddress(pointer, _))
                 if other.uint64_as_const() == Some(0) =>
             {
-                Some(Self::address_equal(
-                    pointer.as_ref().clone(),
-                    Address::null(),
+                Some(StoredConditionTerm::address_equal(
+                    pointer,
+                    &Address::null(),
                 ))
             }
             _ => None,
@@ -3127,7 +3072,7 @@ impl OldConditionTerm {
     /// The same relation with its operands swapped, for looking up a stored
     /// fact in either orientation. Symmetric relations flip to their mirror
     /// image; other conditions are returned unchanged.
-    pub(crate) fn flipped(&self) -> Self {
+    pub(crate) fn flipped_machine_comparison(&self) -> Self {
         match self {
             Self::Compare {
                 format: MachineIntegerType::Int32,
@@ -3151,13 +3096,21 @@ impl OldConditionTerm {
                 left: right.clone(),
                 right: left.clone(),
             },
-            Self::AddressEqual(left, right) => Self::AddressEqual(right.clone(), left.clone()),
-            Self::PointerEqual(left, right) => Self::PointerEqual(right.clone(), left.clone()),
-            Self::AddressOffsetEqual(left, right) => {
-                Self::AddressOffsetEqual(right.clone(), left.clone())
-            }
             other => other.clone(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flipped(&self) -> Self {
+        if let Some(pair) = WrittenPointerEquality::from_condition(self) {
+            return pair
+                .stored()
+                .mirrored_pointer_equality()
+                .expect("pointer equality")
+                .old_form()
+                .clone();
+        }
+        self.flipped_machine_comparison()
     }
 
     /// `address(pointer) & (alignment - 1) == 0`: the low address bits are
@@ -3221,16 +3174,7 @@ impl OldConditionTerm {
     }
 
     pub(crate) fn pointer_equal(left: Pointer, right: Pointer) -> StoredConditionTerm {
-        if matches!(
-            left.equality_kind(&right),
-            PointerEqualityKind::IntegerAddress
-        ) {
-            return StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(left.into_pointer()),
-                OldMachineTerm::integer_address(right.into_pointer()),
-            );
-        }
-        StoredConditionTerm::pointer_equal(&left, &right)
+        StoredConditionTerm::reduced_pointer_equal(&left, &right)
     }
 
     pub fn address_equal(left: Address, right: Address) -> StoredConditionTerm {
@@ -3756,15 +3700,15 @@ impl ProgramType {
 /// binder's or a call result's value, not an expression over one.
 pub(crate) fn single_variable_of_program_value(value: &ProgramValue) -> Option<Variable> {
     match value.numeric_value() {
-        ProgramValue::Bool(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int8(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int16(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int32(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt8(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt16(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt32(OldMachineTerm::Variable(variable))
-        | ProgramValue::Int64(OldMachineTerm::Variable(variable))
-        | ProgramValue::UInt64(OldMachineTerm::Variable(variable)) => Some(*variable),
+        ProgramValue::Bool(word)
+        | ProgramValue::Int8(word)
+        | ProgramValue::Int16(word)
+        | ProgramValue::Int32(word)
+        | ProgramValue::UInt8(word)
+        | ProgramValue::UInt16(word)
+        | ProgramValue::UInt32(word)
+        | ProgramValue::Int64(word)
+        | ProgramValue::UInt64(word) => word.written_variable().copied(),
         _ => None,
     }
 }
@@ -5258,11 +5202,16 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
             if operand.overflow().is_some() {
                 return false;
             }
-            condition.try_old_form().and_then(|native| {
-                native
-                    .reflexive_value()
-                    .or_else(|| native.literal_float_comparison_value())
-            }) == Some(*value)
+            if let Some((format, op, [left, right])) = operand.float_comparison() {
+                return left
+                    .literal_bits()
+                    .zip(right.literal_bits())
+                    .is_some_and(|(a, b)| format.compare_bits(a, b, op) == *value);
+            }
+            condition
+                .try_old_form()
+                .and_then(OldConditionTerm::reflexive_value)
+                == Some(*value)
         }
         _ => false,
     }
@@ -5384,8 +5333,8 @@ pub(crate) fn holds_by_format_range(proposition: &Proposition) -> bool {
 impl StoredConditionTerm {
     /// Reverse an exact shared equality without normalizing its written format.
     pub(in crate::kernel) fn mirrored_shared_equality(&self) -> Option<Self> {
-        if let Some(pair) = self.pointer_equality() {
-            return Some(pair.mirrored());
+        if let Some(reversed) = self.mirrored_pointer_equality() {
+            return Some(reversed);
         }
         let root = self.root()?;
         let KernelTermNode::BoolCompare {

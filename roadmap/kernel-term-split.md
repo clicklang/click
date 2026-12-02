@@ -166,7 +166,8 @@ legacy `ProgramValue` still requires its declared output. Move the consuming
 boundary to the retained result before removing the corresponding exporter.
 The shared-result test covers both families and checks zero machine exports.
 
-Step 11c introduces integer program-expression leaves directly into
+Step 11c merged in [PR 4957](https://github.com/clicklang/click/pull/4957)
+at `2ccb43da16`. It introduces integer program-expression leaves directly into
 execution's typed result path. The producer keeps the written literal
 format separately from its carrier, including all 128 payload bits.
 A registered load variable follows the selected read at execution
@@ -184,6 +185,26 @@ distinct source lines in 114 files. The source AST's numeric
 `ProgramValue` fields, literal-pattern macros, substitution, and
 proof readers still consume their native forms. The number of compiler
 messages includes repeated macro expansions.
+
+The same probe compiled the library test configuration with both arms
+deleted. Its 5,278 diagnostics span 4,686 source lines in 552 files.
+The remaining callers include test fixtures that build native words directly.
+
+Step 11d merged in [PR 4963](https://github.com/clicklang/click/pull/4963)
+at `fd7f02f6c5`. A captured specification value keeps its selected
+producer. A written machine leaf keeps its literal spelling or its declared
+variable. Evaluating a program expression still selects its recorded
+load. Replaying a promoted 8- or 16-bit variable preserves its original
+machine comparison. Borrow a variable from a native word slot with
+`word.written_variable()` or directly from a typed operand with
+`MachineOperandView::variable()`. Trace and source printers use
+`written_leaf()` for literal bits and names.
+
+Use `StoredProgramValue::producer_root()` on a captured value to retrieve
+its producer or introduce its written leaf directly from the descriptor.
+`MachineOperandView::written_literal()` reads the literal at its written
+format. Its `constant_at(carrier)` method checks whether that spelling
+admits the requested numeric observation.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
@@ -937,6 +958,34 @@ Surface certificates, proof search, and memory transport read stored
 comparison operands and preserve the written relation, truth, and read point.
 [PR 4896](https://github.com/clicklang/click/pull/4896)
 
+Step 13's Surface cast normalizer preserves the source format, destination,
+and generic or legacy spelling. The Integer cast-identity rule reads the
+written Integer directly. [PR 4934](https://github.com/clicklang/click/pull/4934)
+
+Integer conversion lowering and its range obligations retain the same Integer
+operand. Boolean conversion lowering, index raising, and diagnostic readers
+preserve the written cast. [PR 4943](https://github.com/clicklang/click/pull/4943)
+
+C modular and result conversions and Boolean range certification now carry
+the producing cast. Exact lookup reads its Boolean or Integer operand.
+[PR 4953](https://github.com/clicklang/click/pull/4953)
+
+For Step 14, specification evaluation builds the machine conditional over
+its stored guard and both written arms. Normalization selects a decided arm
+and memoizes both arms of an undecided choice. Raising, diagnostics, index
+certification and source-rewrite replay read those operands directly.
+
+Machine consumers can retain an exact result through
+`StoredMachineTerm::from_root` and `into_value`.
+[PR 4944](https://github.com/clicklang/click/pull/4944)
+
+Steps 13 and 14 still depend on the native machine export boundary.
+`ExecutionValue::into_native` requires a `PureFunctionArgument::Value` from
+`KernelTermExport::argument`. Its machine arm calls `KernelTermExport::machine`
+to return a native `ProgramValue`. That output contract requires the exporter to
+rebuild `Cast`, `IntegerToMachine`, `BoolCast`, and `If` as
+`OldMachineTerm` variants. The last arm recursively exports both branches.
+The Boolean side of a typed cast or conditional already has a stored guard.
 
 | Step | Change | Exit condition |
 | --- | --- | --- |
@@ -949,15 +998,15 @@ comparison operands and preserve the written relation, truth, and read point.
 | 4b | Migrate Boolean constants, variables, conditionals and equality. | Producers build typed Boolean roots. Decision, substitution and rendering of these four forms use those roots. Remove their old-only construction paths. Completed on master at `8741cca467` in [PR 4756](https://github.com/clicklang/click/pull/4756). |
 | 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. All six legacy variants were deleted in [PR 4797](https://github.com/clicklang/click/pull/4797). Tests cover complement, reversal and reflexivity. |
 | 6 | Migrate machine comparison and overflow conditions. | Checking and replay consume typed operands for both forms. Delete the parallel old predicate constructors and matchers. Preserve written width, signedness and word equality rules. |
-| 7 | Migrate address, address-offset and pointer equality through construction, lookup and replay. | Delete old equality construction on these paths. Exercise two declarations with equal address keys but different names or types in both insertion orders. Each raised premise and certificate must identify its own producer. |
-| 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Proof search and replay use typed predicate or equality operands. Remove old dispatch for these three forms. Check float unordered cases and algebraic constructor equality. |
+| 7 | Migrate address, address-offset and pointer equality through construction, lookup and replay. | Delete old equality construction on these paths. Exercise two declarations with equal address keys but different names or types in both insertion orders. Each raised premise and certificate must identify its own producer. The [premise index](https://github.com/clicklang/click/pull/4917), [binder traversal](https://github.com/clicklang/click/pull/4930) and [certificate replay](https://github.com/clicklang/click/pull/4951) retain the written producer. [Reasoning and memory consumers](https://github.com/clicklang/click/pull/4970) build the three stored equalities directly. The legacy output adapter remains for Step 10. |
+| 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Completed. Construction, substitution, proof search and replay use stored float predicates and algebraic equality operands. All three old variants are deleted. Coverage includes unordered comparisons, both read-site insertion orders, exact cited rewrites and constructor equality. |
 | 9 | Cut over Boolean owners at the kernel and frontend boundaries. | Proposition storage, machine conditionals and Boolean arguments keep root-backed handles. Remove native condition input storage. Surface lowering, raising and diagnostics pass round-trip tests for all 19 forms. |
 | 10 | Delete `OldConditionTerm`. | Delete the enum, old Boolean output caches and compatibility accessors. Production and test targets compile without the type. If a machine owner still embeds it, record that dependency under step 9. |
 | 11 | Migrate machine constants, variables and thread handles. | Construction, inspection and rendering use typed roots for these leaves. Delete their old construction paths. Preserve literal bits, format and thread identity. |
 | 12 | Migrate binary and unary arithmetic. | Evaluation, simplification and proof arithmetic read typed operator operands. Delete old recursive operator construction in these paths. Check signed operations, shift counts and deep-tree work. |
 | 13 | Migrate machine cast, Integer-to-machine conversion and Boolean cast. | Lowering, normalization and replay share typed conversion rules. Delete old cast construction and matching. Check signed extension, truncation, and the written source and result formats. |
 | 14 | Migrate machine conditionals. | Both branches and the condition remain typed from lowering through evaluation and raising. Delete the old conditional constructor and branch walkers. |
-| 15 | Migrate Float32 and Float64 negate and binary operations. | Both precisions use typed operands for all four forms. Remove their old arithmetic dispatch. Check format and emitted spelling. |
+| 15 | Migrate Float32 and Float64 negate and binary operations. | Completed. Float32 and Float64 negate and binary operations retain typed operands in written order. The four recursive machine variants are deleted. Evaluation preserves the result carrier. At each width, Surface raises, prints and reparses negation, addition, subtraction, multiplication and division with the original operand order. |
 | 16 | Migrate memory loads and integer addresses. | Memory reasoning, substitution and diagnostics use the typed read or address. Delete the old constructors on those paths. Check state, read point, load kind and address provenance. |
 | 17 | Migrate both machine call forms. | Pure and mixed-sort Click calls retain argument sorts and written producers through unfolding and replay. Remove their old builders. |
 | 18 | Migrate pure application counts. | Resource checking, substitution and surface rendering use a typed representation for the count. Verify the representation and argument identity before deleting the old count constructor. |
@@ -969,12 +1018,48 @@ comparison operands and preserve the written relation, truth, and read point.
 | 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
 | 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
 
+### Remaining call and match output dependencies
+
+Step 20 shares the constructor-field substitution used by retained and native
+matches. Proof rewriting keeps a stored bitvector match in its result slot.
+An explicit old program-value output still reaches the match builder through
+`ExecutionValue::into_native` and `KernelTermExport::argument`, which call
+`KernelTermExport::machine` in `primitives/kernel_term/machine.rs`. Its
+`Node::Match` arm calls `KernelMatch::export_machine` in
+`primitives/kernel_term/matches.rs` to return an `OldMachineTerm`.
+The retained result interface in [#4944](https://github.com/clicklang/click/pull/4944)
+serves storage and execution handoffs. Its written `SharedMachineLeaf` accepts
+thread handles. Bool and floating result arms in
+`evaluate_spec_expression_paths_with_algebraic_bindings_one_in` still require
+a written bitvector result for a symbolic match.
+
+Step 17 uses the shared Boolean argument interface for mixed-sort Click calls.
+Pure machine calls retain the written formats of arithmetic operands, thread
+handle producers and slice counts. For a word-only call with an unsized
+argument, storage exposes the name and ordered written slots through
+`StoredMachineTerm::operand_view().word_call()`. A bare variable or a
+selected read keeps its original spelling and takes no type from the result.
+
+Step 18 substitutes the application slots directly. Its
+[scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
+moves the count's remaining bound-variable and alpha-key readers to those
+slots. The mixed call's own `MachineLeaf::Application` still borrows
+`SharedPureApplication::native_call()` for explicit machine output in constant
+time, including the first borrow. Word-only layout queries also have explicit
+written outputs, including `TypeParameterName::size_term` and the
+`ProgramExpression::Value` produced by Surface raising.
+
 ### Step 18 remaining written count reader
 
 The slice data and count retain the same written application through checking
 and substitution. Length projection, resource sizes and Surface raising read
 the typed count. The old count builder and reconstructed-call helper are gone.
 [PR 4956](https://github.com/clicklang/click/pull/4956)
+
+Bound-variable collection and alpha identity read the application's ordered
+argument slots. The alpha key keeps the enclosing binder environment and the
+application name. The free-variable, capture, scope and connection readers
+also consume those slots directly.
 
 Step 18 still has a written count reader. `Pointer::len` returns
 `Option<&OldMachineTerm>`. For a pure slice application it reaches

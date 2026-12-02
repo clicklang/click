@@ -10,6 +10,27 @@ pub(in crate::kernel) fn clear_selected_atom_cache() {
     ATOMS.with(|cache| cache.borrow_mut().clear());
 }
 
+fn union_atoms(
+    left: &PersistentSet<BitvectorEqualityAtomKey>,
+    right: &PersistentSet<BitvectorEqualityAtomKey>,
+) -> Option<PersistentSet<BitvectorEqualityAtomKey>> {
+    let (large, small) = if left.len() >= right.len() {
+        (left, right)
+    } else {
+        (right, left)
+    };
+    let mut atoms = large.clone();
+    if !large.shares_root_with(small) {
+        for atom in small.iter() {
+            if crate::instrumentation::deadline_exceeded_with_work(1) {
+                return None;
+            }
+            atoms = atoms.with_value(atom.clone());
+        }
+    }
+    Some(atoms)
+}
+
 fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtomKey>> {
     ATOMS.with(|cache| {
         let mut cache = cache.borrow_mut();
@@ -72,22 +93,19 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
                         pending.push((left, false));
                         continue;
                     }
-                    let (left, right) = (&cache[&left.id()], &cache[&right.id()]);
-                    let (large, small) = if left.len() >= right.len() {
-                        (left, right)
-                    } else {
-                        (right, left)
-                    };
-                    let mut atoms = large.clone();
-                    if !large.shares_root_with(small) {
-                        for atom in small.iter() {
-                            if crate::instrumentation::deadline_exceeded_with_work(1) {
-                                return None;
-                            }
-                            atoms = atoms.with_value(atom.clone());
-                        }
+                    union_atoms(&cache[&left.id()], &cache[&right.id()])?
+                }
+                KernelTermNode::MachineWordCall { arguments, .. } => {
+                    if !finish {
+                        pending.push((term, true));
+                        pending.extend(arguments.iter().rev().map(|child| (child, false)));
+                        continue;
                     }
-                    atoms
+                    arguments
+                        .iter()
+                        .try_fold(PersistentSet::default(), |atoms, child| {
+                            union_atoms(&atoms, &cache[&child.id()])
+                        })?
                 }
                 _ => unreachable!("shared machine observation fragment"),
             };
@@ -101,7 +119,7 @@ pub(super) fn collect(
     machine: &SharedMachineIntegerTerm,
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
 ) {
-    collect_in(machine, atoms, &mut BTreeSet::new(), false, false);
+    collect_in(machine, atoms, &mut BTreeSet::new(), false);
 }
 
 fn collect_in(
@@ -109,13 +127,12 @@ fn collect_in(
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
     seen: &mut BTreeSet<(u64, bool)>,
     inside_fold: bool,
-    native_match_body: bool,
 ) {
     let Some(root) = machine.shared_operand() else {
         collect_bitvector_atoms(machine.value(), atoms);
         return;
     };
-    if !seen.insert((root.id(), native_match_body)) {
+    if !seen.insert((root.id(), inside_fold)) {
         return;
     }
     let Some(written) = syntax_atoms(root) else {
@@ -134,19 +151,26 @@ fn collect_in(
         !crate::instrumentation::deadline_exceeded_with_work(1)
     }) {
         for (_, leaf) in leaves.iter() {
-            if native_match_body && let KernelTermNode::MachineIf { arguments } = leaf.node() {
-                collect_condition_bitvector_atoms(BooleanOperandView::Shared(&arguments[0]), atoms);
+            // The conversion-leaf walk represents a conditional guard as a
+            // Boolean cast and visits both machine arms independently.
+            if let KernelTermNode::BoolCast { operand, .. } = leaf.node() {
+                collect_condition_bitvector_atoms(BooleanOperandView::Shared(operand), atoms);
+                continue;
+            }
+            if matches!(leaf.node(), KernelTermNode::IntegerToMachine { .. }) {
+                // Equality selection treats a mathematical conversion as opaque.
+                continue;
             }
             if let KernelTermNode::Fold(fold) = leaf.node() {
                 for child in &fold.arguments {
                     let child = MachineOperandView::Shared(child).retain(MachineIntegerType::Int32);
-                    collect_in(&child, atoms, seen, true, native_match_body);
+                    collect_in(&child, atoms, seen, true);
                 }
             }
             if let KernelTermNode::Match(matched) = leaf.node() {
                 for child in &matched.arguments[1..] {
                     let child = MachineOperandView::Shared(child).retain(machine.ty());
-                    collect_in(&child, atoms, seen, true, true);
+                    collect_in(&child, atoms, seen, true);
                 }
             }
             if inside_fold && matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {

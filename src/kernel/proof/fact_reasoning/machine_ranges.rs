@@ -169,7 +169,7 @@ impl Check {
             // masked operand. The parent operation must still fit its format.
             let mask = [a, b]
                 .into_iter()
-                .find_map(|operand| format.constant_from_term(&operand.literal()?)?.to_i128())?;
+                .find_map(|operand| operand.written_literal()?.constant_at(format)?.to_i128())?;
             return Self::read_at(ty, format, Range { min: 0, max: mask });
         }
         if !matches!(op, Add | Subtract | Divide | Remainder) {

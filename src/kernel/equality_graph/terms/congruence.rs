@@ -2333,7 +2333,6 @@ impl TermClasses {
             return Self::machine_comparison_kind(*format, *relation);
         }
         Some(match condition {
-            C::AlgebraicEqual(..) => ConditionKind::AlgebraicEq,
             C::AddressEqual(..) => ConditionKind::AddressEq,
             C::PointerEqual(..) => ConditionKind::PointerEq,
             C::AddressOffsetEqual(..) => ConditionKind::OffsetEq,
@@ -2582,17 +2581,28 @@ impl TermClasses {
             .is_some_and(|kind| self.may_know_kind(kind, value))
     }
 
+    fn pointer_equation_kind(pair: WrittenPointerEquality<'_>) -> ConditionKind {
+        match pair {
+            WrittenPointerEquality::Address(_) => ConditionKind::AddressEq,
+            WrittenPointerEquality::Pointer(_) => ConditionKind::PointerEq,
+            WrittenPointerEquality::Offset(_) => ConditionKind::OffsetEq,
+        }
+    }
+
+    pub(in crate::kernel::equality_graph) fn admit_pointer_disequality(
+        &mut self,
+        pair: WrittenPointerEquality<'_>,
+    ) {
+        let node = self.pointer_equation_node(pair);
+        self.admit_bool_node(node, Some(Self::pointer_equation_kind(pair)), false);
+    }
+
     pub(in crate::kernel::equality_graph) fn may_know_pointer_equation(
         &self,
         pair: WrittenPointerEquality<'_>,
         value: bool,
     ) -> bool {
-        let kind = match pair {
-            WrittenPointerEquality::Address(_) => ConditionKind::AddressEq,
-            WrittenPointerEquality::Pointer(_) => ConditionKind::PointerEq,
-            WrittenPointerEquality::Offset(_) => ConditionKind::OffsetEq,
-        };
-        self.may_know_kind(kind, value)
+        self.may_know_kind(Self::pointer_equation_kind(pair), value)
     }
 
     pub(in crate::kernel::equality_graph) fn may_know_condition(

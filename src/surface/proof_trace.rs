@@ -328,7 +328,7 @@ impl ChildArgumentTrace {
             );
             for pointer in &self.related {
                 let fact = Proposition::condition_is(
-                    OldConditionTerm::address_equal(self.actual.clone(), pointer.clone()),
+                    crate::kernel::StoredConditionTerm::address_equal(&self.actual, &pointer),
                     true,
                 );
                 output.push_str(&format!(

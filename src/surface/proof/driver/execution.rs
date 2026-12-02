@@ -118,8 +118,8 @@ fn ends_after_split(continuation: &InternalProofNode) -> bool {
 }
 
 /// A fact interface on an unchanged return state is a single proposition
-/// proof by cases. Proving it leaves the continuation on the incoming path
-/// and gives it only the interface facts, with the arm binders scoped away.
+/// proof by cases. The continuation stays on the incoming outcome and the
+/// checked arm fact deltas supply additional common facts.
 fn return_interface_facts(assertions: &[ProofAssertion]) -> SyntaxProposition {
     assertions
         .iter()
@@ -215,10 +215,13 @@ fn return_if_fact_join(
         then_tactics: return_fact_interface_arm(then_branch)?,
         else_tactics: return_fact_interface_arm(else_branch)?,
     });
-    Some(PostExecutionTactic::Have(ProofHave {
-        proposition,
-        proof: SourceProof::Script(vec![split]),
-    }))
+    Some(PostExecutionTactic::ReturnJoin {
+        have: ProofHave {
+            proposition,
+            proof: SourceProof::Script(vec![split]),
+        },
+        assertions: Arc::from(ensuring),
+    })
 }
 
 fn return_cases_fact_arm(body: &InternalProofNode) -> Option<Vec<ProofTactic>> {
@@ -261,26 +264,33 @@ fn return_cases_fact_join(
         return_cases_fact_arm(then_branch)?,
         return_cases_fact_arm(else_branch)?,
     );
-    Some(PostExecutionTactic::Have(ProofHave {
-        proposition: return_interface_facts(ensuring),
-        proof: SourceProof::Script(vec![ProofTactic::Cases(split)]),
-    }))
+    Some(PostExecutionTactic::ReturnJoin {
+        have: ProofHave {
+            proposition: return_interface_facts(ensuring),
+            proof: SourceProof::Script(vec![ProofTactic::Cases(split)]),
+        },
+        assertions: Arc::from(ensuring),
+    })
 }
 
 fn return_match_fact_join(
     source: &ProofMatch,
     arms: &[InternalProofNode],
 ) -> Option<PostExecutionTactic> {
-    let proposition = return_interface_facts(source.ensuring.as_deref()?);
+    let assertions = source.ensuring.as_deref()?;
+    let proposition = return_interface_facts(assertions);
     let mut split = source.clone();
     split.ensuring = None;
     for (arm, body) in split.arms.iter_mut().zip(arms) {
         arm.tactics = return_fact_interface_arm(body)?;
     }
-    Some(PostExecutionTactic::Have(ProofHave {
-        proposition,
-        proof: SourceProof::Script(vec![ProofTactic::Match(Arc::new(split))]),
-    }))
+    Some(PostExecutionTactic::ReturnJoin {
+        have: ProofHave {
+            proposition,
+            proof: SourceProof::Script(vec![ProofTactic::Match(Arc::new(split))]),
+        },
+        assertions: Arc::from(assertions),
+    })
 }
 
 /// Defers a proof `if` or `cases` reached at function exit onto the outcome

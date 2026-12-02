@@ -5688,18 +5688,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             return kind
                                 == (MachineIntegerType::Int64, CompareRelation::Equal, true);
                         }
+                        if let Proposition::ConditionIs(field, truth) = premise
+                            && field.operand_view().float_predicate().is_some()
+                        {
+                            return *truth && field.operand_view().float_classification().is_some();
+                        }
                         matches!(
                             premise.old_condition(),
                             Some((
                                 OldConditionTerm::PointerEqual(..)
                                     | OldConditionTerm::AddressEqual(..)
-                                    | OldConditionTerm::AddressOffsetEqual(..)
-                                    | OldConditionTerm::Float32(
-                                        FloatCondition::Classification { .. }
-                                    )
-                                    | OldConditionTerm::Float64(
-                                        FloatCondition::Classification { .. }
-                                    ),
+                                    | OldConditionTerm::AddressOffsetEqual(..),
                                 true
                             ))
                         )
@@ -11323,10 +11322,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // every historical pointer fact about that object, even when
         // none mentions an offset operand of this comparison.
         let equality_candidates = match &goal {
-            condition_source_0 @ Proposition::ConditionIs(_, value)
-                if let Some((OldConditionTerm::AddressEqual(left, right), _)) =
-                    condition_source_0.old_condition()
-                    && (left.base == right.base) =>
+            Proposition::ConditionIs(field, value)
+                if let Some([left, right]) = field.operand_view().written_address_operands()
+                    && left.base == right.base =>
             {
                 // External arguments share a block and carry the
                 // actual base as an offset prefix: `(base + i) == base`
@@ -11344,10 +11342,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 proof
                     .facts()
                     .load_equalities_mentioning(&Proposition::condition_is(
-                        OldConditionTerm::AddressOffsetEqual(
-                            Box::new(left.clone()),
-                            Box::new(right.clone()),
-                        ),
+                        crate::kernel::StoredConditionTerm::written_offset_equal(left, right),
                         *value,
                     ))
             }
@@ -14018,7 +14013,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
         }
         let goal = proof.goal()?;
-        if (matches!(&goal, condition_source_0 @ Proposition::ConditionIs(_, _) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::Float32(_) | OldConditionTerm::Float64(_), _))))
+        if (matches!(goal, Proposition::ConditionIs(field, _) if field.operand_view().float_predicate().is_some())
             || crate::kernel::proof::fact_reasoning::is_quotient_remainder_order(goal))
             && Self::known_bridge_using(&proof, surfaces).ok() == Some(true)
         {

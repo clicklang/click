@@ -869,17 +869,24 @@ pub(super) fn condition_kind(view: crate::kernel::BooleanOperandView<'_>) -> &'s
             _ => "machine overflow test",
         };
     }
+    use crate::kernel::KernelFloatType;
+    if let Some((format, _, _)) = view.float_comparison() {
+        return match format {
+            KernelFloatType::Float32 => "float32 comparison",
+            KernelFloatType::Float64 => "float64 comparison",
+        };
+    }
+    if let Some((format, _, _)) = view.float_classification() {
+        return match format {
+            KernelFloatType::Float32 => "float32 classification",
+            KernelFloatType::Float64 => "float64 classification",
+        };
+    }
+    if view.algebraic_equality().is_some() {
+        return "algebraic equality";
+    }
     match view.native().as_ref() {
         OldConditionTerm::PointerEqual(_, _) => "pointer value equality",
-        OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality",
-        OldConditionTerm::Float32(FloatCondition::Comparison { .. }) => "float32 comparison",
-        OldConditionTerm::Float32(FloatCondition::Classification { .. }) => {
-            "float32 classification"
-        }
-        OldConditionTerm::Float64(FloatCondition::Comparison { .. }) => "float64 comparison",
-        OldConditionTerm::Float64(FloatCondition::Classification { .. }) => {
-            "float64 classification"
-        }
         OldConditionTerm::AddressOffsetEqual(_, _) => "pointer-offset equality",
         OldConditionTerm::AddressEqual(_, _) => "pointer equality",
         _ => unreachable!("machine predicates are classified above"),
@@ -8577,7 +8584,8 @@ pub(super) fn describe_bitvector_with_context(
                 describe_bitvector_with_context(value, parameter_binding)
             )
         }
-        OldMachineTerm::Float32Negate(value) | OldMachineTerm::Float64Negate(value) => {
+        OldMachineTerm::FloatArithmetic(operation) if operation.operator().is_none() => {
+            let (_, value) = operation.unary_spelling().expect("float negation");
             format!(
                 "-{}",
                 describe_bitvector_with_context(value, parameter_binding)
@@ -8996,6 +9004,12 @@ fn describe_condition_with_context(
             describe_bitvector_with_context(&right, binding)
         );
     }
+    if view.algebraic_equality().is_some() {
+        return "algebraic equality".into();
+    }
+    if let Some(predicate) = view.float_predicate() {
+        return describe_float_condition(predicate);
+    }
     match view.native().as_ref() {
         OldConditionTerm::PointerEqual(left, right) => format!(
             "{} == {}",
@@ -9003,10 +9017,6 @@ fn describe_condition_with_context(
             describe_pointer_value(right)
         ),
 
-        OldConditionTerm::AlgebraicEqual(_, _) => "algebraic equality".to_string(),
-
-        OldConditionTerm::Float32(float_condition) => describe_float_condition(float_condition),
-        OldConditionTerm::Float64(float_condition) => describe_float_condition(float_condition),
         OldConditionTerm::AddressOffsetEqual(left, right) => format!(
             "{} == {}",
             describe_pointer_offset(left),
@@ -9094,7 +9104,9 @@ pub(super) fn describe_binary_condition(
     )
 }
 
-fn describe_float_condition(condition: &FloatCondition) -> String {
+fn describe_float_condition(
+    condition: FloatCondition<crate::kernel::FloatOperandView<'_>>,
+) -> String {
     match condition {
         FloatCondition::Comparison {
             operator,
@@ -9109,12 +9121,19 @@ fn describe_float_condition(condition: &FloatCondition) -> String {
                 KernelComparisonOperator::GreaterThan => ">",
                 KernelComparisonOperator::GreaterEqual => ">=",
             };
-            describe_binary_condition(left, operator, right)
+            describe_binary_condition(
+                left.written_operand().expect("float operand"),
+                operator,
+                right.written_operand().expect("float operand"),
+            )
         }
         FloatCondition::Classification {
             classification,
             value,
-        } => format!("is{classification:?}({})", describe_bitvector(value)),
+        } => format!(
+            "is{classification:?}({})",
+            describe_bitvector(value.written_operand().expect("float operand"))
+        ),
     }
 }
 

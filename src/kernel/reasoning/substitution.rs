@@ -401,10 +401,7 @@ impl VariableSubstitution for PointerSubstitution<'_> {
                 crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
                     self.from, self.to,
                 )
-                .condition(&OldConditionTerm::PointerEqual(
-                    left.clone().into(),
-                    right.clone().into(),
-                ))
+                .substitute_written_pointer_comparison(left, right)
             }
         }
     }
@@ -3155,10 +3152,8 @@ fn collect_expression_value_bound_variables(
     value: &ExecutionValue,
     variables: &mut BTreeSet<Variable>,
 ) {
-    if let Some((_, MachineOperandView::Shared(root))) = value.machine()
-        && root.is_shared_machine_operand()
-    {
-        collect_shared_bound_variables(root, variables);
+    if let Some((_, operand)) = value.machine() {
+        collect_machine_bound_variables(operand, variables);
     } else {
         collect_program_value_bound_variables(&value.native(), variables);
     }
@@ -3662,10 +3657,7 @@ fn collect_pointer_bound_variables(pointer: &Address, variables: &mut BTreeSet<V
         AddressBase::PureFunctionApplication(_) => {
             collect_proposition_capture_variables(
                 &Proposition::condition_is(
-                    OldConditionTerm::AddressEqual(
-                        Box::new(pointer.clone()),
-                        Box::new(pointer.clone()),
-                    ),
+                    crate::kernel::StoredConditionTerm::written_address_equal(pointer, pointer),
                     true,
                 ),
                 variables,
@@ -3757,7 +3749,7 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
         #[cfg(test)]
         count_memory_bound_cell_visit();
         collect_pointer_bound_variables(pointer, variables);
-        collect_program_value_bound_variables(value.native(), variables);
+        collect_expression_value_bound_variables(value.value(), variables);
     }
     // A run's slots are named uniformly per spelling shape wherever
     // `run_shape_representatives` says so, and then mention the same bound
@@ -3820,7 +3812,7 @@ fn collect_memory_bound_variables_entering(
             #[cfg(test)]
             count_memory_bound_cell_visit();
             collect_pointer_bound_variables(pointer, variables);
-            collect_program_value_bound_variables(value.native(), variables);
+            collect_expression_value_bound_variables(value.value(), variables);
         }
     }
     for (_, after) in base.cells.run_diff(&memory.cells) {
@@ -3905,8 +3897,8 @@ fn collect_resource_bound_variables(resource: &Resource, variables: &mut BTreeSe
             for pointer in iterated.pointers() {
                 collect_pointer_bound_variables(pointer, variables);
             }
-            for term in iterated.terms() {
-                collect_bitvector_bound_variables(term, variables);
+            for operand in iterated.operands() {
+                collect_machine_bound_variables(operand, variables);
             }
         }
         Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
@@ -3959,6 +3951,15 @@ fn push_offset_indices<'a>(
         pending.extend(node.index());
         true
     });
+}
+
+fn collect_call_bound_variables(
+    arguments: &[PureFunctionArgument],
+    variables: &mut BTreeSet<Variable>,
+) {
+    for argument in arguments {
+        collect_call_argument_bound_variables(argument, variables);
+    }
 }
 
 fn collect_call_argument_bound_variables(
@@ -4046,7 +4047,10 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     }
                 }
             }
-            KernelTermNode::IntegerCompare { .. } => {
+            KernelTermNode::IntegerCompare { .. }
+            | KernelTermNode::FloatCompare { .. }
+            | KernelTermNode::FloatClassify { .. }
+            | KernelTermNode::AlgebraicEqual { .. } => {
                 collect_condition_view_bound_variables(BooleanOperandView::Shared(root), variables);
             }
             _ if root.ty() == &crate::kernel::KernelType::Bool => {
@@ -4054,6 +4058,9 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                     &BooleanOperandView::Shared(root).native(),
                     variables,
                 );
+            }
+            KernelTermNode::ApplicationCount(count) => {
+                collect_call_bound_variables(count.application.arguments(), variables);
             }
             KernelTermNode::Fold(fold) => {
                 variables.extend([fold.accumulator, fold.item]);
@@ -4101,9 +4108,12 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
         }
-        unary_term!(Int32, BitwiseNot, value)
-        | OldMachineTerm::Float32Negate(value)
-        | OldMachineTerm::Float64Negate(value) => {
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                collect_bitvector_bound_variables(operand, variables);
+            }
+        }
+        unary_term!(Int32, BitwiseNot, value) => {
             collect_bitvector_bound_variables(value, variables);
         }
         OldMachineTerm::BoolCast { value, .. } => {
@@ -4139,29 +4149,10 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             }
         }
         OldMachineTerm::ClickFunctionApplication { arguments, .. } => {
-            for argument in arguments {
-                match argument {
-                    PureFunctionArgument::SharedMachine(value) => {
-                        collect_machine_bound_variables(value.operand_view(), variables);
-                    }
-                    PureFunctionArgument::Value(value) => {
-                        collect_program_value_bound_variables(value, variables)
-                    }
-                    PureFunctionArgument::Algebraic(term) => {
-                        collect_algebraic_bound_variables(term, variables)
-                    }
-                    PureFunctionArgument::Integer(_) => {}
-                    PureFunctionArgument::ArrayRef { point, pointer, .. } => {
-                        if let Some(point) = point {
-                            collect_memory_bound_variables(point.memory(), variables);
-                        }
-                        collect_program_value_bound_variables(pointer, variables);
-                    }
-                }
-            }
+            collect_call_bound_variables(arguments, variables);
         }
         OldMachineTerm::PureApplicationCount(application) => {
-            collect_bitvector_bound_variables(application.native_call(), variables)
+            collect_call_bound_variables(application.arguments(), variables);
         }
         OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
             collect_algebraic_bound_variables(scrutinee, variables);
@@ -4200,9 +4191,7 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
         | OldMachineTerm::Unary { operand: value, .. } => {
             collect_bitvector_bound_variables(value, variables)
         }
-        crate::kernel::binary_wide_term!(left, right)
-        | OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
+        crate::kernel::binary_wide_term!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
         }
@@ -4304,7 +4293,7 @@ fn collect_condition_view_bound_variables(
         }
         ConditionInput::MachineOperands(operands) => {
             for operand in operands {
-                collect_bitvector_bound_variables(&operand.written_predicate_operand(), variables);
+                collect_machine_bound_variables(operand, variables);
             }
         }
         ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
@@ -4335,19 +4324,11 @@ fn collect_predicate_bound_variables(
             }
         }
 
-        OldConditionTerm::AlgebraicEqual(left, right) => {
-            left.for_each_machine_operand(|view| collect_machine_bound_variables(view, variables));
-            right.for_each_machine_operand(|view| collect_machine_bound_variables(view, variables));
-        }
         crate::kernel::binary_bitvector_condition!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
         }
 
-        OldConditionTerm::Float32(float_condition) | OldConditionTerm::Float64(float_condition) => {
-            float_condition
-                .for_each_bitvector_term(|term| collect_bitvector_bound_variables(term, variables));
-        }
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             collect_pointer_offset_bound_variables(left, variables);
             collect_pointer_offset_bound_variables(right, variables);
@@ -6185,10 +6166,16 @@ mod machine_integer_substitution_tests {
                 BitvectorSubstitution::new(variable, replacement).stored_condition(condition)
             };
             for warm in [false, true] {
-                if warm {
-                    compare.old_form();
-                    classify.old_form();
-                }
+                let round_trip = |field: &StoredConditionTerm| {
+                    if warm {
+                        crate::kernel::KernelTermExport::stored_condition(field.root().unwrap())
+                            .unwrap()
+                    } else {
+                        field.clone()
+                    }
+                };
+                let compare = round_trip(&compare);
+                let classify = round_trip(&classify);
                 let symbolic = replace(&compare, &other);
                 let (actual_format, op, [left, right]) =
                     symbolic.operand_view().float_comparison().unwrap();
@@ -6207,10 +6194,7 @@ mod machine_integer_substitution_tests {
                     replace(&classify, &negative_zero).operand_view().constant(),
                     Some(false)
                 );
-                assert_eq!(
-                    compare.root().unwrap().cached_condition_output().is_some(),
-                    warm
-                );
+                assert!(compare.root().unwrap().cached_condition_output().is_none());
             }
         }
     }
@@ -6486,7 +6470,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition(
             if let Some(rewritten) = substitute_bitvector_in_integer_comparison(view, from, to) {
                 return Ok(rewritten.kernel_operand());
             }
-            if let Some(predicate) = view.written_float_predicate() {
+            if let Some(predicate) = view.float_predicate() {
                 return Ok(predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to)).kernel_operand());
             }
             if let Some([left, right]) = view.written_algebraic_equality() {
@@ -6507,6 +6491,16 @@ pub(in crate::kernel) fn substitute_pointer_variable_in_common_condition(
     from: Variable,
     to: &Address,
 ) -> Option<KernelTerm> {
+    let view = BooleanOperandView::Shared(condition);
+    if let Some([a, b]) = view.written_algebraic_equality() {
+        let [a, b] =
+            [a, b].map(|value| substitute_pointer_variable_in_algebraic_term(value, from, to));
+        return Some(StoredConditionTerm::algebraic_equal(&a, &b).kernel_operand());
+    }
+    if view.float_predicate().is_some() {
+        // Pointer substitution does not rewrite scalar carriers.
+        return Some(condition.clone());
+    }
     if matches!(
         condition.node(),
         crate::kernel::KernelTermNode::IntegerCompare { .. }
@@ -6615,14 +6609,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_condition(
     ) {
         return rewritten;
     }
-    if let Some(predicate) = BooleanOperandView::Native(condition).float_predicate() {
-        return predicate.map_evaluated(|term| substitute_bitvector_variable(term, from, to));
-    }
     match condition {
-        OldConditionTerm::AlgebraicEqual(left, right) => StoredConditionTerm::algebraic_equal(
-            &substitute_bitvector_variable_in_algebraic_term(left, from, to),
-            &substitute_bitvector_variable_in_algebraic_term(right, from, to),
-        ),
         OldConditionTerm::Compare {
             format: MachineIntegerType::Int64,
             relation: CompareRelation::Equal,
@@ -7359,6 +7346,54 @@ fn stored_machine_fold_substitution_freshens_both_callback_binders() {
 
 #[cfg(test)]
 #[test]
+fn count_argument_bound_variables_keep_both_nested_fold_binders() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let fold = |accumulator, item| OldMachineTerm::RangeFold {
+        start: Box::new(OldMachineTerm::constant(1)),
+        end: Box::new(OldMachineTerm::constant(4)),
+        initial: Box::new(OldMachineTerm::constant(0)),
+        accumulator,
+        item,
+        body: Box::new(OldMachineTerm::Variable(accumulator)),
+    };
+    let variables = [
+        Variable(84008),
+        Variable(84009),
+        Variable(84010),
+        Variable(84011),
+    ];
+    let first = fold(variables[0], variables[1]);
+    let second = fold(variables[2], variables[3]);
+    let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &second);
+    let call = SharedPureApplication::intern(
+        "rows".into(),
+        vec![
+            PureFunctionArgument::Value(ProgramValue::Int32(first)),
+            PureFunctionArgument::SharedMachine(
+                crate::kernel::SharedMachineIntegerTerm::from_shared(
+                    MachineIntegerType::Int32,
+                    root,
+                )
+                .unwrap(),
+            ),
+        ],
+    );
+    let typed = KernelTerm::application_count(&call);
+    let native = OldMachineTerm::PureApplicationCount(call);
+    let before = KernelTermExport::machine_export_count();
+    for operand in [
+        MachineOperandView::Old(&native),
+        MachineOperandView::Shared(&typed),
+    ] {
+        let mut reserved = BTreeSet::new();
+        collect_machine_bound_variables(operand, &mut reserved);
+        assert_eq!(reserved, variables.into());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+}
+
+#[cfg(test)]
+#[test]
 fn allocation_size_substitution_keeps_the_typed_slice_application_count() {
     let _session = crate::kernel::VerificationSession::enter();
     let from = Variable(84003);
@@ -7870,18 +7905,7 @@ fn substitute_pointer_variable_in_condition(
         }
         return substitution.written_pointer_equality(pair);
     }
-    match condition {
-        OldConditionTerm::AlgebraicEqual(left, right) => OldConditionTerm::AlgebraicEqual(
-            Box::new(substitute_pointer_variable_in_algebraic_term(
-                left, from, to,
-            )),
-            Box::new(substitute_pointer_variable_in_algebraic_term(
-                right, from, to,
-            )),
-        ),
-        condition => condition.clone(),
-    }
-    .into()
+    condition.clone().into()
 }
 
 fn substitute_pointer_variable_in_program_value(

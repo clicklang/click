@@ -719,9 +719,9 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
         };
         let goal = |last| {
             Proposition::condition_is(
-                OldConditionTerm::AlgebraicEqual(
-                    Box::new(constructor(OldMachineTerm::constant(0))),
-                    Box::new(constructor(last)),
+                crate::kernel::StoredConditionTerm::algebraic_equal(
+                    &constructor(OldMachineTerm::constant(0)),
+                    &constructor(last),
                 ),
                 false,
             )

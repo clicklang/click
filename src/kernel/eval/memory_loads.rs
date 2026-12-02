@@ -1919,9 +1919,9 @@ fn evaluate_retained_memory_load_case(
                     // condition; do not replay all earlier case facts.
                     assumptions: Some(assumptions.clone().assume_proposition(
                         Proposition::condition_is(
-                            OldConditionTerm::address_offset_equal(
-                                pointer.offset.clone(),
-                                stored_pointer.offset.clone(),
+                            StoredConditionTerm::address_offset_equal(
+                                &pointer.offset,
+                                &stored_pointer.offset,
                             ),
                             false,
                         ),
@@ -3579,7 +3579,8 @@ fn read_over_write_pointer_pair(
         if left_value.is_some() || right_value.is_some() {
             let left = left_value.unwrap_or_else(|| left.clone());
             let right = right_value.unwrap_or_else(|| right.clone());
-            let condition: StoredConditionTerm = OldConditionTerm::pointer_equal(left, right);
+            let condition: StoredConditionTerm =
+                StoredConditionTerm::reduced_pointer_equal(&left, &right);
             let reflexive = condition.pointer_equality().is_some_and(|pair| {
                 pair.with_written(|pair| match pair {
                     WrittenPointerEquality::Address([a, b]) => a == b,
@@ -4980,10 +4981,9 @@ fn keeps_written_condition(view: BooleanOperandView<'_>) -> bool {
                 | KernelTermNode::PointerEqual(_) => true,
                 _ => false,
             },
-            BooleanOperandView::Native(condition) => matches!(
-                condition,
-                OldConditionTerm::AlgebraicEqual(..) | OldConditionTerm::PointerEqual(..)
-            ),
+            BooleanOperandView::Native(condition) => {
+                matches!(condition, OldConditionTerm::PointerEqual(..))
+            }
         }
 }
 
@@ -5021,6 +5021,21 @@ fn canonical_float_condition(view: BooleanOperandView<'_>) -> Option<StoredCondi
 /// identically. The comparison direction of the canonical model for
 /// whole facts.
 pub(crate) fn canonical_condition(view: BooleanOperandView<'_>) -> StoredConditionTerm {
+    if let Some([a, b]) = view.written_offset_operands() {
+        return StoredConditionTerm::written_offset_equal(
+            &canonical_offset_term(a),
+            &canonical_offset_term(b),
+        );
+    }
+    if let Some([a, b]) = view.written_address_operands() {
+        return StoredConditionTerm::written_address_equal(
+            &canonical_address(a),
+            &canonical_address(b),
+        );
+    }
+    if view.pointer_values().is_some() {
+        return view.stored_field();
+    }
     if keeps_written_condition(view) {
         return match view {
             BooleanOperandView::Native(written) => {
@@ -5034,17 +5049,7 @@ pub(crate) fn canonical_condition(view: BooleanOperandView<'_>) -> StoredConditi
     {
         return canonical;
     }
-    StoredConditionTerm::from_native_input(match view.native().as_ref() {
-        OldConditionTerm::AddressOffsetEqual(left, right) => OldConditionTerm::AddressOffsetEqual(
-            Box::new(canonical_offset_term(left)),
-            Box::new(canonical_offset_term(right)),
-        ),
-        OldConditionTerm::AddressEqual(left, right) => OldConditionTerm::AddressEqual(
-            Box::new(canonical_address(left)),
-            Box::new(canonical_address(right)),
-        ),
-        _ => unreachable!("machine predicates are canonicalized above"),
-    })
+    unreachable!("unhandled atomic predicate")
 }
 
 /// The canonical form for a condition fact; non-condition propositions pass
@@ -5241,22 +5246,24 @@ fn select_scalar_reads_impl(
                     Task::VisitTerm(operand.written_operand().expect("float operand"))
                 }));
             }
-            Task::VisitCondition(field) => match field.old_form() {
-                OldConditionTerm::AddressOffsetEqual(left, right) => {
-                    tasks.push(Task::RebuildAddressOffsetEqual);
-                    tasks.push(Task::VisitOffset(right));
-                    tasks.push(Task::VisitOffset(left));
-                }
-                OldConditionTerm::AddressEqual(left, right) => {
-                    tasks.push(Task::RebuildAddressEqual {
-                        left_block: left.base.clone(),
-                        right_block: right.base.clone(),
-                    });
-                    tasks.push(Task::VisitOffset(&right.offset));
-                    tasks.push(Task::VisitOffset(&left.offset));
-                }
-                _ => unreachable!("machine predicates are handled above"),
-            },
+            Task::VisitCondition(field)
+                if let Some([left, right]) = field.operand_view().written_offset_operands() =>
+            {
+                tasks.push(Task::RebuildAddressOffsetEqual);
+                tasks.push(Task::VisitOffset(right));
+                tasks.push(Task::VisitOffset(left));
+            }
+            Task::VisitCondition(field)
+                if let Some([left, right]) = field.operand_view().written_address_operands() =>
+            {
+                tasks.push(Task::RebuildAddressEqual {
+                    left_block: left.base.clone(),
+                    right_block: right.base.clone(),
+                });
+                tasks.push(Task::VisitOffset(&right.offset));
+                tasks.push(Task::VisitOffset(&left.offset));
+            }
+            Task::VisitCondition(_) => unreachable!("unhandled atomic predicate"),
             Task::VisitOffset(offset) => match offset.view() {
                 OffsetView::Constant(_) | OffsetView::Variable(_) => {
                     offset_results.push(offset.clone())
@@ -5365,8 +5372,8 @@ fn select_scalar_reads_impl(
             Task::RebuildAddressOffsetEqual => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::AddressOffsetEqual(Box::new(left), Box::new(right)),
+                condition_results.push(crate::kernel::StoredConditionTerm::written_offset_equal(
+                    &left, &right,
                 ));
             }
             Task::RebuildAddressEqual {
@@ -5375,11 +5382,9 @@ fn select_scalar_reads_impl(
             } => {
                 let right = offset_results.pop().expect("visited right pointer offset");
                 let left = offset_results.pop().expect("visited left pointer offset");
-                condition_results.push(crate::kernel::StoredConditionTerm::from_native_input(
-                    OldConditionTerm::AddressEqual(
-                        Box::new(Address::new(left_block, left)),
-                        Box::new(Address::new(right_block, right)),
-                    ),
+                condition_results.push(crate::kernel::StoredConditionTerm::written_address_equal(
+                    &Address::new(left_block, left),
+                    &Address::new(right_block, right),
                 ));
             }
             Task::RebuildOffsetAdd => {
@@ -5638,9 +5643,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
                 .any(term_mentions_a_memory_load)
         }
 
-        // Until memory canonicalization traverses ADTs, conservatively disable
-        // the memory-free fast path for this logical condition.
-        OldConditionTerm::AlgebraicEqual(_, _) => true,
         crate::kernel::binary_bitvector_condition!(left, right) => {
             term_mentions_a_memory_load(left) || term_mentions_a_memory_load(right)
         }
@@ -5651,7 +5653,6 @@ fn predicate_mentions_a_memory_load(condition: &OldConditionTerm) -> bool {
             offset_mentions_a_memory_load(&left.offset)
                 || offset_mentions_a_memory_load(&right.offset)
         }
-        _ => unreachable!("float predicates are inspected through their operands"),
     }
 }
 
@@ -5844,6 +5845,19 @@ pub(crate) mod load_variable_fact_census {
                 if condition.producer_view().overflow().is_some() =>
             {
                 "condition: overflow".to_string()
+            }
+            Proposition::ConditionIs(condition, _)
+                if let Some(predicate) = condition.operand_view().float_predicate() =>
+            {
+                format!(
+                    "condition: {:?}",
+                    predicate.operands().next().expect("float operand").format()
+                )
+            }
+            Proposition::ConditionIs(condition, _)
+                if condition.operand_view().algebraic_equality().is_some() =>
+            {
+                "condition: AlgebraicEqual".into()
             }
             Proposition::ConditionIs(condition, _) => match condition.old_form() {
                 OldConditionTerm::Compare { .. } => "condition: native comparison".to_string(),
@@ -6259,7 +6273,7 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
         // Preserve master's intrinsic byte/halfword width on cache hits.
         if let Some(bytes) = descriptor.narrow_bytes() {
             scalar_reads::record_comparison_observation(&identity, descriptor.point(), Some(bytes));
-            return identity.publish(bits);
+            return identity.publish(bits, descriptor.address());
         }
         // A conservative, untyped selection is not an observed access width.
         // Once a producer supplies the width, select its version with that
@@ -6273,12 +6287,12 @@ pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMach
             .is_some()
             || recorded_load_access_width(descriptor.memory(), descriptor.address()).is_none()
         {
-            return identity.publish(bits);
+            return identity.publish(bits, descriptor.address());
         }
     }
     let (identity, observed_bytes) = scalar_reads::select_comparison_identity(descriptor);
     scalar_reads::record_comparison_observation(&identity, descriptor.point(), observed_bytes);
-    let output = identity.clone().publish(bits);
+    let output = identity.clone().publish(bits, descriptor.address());
     SCALAR_READ_IDENTITY_CACHE.with(|cache| {
         let mut cache = cache.borrow_mut();
         if cache.len() >= 100_000 {
@@ -6397,7 +6411,7 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
     // resolution is structural and assumption-free, and the havoc's retention
     // decision is re-checked during certification, so this adds no alias
     // approximation of its own.
-    if let OldMachineTerm::Variable(variable) = &canonical
+    if let Some(variable) = canonical.written_variable()
         && let OldMachineTerm::MemoryLoad(_, _, kind) = bits
         && registered_load_kind_for_variable(variable) == Some(*kind)
     {
@@ -6675,7 +6689,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         _ if program_type.is_object_pointer() => {
             let key = (Load::at(read_point, pointer), LoadKind::Int32);
             return SCALAR_READ_IDENTITY_CACHE.with(|cache| {
-                let read = cache.borrow().get(&key)?.0.clone().into_legacy_read();
+                let read = cache.borrow().get(&key)?.0.clone().written_at(pointer);
                 Some(ProgramValue::Pointer(Pointer::from_read_at(
                     Address::loaded(&read).expect("cached pointer read descriptor"),
                     program_type,
@@ -6691,7 +6705,7 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
     crate::instrumentation::record_deterministic_work(1);
     SCALAR_READ_IDENTITY_CACHE
         .with(|cache| cache.borrow().get(&key).cloned())
-        .map(|(identity, _)| wrap(identity.into_legacy_read()))
+        .map(|(identity, _)| wrap(identity.written_at(pointer)))
 }
 
 /// `site`, when the caller has one, is where the read is made; the read
@@ -11582,8 +11596,10 @@ mod structural_read_connective_tests {
                 assert!(source.cached_condition_output().is_none());
                 assert!(canonical.cached_condition_output().is_none());
 
-                let written = KernelTermExport::condition(&source).unwrap();
-                let view = BooleanOperandView::Native(&written);
+                let written = StoredConditionTerm::from_root(source.clone())
+                    .unwrap()
+                    .export_float_predicate();
+                let view = written.operand_view();
                 assert_eq!(guard_mentions_a_memory_load(view), mentions_load);
                 assert_eq!(canonical_condition(view).root(), Some(&canonical));
             }

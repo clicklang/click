@@ -6403,12 +6403,16 @@ fn click_float_unary_negation_preserves_bits_and_symbolic_operands() {
             let (value, expected) = if wide {
                 (
                     ProgramValue::Float64(term.clone()),
-                    ProgramValue::Float64(OldMachineTerm::float64_negate(term)),
+                    ProgramValue::Float64(
+                        crate::kernel::KernelFloatType::Float64.evaluated_machine_negate(term),
+                    ),
                 )
             } else {
                 (
                     ProgramValue::Float32(term.clone()),
-                    ProgramValue::Float32(OldMachineTerm::float32_negate(term)),
+                    ProgramValue::Float32(
+                        crate::kernel::KernelFloatType::Float32.evaluated_machine_negate(term),
+                    ),
                 )
             };
             let state = ExecutionState::new().with_local("x", value);
@@ -6503,30 +6507,28 @@ fn common_float_arithmetic_round_trips_existing_operators() {
             KernelFloatType::Float32 => OldMachineTerm::constant(0x80000000),
             KernelFloatType::Float64 => OldMachineTerm::uint64_constant(0x8000000000000000),
         };
-        let mut sources = vec![match format {
-            KernelFloatType::Float32 => OldMachineTerm::float32_negate(variable.clone()),
-            KernelFloatType::Float64 => OldMachineTerm::float64_negate(variable.clone()),
-        }];
-        for operator in [
-            FloatBinaryOperator::Add,
-            FloatBinaryOperator::Subtract,
-            FloatBinaryOperator::Multiply,
-            FloatBinaryOperator::Divide,
+        let literal_root = crate::kernel::KernelTermImport::default().float(format, &literal);
+        let literal_surface =
+            raise_kernel_term(&literal_root, ParameterBinding::default(), &state, &names).unwrap();
+        let bits = diagnostics::describe_contract_expression(&literal_surface);
+        let mut sources = vec![(format.written_negate(&variable), "-x".to_string())];
+        for (operator, symbol) in [
+            (FloatBinaryOperator::Add, "+"),
+            (FloatBinaryOperator::Subtract, "-"),
+            (FloatBinaryOperator::Multiply, "*"),
+            (FloatBinaryOperator::Divide, "/"),
         ] {
-            sources.push(match format {
-                KernelFloatType::Float32 => {
-                    OldMachineTerm::float32_binary(variable.clone(), literal.clone(), operator)
-                }
-                KernelFloatType::Float64 => {
-                    OldMachineTerm::float64_binary(variable.clone(), literal.clone(), operator)
-                }
-            });
+            sources.push((
+                format.written_binary(operator, [&variable, &literal]),
+                format!("(x {symbol} {bits})"),
+            ));
         }
-        for source in sources {
+        for (source, expected) in sources {
             let root = crate::kernel::KernelTermImport::default().float(format, &source);
             let surface =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
             let text = diagnostics::describe_contract_expression(&surface);
+            assert_eq!(text, expected);
             let parsed = parser::parse(&format!(
                 "function probe(x: {spelling}) -> {spelling} {{ {text} }}"
             ))
@@ -6557,6 +6559,40 @@ fn common_float_arithmetic_round_trips_existing_operators() {
                 .unwrap();
             assert_eq!(value, format.value(source), "{text}");
         }
+    }
+}
+
+#[test]
+fn pure_machine_layout_calls_raise_to_the_written_query() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for (producer, source) in [
+        ("sizeof<T>", "sizeof(T)"),
+        ("alignof<T>", "alignof(T)"),
+        ("offsetof<L, field>", "offsetof(L, field)"),
+    ] {
+        let word = OldMachineTerm::PureFunctionApplication {
+            name: producer.into(),
+            arguments: vec![],
+        };
+        let root =
+            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, &word);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let raised = raise_kernel_term(
+            &root,
+            ParameterBinding::default(),
+            &ExecutionState::new(),
+            &BTreeMap::new(),
+        )
+        .unwrap();
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert_eq!(diagnostics::describe_contract_expression(&raised), source);
+        assert_eq!(
+            raised,
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(word)))
+        );
     }
 }
 
@@ -6968,11 +7004,11 @@ fn common_float_predicates_round_trip_existing_spelling() {
         }
         for condition in conditions {
             let condition = if spelling == "float" {
-                OldConditionTerm::Float32(condition)
+                crate::kernel::KernelFloatType::Float32.written_predicate(&condition)
             } else {
-                OldConditionTerm::Float64(condition)
+                crate::kernel::KernelFloatType::Float64.written_predicate(&condition)
             };
-            let root = crate::kernel::KernelTermImport::default().condition(&condition);
+            let root = condition.kernel_operand();
             let surface =
                 raise_kernel_term(&root, ParameterBinding::default(), &state, &names).unwrap();
             let text = diagnostics::describe_contract_expression(&surface);
@@ -7086,18 +7122,17 @@ fn mixed_float_boolean_calls_round_trip_existing_surface_syntax() {
         .map(|(var, name)| (var, SurfaceBinder::from(name)))
         .collect::<BTreeMap<_, _>>();
     let state = ExecutionState::new().with_local("x", ProgramValue::Float32(variable.clone()));
-    let condition =
-        crate::kernel::OldConditionTerm::Float32(crate::kernel::FloatCondition::Comparison {
+    let condition = crate::kernel::KernelFloatType::Float32.written_predicate(
+        &crate::kernel::FloatCondition::Comparison {
             operator: crate::kernel::ComparisonOperator::LessThan,
             left: Box::new(variable.clone()),
             right: Box::new(OldMachineTerm::constant(0)),
-        });
+        },
+    );
     let source = OldMachineTerm::ClickFunctionApplication {
         name: "mixed_sink".into(),
         arguments: vec![
-            crate::kernel::PureFunctionArgument::Value(ProgramValue::Bool(
-                OldMachineTerm::bool_cast(crate::kernel::MachineIntegerType::UInt8, condition),
-            )),
+            crate::kernel::PureFunctionArgument::Value(ProgramValue::of_stored_bool(condition)),
             crate::kernel::PureFunctionArgument::Value(ProgramValue::Float32(
                 OldMachineTerm::ClickFunctionApplication {
                     name: "mixed_seed".into(),
@@ -7540,120 +7575,253 @@ fn shared_boolean_raising_preserves_overflow_and_algebraic_spelling() {
         variant: "Arm".into(),
         fields: vec![AlgebraicValue::Program(int32(7))],
     };
-    let native =
-        OldConditionTerm::AlgebraicEqual(Box::new(constructor.clone()), Box::new(constructor));
-    let root = KernelTermImport::default().condition(&native);
-    let expected = synthesize_surface_bool(
-        crate::kernel::BooleanOperandView::Native(&native),
-        ParameterBinding::default(),
-        &state,
-        &names,
-    )
+    let root = StoredConditionTerm::algebraic_equal(&constructor, &constructor).kernel_operand();
+    let operand =
+        synthesize_surface_algebraic(&constructor, ParameterBinding::default(), &state, &names)
+            .unwrap();
+    let expected = proposition_bool_value(SyntaxProposition::Comparison {
+        left: operand.clone(),
+        operator: ComparisonOperator::Equal,
+        right: operand,
+    })
     .unwrap();
     assert_raised_bool(&root, expected);
 }
 
-#[test]
-fn address_equality_certificates_cite_each_admitted_declaration() {
-    use crate::kernel::{LocalBindingId, LocalFunctionId, LocalStorageInstance};
+#[derive(Clone, Copy)]
+enum EqualityProducer {
+    Address,
+    Offset,
+    Pointer,
+}
 
+#[test]
+fn equality_certificates_cite_each_admitted_declaration() {
+    for producer in [EqualityProducer::Address, EqualityProducer::Pointer] {
+        for order in [[0, 1], [1, 0]] {
+            for cached in [false, true] {
+                check_equality_certificate(producer, order, cached);
+            }
+        }
+    }
+}
+
+#[test]
+fn scaled_offset_certificates_cite_each_admitted_declaration() {
+    for order in [[0, 1], [1, 0]] {
+        for cached in [false, true] {
+            check_equality_certificate(EqualityProducer::Offset, order, cached);
+        }
+    }
+}
+
+fn check_equality_certificate(producer: EqualityProducer, order: [usize; 2], cached: bool) {
+    use crate::kernel::{
+        KernelTerm, LoadKind, LocalBindingId, LocalFunctionId, LocalStorageInstance, Pointer,
+        PointerEquality,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
     let declarations = [
         ("first", ProgramType::Int32),
         ("second", ProgramType::Int64),
     ];
-    for order in [[0, 1], [1, 0]] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let other = Address::symbolic(Variable(99832));
-        let locals = declarations.map(|(name, ty)| {
-            let owner = LocalFunctionId::new(None, "address_equality".into());
-            let binding = LocalBindingId::new(owner, false, 0, Some(name.into()));
-            binding.initialize_program_type(ty);
-            Address::new(
-                AddressBase::AutomaticLocal {
-                    binding,
-                    instance: LocalStorageInstance::Implicit,
-                },
-                AddressOffset::constant(0),
-            )
-        });
-        assert_eq!(locals[0], locals[1]);
-        // As in pointer reduction, both pointers have one provenance, so
-        // lowering their Surface comparison compares their numeric addresses.
-        let other_pointer =
-            crate::kernel::Pointer::new(locals[0].clone(), ProgramType::UInt8Pointer)
-                .with_address(other.clone());
-        let state = ExecutionState::new().with_local("other", ProgramValue::Pointer(other_pointer));
-
-        // The two written orientations share one undirected alias key. Query
-        // each orientation with the other declaration's equal numeric address.
-        let equality = |orientation, local: &Address| {
-            let (left, right) = if orientation == 0 {
-                (local, &other)
-            } else {
-                (&other, local)
-            };
-            Proposition::condition_is(StoredConditionTerm::address_equal(left, right), true)
-        };
-        let mut facts = PureFactContext::new();
-        for i in order {
-            facts = facts.assume_proposition(equality(i, &locals[i]));
-        }
-
-        for (i, (name, ty)) in declarations.into_iter().enumerate() {
-            let query = equality(i, &locals[1 - i]);
-            let (known, consulted) = crate::kernel::collect_consulted_premises(|| {
-                crate::kernel::capture_implicit_consulted_premises(|| facts.proves_exact(&query))
-            });
-            assert!(known);
-            let proof =
-                crate::kernel::search::ProofSearch::derive_solve_proposition(&facts, &query)
-                    .expect("derive the equality from its admitted premise");
-            let cited = proof.context_premises();
-            for premises in [&consulted, &cited] {
-                let [premise] = premises.as_slice() else {
-                    panic!("expected one address premise: {premises:?}")
+    let locals = declarations.map(|(name, ty)| {
+        let binding = LocalBindingId::new(
+            LocalFunctionId::new(None, "address_equality".into()),
+            false,
+            0,
+            Some(name.into()),
+        );
+        binding.initialize_program_type(ty);
+        Address::new(
+            AddressBase::AutomaticLocal {
+                binding,
+                instance: LocalStorageInstance::Implicit,
+            },
+            AddressOffset::constant(0),
+        )
+    });
+    assert_eq!(locals[0], locals[1]);
+    let pointer = |a: &Address| Pointer::new(a.clone(), ProgramType::UInt8Pointer);
+    let other = Address::symbolic(Variable(99832));
+    let other = match producer {
+        EqualityProducer::Address => pointer(&locals[0]).with_address(other),
+        _ => pointer(&other),
+    };
+    let state = ExecutionState::new().with_local("other", ProgramValue::Pointer(other.clone()));
+    let equality = |i: usize, local: &Address| {
+        let field = match producer {
+            EqualityProducer::Address | EqualityProducer::Pointer => {
+                let mut local = pointer(local);
+                if matches!(producer, EqualityProducer::Pointer) {
+                    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+                    local = local
+                        .with_declared_object_class(Some(CAccessClass::Scalar(CScalarClass::Int)));
+                }
+                let pair = if i == 0 {
+                    [&local, &other]
+                } else {
+                    [&other, &local]
                 };
-                let raised =
-                    synthesize_surface_proposition(premise, ParameterBinding::default(), &state)
-                        .expect("raise the selected premise");
-                let SyntaxProposition::Comparison {
-                    left,
-                    operator: ComparisonOperator::Equal,
-                    right,
-                } = &raised
-                else {
-                    panic!("expected an address equality: {raised:?}");
-                };
-                let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Pointer(
-                    local,
-                ))) = (if i == 0 { left } else { right })
-                else {
-                    panic!("expected local address for {name}: {raised:?}");
-                };
-                let AddressBase::AutomaticLocal { binding, .. } = &local.address().base else {
-                    panic!("expected automatic local");
-                };
-                assert_eq!(
-                    (binding.spelling(), binding.program_type()),
-                    (Some(name), Some(ty))
-                );
-                let replay = relower_written_proposition(&raised, &state).unwrap();
-                let (
-                    Proposition::ConditionIs(written, true),
-                    Proposition::ConditionIs(lowered, true),
-                ) = (premise, &replay)
-                else {
-                    panic!("expected address equality after lowering: {replay:?}")
-                };
-                assert_eq!(
-                    lowered.root(),
-                    written.root(),
-                    "lowering changed the admitted producer"
-                );
-                assert!(proof.check(&PureFactContext::new().assume_proposition(replay)));
+                StoredConditionTerm::logical_pointer_equal(pair[0], pair[1])
             }
-            assert!(!proof.check(&PureFactContext::new()));
+            EqualityProducer::Offset => {
+                // A displacement has no base of its own. The address of its
+                // index read carries the local declaration.
+                let read = OldMachineTerm::read_named(
+                    state.program_point(),
+                    local.clone(),
+                    LoadKind::Int32,
+                );
+                let index = AddressOffset::scaled_int32_node(read, 4);
+                let limit = AddressOffset::scaled_int32_node(OldMachineTerm::constant(9), 4);
+                let offsets = if i == 0 {
+                    [index, limit]
+                } else {
+                    [limit, index]
+                };
+                StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(
+                    offsets.map(|o| o.shared().clone()),
+                ))
+                .unwrap()
+            }
+        };
+        assert!(matches!(
+            (producer, field.pointer_equality()),
+            (EqualityProducer::Address, Some(PointerEquality::Address(_)))
+                | (EqualityProducer::Offset, Some(PointerEquality::Offset(_)))
+                | (EqualityProducer::Pointer, Some(PointerEquality::Pointer(_)))
+        ));
+        if cached {
+            field.old_form();
         }
+        Proposition::condition_is(field, true)
+    };
+    let mut facts = PureFactContext::new();
+    for i in order {
+        facts = facts.assume_proposition(equality(i, &locals[i]));
+    }
+    for (i, (name, ty)) in declarations.into_iter().enumerate() {
+        // Query the same numeric address through the other declaration.
+        // The supporting premise must still name its admitted producer.
+        let query = equality(i, &locals[1 - i]);
+        assert_eq!(query, equality(i, &locals[i]));
+        let (known, consulted) = crate::kernel::collect_consulted_premises(|| {
+            crate::kernel::capture_implicit_consulted_premises(|| facts.proves_exact(&query))
+        });
+        assert!(known);
+        let proof =
+            crate::kernel::search::ProofSearch::derive_solve_proposition(&facts, &query).unwrap();
+        for premises in [consulted, proof.context_premises()] {
+            let [premise] = premises.as_slice() else {
+                panic!("expected one premise: {premises:?}")
+            };
+            let raised =
+                synthesize_surface_proposition(premise, ParameterBinding::default(), &state)
+                    .expect("raise the admitted premise");
+            let SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } = &raised
+            else {
+                panic!("expected comparison: {raised:?}")
+            };
+            let operand = if i == 0 { left } else { right };
+            let SyntaxTerm::ProgramExpression(expression) = operand else {
+                panic!("expected a program expression: {operand:?}");
+            };
+            let address = if matches!(producer, EqualityProducer::Offset) {
+                let ProgramExpression::TypedLoad {
+                    pointer,
+                    value_type: ProgramType::Int32,
+                    ..
+                } = expression
+                else {
+                    panic!("expected an int32 index read: {expression:?}");
+                };
+                pointer.as_ref()
+            } else {
+                expression
+            };
+            let ProgramExpression::Value(ProgramValue::Pointer(local)) = address else {
+                panic!("expected local address: {address:?}");
+            };
+            let AddressBase::AutomaticLocal { binding, .. } = &local.address().base else {
+                panic!("expected automatic local")
+            };
+            assert_eq!(
+                (binding.spelling(), binding.program_type()),
+                (Some(name), Some(ty))
+            );
+            if matches!(producer, EqualityProducer::Pointer) {
+                use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+                assert_eq!(
+                    local.object_class(),
+                    Some(CAccessClass::Scalar(CScalarClass::Int))
+                );
+            }
+            let relowered =
+                relower_written_proposition(&raised, &state).expect("lower the raised operands");
+            let replay = if matches!(producer, EqualityProducer::Offset) {
+                // Surface compares the two indices. Restore the common byte
+                // stride to those lowered operands before replaying this certificate.
+                let Proposition::ConditionIs(comparison, true) = &relowered else {
+                    panic!("expected an index comparison: {relowered:?}");
+                };
+                let (_, CompareRelation::Equal, indices) =
+                    comparison.producer_view().comparison().unwrap()
+                else {
+                    panic!("expected equal indices");
+                };
+                // Word-equality lowering can put its literal on either side.
+                // Restore the source orientation before applying the stride.
+                let mut indices = indices;
+                if indices[i].written_read_point().is_none() {
+                    indices.swap(0, 1);
+                }
+                let (_, address, kind) = indices[i]
+                    .written_read_point()
+                    .expect("lowered structural index read");
+                let AddressBase::AutomaticLocal { binding, .. } = &address.base else {
+                    panic!("expected lowered index address: {address:?}");
+                };
+                assert_eq!(
+                    (binding.spelling(), binding.program_type(), kind),
+                    (Some(name), Some(ty), LoadKind::Int32),
+                    "lowered read selected another declaration"
+                );
+                assert_eq!(indices[1 - i].literal().and_then(|v| v.as_const()), Some(9));
+                let offsets = indices.map(|index| {
+                    AddressOffset::scaled_int32_node(
+                        index.written_predicate_operand().into_owned(),
+                        4,
+                    )
+                    .shared()
+                    .clone()
+                });
+                Proposition::condition_is(
+                    StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(offsets))
+                        .unwrap(),
+                    true,
+                )
+            } else {
+                relowered
+            };
+            let (Proposition::ConditionIs(written, true), Proposition::ConditionIs(lowered, true)) =
+                (premise, &replay)
+            else {
+                panic!("expected equality: {replay:?}")
+            };
+            assert_eq!(
+                lowered.root(),
+                written.root(),
+                "replay changed the admitted producer for {name}"
+            );
+            assert!(proof.check(&PureFactContext::new().assume_proposition(replay)));
+        }
+        assert!(!proof.check(&PureFactContext::new()));
     }
 }
 
@@ -9796,6 +9964,74 @@ fn recorded_volatile_read_slots_retain_the_producer_value() {
     );
 }
 
+#[test]
+fn recorded_machine_names_keep_the_selected_call_and_read_event_without_export() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let [a, b] = [Variable(996955), Variable(996956)];
+    let root = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        [a, b].map(|v| KernelTerm::variable(KernelType::Program(ProgramType::Int32), v)),
+    );
+    let written = OldMachineTerm::Binary {
+        op: MachineBinaryOp::Add,
+        format: MachineIntegerType::Int32,
+        left: Box::new(OldMachineTerm::Variable(a)),
+        right: Box::new(OldMachineTerm::Variable(b)),
+    };
+    let value = ExecutionValue::Shared(root.clone());
+    let exports = KernelTermExport::machine_export_count();
+    let mut recorded = RecordedStates::new();
+    for index in [5, 2] {
+        recorded.record_retained_call_result(index, Some(value.clone().into()));
+        recorded.record_read_retained_event_values(index, std::iter::once(value.clone()));
+    }
+    let expected_event = recorded.read_event_region(5, 0);
+    assert_eq!(
+        recorded.read_event_naming_scalar(crate::kernel::MachineOperandView::Old(&written)),
+        Some(expected_event.clone())
+    );
+    assert_eq!(
+        recorded.read_event_naming_value(&ProgramValue::Int32(written.clone())),
+        Some(expected_event.clone())
+    );
+    assert_eq!(
+        recorded
+            .region_result_value(&expected_event)
+            .unwrap()
+            .root(),
+        Some(&root)
+    );
+    assert_eq!(
+        recorded.call_result_naming_integer(crate::kernel::MachineOperandView::Old(&written)),
+        Some(CodeRegionRef::Region(2))
+    );
+    let mut branch = recorded.clone();
+    branch.record_retained_call_result(2, None);
+    branch.record_read_event_values(5, std::iter::empty());
+    assert_eq!(
+        branch.call_result_naming_integer(crate::kernel::MachineOperandView::Old(&written)),
+        Some(CodeRegionRef::Region(5))
+    );
+    assert_eq!(
+        branch.read_event_naming_scalar(crate::kernel::MachineOperandView::Old(&written)),
+        Some(branch.read_event_region(2, 0))
+    );
+    assert_eq!(
+        recorded.call_result_naming_integer(crate::kernel::MachineOperandView::Old(&written)),
+        Some(CodeRegionRef::Region(2))
+    );
+    assert_eq!(
+        recorded.read_event_naming_scalar(crate::kernel::MachineOperandView::Old(&written)),
+        Some(expected_event)
+    );
+    assert!(!root.has_cached_native_argument());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
 /// Lowering keeps a comparison of two identical or literal machine words,
 /// `address(p) + 3u64 == address(p) + 3u64`, rather than deciding it;
 /// checking decides it. A comparison its operands' type range decides,
@@ -10036,7 +10272,7 @@ fn literal_float_comparisons_preserve_ieee_truth_and_round_trip() {
                 "{written}"
             );
             assert_eq!(
-                PureFactContext::new().decide(condition.old_form()),
+                PureFactContext::new().decide_boolean_operand(condition.operand_view()),
                 Some(truth),
                 "{written}"
             );
@@ -10530,10 +10766,10 @@ fn generic_parameter_cell_raises_and_lowers_its_entry_version() {
         .map(|(proposition, _, _, _)| proposition)
     };
     let original = lower(written).unwrap();
-    let Some((OldConditionTerm::AlgebraicEqual(left, right), true)) = original.old_condition()
-    else {
+    let Proposition::ConditionIs(field, true) = &original else {
         panic!("generic value equality: {original:?}");
     };
+    let [left, right] = field.operand_view().written_algebraic_equality().unwrap();
     for term in [left, right] {
         assert!(matches!(
             &term.node,

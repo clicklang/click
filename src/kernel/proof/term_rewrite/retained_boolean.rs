@@ -399,9 +399,15 @@ mod tests {
                 let field = StoredConditionTerm::from_root(root.clone()).unwrap();
                 let wrong = StoredConditionTerm::from_root(other).unwrap();
                 for exported in [false, true] {
-                    if exported {
-                        field.old_form();
-                    }
+                    let field = if exported {
+                        let restored = KernelTermExport::stored_condition(&root).unwrap();
+                        for child in root.children() {
+                            KernelTermExport::float(&child).unwrap();
+                        }
+                        restored
+                    } else {
+                        field.clone()
+                    };
                     let mut rewrite = TermRewrite::for_bits_checked(&subject, &zero);
                     let claim = Proposition::condition_is(field.clone(), false);
                     let Proposition::ConditionIs(result, false) = rewrite.proposition(&claim)
@@ -426,15 +432,7 @@ mod tests {
                             assert_eq!(actual, word);
                         }
                     }
-                    assert_eq!(root.cached_condition_output().is_some(), exported);
-
-                    // The legacy-only premise index accepts exactly the same occurrence.
-                    let written = KernelTermExport::condition(&root).unwrap();
-                    let native = HashMap::from([(written, false)]);
-                    assert_eq!(
-                        TermRewrite::for_conditions(&native).bits(&word),
-                        OldMachineTerm::constant(0)
-                    );
+                    assert!(root.cached_condition_output().is_none());
                 }
             }
         }
@@ -471,14 +469,13 @@ mod tests {
                         classification: FloatClassification::Nan,
                         value: Box::new(value.clone()),
                     };
-                    match format {
-                        KernelFloatType::Float32 => OldConditionTerm::Float32(predicate),
-                        KernelFloatType::Float64 => OldConditionTerm::Float64(predicate),
-                    }
+                    format.written_predicate(&predicate)
                 };
                 let inputs = HashMap::new();
-                let seeded = TermRewrite::for_conditions(&inputs).condition(&classify(&from));
-                let original = TermRewrite::for_conditions(&inputs).condition(&classify(&to));
+                let seeded =
+                    TermRewrite::for_conditions(&inputs).rewrite_written_field(&classify(&from));
+                let original =
+                    TermRewrite::for_conditions(&inputs).rewrite_written_field(&classify(&to));
                 let replaced =
                     TermRewrite::for_bits_checked(&from, &to).rewrite_written_field(&seeded);
                 for (field, expected) in

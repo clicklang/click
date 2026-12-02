@@ -1,11 +1,11 @@
 //! Fact identity of a machine comparison, read without exporting operands.
 //! Native narrow comparisons and their promoted spellings share this reading;
 //! stored terms and the comparison's written direction remain unchanged.
+use crate::kernel::WrittenMachineLeaf;
 use crate::kernel::{
     CompareRelation, MachineCastSpelling as Encoding, MachineIntegerType,
     MachineOperandView as View,
 };
-use crate::kernel::{constant_u32, int32_constant, uint32_constant};
 
 #[derive(Clone, Copy)]
 pub(crate) enum FactOperand<'a> {
@@ -42,10 +42,10 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
         right = peel(right);
     }
     let narrow_value = |term: View<'a>| match term
-        .literal()
-        .and_then(|literal| literal.as_machine_constant())
+        .written_literal()
+        .and_then(|literal| literal.constant_at(format))
     {
-        Some(c) if c.format() == format.format() => c
+        Some(c) => c
             .to_i128()
             .map(FactOperand::Value)
             .unwrap_or(FactOperand::Term(term)),
@@ -72,10 +72,14 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
             (0, (1i128 << bits) - 1)
         };
         let side = |term: View<'a>| -> Option<FactOperand<'a>> {
-            let value = match term.literal() {
-                Some(int32_constant!(v)) => Some(i128::from(constant_u32(v) as i32)),
-                Some(uint32_constant!(v)) if relation == CompareRelation::Equal => {
-                    Some(i128::from(constant_u32(v) as i32))
+            let value = match term.written_leaf() {
+                Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, bits)) => {
+                    Some(i128::from(bits as u32 as i32))
+                }
+                Some(WrittenMachineLeaf::Literal(MachineIntegerType::UInt32, bits))
+                    if relation == CompareRelation::Equal =>
+                {
+                    Some(i128::from(bits as u32 as i32))
                 }
                 _ => None,
             };

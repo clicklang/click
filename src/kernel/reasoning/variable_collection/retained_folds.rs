@@ -111,7 +111,7 @@ pub(crate) fn collect_boolean_variables(
     let mut seen = SeenTerms::default();
     match mode {
         FoldVariableRead::IntegerFree => {
-            collect_condition_integer_variables(condition, variables, &mut seen)
+            checked_collection_checkpoint();
         }
         FoldVariableRead::ExpressionFree => {
             collect_condition_bitvector_variables(condition, variables)
@@ -323,13 +323,31 @@ pub(super) fn common_variables(
                 );
             }
             KernelTermNode::ApplicationCount(count) => {
-                // The count depends on the exact descriptors of its call in each reader mode.
-                collect_machine_leaf(
-                    count.application.native_call(),
-                    mode,
-                    &mut leaf_variables,
-                    &mut SeenTerms::default(),
-                );
+                let arguments = count.application.arguments();
+                let seen = &mut SeenTerms::default();
+                match mode {
+                    FoldVariableRead::IntegerFree => {
+                        collect_application_integer_variables(arguments, &mut leaf_variables, seen)
+                    }
+                    FoldVariableRead::ExpressionFree => {
+                        collect_application_connection_variables(arguments, &mut leaf_variables)
+                    }
+                    FoldVariableRead::MachineCapture => {
+                        collect_application_capture_variables(arguments, &mut leaf_variables, seen)
+                    }
+                    FoldVariableRead::IntegerBinders => collect_application_binder_variables(
+                        arguments,
+                        &mut leaf_variables,
+                        &mut BTreeSet::new(),
+                        seen,
+                    ),
+                    FoldVariableRead::MachineBinders => collect_application_binder_variables(
+                        arguments,
+                        &mut BTreeSet::new(),
+                        &mut leaf_variables,
+                        seen,
+                    ),
+                }
             }
             KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
                 collect_machine_leaf(
@@ -980,22 +998,9 @@ mod tests {
                 Box::new(Address::symbolic(Variable(999934))),
                 format.load_kind(),
             ));
-            let native = match format {
-                crate::kernel::KernelFloatType::Float32 => {
-                    OldMachineTerm::Float32Negate(Box::new(OldMachineTerm::Float32Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Divide,
-                        left,
-                        right,
-                    }))
-                }
-                crate::kernel::KernelFloatType::Float64 => {
-                    OldMachineTerm::Float64Negate(Box::new(OldMachineTerm::Float64Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Divide,
-                        left,
-                        right,
-                    }))
-                }
-            };
+            let native = format.written_negate(
+                &format.written_binary(crate::kernel::FloatBinaryOperator::Divide, [&left, &right]),
+            );
             let argument = PureFunctionArgument::Value(format.value(native));
             let root = KernelTermImport::default().argument(&argument);
             for mode in [
@@ -1029,22 +1034,9 @@ mod tests {
                 Box::new(Address::symbolic(Variable(999934))),
                 format.load_kind(),
             ));
-            let native = match format {
-                crate::kernel::KernelFloatType::Float32 => {
-                    OldMachineTerm::Float32Negate(Box::new(OldMachineTerm::Float32Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Divide,
-                        left,
-                        right,
-                    }))
-                }
-                crate::kernel::KernelFloatType::Float64 => {
-                    OldMachineTerm::Float64Negate(Box::new(OldMachineTerm::Float64Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Divide,
-                        left,
-                        right,
-                    }))
-                }
-            };
+            let native = format.written_negate(
+                &format.written_binary(crate::kernel::FloatBinaryOperator::Divide, [&left, &right]),
+            );
             let (name, target) = match format {
                 crate::kernel::KernelFloatType::Float32 => (
                     "c_float32_to_float64",
@@ -1141,8 +1133,8 @@ mod tests {
             algebraic_type: native.algebraic_type.clone(),
             node: AlgebraicTermNode::Variable(Variable(999615)),
         };
-        let condition = OldConditionTerm::AlgebraicEqual(Box::new(native.clone()), Box::new(other));
-        let guard = KernelTermImport::default().condition(&condition);
+        let condition = crate::kernel::StoredConditionTerm::algebraic_equal(&native, &other);
+        let guard = condition.kernel_operand();
         let root = KernelTermImport::default().algebraic(&native);
         let argument = PureFunctionArgument::Algebraic(native.clone());
         for mode in [
@@ -1159,12 +1151,12 @@ mod tests {
                 .copied()
                 .collect::<BTreeSet<_>>();
             assert_eq!(actual, expected, "{mode:?}");
-            let mut expected = BTreeSet::new();
             let mut actual = BTreeSet::new();
-            collect_boolean_variables(
-                crate::kernel::BooleanOperandView::Native(&condition),
+            collect_argument(
+                &PureFunctionArgument::Algebraic(other.clone()),
                 mode,
                 &mut expected,
+                &mut SeenTerms::default(),
             );
             collect_boolean_variables(
                 crate::kernel::BooleanOperandView::Shared(&guard),
@@ -1864,7 +1856,7 @@ pub(super) fn collect_integer_scope_variables(
 mod float_call_tests {
     use super::*;
     #[test]
-    fn float_calls_keep_native_variable_reader_policies() {
+    fn float_calls_and_slice_counts_keep_native_variable_reader_policies() {
         let _session = crate::kernel::VerificationSession::enter();
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "float_variables".into(),
@@ -1888,6 +1880,11 @@ mod float_call_tests {
         };
         let root = crate::kernel::KernelTermImport::default()
             .float(crate::kernel::KernelFloatType::Float64, &native);
+        let OldMachineTerm::ClickFunctionApplication { name, arguments } = &native else {
+            unreachable!()
+        };
+        let application = SharedPureApplication::intern(name.clone(), arguments.clone());
+        let count = KernelTerm::application_count(&application);
         for connection in [false, true] {
             struct Restore(bool);
             impl Drop for Restore {
@@ -1910,6 +1907,14 @@ mod float_call_tests {
                     .copied()
                     .collect::<BTreeSet<_>>();
                 assert_eq!(actual, expected, "mode={mode:?} connection={connection}");
+                let counted = common_variables(&count, mode, &mut Default::default())
+                    .iter()
+                    .copied()
+                    .collect::<BTreeSet<_>>();
+                assert_eq!(
+                    counted, expected,
+                    "count mode={mode:?} connection={connection}"
+                );
             }
         }
     }

@@ -141,6 +141,9 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
             // Integer operands are already interned by shallow identity.
             OldMachineTerm::IntegerToMachine { .. } => {}
+            OldMachineTerm::FloatArithmetic(operation) => {
+                pending.extend(operation.written_operands())
+            }
             OldMachineTerm::Binary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Add,
@@ -150,8 +153,6 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             | binary_term!(Int32, BitwiseXor, left, right)
             | binary_term!(Int32, Add, left, right)
             | binary_term!(Int32, Subtract, left, right)
-            | OldMachineTerm::Float32Binary { left, right, .. }
-            | OldMachineTerm::Float64Binary { left, right, .. }
             | OldMachineTerm::Binary {
                 format: MachineIntegerType::UInt64,
                 op:
@@ -172,9 +173,7 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             }
             cast_term!(Int64FromUInt32, value)
             | cast_term!(UInt64From32, value)
-            | cast_term!(UInt32From64, value)
-            | OldMachineTerm::Float32Negate(value)
-            | OldMachineTerm::Float64Negate(value) => pending.push(value),
+            | cast_term!(UInt32From64, value) => pending.push(value),
             OldMachineTerm::Cast {
                 spelling: MachineCastSpelling::Generic,
                 value,
@@ -2756,7 +2755,7 @@ fn shift_count_mask(
     [(left, right), (right, left)]
         .into_iter()
         .find_map(|(count, literal)| {
-            (width.constant_from_term(&literal.literal()?)?.to_integer() == mask.into())
+            (literal.written_literal()?.constant_at(width)?.to_integer() == mask.into())
                 .then_some(count)
         })
 }
@@ -2857,7 +2856,7 @@ fn signed_shift_bound_mask_identity_view(
         _ => i64::MAX,
     };
     if format != width
-        || width.constant_from_term(&maximum.literal()?)?.to_integer() != signed_max.into()
+        || maximum.written_literal()?.constant_at(width)?.to_integer() != signed_max.into()
     {
         return None;
     }
@@ -2890,7 +2889,7 @@ fn signed_max_shift(
         64 => (i64::MAX, MachineIntegerType::UInt64),
         _ => return None,
     };
-    if format.constant_from_term(&max.literal()?)?.to_integer() != max_value.into() {
+    if max.written_literal()?.constant_at(format)?.to_integer() != max_value.into() {
         return None;
     }
     Some((unsigned, count))
@@ -3360,7 +3359,7 @@ fn odd_product_operand_nonzero(
     [(left, right), (right, left)]
         .into_iter()
         .find_map(|(operand, multiplier)| {
-            let multiplier = format.constant_from_term(&multiplier.literal()?)?;
+            let multiplier = multiplier.written_literal()?.constant_at(format)?;
             if multiplier.bits() & 1 == 0 {
                 return None;
             }
@@ -3405,7 +3404,7 @@ pub(in crate::kernel) fn bitwise_divisor_excludes(
         return false;
     }
     crate::instrumentation::record_deterministic_work(1);
-    let constant = |operand: View<'_>| format.constant_from_term(&operand.literal()?);
+    let constant = |operand: View<'_>| operand.written_literal()?.constant_at(format);
     if !minus_one
         && operands
             .iter()
@@ -4171,7 +4170,10 @@ fn rounded_integer_float_endpoint(
         } else {
             (right, left)
         };
-        let literal = format.constant_from_term(&literal.operand_view().literal()?)?;
+        let literal = literal
+            .operand_view()
+            .written_literal()?
+            .constant_at(format)?;
         if MachineAtom::from_numeric_operand(format, named.operand_view())
             != MachineAtom::from_numeric_operand(format, operand)
         {
@@ -4415,7 +4417,7 @@ fn float_finiteness_operand(goal: &Proposition) -> Option<FloatOperandView<'_>> 
     let crate::kernel::FloatCondition::Classification {
         classification: FloatClassification::Finite,
         value: operand,
-    } = condition.operand_view().written_float_predicate()?
+    } = condition.operand_view().float_predicate()?
     else {
         return None;
     };
@@ -5034,7 +5036,7 @@ fn finite_float_comparison(
         operator,
         left,
         right,
-    } = condition.operand_view().written_float_predicate()?
+    } = condition.operand_view().float_predicate()?
     else {
         return None;
     };
@@ -5061,7 +5063,7 @@ pub(super) fn finite_float_reflexivity_premise(result: &Proposition) -> Option<P
             true,
         ));
     }
-    finite_float_requirement(format, operand.predicate_operand())
+    finite_float_requirement(format, operand.retained_operand())
 }
 
 #[cfg(test)]
@@ -5148,7 +5150,7 @@ mod tests {
                 let goal = Proposition::condition_is(field.clone(), truth);
                 for exported in [false, true] {
                     if exported {
-                        field.old_form();
+                        field.export_float_predicate();
                     }
                     let Proposition::ConditionIs(required, true) =
                         finite_float_reflexivity_premise(&goal).unwrap()
@@ -5165,10 +5167,7 @@ mod tests {
                         &Proposition::condition_is(field.clone(), !truth),
                         std::slice::from_ref(&cited)
                     ));
-                    assert_eq!(
-                        field.root().unwrap().cached_condition_output().is_some(),
-                        exported
-                    );
+                    assert!(field.root().unwrap().cached_condition_output().is_none());
                 }
             }
             // An identical application remains outside this certificate's scalar fragment.

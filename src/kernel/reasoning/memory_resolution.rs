@@ -2222,7 +2222,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     // for the load term, then fall through to the variable-form
     // paths if the load view does not decide.
     let canonical_view = |term: &OldMachineTerm| {
-        if let OldMachineTerm::Variable(variable) = term {
+        if let Some(variable) = term.written_variable() {
             return crate::kernel::eval::registered_load_origin_term_for_variable(variable);
         }
         None
@@ -2497,6 +2497,41 @@ pub(in crate::kernel) fn int32_values_proven_equal_for_memory_resolution(
         || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
 }
 
+/// Compare execution words after exact program-value equality has been tried.
+/// Only the 64-bit carriers use the wide equality graph. A 128-bit value
+/// admits exact written equality only.
+pub(in crate::kernel) fn machine_values_equal_for_memory_resolution(
+    format: crate::kernel::MachineIntegerType,
+    left: crate::kernel::MachineOperandView<'_>,
+    right: crate::kernel::MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> bool {
+    use crate::kernel::{MachineIntegerType as T, MachineOperandView as V};
+    match format {
+        T::Int128 | T::UInt128 => return false,
+        T::Int32 => {
+            return int32_operand_values_equal_for_memory_resolution(left, right, assumptions);
+        }
+        _ => {}
+    }
+    // The remaining graph and memory queries require written word operands.
+    // A top-level call lends the execution-result spelling of its arguments.
+    fn operand(view: V<'_>) -> std::borrow::Cow<'_, OldMachineTerm> {
+        let view = view.written_input_view();
+        if let V::Shared(root) = view
+            && matches!(root.node(), crate::kernel::KernelTermNode::Call { .. })
+        {
+            return std::borrow::Cow::Borrowed(
+                root.machine_conversion_leaf().expect("machine result call"),
+            );
+        }
+        view.written_predicate_operand()
+    }
+    let (left, right) = (operand(left), operand(right));
+    (matches!(format, T::Int64 | T::UInt64) && assumptions.uint64_values_known_equal(&left, &right))
+        || bitvector_terms_proven_equal_for_memory_resolution(&left, &right, assumptions)
+}
+
 pub(in crate::kernel) fn program_values_proven_equal_for_memory_resolution(
     left: &ProgramValue,
     right: &ProgramValue,
@@ -2507,22 +2542,19 @@ pub(in crate::kernel) fn program_values_proven_equal_for_memory_resolution(
     }
     match (left, right) {
         (ProgramValue::Void, ProgramValue::Void) => true,
-        (ProgramValue::Int8(left), ProgramValue::Int8(right)) => {
-            bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
+        (crate::kernel::integer_c_value!(a), crate::kernel::integer_c_value!(b))
+            if left.program_type() == right.program_type() =>
+        {
+            let format = crate::kernel::MachineIntegerType::from_program_type(left.program_type())
+                .expect("integer carrier");
+            machine_values_equal_for_memory_resolution(
+                format,
+                crate::kernel::MachineOperandView::Old(a),
+                crate::kernel::MachineOperandView::Old(b),
+                assumptions,
+            )
         }
-        (ProgramValue::Int32(left), ProgramValue::Int32(right)) => {
-            int32_values_proven_equal_for_memory_resolution(left, right, assumptions)
-        }
-        (ProgramValue::Int64(left), ProgramValue::Int64(right))
-        | (ProgramValue::UInt64(left), ProgramValue::UInt64(right)) => {
-            assumptions.uint64_values_known_equal(left, right)
-                || bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
-        }
-        (ProgramValue::Int16(left), ProgramValue::Int16(right))
-        | (ProgramValue::UInt8(left), ProgramValue::UInt8(right))
-        | (ProgramValue::UInt16(left), ProgramValue::UInt16(right))
-        | (ProgramValue::UInt32(left), ProgramValue::UInt32(right))
-        | (ProgramValue::Float32(left), ProgramValue::Float32(right))
+        (ProgramValue::Float32(left), ProgramValue::Float32(right))
         | (ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
             bitvector_terms_proven_equal_for_memory_resolution(left, right, assumptions)
         }
@@ -3266,11 +3298,11 @@ pub(in crate::kernel) fn pointers_proven_equal_by_reasoning(
     left == right
         || left.base == right.base
             && assumptions.decide_boolean_operand(
-                OldConditionTerm::address_offset_equal(left.offset.clone(), right.offset.clone())
+                StoredConditionTerm::address_offset_equal(&left.offset, &right.offset)
                     .producer_view(),
             ) == Some(true)
         || assumptions.decide_boolean_operand(
-            OldConditionTerm::address_equal(left.clone(), right.clone()).producer_view(),
+            StoredConditionTerm::address_equal(&left, &right).producer_view(),
         ) == Some(true)
 }
 

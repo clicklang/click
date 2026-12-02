@@ -263,6 +263,7 @@ fn format(term: &KernelTerm) -> T {
 }
 fn children(term: &KernelTerm) -> Vec<&KernelTerm> {
     match term.node() {
+        KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
         KernelTermNode::MachineIf { arguments } => arguments[1..].iter().collect(),
         KernelTermNode::MachineBinary { arguments, .. } => arguments.iter().collect(),
         KernelTermNode::MachineUnary { operand, .. }
@@ -419,6 +420,9 @@ pub(in crate::kernel) fn transport_node(
 ) -> Option<KernelTerm> {
     Some(
         match node.node() {
+            KernelTermNode::MachineWordCall { name, .. } => {
+                KernelTerm::machine_word_call(format(node), name.clone(), children.to_vec())
+            }
             KernelTermNode::Fold(fold) => crate::kernel::KernelFold {
                 index: fold.index,
                 accumulator: fold.accumulator,
@@ -524,7 +528,10 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
                 let guard = if guard_view.is_bool_value_form() {
                     arguments[0].clone()
                 } else {
-                    let field = if guard_view.overflow().is_some() {
+                    let field = if guard_view.overflow().is_some()
+                        || guard_view.float_predicate().is_some()
+                        || guard_view.algebraic_equality().is_some()
+                    {
                         guard_view.stored_field()
                     } else {
                         StoredConditionTerm::from_native_input(
@@ -795,6 +802,14 @@ pub(super) fn rewrite(
             continue;
         }
         let value = match term.node() {
+            KernelTermNode::MachineWordCall { name, arguments } => KernelTerm::machine_word_call(
+                ty,
+                name.clone(),
+                arguments
+                    .iter()
+                    .map(|arg| values[&arg.id()].clone())
+                    .collect(),
+            ),
             KernelTermNode::Match(matched) => {
                 let mut rewrite = super::super::term_rewrite::TermRewrite::for_bits(from, to);
                 match rewrite.retained_match(matched) {

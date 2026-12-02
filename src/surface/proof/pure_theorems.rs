@@ -495,11 +495,16 @@ pub(super) fn pure_induction_hypothesis(
     context: &PureTheoremContext,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<Proposition, ClickError> {
-    let (current_variable, unsigned) = match context.values.get(&setup.parameter) {
-        Some(ProgramValue::Int32(OldMachineTerm::Variable(variable))) => (variable, false),
-        Some(ProgramValue::UInt64(OldMachineTerm::Variable(variable))) => (variable, true),
+    use crate::kernel::{KernelTerm, KernelType};
+    let (format, word) = match context.values.get(&setup.parameter) {
+        Some(ProgramValue::Int32(word)) => (MachineIntegerType::Int32, word),
+        Some(ProgramValue::UInt64(word)) => (MachineIntegerType::UInt64, word),
         _ => return Err(ClickError::new("invalid scalar induction parameter")),
     };
+    let Some(current_variable) = MachineOperandView::from(word).variable() else {
+        return Err(ClickError::new("invalid scalar induction parameter"));
+    };
+    let unsigned = format == MachineIntegerType::UInt64;
     // Lower the hypothesis in its own requirement scope. These premises
     // are retained below as implications, so definedness is never granted
     // to an application that does not establish the smaller argument's guards.
@@ -531,9 +536,15 @@ pub(super) fn pure_induction_hypothesis(
     // The decrease guard names the measure beside the binder, so the binder
     // avoids it even when neither the goal nor a requirement mentions it.
     let variable = fresh_int32_variable_for_propositions(&propositions, &[*current_variable]);
-    let value = OldMachineTerm::Variable(variable);
+    let ty = KernelType::Program(format.program_type());
+    let value = KernelTerm::variable(ty.clone(), variable);
+    let current = KernelTerm::variable(ty, *current_variable);
     let substitute = |proposition: &Proposition| {
-        substitute_int32_variable_in_proposition(proposition, *current_variable, value.clone())
+        substitute_int32_variable_in_proposition(
+            proposition,
+            *current_variable,
+            OldMachineTerm::Variable(variable),
+        )
     };
     let mut body = substitute(&opaque_goal);
     for requirement in opaque_requirements.iter().rev() {
@@ -556,18 +567,11 @@ pub(super) fn pure_induction_hypothesis(
         body = Proposition::Implies(Box::new(requirement), Box::new(body));
     }
     let smaller = Proposition::condition_is(
-        if unsigned {
-            StoredConditionTerm::uint64_less_than(
-                value.clone(),
-                OldMachineTerm::Variable(*current_variable),
-            )
-        } else {
-            StoredConditionTerm::written_machine_comparison(
-                MachineIntegerType::Int32,
-                CompareRelation::LessThan,
-                [&value, &OldMachineTerm::Variable(*current_variable)].map(MachineOperandView::Old),
-            )
-        },
+        StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::LessThan,
+            [&value, &current].map(MachineOperandView::Shared),
+        ),
         true,
     );
     body = Proposition::Implies(Box::new(smaller), Box::new(body));
@@ -576,7 +580,7 @@ pub(super) fn pure_induction_hypothesis(
             StoredConditionTerm::written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::GreaterEqual,
-                [&value, &OldMachineTerm::constant(0)].map(MachineOperandView::Old),
+                [&value, &KernelTerm::int32_literal(0)].map(MachineOperandView::Shared),
             ),
             true,
         );

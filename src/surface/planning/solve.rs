@@ -38,6 +38,11 @@ pub(in crate::surface) fn plan_explicit_equality_rewrites_from(
     ) -> Option<(Proposition, SyntaxProposition)> {
         let kernel = match kernel {
             Proposition::ConditionIs(condition, true)
+                if let Some(reversed) = condition.mirrored_pointer_equality() =>
+            {
+                Proposition::condition_is(reversed, true)
+            }
+            Proposition::ConditionIs(condition, true)
                 if let Some((format, relation, [left, right])) =
                     condition.producer_view().comparison() =>
             {
@@ -57,33 +62,6 @@ pub(in crate::surface) fn plan_explicit_equality_rewrites_from(
                         relation,
                         [right, left],
                     ),
-                    true,
-                )
-            }
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::PointerEqual(left, right), _)) =
-                    condition_source_0.old_condition() =>
-            {
-                Proposition::condition_is(
-                    OldConditionTerm::PointerEqual(right.clone(), left.clone()),
-                    true,
-                )
-            }
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::AddressEqual(left, right), _)) =
-                    condition_source_0.old_condition() =>
-            {
-                Proposition::condition_is(
-                    OldConditionTerm::AddressEqual(right.clone(), left.clone()),
-                    true,
-                )
-            }
-            condition_source_0 @ Proposition::ConditionIs(_, true)
-                if let Some((OldConditionTerm::AddressOffsetEqual(left, right), _)) =
-                    condition_source_0.old_condition() =>
-            {
-                Proposition::condition_is(
-                    OldConditionTerm::AddressOffsetEqual(right.clone(), left.clone()),
                     true,
                 )
             }

@@ -4,7 +4,7 @@ use super::*;
 use crate::kernel::{MachineCastSpelling, MachineUnaryOp};
 
 #[derive(Clone, Debug)]
-pub(in crate::kernel) struct ScalarStorageKey(Arc<ScalarKeyData>);
+pub(crate) struct ScalarStorageKey(Arc<ScalarKeyData>);
 #[derive(Debug)]
 struct ScalarKeyData {
     shape: ScalarShape,
@@ -129,6 +129,28 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
+    pub(in crate::kernel) fn float_arithmetic(
+        format: KernelFloatType,
+        node: &KernelTermNode,
+    ) -> Self {
+        let wide = format == KernelFloatType::Float64;
+        let shape = match node {
+            KernelTermNode::FloatNegate { operand } => {
+                ScalarShape::Negate(wide, operand.scalar_storage_key())
+            }
+            KernelTermNode::FloatBinary {
+                operator,
+                arguments,
+            } => ScalarShape::Binary(
+                wide,
+                *operator,
+                arguments.each_ref().map(KernelTerm::scalar_storage_key),
+            ),
+            _ => unreachable!("float arithmetic"),
+        };
+        Self::new(shape)
+    }
+
     pub(in crate::kernel) fn written_leaf(leaf: WrittenMachineLeaf) -> Self {
         Self::new(ScalarShape::Atom(ScalarAtom::written(leaf)))
     }
@@ -162,8 +184,6 @@ impl ScalarStorageKey {
         enum Task<'a> {
             Term(&'a OldMachineTerm),
             Argument(&'a PureFunctionArgument),
-            Negate(bool),
-            Binary(bool, FloatBinaryOperator),
             Application(&'a str, usize),
             Call(&'a str, usize),
             ScalarArgument(ProgramType),
@@ -247,33 +267,8 @@ impl ScalarStorageKey {
                         ConditionStorageKey::stored(value),
                     )));
                 }
-                Task::Term(OldMachineTerm::Float32Negate(v)) => {
-                    pending.push(Task::Negate(false));
-                    pending.push(Task::Term(v));
-                }
-                Task::Term(OldMachineTerm::Float64Negate(v)) => {
-                    pending.push(Task::Negate(true));
-                    pending.push(Task::Term(v));
-                }
-                Task::Term(OldMachineTerm::Float32Binary {
-                    operator,
-                    left,
-                    right,
-                })
-                | Task::Term(OldMachineTerm::Float64Binary {
-                    operator,
-                    left,
-                    right,
-                }) => {
-                    let Task::Term(term) = task else {
-                        unreachable!()
-                    };
-                    pending.push(Task::Binary(
-                        matches!(term, OldMachineTerm::Float64Binary { .. }),
-                        *operator,
-                    ));
-                    pending.push(Task::Term(right));
-                    pending.push(Task::Term(left));
+                Task::Term(OldMachineTerm::FloatArithmetic(operation)) => {
+                    values.push(operation.storage_key().clone());
                 }
                 Task::Term(OldMachineTerm::PureFunctionApplication { name, arguments }) => {
                     pending.push(Task::Application(name, arguments.len()));
@@ -383,15 +378,6 @@ impl ScalarStorageKey {
                         destination,
                     )));
                 }
-                Task::Negate(wide) => {
-                    let value = values.pop().unwrap();
-                    values.push(Self::new(ScalarShape::Negate(wide, value)));
-                }
-                Task::Binary(wide, operator) => {
-                    let b = values.pop().unwrap();
-                    let a = values.pop().unwrap();
-                    values.push(Self::new(ScalarShape::Binary(wide, operator, [a, b])));
-                }
                 Task::Application(name, n) => {
                     let children = values.split_off(values.len() - n);
                     values.push(Self::new(ScalarShape::Application(name.into(), children)));
@@ -406,7 +392,6 @@ impl ScalarStorageKey {
     }
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
         let float = FloatOperandView::from_shared(root);
-        let wide = root.ty() == &KernelType::Program(ProgramType::Float64);
         Self::new(match root.node() {
             KernelTermNode::MachineBinary {
                 format,
@@ -456,6 +441,7 @@ impl ScalarStorageKey {
                 point,
                 address,
                 kind,
+                ..
             } => {
                 let load = root.selected_read_load().cloned().unwrap_or_else(|| {
                     let cell = address.export().expect("retained read address");
@@ -487,17 +473,12 @@ impl ScalarStorageKey {
                 destination,
                 operand,
             } => ScalarShape::BoolCast(*destination, operand.condition_storage_key()),
-            KernelTermNode::FloatNegate { operand } => {
-                ScalarShape::Negate(wide, operand.scalar_storage_key())
+            KernelTermNode::FloatNegate { .. } | KernelTermNode::FloatBinary { .. } => {
+                return Self::float_arithmetic(
+                    float.expect("float arithmetic").format(),
+                    root.node(),
+                );
             }
-            KernelTermNode::FloatBinary {
-                operator,
-                arguments,
-            } => ScalarShape::Binary(
-                wide,
-                *operator,
-                arguments.each_ref().map(KernelTerm::scalar_storage_key),
-            ),
             KernelTermNode::FloatConvert {
                 source,
                 destination,
@@ -520,6 +501,13 @@ impl ScalarStorageKey {
                         Some(carrier) => ArgumentKey::SharedMachine(carrier.clone()),
                         None => ArgumentKey::shared(root),
                     })
+                    .collect(),
+            ),
+            KernelTermNode::MachineWordCall { name, arguments } => ScalarShape::Application(
+                name.clone(),
+                arguments
+                    .iter()
+                    .map(KernelTerm::scalar_storage_key)
                     .collect(),
             ),
             KernelTermNode::Call { name, arguments } => ScalarShape::Call(
@@ -821,6 +809,7 @@ pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
                             (carrier.is_none() && has_scalar_key(child)).then_some(child)
                         })
                         .collect(),
+                    KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
                     KernelTermNode::Call { arguments, .. } => arguments
                         .iter()
                         .filter(|child| has_scalar_key(child))

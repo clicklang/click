@@ -274,8 +274,19 @@ impl From<StoredProgramValue> for ProgramValue {
 }
 impl StoredProgramValue {
     pub(crate) fn program_type(&self) -> ProgramType {
-        self.value().program_type()
+        self.0.program_type()
     }
+
+    /// Preserve a captured producer or introduce the exact written leaf
+    /// directly from its descriptor, including a registered variable's name.
+    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
+        self.root().cloned().or_else(|| {
+            let leaf = self.0.written_machine_leaf()?;
+            let carrier = MachineIntegerType::from_program_type(self.program_type())?;
+            KernelTerm::from_written_leaf(carrier, leaf)
+        })
+    }
+
     pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {
         let (format, word) = self.value().written_machine()?;
         (format == MachineIntegerType::Int32).then_some(word)
@@ -581,17 +592,6 @@ fn written_machine_comparison(
     ))
 }
 
-impl FloatCondition {
-    fn has_only_literals_and_variables(&self) -> bool {
-        match self {
-            Self::Comparison { left, right, .. } => {
-                is_literal_or_variable(left) && is_literal_or_variable(right)
-            }
-            Self::Classification { value, .. } => is_literal_or_variable(value),
-        }
-    }
-}
-
 fn is_written_scalar_atom(word: &OldMachineTerm) -> bool {
     match word {
         OldMachineTerm::Variable(_) => true,
@@ -632,13 +632,6 @@ fn has_exact_condition_import(value: &OldConditionTerm) -> bool {
         crate::kernel::binary_bitvector_condition!(left, right) => {
             has_exact_guard_operand_import(left) && has_exact_guard_operand_import(right)
         }
-        OldConditionTerm::Float32(predicate) | OldConditionTerm::Float64(predicate) => {
-            predicate.has_only_literals_and_variables()
-        }
-        _ => {
-            let view = BooleanOperandView::Native(value);
-            view.is_integer_comparison() || view.call_name().is_some()
-        }
     }
 }
 
@@ -661,9 +654,6 @@ fn written_predicate_root(
 impl From<OldConditionTerm> for StoredConditionTerm {
     fn from(value: OldConditionTerm) -> Self {
         let root = match &value {
-            OldConditionTerm::AlgebraicEqual(..) => {
-                KernelTermImport::for_exact_field_inputs().condition(&value)
-            }
             OldConditionTerm::PointerEqual(left, right) => {
                 KernelTerm::pointer_equal_raw([left.shared().clone(), right.shared().clone()])
             }
@@ -771,31 +761,6 @@ impl StoredConditionTerm {
     }
 }
 
-impl StoredConditionTerm {
-    pub(in crate::kernel) fn cited_algebraic_value(
-        facts: &std::collections::HashMap<OldConditionTerm, bool>,
-        [a, b]: [&AlgebraicTerm; 2],
-    ) -> Option<bool> {
-        let key = ConditionIdentity::AlgebraicEqual(a, b);
-        facts.get(&key as &dyn BorrowedConditionKey).copied()
-    }
-}
-
-impl BooleanOperandView<'_> {
-    /// Exact lookup of a selected float predicate in a legacy premise index.
-    pub(in crate::kernel) fn cited_float_value(
-        self,
-        facts: &std::collections::HashMap<OldConditionTerm, bool>,
-    ) -> Option<bool> {
-        match self {
-            Self::Native(written) => facts.get(written).copied(),
-            Self::Shared(root) => root.with_float_condition_identity(|identity| {
-                facts.get(&identity as &dyn BorrowedConditionKey).copied()
-            }),
-        }
-    }
-}
-
 impl ConditionFacts {
     pub(in crate::kernel) fn literal_value(&self, literal: bool) -> Option<bool> {
         self.get_atomic(ConditionIdentity::Constant(literal))
@@ -852,7 +817,7 @@ impl<'a> WrittenPointerEquality<'a> {
             Self::Pointer([a, b]) => ConditionIdentity::PointerEqual(a, b),
         }
     }
-    fn reversed(self) -> Self {
+    pub(in crate::kernel) fn reversed(self) -> Self {
         match self {
             Self::Address([a, b]) => Self::Address([b, a]),
             Self::Offset([a, b]) => Self::Offset([b, a]),
@@ -942,16 +907,18 @@ impl PointerEquality<'_> {
 impl<'a> MachineOperandView<'a> {
     /// Compare the operands as written inside machine predicates, preserving
     /// the argument carriers of nested calls.
-    pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
-        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
-        let key = |operand| match operand {
-            Self::Old(word) => ScalarStorageKey::native(word),
+    pub(crate) fn written_scalar_key(self) -> crate::kernel::ScalarStorageKey {
+        match self {
+            Self::Old(word) => crate::kernel::ScalarStorageKey::native(word),
             Self::Shared(root) => root.scalar_storage_key(),
-        };
+        }
+    }
+
+    pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
         match (self, other) {
             (Self::Old(a), Self::Old(b)) => a == b,
             (Self::Shared(a), Self::Shared(b)) if a == b => true,
-            _ => key(self) == key(other),
+            _ => self.written_scalar_key() == other.written_scalar_key(),
         }
     }
 
@@ -1097,6 +1064,37 @@ impl StoredConditionTerm {
         }
     }
 
+    pub(crate) fn is_pointer_equality(&self) -> bool {
+        self.pointer_equality().is_some()
+            || self
+                .operand_view()
+                .native_leaf()
+                .and_then(WrittenPointerEquality::from_condition)
+                .is_some()
+    }
+
+    pub(in crate::kernel) fn with_written_pointer_equality<R>(
+        &self,
+        read: impl FnOnce(WrittenPointerEquality<'_>) -> R,
+    ) -> Option<R> {
+        if let Some(pair) = self.pointer_equality() {
+            return Some(pair.with_written(read));
+        }
+        WrittenPointerEquality::from_condition(self.operand_view().native_leaf()?).map(read)
+    }
+
+    pub(crate) fn mirrored_pointer_equality(&self) -> Option<Self> {
+        if let Some(pair) = self.pointer_equality() {
+            return Some(pair.mirrored());
+        }
+        let written = self.operand_view().native_leaf()?;
+        Some(
+            WrittenPointerEquality::from_condition(written)?
+                .reversed()
+                .stored(),
+        )
+    }
+
     pub(crate) fn is_reflexive_pointer_equality(&self) -> bool {
         let view = self.producer_view();
         view.pointer_addresses()
@@ -1107,7 +1105,7 @@ impl StoredConditionTerm {
     }
 
     pub(crate) fn compared_pointer_addresses(&self) -> Option<[SharedAddress; 2]> {
-        let view = self.producer_view();
+        let view = self.operand_view();
         view.pointer_addresses().or_else(|| {
             view.pointer_values()
                 .map(|pair| pair.map(|p| p.node().address.clone()))
@@ -1115,10 +1113,10 @@ impl StoredConditionTerm {
     }
 
     /// Logical lowering keeps a reflexive thin, non-null pointer comparison
-    /// as written evidence. Both address operands carry the left declaration.
+    /// as written evidence, including the declaration on each operand.
     pub(crate) fn logical_pointer_equal(left: &Pointer, right: &Pointer) -> Self {
         if left == right && !left.is_null() && !left.is_wide() {
-            return Self::written_address_equal(left.address(), left.address());
+            return Self::written_address_equal(left.address(), right.address());
         }
         Self::pointer_equal(left, right)
     }
@@ -1146,6 +1144,10 @@ impl StoredConditionTerm {
                 ),
         };
         Self(StoredCondition::Shared(root))
+    }
+
+    pub(crate) fn written_offset_equal(left: &AddressOffset, right: &AddressOffset) -> Self {
+        WrittenPointerEquality::Offset([left, right]).stored()
     }
 
     /// Keep both address operands as evidence, including reflexive equalities.
@@ -1545,15 +1547,18 @@ impl StoredConditionTerm {
             .unwrap_or_else(|| self.operand_view())
     }
 
-    /// Logical calls and connectives match only their written syntax. Other
+    /// Logical calls, connectives and typed value predicates match by written syntax. Other
     /// pairs may have additional matches through arithmetic or memory facts.
-    pub(in crate::kernel) fn logical_syntax_match(
+    pub(in crate::kernel) fn exact_syntax_match(
         &self,
         target: BooleanOperandView<'_>,
     ) -> Option<bool> {
         let view = self.producer_view();
         if view.constant().is_some() || target.constant().is_some() {
             return Some(view.constant() == target.constant());
+        }
+        if view.is_value_predicate() || target.is_value_predicate() {
+            return Some(view.syntax_equal(target));
         }
         match (view.is_bool_value_form(), target.is_bool_value_form()) {
             (true, true) => Some(view.syntax_equal(target)),
@@ -1619,7 +1624,11 @@ impl StoredConditionTerm {
                 }
                 if matches!(
                     root.node(),
-                    KernelTermNode::BoolLiteral(_) | KernelTermNode::BoolOverflow { .. }
+                    KernelTermNode::BoolLiteral(_)
+                        | KernelTermNode::BoolOverflow { .. }
+                        | KernelTermNode::FloatCompare { .. }
+                        | KernelTermNode::FloatClassify { .. }
+                        | KernelTermNode::AlgebraicEqual { .. }
                 ) {
                     return None;
                 }
@@ -1817,17 +1826,13 @@ impl StoredConditionTerm {
             KernelTermNode::Call { .. } => read(ConditionIdentity::BoolApplication(
                 root.condition_storage_key().call_identity().id,
             )),
-            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } => {
-                root.with_float_condition_identity(read)
-            }
-            KernelTermNode::AlgebraicEqual { arguments } => {
-                let [left, right] = arguments.each_ref().map(|child| {
-                    child
-                        .algebraic_native_term()
-                        .expect("written algebraic operand")
-                });
-                read(ConditionIdentity::AlgebraicEqual(left, right))
-            }
+            KernelTermNode::FloatCompare { .. }
+            | KernelTermNode::FloatClassify { .. }
+            | KernelTermNode::AlgebraicEqual { .. } => read(
+                root.value_predicate_key()
+                    .expect("value predicate")
+                    .identity(),
+            ),
             KernelTermNode::IntegerCompare { .. } => {
                 let (operator, [left, right]) =
                     crate::kernel::machine_integer::comparison::integer_comparison_field(root)
@@ -1910,6 +1915,13 @@ impl PartialEq for StoredConditionTerm {
         if let (Some(left), Some(right)) = (self.root(), other.root()) {
             if left == right {
                 return true;
+            }
+            if let Some(left_key) = left.value_predicate_key() {
+                // Hash-table probes can compare unrelated predicates. Key equality
+                // rejects unequal fingerprints before ordering constructor fields.
+                return right
+                    .value_predicate_key()
+                    .is_some_and(|right_key| left_key == right_key);
             }
             if let (
                 KernelTermNode::BoolIf {
@@ -2177,7 +2189,8 @@ mod protocol_value_tests {
         assert!(!right.root().unwrap().has_cached_native_argument());
 
         let floats = [0x3f800000, 0x40000000].map(|bits| {
-            OldMachineTerm::Float32Negate(Box::new(OldMachineTerm::uint32_constant(bits)))
+            crate::kernel::KernelFloatType::Float32
+                .written_negate(&OldMachineTerm::uint32_constant(bits))
         });
         let [left, right] = floats.each_ref().map(|term| {
             let root = KernelTermImport::default().float(KernelFloatType::Float32, term);

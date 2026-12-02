@@ -196,7 +196,6 @@ impl PureFactContext {
             return Some(value);
         }
         let view = condition.producer_view();
-        let written = condition.try_old_form();
         if view.is_integer_comparison() {
             for truth in [true, false] {
                 if let Some(source) = self.selected_comparison_source(view, truth) {
@@ -208,8 +207,17 @@ impl PureFactContext {
                 used.cite(Proposition::condition_is(condition.clone(), value));
                 return Some(value);
             }
-        } else if let Some(written) = written {
-            for stored in [written.clone(), written.flipped()] {
+        } else if let Some(reversed) = condition.mirrored_pointer_equality() {
+            if let Some((producer, truth)) = self
+                .condition_facts
+                .admitted_condition(condition)
+                .or_else(|| self.condition_facts.admitted_condition(&reversed))
+            {
+                used.cite(Proposition::condition_is(producer.clone(), truth));
+                return Some(truth);
+            }
+        } else if let Some(written) = condition.try_old_form() {
+            for stored in [written.clone(), written.flipped_machine_comparison()] {
                 if let Some(value) = self.condition_facts.get(&stored).copied() {
                     used.cite(Proposition::condition_is(stored, value));
                     return Some(value);
@@ -227,7 +235,8 @@ impl PureFactContext {
             }
             return Some(aligned);
         }
-        if let Some(OldConditionTerm::AddressEqual(left, right)) = written {
+        if let Some([left, right]) = view.pointer_addresses() {
+            let (left, right) = (left.written().ok()?, right.written().ok()?);
             if left == right {
                 return Some(true);
             }
@@ -254,7 +263,9 @@ impl PureFactContext {
             }
         }
         let decided = if used.fast_only {
-            written.and_then(|condition| self.fast_leaf_decision(condition, &[]))
+            condition
+                .try_old_form()
+                .and_then(|condition| self.fast_leaf_decision(condition, &[]))
         } else {
             self.decide_boolean_operand(view)
         };
@@ -712,7 +723,7 @@ pub(in crate::kernel) fn tag_bound(term: MachineOperandView<'_>) -> Option<u64> 
     }
     // Match the native rule's literal roots. A constant arithmetic expression
     // is simplified by checking elsewhere, not by this tag-bound rule.
-    let literal = |term: MachineOperandView<'_>| term.literal()?.uint64_as_const();
+    let literal = |term: MachineOperandView<'_>| term.written_literal()?.unsigned64();
     SHARED_TAG_BOUNDS.with(|cache| {
         let mut cache = cache.borrow_mut();
         let mut pending = vec![Task::Read(term)];

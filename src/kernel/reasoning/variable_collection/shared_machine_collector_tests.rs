@@ -115,6 +115,46 @@ fn shared_machine_collectors_preserve_carriers_binders_and_loads() {
 }
 
 #[test]
+fn conditional_conversion_capture_and_scope_use_written_operands() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let guard = Variable(990031);
+    let machine_variable = Variable(990032);
+    let integer_variable = Variable(990033);
+    let convert = |value: IntegerTerm| {
+        Box::new(OldMachineTerm::IntegerToMachine {
+            destination: format,
+            value: value.into(),
+        })
+    };
+    let native = OldMachineTerm::If {
+        condition: StoredConditionTerm::variable(guard),
+        then_term: convert(IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+            MachineIntegerType::Int32,
+            OldMachineTerm::Variable(machine_variable),
+        ))),
+        else_term: convert(IntegerTerm::var(integer_variable)),
+    };
+    let observed = IntegerTerm::Machine(shared(&native, format));
+    let mut expected = BTreeSet::new();
+    collect_bitvector_capture_variables_seen(&native, &mut expected, &mut SeenTerms::default());
+    assert!(expected.contains(&machine_variable));
+    let expected_max = collect_bitvector_scope_summary(&native, &mut Default::default()).max;
+    assert_eq!(expected_max, integer_variable.0);
+    let machine_exports = KernelTermExport::machine_export_count();
+    let integer_exports = KernelTermExport::integer_export_count();
+    let mut actual = BTreeSet::new();
+    collect_integer_bitvector_capture_variables(&observed, &mut actual, &mut SeenTerms::default());
+    assert_eq!(actual, expected);
+    assert_eq!(
+        collect_integer_scope_summary(&observed, &mut Default::default()).max,
+        expected_max
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+    assert_eq!(KernelTermExport::integer_export_count(), integer_exports);
+}
+
+#[test]
 fn shared_fold_endpoint_collectors_keep_outer_variables_and_inner_binders() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;
@@ -305,4 +345,42 @@ fn check_pointer_index_collectors(native: &OldMachineTerm, machine: &SharedMachi
         collect_bitvector_scope_summary(native, &mut Default::default()).max,
     );
     assert_eq!(KernelTermExport::machine_export_count(), before);
+}
+
+#[test]
+fn cell_variable_counts_and_deltas_traverse_the_retained_value() {
+    let _session = VerificationSession::enter();
+    let [x, y] = [Variable(989_980), Variable(989_981)];
+    let format = MachineIntegerType::Int32;
+    let [a, b] = [x, y].map(|variable| {
+        KernelTermImport::default().machine(format, &OldMachineTerm::Variable(variable))
+    });
+    let root = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [a, b]);
+    let cell = crate::kernel::StoredMemoryValue::from(ExecutionValue::Shared(root));
+    let base = SymbolicMemory::new();
+    let address = Address::symbolic(Variable(989_982));
+    for union in [false, true] {
+        let mut memory = base.clone();
+        if union {
+            std::sync::Arc::make_mut(&mut memory.union_cells)
+                .insert((address.clone(), ProgramType::Int32), cell.clone());
+        } else {
+            std::sync::Arc::make_mut(&mut memory.cells)
+                .insert_retained(address.clone(), cell.clone());
+        }
+        let exports = KernelTermExport::machine_export_count();
+        let mut whole = BTreeSet::new();
+        collect_memory_bitvector_variables_whole(&memory, &mut whole);
+        assert!(whole.contains(&x) && whole.contains(&y));
+        assert_eq!(variables_entering(&base, &memory), whole);
+        let counts = counts_from_base(counts_whole(&base, WholeCount::Uncharged), &base, &memory);
+        assert_eq!(counts.get(&x), Some(&1));
+        assert_eq!(
+            counts_whole(&memory, WholeCount::Uncharged).get(&y),
+            Some(&1)
+        );
+        let removed = counts_from_base(counts, &memory, &base);
+        assert!(removed.get(&x).is_none() && removed.get(&y).is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 }

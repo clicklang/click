@@ -981,7 +981,7 @@ pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
         operator,
         left,
         right,
-    }) = source.operand_view().written_float_predicate()
+    }) = source.operand_view().float_predicate()
     else {
         return polarity_forms_by(proposition, OrderFamilies::All);
     };
@@ -989,7 +989,7 @@ pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
     let root = KernelTerm::float_compare(
         left.format(),
         mirrored_float_operator(operator),
-        [right.predicate_operand(), left.predicate_operand()],
+        [right.retained_operand(), left.retained_operand()],
     )
     .expect("mirroring preserves the float operand types");
     let mirrored = StoredConditionTerm::from_root(root).expect("float predicate is Boolean");
@@ -1181,7 +1181,7 @@ fn polarity_forms_by(proposition: &Proposition, families: OrderFamilies) -> Vec<
     let Some(condition) = leaf.try_written() else {
         return Vec::new();
     };
-    let mut conditions = vec![(condition.into_owned(), value)];
+    let mut conditions = vec![(condition.clone(), value)];
     // An equality states one claim in either orientation.
     let mirrored = conditions
         .iter()
@@ -2468,7 +2468,7 @@ mod tests {
             let claim = Proposition::condition_is(field.clone(), false);
             for exported in [false, true] {
                 if exported {
-                    field.old_form();
+                    field.export_float_predicate();
                 }
                 let expected =
                     Proposition::condition_is(compare(GreaterThan, &negative_zero, &nan), false);
@@ -2486,10 +2486,7 @@ mod tests {
                     assert!(!order_claim_equivalent(&claim, &wrong));
                     assert!(!order_claim_forms(&claim).contains(&wrong));
                 }
-                assert_eq!(
-                    field.root().unwrap().cached_condition_output().is_some(),
-                    exported
-                );
+                assert!(field.root().unwrap().cached_condition_output().is_none());
             }
 
             // An imported opaque scalar has an exact producer handle. Exporting
@@ -2506,7 +2503,7 @@ mod tests {
             let claim = Proposition::condition_is(field.clone(), false);
             for exported in [false, true] {
                 if exported {
-                    field.old_form();
+                    field.export_float_predicate();
                 }
                 let forms = order_claim_forms(&claim);
                 let (mirrored, false) = condition_claim(&forms[2]).unwrap() else {
@@ -4089,15 +4086,9 @@ fn separations_equal_modulo_proven_states(
                 && right.int32_bounds().is_some()
                 && left.element_width() == right.element_width()
                 && left.base().base == right.base().base
-                && assumptions.conditions_equal_modulo_proven_states(
-                    &OldConditionTerm::AddressOffsetEqual(
-                        Box::new(expand_offset_load_variables_shallow(&left.base().offset)),
-                        Box::new(AddressOffset::constant(0)),
-                    ),
-                    &OldConditionTerm::AddressOffsetEqual(
-                        Box::new(expand_offset_load_variables_shallow(&right.base().offset)),
-                        Box::new(AddressOffset::constant(0)),
-                    ),
+                && assumptions.offsets_equal_modulo_proven_states(
+                    &expand_offset_load_variables_shallow(&left.base().offset),
+                    &expand_offset_load_variables_shallow(&right.base().offset),
                 )
                 && assumptions.stored_conditions_equal_modulo_proven_states(
                     &endpoint(left.start()),

@@ -208,36 +208,14 @@ pub(super) fn normalized_contradiction_condition(
             _ => return None,
         });
     }
-    Some(match condition.try_old_form()? {
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            let (left, right) = ordered(left.as_ref(), right.as_ref());
-            crate::kernel::WrittenPointerEquality::Offset([&left, &right])
-                .written_constant()
-                .map_or_else(
-                    || {
-                        StoredConditionTerm::from_native_input(
-                            OldConditionTerm::AddressOffsetEqual(left.into(), right.into()),
-                        )
-                    },
-                    StoredConditionTerm::constant,
-                )
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            let (left, right) = ordered(left.as_ref(), right.as_ref());
-            crate::kernel::WrittenPointerEquality::Address([&left, &right])
-                .written_constant()
-                .map_or_else(
-                    || {
-                        StoredConditionTerm::from_native_input(OldConditionTerm::AddressEqual(
-                            left.into(),
-                            right.into(),
-                        ))
-                    },
-                    StoredConditionTerm::constant,
-                )
-        }
-        _ => return None,
-    })
+    let view = condition.operand_view();
+    if let Some([a, b]) = view.written_address_operands() {
+        let (a, b) = ordered(a, b);
+        return Some(StoredConditionTerm::address_equal(&a, &b));
+    }
+    let [a, b] = view.written_offset_operands()?;
+    let (a, b) = ordered(a, b);
+    Some(StoredConditionTerm::address_offset_equal(&a, &b))
 }
 
 #[cfg(test)]
@@ -1337,14 +1315,10 @@ impl SelectedFacts<'_> {
                     };
                     self.signed_order_bound_views(MachineOperandView::Old(&base))
                         .find_map(|(fact_endpoint, candidate, strict, forward)| {
-                            let candidate_literal = candidate.literal()?;
-                            let bits32_constant!(candidate_bits) = &candidate_literal else {
-                                return None;
-                            };
+                            let candidate_bits = candidate.written_word32()?;
                             (!strict
                                 && forward
-                                && (constant_u32(*candidate_bits) as i32)
-                                    < (constant_u32(*goal_bits) as i32))
+                                && (candidate_bits as i32) < (constant_u32(*goal_bits) as i32))
                                 .then(|| {
                                     self.exact_direct_operand_order_step(
                                         fact_endpoint,
@@ -1517,14 +1491,10 @@ impl SelectedFacts<'_> {
                     bits32_constant!(goal_bits) => self
                         .signed_order_bound_views(MachineOperandView::Old(value))
                         .find_map(|(fact_endpoint, candidate, strict, forward)| {
-                            let candidate_literal = candidate.literal()?;
-                            let bits32_constant!(candidate_bits) = &candidate_literal else {
-                                return None;
-                            };
+                            let candidate_bits = candidate.written_word32()?;
                             (!strict
                                 && !forward
-                                && (constant_u32(*goal_bits) as i32)
-                                    < (constant_u32(*candidate_bits) as i32))
+                                && (constant_u32(*goal_bits) as i32) < (candidate_bits as i32))
                                 .then(|| {
                                     self.exact_direct_operand_order_step(
                                         candidate,
@@ -3621,15 +3591,15 @@ impl PureFactContext {
             conclusion => conclusion,
         };
         if let Some((format, op, operands)) = target.overflow() {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
             let mut variables = BTreeSet::new();
-            for operand in &written {
+            for operand in operands {
                 collect_bitvector_variables(operand, &mut variables);
             }
             candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
             if format != MachineIntegerType::Int32 {
                 return candidates;
             }
+            let written = operands.map(MachineOperandView::written_predicate_operand);
             visit_conclusion_conditions(conclusion, |field| {
                 if let Some((pattern_format, pattern_op, pattern)) =
                     field.producer_view().overflow()
@@ -3654,7 +3624,7 @@ impl PureFactContext {
             // only a bound occurrence in the conclusion supplies a witness.
             if relation != CompareRelation::Equal || format.format().bits() > 32 {
                 let mut variables = BTreeSet::new();
-                for operand in &written {
+                for operand in operands {
                     collect_bitvector_variables(operand, &mut variables);
                 }
                 candidates.extend(variables.into_iter().map(OldMachineTerm::Variable));
@@ -3815,7 +3785,7 @@ impl PureFactContext {
 
             return false;
         }
-        fact.logical_syntax_match(target)
+        fact.exact_syntax_match(target)
             .unwrap_or_else(|| self.condition_matches(fact.old_form(), &target.native()))
     }
 

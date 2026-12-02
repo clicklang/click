@@ -104,26 +104,24 @@ impl KernelFloatType {
 }
 
 impl KernelTerm {
-    /// Use the same predicate and written carrier bits as a native fact key.
-    /// Only compound operands need their selected float output.
-    pub(in crate::kernel::primitives) fn with_float_condition_identity<R>(
-        &self,
-        read: impl FnOnce(ConditionIdentity<'_>) -> R,
-    ) -> R {
-        let (format, predicate) = self
-            .read_float_condition(|root| {
-                if let Some(value) = FloatOperandView::Shared(root).written_operand() {
-                    Ok(std::borrow::Cow::Borrowed(value))
-                } else {
-                    KernelTermExport::float_machine(root).map(std::borrow::Cow::Owned)
-                }
-            })
-            .expect("written float predicate");
-        let predicate = predicate.map_operands(|value| value.as_ref());
-        read(match format {
-            KernelFloatType::Float32 => ConditionIdentity::Float32(predicate),
-            KernelFloatType::Float64 => ConditionIdentity::Float64(predicate),
-        })
+    /// Keep written scalar syntax and operand order in the condition index.
+    pub(in crate::kernel) fn value_predicate_key(&self) -> Option<AtomicConditionKey> {
+        match self.node() {
+            KernelTermNode::AlgebraicEqual { arguments } => {
+                Some(AtomicConditionKey::AlgebraicEquality(
+                    arguments
+                        .each_ref()
+                        .map(crate::kernel::execution_value::storage_keys::algebraic_for_root),
+                ))
+            }
+            KernelTermNode::FloatCompare { .. } | KernelTermNode::FloatClassify { .. } => {
+                let (format, predicate) = self
+                    .read_float_condition(|root| Ok(root.scalar_storage_key()))
+                    .ok()?;
+                Some(AtomicConditionKey::FloatPredicate(format, predicate))
+            }
+            _ => None,
+        }
     }
 
     fn read_float_condition<'a, T>(
@@ -198,6 +196,7 @@ impl KernelTerm {
     }
 }
 
+#[cfg(test)]
 impl KernelTermImport {
     pub(in crate::kernel::primitives::kernel_term) fn float_condition(
         &mut self,
@@ -223,16 +222,24 @@ impl KernelTermImport {
     }
 }
 
-impl KernelTermExport {
-    pub(in crate::kernel::primitives::kernel_term) fn float_condition(
-        root: &KernelTerm,
-    ) -> Result<OldConditionTerm, &'static str> {
-        let (format, value) =
-            root.read_float_condition(|operand| Self::float_machine(operand).map(Box::new))?;
-        Ok(match format {
-            KernelFloatType::Float32 => OldConditionTerm::Float32(value),
-            KernelFloatType::Float64 => OldConditionTerm::Float64(value),
-        })
+#[cfg(test)]
+impl KernelFloatType {
+    pub(crate) fn written_predicate(self, predicate: &FloatCondition) -> StoredConditionTerm {
+        let root = KernelTermImport::for_exact_field_inputs().float_condition(self, predicate);
+        StoredConditionTerm::from_root(root).expect("float predicate")
+    }
+}
+
+#[cfg(test)]
+impl StoredConditionTerm {
+    pub(crate) fn export_float_predicate(&self) -> Self {
+        let root = self.root().expect("stored float predicate");
+        for operand in root.children() {
+            operand
+                .float_native_value()
+                .expect("exported float operand");
+        }
+        KernelTermExport::stored_condition(root).expect("stored float predicate")
     }
 }
 
@@ -243,15 +250,6 @@ impl FloatOperandView<'_> {
         match self {
             Self::Native(..) => self.constant_bits(),
             Self::Shared(_) => self.closed_arithmetic_bits(),
-        }
-    }
-
-    pub(in crate::kernel) fn predicate_operand(self) -> KernelTerm {
-        match self {
-            Self::Native(format, term) => {
-                KernelTermImport::for_exact_field_inputs().float(format, term)
-            }
-            Self::Shared(root) => root.clone(),
         }
     }
 
@@ -276,7 +274,7 @@ impl FloatOperandView<'_> {
         if let Some(bits) = bits {
             return KernelTerm::boolean_literal(format.classify_bits(bits, classification));
         }
-        KernelTerm::float_classify(format, classification, self.predicate_operand())
+        KernelTerm::float_classify(format, classification, self.retained_operand())
             .expect("float classification operand")
     }
 
@@ -299,7 +297,7 @@ impl FloatOperandView<'_> {
         KernelTerm::float_compare(
             format,
             operator,
-            [self.predicate_operand(), right.predicate_operand()],
+            [self.retained_operand(), right.retained_operand()],
         )
         .ok()
     }
@@ -320,44 +318,14 @@ impl<'a> BooleanOperandView<'a> {
         Some(format.classify_bits(operand.closed_arithmetic_bits()?, classification))
     }
 
-    pub(in crate::kernel) fn float_predicate(self) -> Option<FloatCondition<FloatOperandView<'a>>> {
+    pub(crate) fn float_predicate(self) -> Option<FloatCondition<FloatOperandView<'a>>> {
         match self {
             Self::Shared(root) => root
                 .read_float_condition(|operand| Ok(FloatOperandView::Shared(operand)))
                 .ok()
                 .map(|(_, predicate)| predicate),
-            Self::Native(written) => {
-                let (format, predicate) = match written {
-                    OldConditionTerm::Float32(predicate) => (KernelFloatType::Float32, predicate),
-                    OldConditionTerm::Float64(predicate) => (KernelFloatType::Float64, predicate),
-                    _ => return None,
-                };
-                Some(predicate.map_operands(|term| FloatOperandView::Native(format, term)))
-            }
+            Self::Native(_) => None,
         }
-    }
-
-    /// Read the producer's spelling. When that spelling was exported from an
-    /// existing child, keep the child itself: reimporting an opaque scalar
-    /// would allocate a different producer for the same written value.
-    pub(in crate::kernel) fn written_float_predicate(
-        self,
-    ) -> Option<FloatCondition<FloatOperandView<'a>>> {
-        let stored = self.float_predicate()?;
-        let Self::Shared(root) = self else {
-            return Some(stored);
-        };
-        let Some(written) = root.cached_condition_output() else {
-            return Some(stored);
-        };
-        let written = Self::Native(written).float_predicate()?;
-        let mut children = stored.operands();
-        Some(written.map_operands(|operand| {
-            children
-                .next()
-                .filter(|child| child.same_written_operand(*operand))
-                .unwrap_or(*operand)
-        }))
     }
 
     pub(crate) fn float_comparison(
@@ -393,9 +361,7 @@ impl<'a> BooleanOperandView<'a> {
 }
 
 impl<'a> FloatCondition<FloatOperandView<'a>> {
-    pub(in crate::kernel) fn operands(
-        self,
-    ) -> impl DoubleEndedIterator<Item = FloatOperandView<'a>> {
+    pub(crate) fn operands(self) -> impl DoubleEndedIterator<Item = FloatOperandView<'a>> {
         let (first, second) = match self {
             Self::Comparison { left, right, .. } => (left, Some(right)),
             Self::Classification { value, .. } => (value, None),
@@ -432,9 +398,9 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
                 let written = operand.written_operand()?;
                 let mapped = map(written);
                 Some(if &mapped == written {
-                    operand.predicate_operand()
+                    operand.retained_operand()
                 } else {
-                    FloatOperandView::Native(operand.format(), &mapped).predicate_operand()
+                    FloatOperandView::Native(operand.format(), &mapped).retained_operand()
                 })
             })
             .expect("rewriting preserves both float operand types");
@@ -478,7 +444,7 @@ impl<'a> FloatCondition<FloatOperandView<'a>> {
 }
 
 impl<'a> FloatOperandView<'a> {
-    pub(in crate::kernel) fn written_operand(self) -> Option<&'a OldMachineTerm> {
+    pub(crate) fn written_operand(self) -> Option<&'a OldMachineTerm> {
         self.old_form().or_else(|| {
             let Self::Shared(root) = self else {
                 return None;
@@ -576,47 +542,33 @@ mod tests {
                     });
                 }
                 for predicate in predicates {
-                    let native = match format {
-                        KernelFloatType::Float32 => OldConditionTerm::Float32(predicate),
-                        KernelFloatType::Float64 => OldConditionTerm::Float64(predicate),
-                    };
-                    let root = KernelTermImport::default().condition(&native);
-                    let query = StoredConditionTerm::from_root(root.clone()).unwrap();
-                    let facts = [(native.clone(), false)]
-                        .into_iter()
-                        .collect::<crate::kernel::ConditionFacts>();
-                    assert_eq!(facts.stored_value(&query), Some(false));
-                    assert_eq!(empty_context.known_stored_condition_value(&query), None);
-                    assert!(root.cached_condition_output().is_none());
-                    let nested = crate::kernel::StoredConditionTerm::boolean_equal_raw(
-                        native.clone(),
-                        crate::kernel::StoredConditionTerm::constant(false),
+                    let query = format.written_predicate(&predicate);
+                    let root = query.root().unwrap();
+                    let nested = StoredConditionTerm::boolean_equal_raw(
+                        query.clone(),
+                        StoredConditionTerm::constant(false),
                     );
-                    let nested_root = nested.root().expect("shared float predicate equality");
+                    let nested_root = nested.root().unwrap();
+                    assert_eq!(
+                        nested_root.children(),
+                        &[root.clone(), KernelTerm::boolean_literal(false)]
+                    );
                     assert!(!nested_root.has_cached_native_argument());
-                    assert_eq!(
-                        KernelTermExport::condition(&nested_root.children()[0]).unwrap(),
-                        native
-                    );
-                    assert_eq!(
-                        nested_root.children()[1],
-                        KernelTerm::boolean_literal(false)
-                    );
-                    if matches!(
-                        value,
-                        OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
-                    ) {
-                        let stored = StoredConditionTerm::from(native.clone());
-                        assert_eq!(stored.root(), Some(&root));
-                        assert_eq!(stored.old_form(), &native);
-                    }
+                    assert_eq!(empty_context.known_stored_condition_value(&query), None);
+                    let context = empty_context
+                        .clone()
+                        .assume_condition_field(query.clone(), false);
+                    assert_eq!(context.known_stored_condition_value(&query), Some(false));
                     let before = KernelTermExport::machine_export_count();
-                    assert!(
-                        BooleanOperandView::Shared(&root)
-                            .syntax_equal(BooleanOperandView::Native(&native))
+                    let round_trip = KernelTermExport::stored_condition(root).unwrap();
+                    assert!(round_trip.operand_view().syntax_equal(query.operand_view()));
+                    let written = round_trip.operand_view().float_predicate().unwrap();
+                    assert_eq!(
+                        written.map_operands(|operand| operand.written_operand().unwrap()),
+                        predicate.map_operands(Box::as_ref)
                     );
                     assert_eq!(KernelTermExport::machine_export_count(), before);
-                    assert_eq!(KernelTermExport::condition(&root).unwrap(), native);
+                    assert!(query.try_old_form().is_none());
                 }
             }
         }

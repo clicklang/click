@@ -527,21 +527,23 @@ fn retained_values_equal_for_memory_resolution(
     if left.same_written_value(right) {
         return true;
     }
-    if let (Some((left_format, a)), Some((right_format, b))) =
-        (left.written_machine(), right.written_machine())
-    {
-        if left_format != right_format {
-            return false;
+    match (left.written_machine(), right.written_machine()) {
+        (Some((af, a)), Some((bf, b))) => {
+            af == bf
+                && crate::kernel::reasoning::machine_values_equal_for_memory_resolution(
+                    af,
+                    a,
+                    b,
+                    assumptions,
+                )
         }
-        if left_format == MachineIntegerType::Int32 {
-            return crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
-                a,
-                b,
-                assumptions,
-            );
-        }
+        (None, None) => program_values_proven_equal_for_memory_resolution(
+            &left.native(),
+            &right.native(),
+            assumptions,
+        ),
+        _ => false,
     }
-    program_values_proven_equal_for_memory_resolution(&left.native(), &right.native(), assumptions)
 }
 
 /// Compares the observable program portion of two outcomes, leaving ghost
@@ -3364,6 +3366,49 @@ mod materialized_function_load_tests {
             Address::symbolic_function(variable),
             ProgramType::FunctionPointer(CallbackSignature::UNSPECIFIED),
         )
+    }
+
+    #[test]
+    fn replay_preserves_word_width_and_wide_refusals_without_native_output() {
+        use crate::kernel::{ExecutionValue, KernelTermExport, VerificationSession};
+        let _session = VerificationSession::enter();
+        let facts = PureFactContext::new();
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
+            let first = KernelTerm::machine_word(format, 3);
+            let other = KernelTerm::machine_word(format, 4);
+            let exports = KernelTermExport::machine_export_count();
+            let value = ExecutionValue::Shared(first.clone());
+            assert!(retained_values_equal_for_memory_resolution(
+                &value,
+                &format
+                    .value_from_term(OldMachineTerm::Constant { format, bits: 3 })
+                    .into(),
+                &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                &value,
+                &other.clone().into(),
+                &facts
+            ));
+            let void = ExecutionValue::Native(ProgramValue::Void);
+            assert!(!retained_values_equal_for_memory_resolution(
+                &value, &void, &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                &void, &value, &facts
+            ));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!first.has_cached_machine_leaf());
+            assert!(!other.has_cached_machine_leaf());
+        }
     }
 
     #[test]

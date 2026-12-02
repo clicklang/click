@@ -35,10 +35,6 @@ enum HavocIdentityTask {
     Bitvector(OldMachineTerm),
     Condition(OldConditionTerm),
     SharedCondition(KernelTerm),
-    FloatCondition {
-        condition: FloatCondition,
-        is_float64: bool,
-    },
     LeaveRegisteredLoad(Variable),
 }
 
@@ -443,42 +439,38 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         tasks.push(HavocIdentityTask::Text(")"));
                         tasks.push(HavocIdentityTask::Bitvector(value.as_ref().clone()));
                     }
-                    OldMachineTerm::Float32Negate(value) => {
-                        identity.push_str("tf32n(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(value.as_ref().clone()));
-                    }
-                    OldMachineTerm::Float64Negate(value) => {
-                        identity.push_str("tf64n(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(value.as_ref().clone()));
-                    }
-                    OldMachineTerm::Float32Binary {
-                        operator,
-                        left,
-                        right,
-                    } => {
-                        let tag = match operator {
-                            FloatBinaryOperator::Add => "tf32a",
-                            FloatBinaryOperator::Subtract => "tf32s",
-                            FloatBinaryOperator::Multiply => "tf32m",
-                            FloatBinaryOperator::Divide => "tf32d",
+                    OldMachineTerm::FloatArithmetic(operation) => {
+                        use crate::kernel::KernelFloatType::{Float32, Float64};
+                        let tag = match (operation.format(), operation.operator()) {
+                            (Float32, None) => "tf32n",
+                            (Float64, None) => "tf64n",
+                            (Float32, Some(FloatBinaryOperator::Add)) => "tf32a",
+                            (Float32, Some(FloatBinaryOperator::Subtract)) => "tf32s",
+                            (Float32, Some(FloatBinaryOperator::Multiply)) => "tf32m",
+                            (Float32, Some(FloatBinaryOperator::Divide)) => "tf32d",
+                            (Float64, Some(FloatBinaryOperator::Add)) => "tf64a",
+                            (Float64, Some(FloatBinaryOperator::Subtract)) => "tf64s",
+                            (Float64, Some(FloatBinaryOperator::Multiply)) => "tf64m",
+                            (Float64, Some(FloatBinaryOperator::Divide)) => "tf64d",
                         };
-                        push_havoc_binary(&mut identity, &mut tasks, tag, *left, *right);
+                        let mut operands = operation.written_operands();
+                        let first = operands.next().expect("float operand");
+                        if let Some(right) = operands.next() {
+                            push_havoc_binary(
+                                &mut identity,
+                                &mut tasks,
+                                tag,
+                                first.clone(),
+                                right.clone(),
+                            );
+                        } else {
+                            identity.push_str(tag);
+                            identity.push('(');
+                            tasks.push(HavocIdentityTask::Text(")"));
+                            tasks.push(HavocIdentityTask::Bitvector(first.clone()));
+                        }
                     }
-                    OldMachineTerm::Float64Binary {
-                        operator,
-                        left,
-                        right,
-                    } => {
-                        let tag = match operator {
-                            FloatBinaryOperator::Add => "tf64a",
-                            FloatBinaryOperator::Subtract => "tf64s",
-                            FloatBinaryOperator::Multiply => "tf64m",
-                            FloatBinaryOperator::Divide => "tf64d",
-                        };
-                        push_havoc_binary(&mut identity, &mut tasks, tag, *left, *right);
-                    }
+
                     cast_term!(Int64From32, value) => push_havoc_binary(
                         &mut identity,
                         &mut tasks,
@@ -626,34 +618,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                     }
                 }
             }
-            HavocIdentityTask::FloatCondition {
-                condition,
-                is_float64,
-            } => {
-                crate::instrumentation::record_deterministic_work(1);
-                let width = if is_float64 { "64" } else { "32" };
-                match condition {
-                    FloatCondition::Comparison {
-                        operator,
-                        left,
-                        right,
-                    } => {
-                        let _ = write!(identity, "fc{width}cmp{operator:?}(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(*right));
-                        tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(*left));
-                    }
-                    FloatCondition::Classification {
-                        classification,
-                        value,
-                    } => {
-                        let _ = write!(identity, "fc{width}class{classification:?}(");
-                        tasks.push(HavocIdentityTask::Text(")"));
-                        tasks.push(HavocIdentityTask::Bitvector(value.as_ref().clone()));
-                    }
-                }
-            }
             HavocIdentityTask::SharedCondition(root) => {
                 let view = BooleanOperandView::Shared(&root);
                 if let Some(value) = view.constant() {
@@ -686,6 +650,45 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         left,
                         right,
                     );
+                } else if let Some([left, right]) = view.written_algebraic_equality() {
+                    let _ = write!(identity, "aeq({left:?},{right:?});");
+                } else if let Some(condition) = view.float_predicate() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let width = condition
+                        .operands()
+                        .next()
+                        .expect("float operand")
+                        .format()
+                        .load_kind()
+                        .byte_width()
+                        * 8;
+                    match condition {
+                        FloatCondition::Comparison {
+                            operator,
+                            left,
+                            right,
+                        } => {
+                            let _ = write!(identity, "fc{width}cmp{operator:?}(");
+                            tasks.push(HavocIdentityTask::Text(")"));
+                            tasks.push(HavocIdentityTask::Bitvector(
+                                right.written_operand().expect("float operand").clone(),
+                            ));
+                            tasks.push(HavocIdentityTask::Text(","));
+                            tasks.push(HavocIdentityTask::Bitvector(
+                                left.written_operand().expect("float operand").clone(),
+                            ));
+                        }
+                        FloatCondition::Classification {
+                            classification,
+                            value,
+                        } => {
+                            let _ = write!(identity, "fc{width}class{classification:?}(");
+                            tasks.push(HavocIdentityTask::Text(")"));
+                            tasks.push(HavocIdentityTask::Bitvector(
+                                value.written_operand().expect("float operand").clone(),
+                            ));
+                        }
+                    }
                 } else {
                     tasks.push(HavocIdentityTask::Condition(view.native().into_owned()));
                     continue;
@@ -699,9 +702,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         let _ = write!(identity, "pveq({left:?},{right:?});");
                     }
 
-                    OldConditionTerm::AlgebraicEqual(left, right) => {
-                        let _ = write!(identity, "aeq({left:?},{right:?});");
-                    }
                     OldConditionTerm::Compare {
                         format,
                         relation,
@@ -715,18 +715,6 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         *right,
                     ),
 
-                    OldConditionTerm::Float32(condition) => {
-                        tasks.push(HavocIdentityTask::FloatCondition {
-                            condition,
-                            is_float64: false,
-                        });
-                    }
-                    OldConditionTerm::Float64(condition) => {
-                        tasks.push(HavocIdentityTask::FloatCondition {
-                            condition,
-                            is_float64: true,
-                        });
-                    }
                     OldConditionTerm::AddressOffsetEqual(left, right) => {
                         identity.push_str("coe(");
                         tasks.push(HavocIdentityTask::Text(")"));

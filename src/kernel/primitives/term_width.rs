@@ -197,7 +197,7 @@ fn expect(
     expected: CarrierWidth,
     term: &OldMachineTerm,
 ) -> Result<(), WidthMismatch> {
-    if let OldMachineTerm::Variable(variable) = term {
+    if let Some(variable) = term.written_variable() {
         return note_variable(*variable, expected);
     }
     match term_width(term)? {
@@ -412,13 +412,15 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
             };
             operands(site, width, &[operand])
         }
-        T::Float32Negate(value) => operands("float32 operator", Bits32, &[value]),
-        T::Float32Binary { left, right, .. } => {
-            operands("float32 operator", Bits32, &[left, right])
-        }
-        T::Float64Negate(value) => operands("float64 operator", Bits64, &[value]),
-        T::Float64Binary { left, right, .. } => {
-            operands("float64 operator", Bits64, &[left, right])
+        T::FloatArithmetic(operation) => {
+            let (site, width) = match operation.format() {
+                crate::kernel::KernelFloatType::Float32 => ("float32 operator", Bits32),
+                crate::kernel::KernelFloatType::Float64 => ("float64 operator", Bits64),
+            };
+            for operand in operation.written_operands() {
+                expect(site, width, operand)?;
+            }
+            Ok(Some(width))
         }
     }
 }
@@ -462,8 +464,10 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
         | cast_term!(UInt64FromInt64, _) => Bits64,
         cast_term!(UInt32From64, _) => Bits32,
         T::Binary { format, .. } | T::Unary { format, .. } => CarrierWidth::native(*format),
-        T::Float32Negate(_) | T::Float32Binary { .. } => Bits32,
-        T::Float64Negate(_) | T::Float64Binary { .. } => Bits64,
+        T::FloatArithmetic(operation) => match operation.format() {
+            crate::kernel::KernelFloatType::Float32 => Bits32,
+            crate::kernel::KernelFloatType::Float64 => Bits64,
+        },
     })
 }
 
@@ -564,8 +568,10 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
                 None
             } else if let Some((format, operation, operands)) = leaf.overflow() {
                 overflow_width_mismatch(format, operation, operands)
-            } else {
+            } else if leaf.comparison().is_some() {
                 condition_width_mismatch(&leaf.native())
+            } else {
+                None
             }
         },
         |children| children.into_iter().flatten().next(),

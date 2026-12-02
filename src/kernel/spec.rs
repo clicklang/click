@@ -2841,7 +2841,7 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
     if variables.contains(&variable) {
         return true;
     }
-    let OldMachineTerm::Variable(load) = term else {
+    let Some(load) = term.written_variable() else {
         // The shared collector covers known Integer-to-machine payloads.  A
         // composite machine expression can still hide a registered load
         // whose pointer carries an Integer, so retain the scope rather than
@@ -3015,7 +3015,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                     integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
                 });
             }
-            if let Some(predicate) = leaf.written_float_predicate() {
+            if let Some(predicate) = leaf.float_predicate() {
                 return predicate.operands().any(|operand| {
                     integer_carrier_in_bitvector(
                         operand.written_operand().expect("float operand"),
@@ -3052,18 +3052,7 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
                 integer_carrier_in_bitvector(left, variable)
                     || integer_carrier_in_bitvector(right, variable)
             }
-            OldConditionTerm::Float32(float_condition)
-            | OldConditionTerm::Float64(float_condition) => {
-                let mut found = false;
-                float_condition.for_each_bitvector_term(|term| {
-                    found |= integer_carrier_in_bitvector(term, variable);
-                });
-                found
-            }
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                integer_carrier_in_algebraic(left, variable)
-                    || integer_carrier_in_algebraic(right, variable)
-            }
+
             OldConditionTerm::AddressOffsetEqual(left, right) => {
                 integer_carrier_in_pointer_offset(left, variable)
                     || integer_carrier_in_pointer_offset(right, variable)
@@ -7392,6 +7381,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
         SpecExpression::Value(value) => vec![SpecExpressionPath {
             value: if budget.machine_result_production_disabled {
                 value.old_form().clone().into()
+            } else if let Some(root) = value.producer_root() {
+                root.into()
             } else {
                 value
                     .value()
@@ -8833,7 +8824,7 @@ pub(crate) fn refine_object_pointer_argument(
         assumptions,
         |facts, pointer| {
             facts.decide_boolean_operand(
-                OldConditionTerm::address_equal(pointer.clone(), Address::null()).producer_view(),
+                StoredConditionTerm::address_equal(&pointer, &Address::null()).producer_view(),
             ) == Some(true)
         },
     )
@@ -8853,9 +8844,9 @@ pub(crate) fn refine_object_pointer_argument_using_facts(
         memory,
         assumptions,
         |facts, pointer| {
-            facts.exact_written_condition_value(&OldConditionTerm::address_equal(
-                pointer.clone(),
-                Address::null(),
+            facts.exact_written_condition_value(&StoredConditionTerm::address_equal(
+                &pointer,
+                &Address::null(),
             )) == Some(true)
         },
     )
@@ -10625,7 +10616,7 @@ fn evaluate_spec_range_fold_body_path_in(
     assumptions: &PureFactContext,
     budget: &mut SpecEvaluation<'_>,
 ) -> ExecutionResult<Option<SpecExpressionPath>> {
-    let constant = |value: &SpecValue| value.machine()?.1.literal()?.as_const();
+    let constant = |value: &SpecValue| value.machine()?.1.written_word32();
     let endpoints = (constant(&start), constant(&end));
     let same_bound = || {
         int32_fold_operand(&start)
@@ -10939,6 +10930,7 @@ fn compound_guard_word<C, W>(
 /// Turn a compound scalar guard into one existing condition without changing
 /// its meaning under ambient facts. Each logical node owns its children once;
 /// the selected value's arms are not copied through the guard tree.
+#[cfg(test)]
 fn compound_spec_value_condition(proposition: &Proposition) -> Option<(StoredConditionTerm, bool)> {
     fold_conditional_guard(proposition, |conjunction, left, right| {
         let word = |value| OldMachineTerm::constant(u32::from(value));
@@ -10967,6 +10959,26 @@ fn conditional_machine_format(
     }
 }
 
+fn native_boolean_conditional(
+    proposition: &Proposition,
+    yes: &OldMachineTerm,
+    no: &OldMachineTerm,
+) -> Option<ProgramValue> {
+    let (guard, expected) = conditional_guard(proposition)?;
+    let (yes, no) = if expected { (yes, no) } else { (no, yes) };
+    let mut import = KernelTermImport::for_exact_field_inputs();
+    let root = KernelTerm::boolean_if([
+        guard.kernel_operand(),
+        import.truth_of_bool_word(yes),
+        import.truth_of_bool_word(no),
+    ]);
+    Some(ProgramValue::of_stored_bool(
+        StoredConditionTerm::from_root(root).expect("Boolean conditional"),
+    ))
+}
+
+/// Written reference for the specification conditional parity tests.
+#[cfg(test)]
 pub(super) fn conditional_spec_value(
     proposition: &Proposition,
     then_value: ProgramValue,
@@ -10988,17 +11000,7 @@ pub(super) fn conditional_spec_value(
     };
     match (then_value, else_value) {
         (ProgramValue::Bool(yes), ProgramValue::Bool(no)) => {
-            let (condition, expected) = guard()?;
-            let (yes, no) = if expected { (yes, no) } else { (no, yes) };
-            let mut import = KernelTermImport::for_exact_field_inputs();
-            let root = KernelTerm::boolean_if([
-                import.stored_condition(&condition),
-                import.truth_of_bool_word(&yes),
-                import.truth_of_bool_word(&no),
-            ]);
-            Some(ProgramValue::of_stored_bool(
-                StoredConditionTerm::from_root(root).expect("Boolean conditional"),
-            ))
+            native_boolean_conditional(proposition, &yes, &no)
         }
         (left, right) => {
             let (left_format, yes) = integer_arm(left)?;
@@ -11056,15 +11058,11 @@ impl SingleCondition {
         }
     }
 
-    pub(super) fn try_written(&self) -> Option<std::borrow::Cow<'_, OldConditionTerm>> {
-        use std::borrow::Cow;
-        Some(match self {
-            Self::Stored(condition) => Cow::Borrowed(condition.try_old_form()?),
-            Self::AlgebraicEqual(left, right) => Cow::Owned(OldConditionTerm::AlgebraicEqual(
-                Box::new(left.old_form().clone()),
-                Box::new(right.old_form().clone()),
-            )),
-        })
+    pub(super) fn try_written(&self) -> Option<&OldConditionTerm> {
+        match self {
+            Self::Stored(condition) => condition.try_old_form(),
+            Self::AlgebraicEqual(..) => None,
+        }
     }
 }
 

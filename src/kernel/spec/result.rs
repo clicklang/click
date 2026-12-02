@@ -62,20 +62,55 @@ impl SpecValue {
         {
             return Err(ExecutionLimit::MixedBoolArms);
         }
-        if !retain {
-            return Ok(conditional_spec_value(
-                proposition,
-                then_value.clone().into_native(),
-                else_value.clone().into_native(),
-            )
-            .map(Self::Native));
-        }
         // Native equality selects the complete left payload, including pointer
         // declaration metadata omitted from equality.
         let same_native_value = || {
             use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
             ProgramStorageKey::for_value(then_value) == ProgramStorageKey::for_value(else_value)
         };
+        if let (Some((left_format, left)), Some((right_format, right))) =
+            (then_value.machine(), else_value.machine())
+        {
+            let Some(format) = conditional_machine_format(left_format, right_format) else {
+                return Ok(None);
+            };
+            if !retain && left_format == right_format && same_native_value() {
+                return Ok(Some(then_value.clone()));
+            }
+            let Some((condition, expected)) = conditional_guard(proposition) else {
+                return Ok((then_value == else_value).then(|| then_value.clone()));
+            };
+            let left = KernelTerm::retained_machine_operand(format, left);
+            let right = KernelTerm::retained_machine_operand(format, right);
+            let (left, right) = if expected {
+                (left, right)
+            } else {
+                (right, left)
+            };
+            let condition = condition.kernel_operand();
+            let result = match condition.node() {
+                KernelTermNode::BoolLiteral(true) => left,
+                KernelTermNode::BoolLiteral(false) => right,
+                _ if !preserve_equal_arms
+                    && crate::kernel::shared_machine_syntax_equal(&left, &right) =>
+                {
+                    left
+                }
+                _ => KernelTerm::machine_if_shared(format, [condition, left, right]),
+            };
+            return Ok(Some(Self::Shared(result)));
+        }
+        if !retain {
+            let left = then_value.clone().into_native();
+            let right = else_value.clone().into_native();
+            return Ok(if left == right {
+                Some(Self::Native(left))
+            } else if let (ProgramValue::Bool(yes), ProgramValue::Bool(no)) = (left, right) {
+                native_boolean_conditional(proposition, &yes, &no).map(Self::Native)
+            } else {
+                None
+            });
+        }
         if is_bool(then_value) && is_bool(else_value) {
             let logical_value = |value: &Self| match value {
                 Self::Native(value) => matches!(value, ProgramValue::Bool(_)),
@@ -126,35 +161,6 @@ impl SpecValue {
             return Ok(left
                 .syntax_equal(right)
                 .then(|| then_value.clone().retain_float_result()));
-        }
-        if let (Some((left_format, left)), Some((right_format, right))) =
-            (then_value.machine(), else_value.machine())
-        {
-            let Some(format) = conditional_machine_format(left_format, right_format) else {
-                return Ok(None);
-            };
-            let Some((condition, expected)) = conditional_guard(proposition) else {
-                return Ok((then_value == else_value).then(|| then_value.clone()));
-            };
-            let left = KernelTerm::retained_machine_operand(format, left);
-            let right = KernelTerm::retained_machine_operand(format, right);
-            let (left, right) = if expected {
-                (left, right)
-            } else {
-                (right, left)
-            };
-            let condition = condition.kernel_operand();
-            let result = match condition.node() {
-                KernelTermNode::BoolLiteral(true) => left,
-                KernelTermNode::BoolLiteral(false) => right,
-                _ if !preserve_equal_arms
-                    && crate::kernel::shared_machine_syntax_equal(&left, &right) =>
-                {
-                    left
-                }
-                _ => KernelTerm::machine_if_shared(format, [condition, left, right]),
-            };
-            return Ok(Some(Self::Shared(result)));
         }
         Ok(same_native_value().then(|| {
             then_value
@@ -670,6 +676,108 @@ mod pointer_observation_tests {
 #[cfg(test)]
 mod condition_output_tests {
     use super::*;
+    #[test]
+    fn specification_capture_keeps_selected_read_and_written_variable_distinct() {
+        use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let variable = crate::kernel::eval::load_variable_for_exact_cell(
+            &point,
+            &Address::null(),
+            LoadKind::Int32,
+            4,
+        );
+        let format = MachineIntegerType::Int32;
+        let word = OldMachineTerm::Variable(variable);
+        let selected = KernelTermImport::default().machine(format, &word);
+        let declared = KernelTerm::from_written_machine_leaf(format, &word).unwrap();
+        assert_ne!(selected, declared);
+
+        for (input, expected) in [
+            (ExecutionValue::Shared(selected.clone()), selected),
+            (ExecutionValue::Native(ProgramValue::Int32(word)), declared),
+        ] {
+            let expression = SpecExpression::Value(input.clone().into());
+            for disabled in [false, true] {
+                let mut budget = ExecutionBudget::new();
+                let mut evaluation = SpecEvaluation::logical(&mut budget);
+                evaluation.machine_result_production_disabled = disabled;
+                let mut paths = evaluate_spec_expression_paths_with_loop_entry_in(
+                    &state,
+                    &expression,
+                    None,
+                    &PureFactContext::new(),
+                    &mut evaluation,
+                )
+                .unwrap();
+                assert_eq!(paths.len(), 1);
+                let result = paths.pop().unwrap().value;
+                if disabled {
+                    assert!(matches!(result, ExecutionValue::Native(_)));
+                    assert_eq!(result.into_native(), input.clone().into_native());
+                } else {
+                    assert_eq!(result.shared(), Some(&expected));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn evaluated_written_machine_leaves_keep_bits_and_variable_in_predicate_arguments() {
+        use MachineIntegerType::*;
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(10994037);
+        let state = ExecutionState::new();
+        for (carrier, written) in [(Int32, UInt32), (UInt64, Int64), (UInt128, UInt128)] {
+            for (word, expected) in [
+                (
+                    OldMachineTerm::Constant {
+                        format: written,
+                        bits: written.format().mask(),
+                    },
+                    crate::kernel::WrittenMachineLeaf::Literal(written, written.format().mask()),
+                ),
+                (
+                    OldMachineTerm::Variable(variable),
+                    crate::kernel::WrittenMachineLeaf::Variable(variable),
+                ),
+            ] {
+                let expression = SpecProposition::Predicate {
+                    name: "written_argument".into(),
+                    arguments: vec![SpecPredicateArgument::Value(SpecExpression::Value(
+                        crate::kernel::wrap_exact_machine_value(carrier, word).into(),
+                    ))],
+                    resource_state_dependent: false,
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let paths = lower_spec_proposition_at_state_with_loop_entry(
+                    &state,
+                    &expression,
+                    None,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                let Proposition::Predicate { arguments, .. } = &paths[0].proposition else {
+                    panic!("predicate output");
+                };
+                let [Term::ExecutionState(_), Term::ProgramValue(argument)] = arguments.as_slice()
+                else {
+                    panic!("evaluated machine argument");
+                };
+                let root = argument.root().expect("typed predicate argument");
+                assert_eq!(root.ty(), &KernelType::Program(carrier.program_type()));
+                assert_eq!(
+                    MachineOperandView::Shared(root).written_leaf(),
+                    Some(expected)
+                );
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+            }
+        }
+    }
+
     #[test]
     fn evaluated_machine_comparisons_retain_roots_and_exact_native_outputs() {
         let _session = crate::kernel::VerificationSession::enter();

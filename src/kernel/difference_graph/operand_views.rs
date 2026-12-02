@@ -204,11 +204,6 @@ impl DifferenceGraph {
         if self.contradictory {
             return None;
         }
-        if format.format().bits() == 64
-            && let (V::Old(a), V::Old(b)) = (a, b)
-        {
-            return self.decide_native_wide_equality(a, b);
-        }
         let mut query = Query::new(self);
         let domains = if format.format().bits() == 32 {
             [Domain::Int32, Domain::UInt32]
@@ -305,25 +300,35 @@ impl DifferenceGraph {
             Relation::LessEqual => false,
             _ => return None,
         };
-        let domain = match view.format {
-            MachineIntegerType::Int32 => Domain::Int32,
-            MachineIntegerType::UInt32 => Domain::UInt32,
-            MachineIntegerType::Int64 => Domain::Int64,
-            MachineIntegerType::UInt64 => Domain::UInt64,
-            _ => return None,
-        };
-        let [lower, upper] = view.operands.each_ref().map(|p| p.operand_view());
+        self.decide_order_operands(
+            order_domain(view.format)?,
+            view.operands
+                .each_ref()
+                .map(|operand| operand.operand_view()),
+            strict,
+        )
+    }
+
+    pub(super) fn decide_order_operands(
+        &self,
+        domain: Domain,
+        [lower, upper]: [V<'_>; 2],
+        strict: bool,
+    ) -> Option<bool> {
+        if self.contradictory {
+            return None;
+        }
         let mut query = Query::new(self);
         if domain == Domain::UInt64
             && let Some((MachineIntegerType::UInt64, op, [a, b])) = lower.binary()
-            && Key::for_format(view.format, a) == Key::for_format(view.format, upper)
+            && Key::for_format(format(domain), a) == Key::for_format(format(domain), upper)
         {
             // `a - a % k` by a nonzero `k`: the remainder is at most `a`.
             if op == MachineBinaryOp::Subtract
                 && !strict
                 && let Some((MachineIntegerType::UInt64, MachineBinaryOp::Remainder, [x, k])) =
                     b.binary()
-                && Key::for_format(view.format, x) == Key::for_format(view.format, a)
+                && Key::for_format(format(domain), x) == Key::for_format(format(domain), a)
                 && query.nonzero(domain, k)
             {
                 return Some(true);
@@ -541,7 +546,14 @@ impl<'a> Query<'a> {
     /// Whether the facts bound `term` above zero. A remainder by a divisor
     /// that may be zero is an opaque value and bounds nothing.
     fn nonzero(&mut self, domain: Domain, term: V<'_>) -> bool {
-        self.interval(domain, term).0 >= 1
+        if self.interval(domain, term).0 >= 1 {
+            return true;
+        }
+        if let Some((Some(node), offset)) = self.resolve(domain, term) {
+            self.depend(Read::Node(node));
+            return self.graph.excludes(node, -offset);
+        }
+        false
     }
 
     fn resolve(&mut self, domain: Domain, term: V<'_>) -> Option<Affine> {
@@ -670,7 +682,11 @@ impl<'a> Query<'a> {
             let decision = condition.constant().or_else(|| {
                 if condition.is_bool_value_form() {
                     None
-                } else if condition.is_integer_comparison() || condition.overflow().is_some() {
+                } else if condition.is_integer_comparison()
+                    || condition.overflow().is_some()
+                    || condition.float_predicate().is_some()
+                    || condition.algebraic_equality().is_some()
+                {
                     self.graph.decide_stored(&condition.stored_field())
                 } else {
                     self.graph.decide(&condition.native())
@@ -1287,10 +1303,23 @@ mod tests {
                 )
                 .unwrap();
                 let before = KernelTermExport::machine_export_count();
+                let expected = Some(matches!(
+                    relation,
+                    CompareRelation::LessThan | CompareRelation::LessEqual
+                ));
                 assert_eq!(
                     graph.decide_shared_order(&view),
-                    graph.decide_stored(&native),
+                    expected,
                     "{ty:?} {relation:?}"
+                );
+                assert_eq!(graph.decide_stored(&native), expected);
+                assert_eq!(
+                    graph.decide_comparison_operands(
+                        ty,
+                        relation,
+                        [V::Old(&left), V::Shared(&right_root)]
+                    ),
+                    expected,
                 );
                 assert_eq!(KernelTermExport::machine_export_count(), before);
             }

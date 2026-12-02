@@ -435,9 +435,7 @@ fn stored_uint8_observation(term: &IntegerTerm) -> Option<num_bigint::BigInt> {
 }
 
 fn literal_word_bits(operand: MachineOperandView<'_>, width: u32) -> Option<u128> {
-    let OldMachineTerm::Constant { format, bits } = operand.literal()? else {
-        return None;
-    };
+    let (format, bits) = operand.written_literal()?.written_bits();
     (format.format().bits() == width).then_some(bits)
 }
 
@@ -735,7 +733,7 @@ fn int32_conditional_guard(guard: BooleanOperandView<'_>) -> Option<bool> {
         {
             Some(true)
         }
-        _ => Some(left.literal()?.as_const()? == right.literal()?.as_const()?),
+        _ => Some(left.written_word32()? == right.written_word32()?),
     }
 }
 
@@ -2126,11 +2124,13 @@ mod tests {
     fn computation_does_not_use_float_reflexivity() {
         let nan = OldMachineTerm::constant(0x7fc00000);
         let goal = Proposition::condition_is(
-            OldConditionTerm::Float32(FloatCondition::Comparison {
-                operator: ComparisonOperator::Equal,
-                left: Box::new(nan.clone()),
-                right: Box::new(nan),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &FloatCondition::Comparison {
+                    operator: ComparisonOperator::Equal,
+                    left: Box::new(nan.clone()),
+                    right: Box::new(nan),
+                },
+            ),
             true,
         );
         assert!(!computes_leaf(&goal));

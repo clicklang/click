@@ -389,6 +389,11 @@ impl Hash for SharedAddress {
 }
 
 impl SharedAddress {
+    /// Exact address spelling, including a local declaration's name and type.
+    pub(in crate::kernel) fn same_written_producer(&self, other: &Self) -> bool {
+        self == other && self.atom().block_payload() == other.atom().block_payload()
+    }
+
     pub(in crate::kernel) fn is_null(&self) -> bool {
         matches!(self.atom(), AddressBase::Concrete(name) if name == "null")
             && matches!(self.offset().node(), KernelAddressOffset::Constant(0))
@@ -728,12 +733,17 @@ mod tests {
         let second = crate::kernel::Pointer::new(produced, ProgramType::UInt8Pointer);
         let forward = StoredConditionTerm::logical_pointer_equal(&first, &second);
         let reverse = StoredConditionTerm::logical_pointer_equal(&second, &first);
-        for (comparison, name, ty) in [
-            (forward, "x", ProgramType::Int32),
-            (reverse, "y", ProgramType::Int64),
-        ] {
+        let x = ("x", ProgramType::Int32);
+        let y = ("y", ProgramType::Int64);
+        for (comparison, declarations) in [(forward, [x, y]), (reverse, [y, x])] {
             assert!(!comparison.root().unwrap().has_cached_native_argument());
-            for address in comparison.operand_view().pointer_addresses().unwrap() {
+            for (address, (name, ty)) in comparison
+                .operand_view()
+                .pointer_addresses()
+                .unwrap()
+                .iter()
+                .zip(declarations)
+            {
                 let AddressBase::AutomaticLocal { binding, .. } = address.atom() else {
                     panic!("expected local block")
                 };
@@ -925,9 +935,10 @@ mod tests {
                 else {
                     panic!("expected a guarded word")
                 };
-                let OldConditionTerm::AddressEqual(left, _) = condition.old_form() else {
-                    panic!("expected the address guard")
-                };
+                let [left, _] = condition
+                    .operand_view()
+                    .written_address_operands()
+                    .expect("address guard");
                 let AddressBase::AutomaticLocal { binding, .. } = &left.base else {
                     panic!("expected the local block")
                 };
@@ -991,7 +1002,7 @@ mod tests {
                     },
                 };
                 let equality =
-                    OldConditionTerm::AlgebraicEqual(Box::new(operand), Box::new(branch.clone()));
+                    crate::kernel::StoredConditionTerm::algebraic_equal(&operand, &branch);
                 let nested = StoredConditionTerm::boolean_equal_raw(
                     equality,
                     StoredConditionTerm::constant(false),
