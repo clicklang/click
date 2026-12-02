@@ -88,7 +88,10 @@ fn exclusive_member_update_and_transfer_scale_over_neighboring_members() {
         let bounds = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::signed_greater_equal(
                 OldMachineTerm::constant(i32::MAX as u32 - size - 1),
-                events.observe_symbolic(&scope).unwrap().written_entry_count(),
+                events
+                    .observe_symbolic(&scope)
+                    .unwrap()
+                    .written_entry_count(),
             ),
             true,
         );
@@ -154,7 +157,10 @@ fn wildcard_helper_birth_does_not_scan_unrelated_imports() {
         let mut bounded = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    entry.observe_symbolic(&scope).unwrap().written_entry_count(),
+                    entry
+                        .observe_symbolic(&scope)
+                        .unwrap()
+                        .written_entry_count(),
                     counter.clone(),
                 ),
                 true,
@@ -218,14 +224,20 @@ fn exact_count_lookup_and_update_do_not_scan_neighboring_members() {
         let selected = description(&pool, &[0]);
         let (_, work) = crate::persistent::measure_persistent_work(|| {
             assert_eq!(
-                events.observe_exact_member(&selected).unwrap().written_entry_count(),
+                events
+                    .observe_exact_member(&selected)
+                    .unwrap()
+                    .written_entry_count(),
                 OldMachineTerm::constant(1)
             );
             let (spent, _) = events
                 .checked_member_exchange(&pool, &selected, false)
                 .unwrap();
             assert_eq!(
-                spent.observe_exact_member(&selected).unwrap().written_entry_count(),
+                spent
+                    .observe_exact_member(&selected)
+                    .unwrap()
+                    .written_entry_count(),
                 OldMachineTerm::constant(0)
             );
         });

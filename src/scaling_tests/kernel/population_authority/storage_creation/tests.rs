@@ -52,7 +52,10 @@ fn opaque_numeric_batch_work_does_not_grow_with_quantity() {
         .unwrap();
     let facts = PureFactContext::new().assume_condition_field(
         crate::kernel::StoredConditionTerm::int32_equal(
-            entry.observe_symbolic(&description).unwrap().written_entry_count(),
+            entry
+                .observe_symbolic(&description)
+                .unwrap()
+                .written_entry_count(),
             OldMachineTerm::constant(0),
         ),
         true,
@@ -929,7 +932,10 @@ fn imported_named_consumption_counts_identities_and_ignores_unrelated_state() {
         let entry = entry
             .import_observable_named_authority(&description)
             .unwrap();
-        let count = entry.observe_symbolic(&description).unwrap().written_entry_count();
+        let count = entry
+            .observe_symbolic(&description)
+            .unwrap()
+            .written_entry_count();
         let (_, work) = crate::persistent::measure_persistent_work(|| {
             assert!(
                 entry
@@ -966,10 +972,7 @@ fn imported_named_consumption_counts_identities_and_ignores_unrelated_state() {
                 0,
                 "a numeric lower bound does not grant member custody"
             );
-            assert_eq!(
-                observed.symbolic_delta,
-                Some((false, 2u32.into()))
-            );
+            assert_eq!(observed.symbolic_delta, Some((false, 2u32.into())));
             assert!(
                 !two.owns_population_member(&description),
                 "named deaths grant no anonymous custody"
@@ -1036,7 +1039,10 @@ fn imported_named_lifecycle_keeps_entry_bounds_and_scales_with_unrelated_imports
                 entry = entry.import_observable_named_authority(&unrelated).unwrap();
             }
             let entry = entry.import_observable_named_authority(&scope).unwrap();
-            let count = entry.observe_symbolic(&scope).unwrap().written_entry_count();
+            let count = entry
+                .observe_symbolic(&scope)
+                .unwrap()
+                .written_entry_count();
             let assumptions = PureFactContext::new().assume_proposition(Proposition::condition_is(
                 StoredConditionTerm::signed_add_overflows(
                     count.clone(),
@@ -1093,10 +1099,7 @@ fn imported_named_lifecycle_keeps_entry_bounds_and_scales_with_unrelated_imports
                 let observed = spent.observe_symbolic(&scope).unwrap();
                 assert_eq!(observed.written_entry_count(), count);
                 assert_eq!(observed.entry_owned_members, 2);
-                assert_eq!(
-                    observed.combined_delta(),
-                    Some((false, 2u32.into()))
-                );
+                assert_eq!(observed.combined_delta(), Some((false, 2u32.into())));
                 if wildcard {
                     let exact_count = spent.observe_exact_member(&exact).unwrap();
                     assert_eq!(exact_count.delta, -2);
