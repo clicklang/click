@@ -1524,6 +1524,18 @@ impl KernelTerm {
         ) {
             return SharedMachineIntegerTerm::from_selected_read_root(*format, operand.clone());
         }
+        if let KernelTermNode::IntegerAddress {
+            address,
+            object_class,
+            ..
+        } = operand.node()
+        {
+            return SharedMachineIntegerTerm::from_selected_address_root(
+                *format,
+                address,
+                object_class,
+            );
+        }
         SharedMachineIntegerTerm::from_shared(*format, operand.clone()).or_else(|| {
             Some(SharedMachineIntegerTerm::intern(
                 *format,
