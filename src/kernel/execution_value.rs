@@ -818,6 +818,10 @@ impl StoredExecutionValue {
         self.0.held_word_fingerprint
     }
 
+    pub(in crate::kernel) fn written_machine_leaf(&self) -> Option<WrittenMachineLeaf> {
+        self.0.value.written_leaf()
+    }
+
     pub fn native_payload(&self) -> Option<&ProgramValue> {
         if self
             .0
@@ -1819,6 +1823,10 @@ impl StoredProgramPayload {
                 written: WrittenMachineProducer::Variable(variable),
                 ..
             } => Some(WrittenMachineLeaf::Variable(*variable)),
+            Self::Machine {
+                written: WrittenMachineProducer::Word(slot),
+                ..
+            } => slot.written_leaf(),
             Self::Machine { .. } => None,
             Self::Value(ExecutionValue::Shared(root)) => {
                 MachineOperandView::Shared(root).written_leaf()
