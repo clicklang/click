@@ -116,6 +116,9 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::FloatArithmetic(operation) => {
                 Self::FloatArithmetic(operation, OnceLock::new())
             }
+            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+                Self::untyped_call(name, arguments.into_iter().map(Self::from))
+            }
             other => match WrittenMachineRead::from_word(other) {
                 Ok(read) => Self::Read(read, OnceLock::new()),
                 Err(other) => Self::Other(other),
@@ -354,14 +357,9 @@ mod tests {
             let exports = KernelTermExport::machine_export_count();
             let (name, slots) = stored.operand_view().word_call().unwrap();
             assert_eq!(name, "f");
-            let (None, nested) = slots.argument(0).unwrap() else {
+            let (None, name, children) = slots.nested_call(0).unwrap() else {
                 panic!("untyped g(x)")
             };
-            assert_eq!(
-                slots.nested_call(0).map(|(ty, name, _)| (ty, name)),
-                Some((None, "g"))
-            );
-            let (name, children) = nested.word_call().unwrap();
             assert_eq!(name, "g");
             let (None, arg) = children.argument(0).unwrap() else {
                 panic!("bare x")
