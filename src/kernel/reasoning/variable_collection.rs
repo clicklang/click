@@ -940,6 +940,14 @@ fn collect_comparison_variables(
                     );
                 }
             }
+            KernelTermNode::Call { .. } => {
+                if collecting_connection_variables() && seen.insert(root.id()) {
+                    let call = root
+                        .machine_conversion_leaf()
+                        .expect("machine call operand");
+                    collect_bitvector_variables(call, variables);
+                }
+            }
             _ if seen.insert(root.id()) => {
                 if let Some(word) = root
                     .retained_machine_input()
