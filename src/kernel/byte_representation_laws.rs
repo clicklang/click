@@ -2,11 +2,16 @@
 //! character reads in the same state; no memory-history search is involved.
 use super::prelude::*;
 
-pub(crate) fn prove_uint32_from_le_bytes(pointer: Pointer) -> Result<Theorem, String> {
+/// The law at `point`, the state the declaration quantifies over, so its
+/// reads are the declaration's own.
+pub(crate) fn prove_uint32_from_le_bytes(
+    pointer: Pointer,
+    point: &ProgramPoint,
+) -> Result<Theorem, String> {
     if pointer.program_type().pointee_type() != Some(ProgramType::UInt32) {
         return Err("uint32_from_le_bytes requires a uint32 pointer".into());
     }
-    let state = ExecutionState::new();
+    let state = ExecutionState::at_point(point);
     let base = SpecExpression::value(ProgramValue::Pointer(pointer.clone()));
     let view = SpecProposition::MemoryLoadable {
         point: SpecPoint::Current,

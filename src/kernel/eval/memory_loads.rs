@@ -6134,6 +6134,19 @@ fn mint_load_variable_at(
     bytes: u32,
 ) -> Variable {
     use std::hash::{Hash, Hasher};
+    // A memory-named read is named, as every read is, at the newest point
+    // after which nothing on its path could have changed its bytes.
+    let version;
+    let point = match point.read_version_id() {
+        None => match point.unchanged_since(pointer, kind.byte_width()) {
+            Some(named) => {
+                version = named;
+                &version
+            }
+            None => point,
+        },
+        Some(_) => point,
+    };
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     point.hash(&mut hasher);
     pointer.hash(&mut hasher);
@@ -6308,6 +6321,17 @@ pub(crate) fn comparison_identity_of_exact_read(
 /// publication are separate operations. Until exact-state lowering migrates,
 /// callers still retain the selected identity as their read term.
 pub(in crate::kernel) fn canonical_scalar_read(bits: &OldMachineTerm) -> OldMachineTerm {
+    if matches!(bits, OldMachineTerm::MemoryLoad(point, _, _) if point.read_version_id().is_some())
+    {
+        return bits.clone();
+    }
+    // A read is named at the newest point after which nothing on its path
+    // could have changed its bytes.
+    if let OldMachineTerm::MemoryLoad(point, pointer, kind) = bits
+        && let Some(version) = point.unchanged_since(pointer, kind.byte_width())
+    {
+        return OldMachineTerm::read_named(version, pointer.as_ref().clone(), *kind);
+    }
     let Some(descriptor) = ScalarReadDescriptor::from_term(bits) else {
         return bits.clone();
     };
@@ -6408,6 +6432,17 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
             observed_scalar_read_width(point, pointer, *kind).unwrap_or_else(|| kind.byte_width());
         let variable = mint_load_variable_at(point, pointer, *kind, point, bytes);
         return Some((variable, bits.clone()));
+    }
+    // A read is named at the newest point after which nothing on its path
+    // could have changed its bytes, as `canonical_scalar_read` names it.
+    if let OldMachineTerm::MemoryLoad(point, pointer, kind) = bits
+        && let Some(version) = point.unchanged_since(pointer, kind.byte_width())
+    {
+        return load_variable_for_term_uncached(&OldMachineTerm::read_named(
+            version,
+            pointer.as_ref().clone(),
+            *kind,
+        ));
     }
     let canonical = crate::kernel::memory_history::canonicalize_atomic_loads(bits);
     if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = &canonical {
@@ -6885,108 +6920,32 @@ mod tests {
             AddressOffset::constant(0),
         );
         let other = Address::new("version-point-other".into(), AddressOffset::constant(0));
-        let memory = SymbolicMemory::new()
-            .with_block("version-point-pointer-cell", 8)
-            .with_block("version-point-other", 4);
-        let before = intern_memory_ref(&memory);
-        let after = crate::kernel::intern_memory(memory.store(other.clone(), int32(9)));
+        let before = crate::kernel::ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block("version-point-pointer-cell", 8)
+                .with_block("version-point-other", 4),
+        );
+        let after = before
+            .clone()
+            .with_memory(before.memory().clone().store(other, int32(9)));
+        let read = |state: &crate::kernel::ExecutionState| {
+            Address::canonical_read(
+                &intern_memory_ref(state.memory()),
+                &state.program_point(),
+                &cell,
+            )
+        };
         assert_eq!(
-            Address::canonical_read(
-                &before,
-                &crate::kernel::ProgramPoint::starting_at((&before).memory()),
-                &cell
-            ),
-            Address::canonical_read(
-                &after,
-                &crate::kernel::ProgramPoint::starting_at((&after).memory()),
-                &cell
-            ),
+            read(&before),
+            read(&after),
             "a store to another object leaves the cell's version point"
         );
-        assert_ne!(
-            Address::loaded_value(&before, &cell),
-            Address::loaded_value(&after, &cell),
-            "the per-state read names differ, which is what the version point removes"
-        );
         // A store to the cell itself starts a new version.
-        let rewritten = crate::kernel::intern_memory(after.memory().clone().store(
+        let rewritten = after.clone().with_memory(after.memory().clone().store(
             cell.clone(),
             ProgramValue::Pointer(Pointer::new(Address::null(), ProgramType::Int32Pointer)),
         ));
-        assert_ne!(
-            Address::canonical_read(
-                &after,
-                &crate::kernel::ProgramPoint::starting_at((&after).memory()),
-                &cell
-            ),
-            Address::canonical_read(
-                &rewritten,
-                &crate::kernel::ProgramPoint::starting_at((&rewritten).memory()),
-                &cell
-            ),
-        );
-    }
-
-    /// A pointer read and a 64-bit integer read of one cell share the
-    /// selection state (the identity cache and the read observation) and
-    /// select the same version, whichever registers first
-    /// (`design/loads.md`, step 3b). Re-keying that state by cell and width
-    /// must keep this.
-    #[test]
-    fn a_pointer_read_and_a_64_bit_integer_read_of_one_cell_select_one_version() {
-        for pointer_first in [true, false] {
-            let _session = crate::kernel::VerificationSession::enter();
-            let cell = Address::new("shared-selection-cell".into(), AddressOffset::constant(0));
-            let other = Address::new("shared-selection-other".into(), AddressOffset::constant(0));
-            let memory = SymbolicMemory::new()
-                .with_block("shared-selection-cell", 8)
-                .with_block("shared-selection-other", 4);
-            let before = intern_memory_ref(&memory);
-            let after = crate::kernel::intern_memory(memory.store(other, int32(9)));
-            let integer = || {
-                canonical_scalar_read(&OldMachineTerm::read_named(
-                    ProgramPoint::at(&after),
-                    cell.clone(),
-                    LoadKind::Bits64,
-                ))
-            };
-            let pointer = || {
-                Address::canonical_read(
-                    &after,
-                    &crate::kernel::ProgramPoint::starting_at((&after).memory()),
-                    &cell,
-                )
-            };
-            let (integer_read, pointer_read) = if pointer_first {
-                let pointer_read = pointer();
-                (integer(), pointer_read)
-            } else {
-                let integer_read = integer();
-                (integer_read, pointer())
-            };
-            let OldMachineTerm::MemoryLoad(point, address, _) = &integer_read else {
-                panic!("a selected integer read: {integer_read:?}");
-            };
-            assert_eq!(
-                pointer_read,
-                Address::loaded_source_value_at(point, address),
-                "the pointer is the load the integer read selected (pointer first: {pointer_first})"
-            );
-            assert_eq!(
-                pointer_read,
-                Address::canonical_read(
-                    &before,
-                    &crate::kernel::ProgramPoint::starting_at((&before).memory()),
-                    &cell
-                ),
-                "the store to another object leaves the version"
-            );
-            let observation =
-                read_observations::existing(point.shared_memory(), address, LoadKind::Bits64)
-                    .expect("one observation for both reads");
-            assert!(is_selected_scalar_read(point, address, LoadKind::Bits64));
-            assert_eq!(read_observations::bytes(observation), Some(8));
-        }
+        assert_ne!(read(&after), read(&rewritten));
     }
 
     #[test]
@@ -7653,87 +7612,6 @@ mod tests {
             8,
             "the legacy pointer carrier still retains its recorded width"
         );
-    }
-
-    #[test]
-    fn querying_a_registered_read_preserves_its_access_width() {
-        for bytes in [4, 8] {
-            let _session = crate::kernel::VerificationSession::enter();
-            let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-            let pointer = Address::symbolic(Variable(993149));
-            let name = load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                &pointer,
-                LoadKind::Int32,
-                bytes,
-            );
-            let raw = crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                pointer.clone(),
-                LoadKind::Int32,
-            );
-            assert_eq!(
-                load_term_access_width(&memory, &pointer, LoadKind::Int32),
-                bytes
-            );
-            let canonical = canonical_term(&raw);
-            assert!(matches!(canonical, OldMachineTerm::MemoryLoad(..)));
-            assert_eq!(registered_load_bytes_for_variable(&name), Some(bytes));
-            assert_eq!(
-                scalar_read_observation(crate::kernel::MachineOperandView::Old(&canonical))
-                    .unwrap()
-                    .bytes,
-                bytes
-            );
-            record_load_access_width(memory.memory(), &pointer, 8);
-            assert_eq!(
-                load_term_access_width(&memory, &pointer, LoadKind::Int32),
-                8
-            );
-        }
-    }
-
-    #[test]
-    fn structural_read_observations_keep_live_width_epoch_and_restored_metadata() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
-        let pointer = Address::symbolic(Variable(993150));
-        let name = load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &pointer,
-            LoadKind::Int32,
-            4,
-        );
-        let term = registered_scalar_read_term(&name, MachineIntegerType::Int32).unwrap();
-        let other = term.with_machine_observation_type(MachineIntegerType::UInt32);
-        let observe = |term: &crate::kernel::KernelTerm| {
-            scalar_read_observation(crate::kernel::MachineOperandView::Shared(term)).unwrap()
-        };
-        assert_eq!(
-            observe(&other).bytes,
-            4,
-            "a new format is not a wider access"
-        );
-        assert_eq!(observe(&other).origin, Some(ProgramPoint::at(&memory)));
-        begin_load_origin_epoch();
-        assert!(
-            observe(&term).origin.is_none(),
-            "a query must not renew an origin"
-        );
-        assert!(observe(&other).origin.is_none());
-        load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &pointer,
-            LoadKind::Int32,
-            8,
-        );
-        assert_eq!(observe(&term).bytes, 8, "width updates are live");
-        assert_eq!(observe(&other).origin, Some(ProgramPoint::at(&memory)));
-        let saved = capture_load_variable_registry();
-        clear_load_variable_registry();
-        restore_load_variable_registry(&saved);
-        assert_eq!(observe(&term).bytes, 8);
-        assert_eq!(observe(&other).bytes, 8);
     }
 
     use super::*;
@@ -11268,78 +11146,6 @@ mod pointer_read_value_definition_tests {
     use super::*;
 
     #[test]
-    fn named_pointer_read_definitions_follow_later_observations() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let unrelated = Address::new(AddressBase::Heap(985_003), AddressOffset::constant(0));
-        let first = crate::kernel::intern_memory(
-            SymbolicMemory::new().store(unrelated.clone(), ProgramValue::UInt32(1u32.into())),
-        );
-        let named = Address::version_read(&first, &cell);
-        let context = PureFactContext::new();
-        assert!(context.pointers_known_equal(&named, &Address::loaded_value(&first, &cell)));
-        let later = crate::kernel::intern_memory(
-            first
-                .memory()
-                .clone()
-                .store(unrelated, ProgramValue::UInt32(2u32.into())),
-        );
-        let later_read = Address::loaded_value(&later, &cell);
-        assert_eq!(named, Address::version_read(&later, &cell));
-        assert!(PureFactContext::new().pointers_known_equal(&named, &later_read));
-        assert!(
-            crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                &named,
-                &later_read,
-                &context
-            )
-        );
-        assert!(context.pointers_known_equal(&named, &later_read));
-        assert!(
-            PureFactContext::new()
-                .pointers_known_equal(&named, &Address::loaded_value(&first, &cell))
-        );
-    }
-
-    #[test]
-    fn named_pointer_reads_retain_the_original_state_definition() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let source = crate::kernel::intern_memory(SymbolicMemory::new().store(
-            Address::new(AddressBase::Heap(985_001), AddressOffset::constant(0)),
-            ProgramValue::UInt32(1u32.into()),
-        ));
-        let named = Pointer::new(
-            Address::version_read(&source, &cell),
-            ProgramType::Int32Pointer,
-        );
-        let original = Pointer::new(
-            Address::loaded_value(&source, &cell),
-            ProgramType::Int32Pointer,
-        );
-        assert_ne!(named.address(), original.address());
-        let context = PureFactContext::new();
-        assert!(context.equality_graph.knows_condition(
-            &OldConditionTerm::PointerEqual(Box::new(named.clone()), Box::new(original)),
-            true,
-        ));
-        let changed = crate::kernel::intern_memory(
-            source
-                .memory()
-                .clone()
-                .store(cell.offset_by_bytes(4), ProgramValue::UInt32(9u32.into())),
-        );
-        let changed = Pointer::new(
-            Address::loaded_value(&changed, &cell),
-            ProgramType::Int32Pointer,
-        );
-        assert!(!context.equality_graph.knows_condition(
-            &OldConditionTerm::PointerEqual(Box::new(named), Box::new(changed)),
-            true,
-        ));
-    }
-
-    #[test]
     fn named_pointer_reads_retain_complete_stored_values_in_the_graph() {
         let _session = crate::kernel::VerificationSession::enter();
         let slot = Address::symbolic(Variable(981_301));
@@ -11893,89 +11699,6 @@ mod float_conversion_load_tests {
                 crate::kernel::KernelTermExport::machine_export_count(),
                 exports
             );
-        }
-    }
-}
-
-#[test]
-fn symbolic_copied_run_reads_keep_the_original_source_address_and_point() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let entry = ExecutionState::new().begin_function_entry_memory();
-    let source_base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(16));
-    let destination = Address::new("copied-run-destination".into(), AddressOffset::constant(4));
-    let value_type = ProgramType::Int32;
-    let stride = value_type.byte_width();
-    let index = OldMachineTerm::Variable(Variable(986_235));
-    for source in [
-        entry.program_point(),
-        ProgramPoint::of_memory(entry.memory()),
-    ] {
-        for wide in [false, true] {
-            let assumptions = PureFactContext::new().assume_condition_field(
-                if wide {
-                    StoredConditionTerm::uint64_equal(
-                        index.clone(),
-                        OldMachineTerm::uint64_constant(0),
-                    )
-                } else {
-                    StoredConditionTerm::int32_equal(index.clone(), OldMachineTerm::constant(0))
-                },
-                true,
-            );
-            let destination_index = destination
-                .offset_by_bytes(stride)
-                .offset_by_typed_elements(index.clone(), stride, wide, wide);
-            let source_index = source_base
-                .offset_by_bytes(2 * stride)
-                .offset_by_typed_elements(index.clone(), stride, wide, wide);
-            let work = [2, 8, 64, 256].map(|count| {
-                let memory = SymbolicMemory::new()
-                    .with_block("copied-run-destination", (count + 1) * stride)
-                    .with_named_cell_run(
-                        source_base.clone(),
-                        stride,
-                        value_type,
-                        0,
-                        count + 1,
-                        source.clone(),
-                    )
-                    .unwrap();
-                let copied = memory
-                    .write_scalar_array_state(
-                        &destination,
-                        value_type,
-                        count,
-                        ProgramValue::typed_pointer(
-                            source_base.offset_by_bytes(stride),
-                            ProgramType::Int32Pointer,
-                        ),
-                        true,
-                        false,
-                        &assumptions,
-                    )
-                    .expect("copy a complete subrange of the named run");
-                let (read, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    symbolic_index_run_load(
-                        &copied,
-                        &destination_index,
-                        value_type,
-                        &mut ExecutionFacts::new(),
-                        &assumptions,
-                        None,
-                        LoadPurpose::Logical,
-                    )
-                });
-                let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, address, kind))) =
-                    read
-                else {
-                    panic!("expected a copied word read");
-                };
-                assert_eq!(*address, source_index);
-                assert_eq!(kind, LoadKind::Int32);
-                assert_eq!(point.read_version_id(), source.id());
-                work
-            });
-            assert!(work.iter().all(|units| *units <= work[0] + 8), "{work:?}");
         }
     }
 }

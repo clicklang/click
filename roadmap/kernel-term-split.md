@@ -1069,7 +1069,7 @@ The Boolean side of a typed cast or conditional already has a stored guard.
 | 19 | Migrate range folds. | Construction, rewriting and checking preserve the binders, bounds, initial value and body under typed storage. Remove the old fold builder and traversal. |
 | 20 | Migrate machine-valued algebraic matches. | Typed match arms preserve binding scope, refusal and checked reduction. Remove the old match builder and traversal. |
 | 21 | Close machine storage and identity. | Remove old machine operands from stored values, argument slots, observation inputs and map keys. Replace written payloads with the producer data needed for replay and raising. Test equal-key producers and branch isolation. |
-| 22 | Close cross-family machine consumers. | Equality and difference graphs, variable collection, substitution, and proof rewriting operate on typed views. Delete their old whole-tree entry points. Split by subsystem if any requires its own PR. |
+| 22 | Close cross-family machine consumers. | Completed. Equality [history](https://github.com/clicklang/click/pull/4940), [queries](https://github.com/clicklang/click/pull/4949) and [admission](https://github.com/clicklang/click/pull/4992) use typed operands. [Replay](https://github.com/clicklang/click/pull/5010) preserves the cited read and its width, and [pointer registration](https://github.com/clicklang/click/pull/5024) recognizes named reads inside arithmetic. [Difference constraints](https://github.com/clicklang/click/pull/4967) preserve operand order. [Variable collection](https://github.com/clicklang/click/pull/4976), [substitution](https://github.com/clicklang/click/pull/4981) through [execution state](https://github.com/clicklang/click/pull/5004), [ordinary and checked rewriting](https://github.com/clicklang/click/pull/4986), and [exact rewriting](https://github.com/clicklang/click/pull/4998) use typed views. The old whole-tree entry points are gone. |
 | 23 | Close remaining machine frontend and certificate boundaries. | Language and surface lowering produce typed handles. Diagnostics, raising, certification and replay consume them. Migrate remaining fixtures and delete the boundary exporters. |
 | 24 | Delete `OldMachineTerm`. | Remove the enum, legacy operand alternatives, structural old-tree caches and remaining compatibility constructors. All targets compile with both old types gone. |
 | 25 | Validate retirement on the full repository. | Run the integration gate, regular-corpus fact-stability audit, round-trip census and scaling checks below. Record results and resolve representation regressions before closing the migration. |
@@ -1096,13 +1096,33 @@ Step 22 consumes the selected operand and premise together.
 [graph query handoff](https://github.com/clicklang/click/pull/4949#issuecomment-7329361113)
 
 A pending thread creation keeps its selected status word through memory deltas
-and substitution. Its zero and nonzero outcomes select the existing success
-and failure states. [Substitution interface](https://github.com/clicklang/click/pull/4981#issuecomment-7331176601)
+and substitution. Zero and nonzero statuses select the existing success and
+failure states. The substitution visitor maps the stored word directly.
+[Status mapper and caller](https://github.com/clicklang/click/pull/4981#issuecomment-7334340362)
 
-The [retained status and citation indexes](https://github.com/clicklang/click/pull/4966)
-are on master. A word-only call with an unsized argument also stores the
-written literal bits, thread leaf or counted application in its selected slot.
-Looking up the call identity leaves those slots’ compatibility outputs cold.
+A word-only call with an unsized argument stores the written literal bits,
+thread leaf or counted application in its selected slot. Looking up the call
+leaves the slots’ compatibility outputs cold. A count stored in a memory cell
+or a machine observation retains the slice application that produced it.
+[PR 4999](https://github.com/clicklang/click/pull/4999),
+[PR 5013](https://github.com/clicklang/click/pull/5013)
+
+Guided int32 instantiation keeps the chosen candidate’s written read point.
+Signed 32-bit and unsigned 64-bit proof bounds use typed scalar keys. Their
+pointer-translation reader looks up just the selected operand.
+[PR 5007](https://github.com/clicklang/click/pull/5007),
+[PR 5013](https://github.com/clicklang/click/pull/5013)
+
+Stored mixed machine calls keep the selected application slots. Two calls
+with the same numeric argument can each raise the read point supplied by
+their own program-value argument.
+[PR 5019](https://github.com/clicklang/click/pull/5019)
+
+Unsized word slots now retain integer addresses, Integer conversions, and
+floating operations directly. Stored conversions keep the written destination
+and the separate program carrier. The null-address reading and the conversion
+replay both use the selected producer.
+[PR 5023](https://github.com/clicklang/click/pull/5023)
 
 Step 21 remains open for stored compound values, observation inputs and the
 remaining machine-keyed maps.

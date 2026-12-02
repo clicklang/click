@@ -1,8 +1,8 @@
-# An empty match interface rejoins a constructor-dependent resource proof
+# A bare match rejoins a constructor-dependent resource proof
 
 Each arm opens the cell under its constructor, steps the load, and restores
-the cell. Opening requires the constructor. The empty interface rejoins the
-arms without exporting facts about either constructor.
+the cell. Opening requires the constructor. The arms rejoin after the load. The constructor fields remain local
+to their arms.
 
 ```c filename=proof_match_arms_rejoin.c
 struct cell { int32 value; };
@@ -41,7 +41,7 @@ int32 peek(struct cell* node) {
     ensures result == node->value;
 } by {
     step();
-    match c.model ensuring {} {
+    match c.model {
         Sign::Neg(value) => {
             with(c) { step(); }
         },

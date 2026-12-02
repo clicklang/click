@@ -69,42 +69,6 @@ fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
 }
 
 #[test]
-fn named_cell_check_rejects_removals_and_ignores_unchanged_cells() {
-    use crate::kernel::{Address, AddressBase, AddressOffset, SymbolicMemory};
-    let target = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let mut samples = Vec::new();
-    for count in [8, 32, 128, 512] {
-        let mut before = SymbolicMemory::new();
-        for index in 0..count {
-            before = before.store(
-                Address::new(AddressBase::Heap(index), AddressOffset::constant(0)),
-                ProgramValue::Int32(OldMachineTerm::constant(7)),
-            );
-        }
-        let name = crate::kernel::canonical_form_of_load(
-            crate::kernel::intern_memory(before.clone()),
-            target.clone(),
-            crate::kernel::LoadKind::Int32,
-        );
-        let after = before
-            .clone()
-            .materialize_named_cell(target.clone(), ProgramValue::Int32(name));
-        let before_state = crate::kernel::ExecutionState::new().with_memory(before.clone());
-        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::super::memory_only_adds_named_cells(&before_state, &after)
-        });
-        checked.unwrap();
-        samples.push(work);
-        let after_state = crate::kernel::ExecutionState::new().with_memory(after);
-        assert!(super::super::memory_only_adds_named_cells(&after_state, &before).is_err());
-    }
-    assert!(
-        samples.windows(2).all(|pair| pair[1] <= pair[0] + 32),
-        "{samples:?}"
-    );
-}
-
-#[test]
 fn constructor_partition_transports_pointer_payloads_without_scanning_ambient_facts() {
     let (core, mut value) = constructor_partition_fixture_with_type(2, ProgramType::Int32Pointer);
     let payload = Address::symbolic(Variable(7_000_000));

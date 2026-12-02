@@ -8,6 +8,47 @@ fn hash(value: &impl Hash) -> u64 {
     state.finish()
 }
 
+#[test]
+fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
+    let _session = VerificationSession::enter();
+    for (format, carrier, bits) in [
+        (
+            KernelFloatType::Float32,
+            MachineIntegerType::UInt32,
+            0x7fc0_0001u128,
+        ),
+        (
+            KernelFloatType::Float64,
+            MachineIntegerType::UInt64,
+            0x7ff8_0000_0000_0001,
+        ),
+    ] {
+        let literal = OldMachineTerm::literal_word(carrier, bits);
+        let operation = format.written_negate(&literal);
+        let OldMachineTerm::FloatArithmetic(selected) = &operation else {
+            panic!("float operation")
+        };
+        let root = selected.root();
+        for word in [
+            operation,
+            literal,
+            OldMachineTerm::Variable(Variable(997550)),
+        ] {
+            let original = match format {
+                KernelFloatType::Float32 => ProgramValue::Float32(word),
+                KernelFloatType::Float64 => ProgramValue::Float64(word),
+            };
+            let stored = RetainedProgramValue::from(original.clone());
+            let recorded = stored.root().expect("typed float producer");
+            if matches!(recorded.node(), KernelTermNode::FloatNegate { .. }) {
+                assert_eq!(recorded.id(), root.id());
+            }
+            assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
+            assert_eq!(stored.old_form(), &original);
+        }
+    }
+}
+
 fn retained(value: &ProgramValue) -> StoredExecutionValue {
     let root = KernelTermImport::default().argument(&PureFunctionArgument::Value(value.clone()));
     ExecutionValue::Shared(root).into()

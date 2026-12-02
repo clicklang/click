@@ -1,7 +1,7 @@
 # A proof `if` exports a shared fact without stepping
 
 The `if` splits on the sign of `x` between two C statements. Both arms prove
-the `ensuring` fact. The remaining statements run once from the joined state.
+the same fact. The remaining statements run once from the joined state.
 
 ```c filename=proof_if_arms_rejoin.c
 int32 bump(int32 x) {
@@ -21,11 +21,12 @@ int32 bump(int32 x) {
 } by {
     step();
     step();
-    if x <= 0 ensuring { fact x <= 0 or x > 0; } then {
+    if x <= 0 {
         have x <= 0 or x > 0;
     } else {
         have x <= 0 or x > 0;
     }
+    have x <= 0 or x > 0;
     step();
     step();
     close();

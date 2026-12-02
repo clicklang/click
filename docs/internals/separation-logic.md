@@ -324,13 +324,12 @@ the checked descriptions of the joined state. They should cost work
 proportional to arm contributions and the written interface, with no
 search for additional facts or scan of the inherited memory or facts.
 
-The common-fact rule already applies to several joins, including loop exits
-and logical joins after return. The first implementation of `finish()`
-handles a direct C branch arm at its shared continuation in a function
-proof. Extending it and sharing the `ensuring` rule across all six
-tactics remain design targets. Changing the defaults for bare splits
-would also change which arm proofs can rely on path-specific facts and
-which proofs run the continuation once.
+Bare `if`, `cases`, and `match` in function proofs rejoin when their
+arms meet at a live program point. They can also join proof-only arms on
+the shared returned state. `finish()` currently handles a direct C
+branch arm at its shared continuation. Loop exits already retain their
+common facts. Extending goal routing and the written interface across
+loop and call outcomes as well as pure proofs remains part of this design.
 See [the current tactic reference](../reference/tactics/index.md#what-facts-survive-a-join).
 
 ## Observable facts

@@ -1333,6 +1333,19 @@ impl StoredProgramPayload {
         let ExecutionValue::Native(native) = value else {
             return Self::Value(value);
         };
+        if let Some(FloatOperandView::Native(format, word)) = FloatOperandView::from_value(&native)
+        {
+            let root = match word {
+                OldMachineTerm::FloatArithmetic(operation) if operation.format() == format => {
+                    operation.root()
+                }
+                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {
+                    KernelTermImport::default().float(format, word)
+                }
+                _ => return Self::Value(native.into()),
+            };
+            return Self::Value(root.into());
+        }
         let program_type = native.program_type();
         let (crate::kernel::integer_c_value!(word)) = native else {
             return Self::Value(native.into());
@@ -1523,6 +1536,41 @@ impl RetainedProgramValue {
                 ),
             },
         }
+    }
+
+    /// A supplied native word can still be compared by reference without
+    /// asking a retained producer to construct a compatibility output.
+    pub(in crate::kernel) fn native_machine_input(&self) -> Option<&OldMachineTerm> {
+        match &self.0.value {
+            StoredProgramPayload::Value(ExecutionValue::Native(
+                crate::kernel::integer_c_value!(word),
+            )) => Some(word),
+            _ => None,
+        }
+    }
+
+    pub(in crate::kernel) fn written_machine_atom(&self) -> Option<storage_keys::ScalarAtom> {
+        use storage_keys::ScalarAtom;
+        match &self.0.value {
+            StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Read(read),
+                ..
+            } => {
+                let (load, kind) = read.identity();
+                Some(ScalarAtom::Read(load, kind))
+            }
+            StoredProgramPayload::Value(ExecutionValue::Shared(root))
+                if let KernelTermNode::ApplicationCount(count) = root.node() =>
+            {
+                Some(ScalarAtom::ApplicationCount(count.application.identity()))
+            }
+            _ => self.written_machine_leaf().map(ScalarAtom::written),
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_written_machine_output(&self) -> bool {
+        matches!(&self.0.value, StoredProgramPayload::Machine { output, .. } if output.get().is_some())
     }
 
     pub(in crate::kernel) fn written_machine_leaf(&self) -> Option<WrittenMachineLeaf> {

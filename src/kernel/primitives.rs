@@ -16129,7 +16129,7 @@ pub(crate) struct Int32LeAndNeqStrictEvidence {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct ForallInt32InstantiationEvidence {
     pub(crate) quantified: Proposition,
-    pub(crate) argument: OldMachineTerm,
+    pub(crate) argument: StoredMachineTerm,
     pub(crate) guard_premises: Vec<Proposition>,
 }
 
