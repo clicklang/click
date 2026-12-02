@@ -444,7 +444,7 @@ impl MachineBinaryOp {
 
     /// Evaluate two 32-bit word patterns. Signed left-shift overflow is a
     /// separate language obligation; the term itself shifts the word.
-    pub(super) fn evaluate_word32(
+    pub(in crate::kernel) fn evaluate_word32(
         self,
         format: MachineIntegerType,
         left: u32,
