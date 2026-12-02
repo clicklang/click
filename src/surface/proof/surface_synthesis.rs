@@ -3010,6 +3010,26 @@ fn synthesize_surface_atomic_proposition(
             bound_variables,
         );
     }
+    if let Proposition::ConditionIs(condition, true) = proposition
+        && let Some((
+            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [left, right],
+        )) = condition.producer_view().comparison()
+        && let Some(variable) = left.written_input_view().variable()
+        && crate::kernel::is_load_variable(variable)
+        && let Some((point, pointer, kind)) = right.written_read_parts()
+        && crate::kernel::registered_load_kind_for_variable(variable) == Some(kind)
+    {
+        return synthesize_load_defining_equation(
+            variable,
+            point,
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
     let machine_comparison = proposition.written_machine_comparison();
     // A `bool` local's truth, C's test `w != 0` at `uint8` of its carrier:
     // the claim on the local, `w` or `not w`, which is what a claim on it
@@ -3027,27 +3047,6 @@ fn synthesize_surface_atomic_proposition(
         } else {
             claim
         });
-    }
-    if let Some((
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-        CompareRelation::Equal,
-        [
-            OldMachineTerm::RetainedVariable(variable),
-            OldMachineTerm::MemoryLoad(memory, pointer, kind),
-        ],
-        true,
-    )) = machine_comparison
-        && crate::kernel::is_load_variable(variable.variable())
-        && crate::kernel::registered_load_kind_for_variable(variable.variable()) == Some(*kind)
-    {
-        return synthesize_load_defining_equation(
-            variable.variable(),
-            memory,
-            pointer,
-            parameter_binding,
-            state,
-            bound_variables,
-        );
     }
     if let Proposition::Equal(Term::Algebraic(left), Term::Algebraic(right)) = proposition {
         let raise = |value: &crate::kernel::StoredAlgebraicTerm| match value.root() {
