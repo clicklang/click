@@ -1110,9 +1110,10 @@ pub(super) struct MemoryFactEntries {
     bound_coordinates: Option<(Address, SharedMachineIntegerTerm)>,
 }
 impl MemoryFactEntries {
-    /// Nominate one whole-range supplier. Fragment starts, fragment chains,
-    /// and incident order premises belong to composition/search, not this
-    /// single-owner query. The consumer checks the nominated entry once.
+    /// Nominate one whole-range supplier using an indexed footprint, covering
+    /// interval, or a unique start witness. Fragment chains and ambiguous
+    /// premise buckets are left to composition/search. The consumer checks
+    /// the nominated entry once.
     pub(super) fn single_supplier(&self) -> Option<ResourceEntryId> {
         crate::instrumentation::record_deterministic_work(1);
         let index = &self.index;
@@ -1197,8 +1198,48 @@ impl MemoryFactEntries {
         if !index.points_initialized {
             return None;
         }
-        ResourceContext::sole_access_supplier(index, &start_pointer, self.owned)
-            .or_else(|| ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned))
+        self.sole_ordered_start_supplier().or_else(|| {
+            ResourceContext::sole_access_supplier(index, &start_pointer, self.owned).or_else(|| {
+                ResourceContext::sole_affine_supplier(index, &start_pointer, self.owned)
+            })
+        })
+    }
+
+    fn sole_ordered_start_supplier(&self) -> Option<ResourceEntryId> {
+        use crate::kernel::machine_integer::Relation;
+
+        let (base, start) = self.bound_coordinates.as_ref()?;
+        let start = start.operand_view();
+        if start.word32_constant().is_some() {
+            return None;
+        }
+        let bound = self
+            .assumptions
+            .checked_order_bounds
+            .sole_symbolic_signed_lower_bound(start)?;
+        let [lower, upper] = &bound.operands;
+        let graph = &self.index.graph;
+        if !graph.are_int32_equal(upper.operand_view(), start) {
+            return None;
+        }
+        // A direct i < j can name the residual at i + 1. This only
+        // nominates an occurrence; the caller still checks its coverage.
+        let class = graph.indexed_address_class(
+            base,
+            lower.operand_view(),
+            bound.relation == Relation::Less,
+            self.range.element_width(),
+        )?;
+        let bucket = self.index.points.classes.get(&class)?;
+        let entries = if self.owned || !bucket.owners.is_empty() {
+            &bucket.owners
+        } else {
+            &bucket.entries
+        };
+        if entries.len() != 1 {
+            return None;
+        }
+        entries.iter().next().copied()
     }
 
     #[cfg(test)]
