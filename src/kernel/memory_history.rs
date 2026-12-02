@@ -6538,7 +6538,7 @@ fn transport_float_predicate(
 ) -> Option<KernelTerm> {
     let mut import = KernelTermImport::for_exact_field_inputs();
     predicate.try_rewrite(|operand| {
-        if operand.written_literal_bits().is_some() || operand.is_call() {
+        if operand.literal().is_some() || operand.is_call() {
             return Some(operand.retained_operand());
         }
         let mapped =
