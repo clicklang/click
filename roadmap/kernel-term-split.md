@@ -1316,6 +1316,10 @@ A symbolic population batch keeps its selected quantity in stored machine
 form. Count observation and custody transfer use the quantity from the
 selected branch, including its original read point.
 
+Opaque population imports retain entry counts, symbolic member quantities,
+and deltas. Replaying an equal-key import keeps the count read first admitted
+in that branch. Variable lookup reads the retained declaration directly.
+
 A mixed application nested in an unsized word slot retains its name and
 individual argument slots. A scalar storage key reads the retained slots,
 and explicit output recovers the selected application's written read points.
