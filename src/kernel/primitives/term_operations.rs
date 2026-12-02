@@ -690,48 +690,6 @@ impl OldMachineTerm {
         float64_bits_as_const(self)
     }
 
-    pub(crate) fn float32_negate(value: Self) -> Self {
-        match float32_bits_as_const(&value) {
-            Some(value) => Self::constant(value ^ 0x8000_0000),
-            None => Self::Float32Negate(Box::new(value)),
-        }
-    }
-
-    pub(crate) fn float64_negate(value: Self) -> Self {
-        match float64_bits_as_const(&value) {
-            Some(value) => Self::uint64_constant(value ^ 0x8000_0000_0000_0000),
-            None => Self::Float64Negate(Box::new(value)),
-        }
-    }
-
-    pub(crate) fn float32_binary(left: Self, right: Self, operator: FloatBinaryOperator) -> Self {
-        match (float32_bits_as_const(&left), float32_bits_as_const(&right)) {
-            (Some(left), Some(right)) => {
-                Self::constant(
-                    float_binary_bits(u64::from(left), u64::from(right), 8, 23, operator) as u32,
-                )
-            }
-            _ => Self::Float32Binary {
-                operator,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
-        }
-    }
-
-    pub(crate) fn float64_binary(left: Self, right: Self, operator: FloatBinaryOperator) -> Self {
-        match (float64_bits_as_const(&left), float64_bits_as_const(&right)) {
-            (Some(left), Some(right)) => {
-                Self::uint64_constant(float_binary_bits(left, right, 11, 52, operator))
-            }
-            _ => Self::Float64Binary {
-                operator,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
-        }
-    }
-
     pub fn var(var: Variable) -> Self {
         Self::Variable(var)
     }
@@ -748,6 +706,7 @@ impl OldMachineTerm {
             native_constant!(_, _) => None,
 
             bits32_constant!(value) => Some(constant_u32(*value)),
+            Self::FloatArithmetic(_) => None,
             Self::Variable(_)
             | Self::MemoryLoad(_, _, _)
             | Self::IntegerAddress(_, _)
@@ -765,11 +724,7 @@ impl OldMachineTerm {
             | cast_term!(UInt64FromInt32, _)
             | cast_term!(UInt64FromInt64, _)
             | crate::kernel::binary_wide_term!(..)
-            | crate::kernel::unary_wide_term!(..)
-            | Self::Float32Negate(_)
-            | Self::Float32Binary { .. }
-            | Self::Float64Negate(_)
-            | Self::Float64Binary { .. } => None,
+            | crate::kernel::unary_wide_term!(..) => None,
             Self::Binary {
                 format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                 op,
@@ -1440,18 +1395,13 @@ enum DecodedFloat {
 fn float32_bits_as_const(term: &OldMachineTerm) -> Option<u32> {
     match term {
         bits32_constant!(value) => Some(constant_u32(*value)),
-        OldMachineTerm::Float32Negate(value) => Some(float32_bits_as_const(value)? ^ 0x8000_0000),
-        OldMachineTerm::Float32Binary {
-            operator,
-            left,
-            right,
-        } => Some(float_binary_bits(
-            u64::from(float32_bits_as_const(left)?),
-            u64::from(float32_bits_as_const(right)?),
-            8,
-            23,
-            *operator,
-        ) as u32),
+        OldMachineTerm::FloatArithmetic(operation)
+            if operation.format() == crate::kernel::KernelFloatType::Float32 =>
+        {
+            crate::kernel::FloatOperandView::Shared(&operation.root())
+                .closed_arithmetic_bits()
+                .map(|bits| bits as u32)
+        }
         OldMachineTerm::If {
             condition,
             then_term,
@@ -1468,20 +1418,11 @@ fn float32_bits_as_const(term: &OldMachineTerm) -> Option<u32> {
 fn float64_bits_as_const(term: &OldMachineTerm) -> Option<u64> {
     match term {
         uint64_constant!(value) => Some(constant_u64(*value)),
-        OldMachineTerm::Float64Negate(value) => {
-            Some(float64_bits_as_const(value)? ^ 0x8000_0000_0000_0000)
+        OldMachineTerm::FloatArithmetic(operation)
+            if operation.format() == crate::kernel::KernelFloatType::Float64 =>
+        {
+            crate::kernel::FloatOperandView::Shared(&operation.root()).closed_arithmetic_bits()
         }
-        OldMachineTerm::Float64Binary {
-            operator,
-            left,
-            right,
-        } => Some(float_binary_bits(
-            float64_bits_as_const(left)?,
-            float64_bits_as_const(right)?,
-            11,
-            52,
-            *operator,
-        )),
         OldMachineTerm::If {
             condition,
             then_term,

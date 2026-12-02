@@ -345,16 +345,13 @@ pub(in crate::surface) fn evaluate_bitvector_constant(term: &OldMachineTerm) -> 
         }
 
         bits32_constant!(value) => Some(constant_u32(*value)),
+        OldMachineTerm::FloatArithmetic(_) => None,
         OldMachineTerm::Variable(_)
         | int64_constant!(_)
         | uint64_constant!(_)
         | native_constant!(_, _)
         | crate::kernel::binary_wide_term!(..)
         | crate::kernel::unary_wide_term!(..)
-        | OldMachineTerm::Float32Negate(_)
-        | OldMachineTerm::Float32Binary { .. }
-        | OldMachineTerm::Float64Negate(_)
-        | OldMachineTerm::Float64Binary { .. }
         | OldMachineTerm::RangeFold { .. }
         | OldMachineTerm::PureFunctionApplication { .. }
         | OldMachineTerm::ClickFunctionApplication { .. }

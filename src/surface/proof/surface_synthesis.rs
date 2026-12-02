@@ -1138,11 +1138,11 @@ fn bitvector_term_exceeds_depth_limit_from(root: &OldMachineTerm, depth: usize) 
                 pending.push((left, depth + 1));
                 pending.push((right, depth + 1));
             }
-            OldMachineTerm::Float32Binary { left, right, .. }
-            | OldMachineTerm::Float64Binary { left, right, .. } => {
-                pending.push((left, depth + 1));
-                pending.push((right, depth + 1));
-            }
+            OldMachineTerm::FloatArithmetic(operation) => pending.extend(
+                operation
+                    .written_operands()
+                    .map(|operand| (operand, depth + 1)),
+            ),
             crate::kernel::unary_machine_term!(value) => {
                 pending.push((value, depth + 1));
             }
@@ -6544,10 +6544,7 @@ fn synthesize_surface_bitvector(
         ))),
         // Floating-point operation terms are not integer surface fragments;
         // callers that need them retain the original C expression instead.
-        OldMachineTerm::Float32Negate(_)
-        | OldMachineTerm::Float32Binary { .. }
-        | OldMachineTerm::Float64Negate(_)
-        | OldMachineTerm::Float64Binary { .. } => None,
+        OldMachineTerm::FloatArithmetic(_) => None,
         OldMachineTerm::IntegerAddress(pointer, _) => {
             let pointer =
                 synthesize_surface_pointer(pointer, parameter_binding, state, bound_variables)?;

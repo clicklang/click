@@ -83,7 +83,7 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
         let _session = VerificationSession::enter();
         let mut source = OldMachineTerm::Variable(Variable(995953));
         for _ in 0..depth {
-            source = OldMachineTerm::Float32Negate(Box::new(source));
+            source = crate::kernel::KernelFloatType::Float32.written_negate(&source);
         }
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "numeric_boundary".into(),
