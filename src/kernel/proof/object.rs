@@ -1836,7 +1836,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         value: &crate::kernel::AlgebraicTerm,
         order: &[usize],
     ) -> Result<Self, &'static str> {
-        let (goal, obligations) = self.proposition_match_obligations(value, order)?;
+        let (goal, facts) = self
+            .focused_proposition()
+            .ok_or("match requires a proposition goal")?;
+        let obligations =
+            Self::proposition_match_obligations(value, order, goal.proposition(), facts)?;
         fn conjunction(items: &[Proposition]) -> Proposition {
             if let [only] = items {
                 return only.clone();
@@ -1858,6 +1862,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         &self,
         value: &crate::kernel::AlgebraicTerm,
         order: &[usize],
+        frontier_presentation: Option<P>,
     ) -> Result<
         (
             Self,
@@ -1865,12 +1870,32 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         ),
         &'static str,
     > {
-        let (goal, obligations) = self.proposition_match_obligations(value, order)?;
         let parent = self
             .state
             .open_branches
             .get(self.focused_branch)
             .ok_or("match requires an open proposition goal")?;
+        let frontier_goal;
+        let goal = match &parent.obligation {
+            ProofObligation::Proposition(goal) => goal,
+            ProofObligation::Frontier(_) if parent.state.execution.is_none() => {
+                // A fact-only match uses the constructor introductions but
+                // has no goal to prove after those introductions have run.
+                let value = crate::kernel::Term::Algebraic(value.clone().into());
+                frontier_goal = super::PropositionObligation::new(
+                    Proposition::Equal(value.clone(), value),
+                    frontier_presentation.ok_or("match frontier has no presentation")?,
+                );
+                &frontier_goal
+            }
+            _ => return Err("match requires a fixed-state frontier or proposition goal"),
+        };
+        let obligations = Self::proposition_match_obligations(
+            value,
+            order,
+            goal.proposition(),
+            &parent.state.facts,
+        )?;
         let arms = obligations
             .into_iter()
             .map(|proposition| {
@@ -1915,24 +1940,16 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
     }
 
     fn proposition_match_obligations(
-        &self,
         value: &crate::kernel::AlgebraicTerm,
         order: &[usize],
-    ) -> Result<
-        (
-            &super::PropositionObligation<P, Arc<OutcomeProofState<S>>>,
-            Vec<Proposition>,
-        ),
-        &'static str,
-    > {
-        let (goal, facts) = self
-            .focused_proposition()
-            .ok_or("match requires a proposition goal")?;
+        goal: &Proposition,
+        facts: &PureFactStore,
+    ) -> Result<Vec<Proposition>, &'static str> {
         let equality = Proposition::Equal(
             crate::kernel::Term::Algebraic(value.clone().into()),
             crate::kernel::Term::Algebraic(value.clone().into()),
         );
-        let reserved = crate::kernel::proposition_variables(goal.proposition())
+        let reserved = crate::kernel::proposition_variables(goal)
             .into_iter()
             .chain(crate::kernel::proposition_variables(&equality))
             .collect();
@@ -1958,16 +1975,13 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         {
             return Err("match must cover every constructor exactly once");
         }
-        let obligations = order
+        order
             .iter()
             .map(|&index| {
                 let (case, binders) = &cases[index];
                 crate::instrumentation::record_deterministic_work(1 + binders.len());
                 binders.iter().rev().try_fold(
-                    Proposition::Implies(
-                        Box::new(case.clone()),
-                        Box::new(goal.proposition().clone()),
-                    ),
+                    Proposition::Implies(Box::new(case.clone()), Box::new(goal.clone())),
                     |body, (var, sort)| {
                         crate::kernel::quantifiers::close_forall(
                             Default::default(),
@@ -1979,8 +1993,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
                     },
                 )
             })
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok((goal, obligations))
+            .collect()
     }
 
     /// Open the exact conjuncts without introducing either as an assumption.
@@ -2043,9 +2056,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             .open_branches
             .get(self.focused_branch)
             .ok_or(PropositionSplitError::Completed)?;
-        let ProofObligation::Proposition(goal) = &branch.obligation else {
-            return Err(PropositionSplitError::NotProposition);
-        };
+        match &branch.obligation {
+            ProofObligation::Proposition(_) => {}
+            ProofObligation::Frontier(_) if branch.state.execution.is_none() => {}
+            _ => return Err(PropositionSplitError::NotProposition),
+        }
         // Membership is by comparison form, so a written disjunction reading
         // stored cells finds the one over the values stored there, and each
         // written disjunct is equivalent to its stored-value form.
@@ -2059,7 +2074,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         };
         let arm = |disjunct: Proposition| {
             ProofBranch::new(
-                ProofObligation::Proposition(goal.clone()),
+                branch.obligation.clone(),
                 ProofBranchState {
                     facts: branch.state.facts.with_fact(disjunct),
                     execution: branch.state.execution.clone(),
@@ -2101,9 +2116,11 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             .open_branches
             .get(self.focused_branch)
             .ok_or(PropositionSplitError::Completed)?;
-        let ProofObligation::Proposition(goal) = &branch.obligation else {
-            return Err(PropositionSplitError::NotProposition);
-        };
+        match &branch.obligation {
+            ProofObligation::Proposition(_) => {}
+            ProofObligation::Frontier(_) if branch.state.execution.is_none() => {}
+            _ => return Err(PropositionSplitError::NotProposition),
+        }
         let negated_then = Proposition::Not(Box::new(then_fact.clone()));
         if else_fact != negated_then
             && !super::fact_reasoning::condition_polarity_forms(&negated_then).contains(&else_fact)
@@ -2112,7 +2129,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         }
         let arm = |fact: Proposition| {
             ProofBranch::new(
-                ProofObligation::Proposition(goal.clone()),
+                branch.obligation.clone(),
                 ProofBranchState {
                     facts: branch.state.facts.with_fact(fact),
                     execution: branch.state.execution.clone(),
@@ -2183,10 +2200,17 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             .open_branches
             .get(parent)
             .ok_or("proposition join has no parent goal")?;
-        if !matches!(&before.obligation, ProofObligation::Proposition(_))
-            || before.state.execution.is_some()
-        {
-            return Err("proposition join requires a proposition goal");
+        let accepts = |obligation: &ProofObligation<P, Arc<OutcomeProofState<S>>>| {
+            matches!(
+                (&before.obligation, obligation),
+                (
+                    ProofObligation::Proposition(_),
+                    ProofObligation::Proposition(_)
+                ) | (ProofObligation::Frontier(_), ProofObligation::Frontier(_))
+            )
+        };
+        if before.state.execution.is_some() || !accepts(&before.obligation) {
+            return Err("proposition join requires a fixed-state frontier or proposition goal");
         }
         let candidates = children
             .iter()
@@ -2205,7 +2229,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
             ));
         }
         for arm in candidates.clone() {
-            if !matches!(&arm.obligation, ProofObligation::Proposition(_))
+            if !accepts(&arm.obligation)
                 || arm.state.execution.is_some()
                 || arm
                     .state
