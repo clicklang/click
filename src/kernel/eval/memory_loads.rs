@@ -4746,7 +4746,11 @@ pub(crate) const LOAD_VARIABLE_RANGE: std::ops::Range<u64> =
 ///
 /// [`canonicalize_atomic_loads`]: crate::kernel::memory_history::canonicalize_atomic_loads
 pub(crate) fn canonical_term(term: &OldMachineTerm) -> OldMachineTerm {
-    let key = crate::kernel::memory_history::canonical_word_key(term);
+    use crate::kernel::memory_history::CanonicalWordInput;
+    let key = match crate::kernel::memory_history::canonical_word_key(term) {
+        CanonicalWordInput::Unchanged => return term.clone(),
+        CanonicalWordInput::Rewrite(key) => key,
+    };
     if let Some(key) = &key
         && let Some(hit) = TERM_CACHE.with(|cache| cache.borrow().get(key).cloned())
     {

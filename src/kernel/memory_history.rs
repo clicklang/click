@@ -4748,7 +4748,10 @@ fn prove_program_condition_fact_transport_with_assumptions(
 /// cells resolve to their values and remaining loads use the canonical
 /// memory for their pointer.
 pub(crate) fn canonicalize_atomic_loads(term: &OldMachineTerm) -> OldMachineTerm {
-    let key = canonical_word_key(term);
+    let key = match canonical_word_key(term) {
+        CanonicalWordInput::Unchanged => return term.clone(),
+        CanonicalWordInput::Rewrite(key) => key,
+    };
     if let Some(key) = &key
         && let Some(hit) = ATOMIC_LOADS_CACHE.with(|cache| cache.borrow().get(key).cloned())
     {
@@ -4856,7 +4859,13 @@ impl Hash for CanonicalSource {
     }
 }
 
-pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> Option<CanonicalWordKey> {
+pub(in crate::kernel) enum CanonicalWordInput {
+    Unchanged,
+    Rewrite(Option<CanonicalWordKey>),
+}
+
+pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalWordInput {
+    use CanonicalWordInput::{Rewrite, Unchanged};
     if let Some(atom) = ScalarAtom::native(term) {
         let source = match term {
             OldMachineTerm::MemoryLoad(point, cell, _) => {
@@ -4864,13 +4873,22 @@ pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> Option<Can
             }
             OldMachineTerm::PureApplicationCount(app) => CanonicalSource::Count(app.clone()),
             OldMachineTerm::SharedLeaf(leaf) => CanonicalSource::Root(leaf.root().clone()),
-            _ => return Some(CanonicalWordKey::Atom(atom)),
+            _ => return Rewrite(Some(CanonicalWordKey::Atom(atom))),
         };
-        return Some(CanonicalWordKey::SelectedAtom(atom, source));
+        return Rewrite(Some(CanonicalWordKey::SelectedAtom(atom, source)));
     }
     let mut sources = Vec::new();
-    shallow_canonical_sources(term, &mut sources)
-        .then(|| CanonicalWordKey::Syntax(ScalarStorageKey::native(term), sources))
+    let mut unchanged = true;
+    if !shallow_canonical_sources(term, &mut sources, &mut unchanged) {
+        return Rewrite(None);
+    }
+    if unchanged {
+        return Unchanged;
+    }
+    Rewrite(Some(CanonicalWordKey::Syntax(
+        ScalarStorageKey::native(term),
+        sources,
+    )))
 }
 
 /// Recursive `Hash` and `Eq` implementations make a whole-term cache key
@@ -4880,10 +4898,14 @@ pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> Option<Can
 /// The remaining explicit native term and offset structure determines depth.
 #[cfg(test)]
 pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> bool {
-    shallow_canonical_sources(term, &mut Vec::new())
+    shallow_canonical_sources(term, &mut Vec::new(), &mut true)
 }
 
-fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalSource>) -> bool {
+fn shallow_canonical_sources(
+    term: &OldMachineTerm,
+    sources: &mut Vec<CanonicalSource>,
+    unchanged: &mut bool,
+) -> bool {
     const MAX_RECURSIVE_KEY_DEPTH: usize = 256;
     enum Node<'a> {
         Term(&'a OldMachineTerm, usize),
@@ -4897,6 +4919,20 @@ fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalS
         };
         if depth > MAX_RECURSIVE_KEY_DEPTH {
             return false;
+        }
+        // Both canonicalizers rebuild integer operators verbatim. A bounded
+        // tree of these operators over ordinary variables and literals is
+        // already its own result and needs no structural memo entry.
+        if *unchanged {
+            *unchanged = match node {
+                Node::Term(OldMachineTerm::Binary { .. } | OldMachineTerm::Unary { .. }, _) => {
+                    crate::instrumentation::record_deterministic_work(1);
+                    true
+                }
+                Node::Term(OldMachineTerm::Constant { .. }, _) => true,
+                Node::Term(OldMachineTerm::Variable(id), _) => !crate::kernel::is_load_variable(id),
+                _ => false,
+            };
         }
         if let Node::Condition(condition, _) = &node
             && let Some(root) = condition.root()
