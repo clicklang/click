@@ -176,6 +176,7 @@ pub(in crate::surface::proof) struct PlanningExecutionContext {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::surface::proof) struct ProofCaseChoice {
+    pub(in crate::surface::proof) loop_guard: Option<usize>,
     pub(in crate::surface::proof) disjunction: bool,
     pub(in crate::surface::proof) condition: SyntaxProposition,
     pub(in crate::surface::proof) value: bool,
@@ -191,6 +192,7 @@ impl From<&CaseAssumption> for ProofCaseChoice {
             |(condition, value)| (condition, *value),
         );
         Self {
+            loop_guard: assumption.loop_guard,
             disjunction: assumption.disjunction_arm.is_some(),
             condition: condition.clone(),
             value,
@@ -269,7 +271,8 @@ fn merge_path_aligned_certificates_with_match_policy(
             )));
         }
         while let Some(first) = paths[0].choices().first() {
-            if retain_common_match_cases && first.match_arm.is_some() {
+            if first.loop_guard.is_some() || retain_common_match_cases && first.match_arm.is_some()
+            {
                 break;
             }
             crate::instrumentation::record_deterministic_work(paths.len());
@@ -316,10 +319,19 @@ fn merge_path_aligned_certificates_with_match_policy(
         }
 
         let choice = &paths[0].choices()[0];
+        let loop_guard = choice.loop_guard;
         let condition = choice.condition.clone();
         let disjunction = choice.disjunction;
         let match_header = choice.match_arm.as_ref().map(|case| case.source.clone());
         crate::instrumentation::record_deterministic_work(paths.len());
+        if paths
+            .iter()
+            .any(|path| path.choices()[0].loop_guard != loop_guard)
+        {
+            return Err(ClickError::new(format!(
+                "`{claim_label}` path-aligned certificates disagree on the next loop exit"
+            )));
+        }
         if let Some(header) = &match_header {
             if paths.iter().any(|path| {
                 path.choices()[0]
@@ -377,7 +389,49 @@ fn merge_path_aligned_certificates_with_match_policy(
         }
 
         crate::instrumentation::record_deterministic_work(paths.len() + 1);
-        if let Some(header) = match_header {
+        if let Some(loop_index) = loop_guard {
+            let common = paths[0].steps().first();
+            let Some(ProofStep::Loop(clause)) = common else {
+                return Err(ClickError::new(
+                    "finishing guard lost its checked loop certificate",
+                ));
+            };
+            let mut clause = clause.clone();
+            if clause.region != CodeRegion::Loop(loop_index) {
+                return Err(ClickError::new("finishing guard selected a different loop"));
+            }
+            if paths.iter().any(|path| path.steps().first() != common) {
+                return Err(ClickError::new(
+                    "loop exit paths disagree on their checked loop certificate",
+                ));
+            }
+            let mut finishing = Vec::new();
+            let mut continuing = Vec::new();
+            for mut path in paths {
+                let finishes = path.choices()[0].value;
+                path.step += 1;
+                path.case += 1;
+                if finishes {
+                    finishing.push(path);
+                } else {
+                    continuing.push(path);
+                }
+            }
+            let otherwise = clause
+                .otherwise_proof
+                .as_mut()
+                .ok_or_else(|| ClickError::new("finishing guard lost its checked prefix"))?;
+            otherwise.steps_mut().push(ProofStep::Finish);
+            otherwise
+                .steps_mut()
+                .extend(merge(claim_label, finishing, retain_common_match_cases)?.into_steps());
+            prefix.push(ProofStep::Loop(clause));
+            if !continuing.is_empty() {
+                prefix.extend(
+                    merge(claim_label, continuing, retain_common_match_cases)?.into_steps(),
+                );
+            }
+        } else if let Some(header) = match_header {
             let mut arm_paths: Vec<Vec<Cursor<'_>>> =
                 (0..header.arms.len()).map(|_| Vec::new()).collect();
             let mut continuation_paths = Vec::new();
@@ -538,6 +592,16 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
     ) -> Result<(), ClickError> {
         for tactic in tactics {
             match tactic {
+                ProofTactic::Loop(clause)
+                    if case_path
+                        .get(*next_case)
+                        .and_then(|case| case.loop_guard)
+                        .is_some_and(|index| clause.region() == &CodeRegion::Loop(index)) =>
+                {
+                    offsets.push(selected.len());
+                    *next_case += 1;
+                    selected.push(tactic.clone());
+                }
                 ProofTactic::If(proof_if) if proof_if.ensuring.is_some() => {
                     selected.push(tactic.clone());
                 }
@@ -550,7 +614,8 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
                     // `maintain` arm is refused as a certificate that
                     // disagrees with its validation path.
                     let matched_case = case_path.get(*next_case).filter(|choice| {
-                        choice.match_arm.is_none()
+                        choice.loop_guard.is_none()
+                            && choice.match_arm.is_none()
                             && !choice.disjunction
                             && super::super::proof_object::same_branch_condition(
                                 &choice.condition,
@@ -582,10 +647,11 @@ pub(in crate::surface::proof) fn certificate_leaf_for_case_path(
                 }
                 ProofTactic::Cases(cases) if cases.ensuring.is_none() => {
                     let (condition, left, right) = cases.binary();
-                    let Some(choice) = case_path
-                        .get(*next_case)
-                        .filter(|choice| choice.disjunction && choice.condition == condition)
-                    else {
+                    let Some(choice) = case_path.get(*next_case).filter(|choice| {
+                        choice.loop_guard.is_none()
+                            && choice.disjunction
+                            && choice.condition == condition
+                    }) else {
                         selected.push(tactic.clone());
                         continue;
                     };
@@ -1289,6 +1355,7 @@ mod tests {
                     tactics.push(ProofTactic::Mark(format!("prefix-{low}-{high}")));
                     offsets.push(tactics.len());
                     case_path.push(ProofCaseChoice {
+                        loop_guard: None,
                         disjunction: false,
                         condition: SyntaxProposition::Comparison {
                             left: SyntaxTerm::Binding("k".into()),

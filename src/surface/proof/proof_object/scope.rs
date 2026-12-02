@@ -47,6 +47,84 @@ struct JoinFacts<'a> {
     return_interface: Option<&'a [ProofAssertion]>,
 }
 
+impl<'a> Proof<'a> {
+    /// The maintenance driver keeps each named region lease on its own
+    /// path until the checked restoration, including C transfers.
+    pub(in crate::surface::proof) fn enter_maintenance_resource_scope(
+        &self,
+        resource: ResourceClause,
+    ) -> Result<Self, ClickError> {
+        let execution = self
+            .execution()
+            .ok_or_else(|| self.step_error("resource scope has no execution frontier"))?;
+        let (transition, restoration) =
+            self.open_named_instance(&resource, &execution.core.state)?;
+        let OpenResourceRestoration::Named(instance) = restoration else {
+            unreachable!("a named maintenance scope opens an instance");
+        };
+        let mut opened = self.with_kernel_state(self.publish_checked_transition(transition)?);
+        opened.node = ProofNode::step_child(
+            &self.node,
+            self.focused_branch_id(),
+            Arc::new(ProofStep::UnfoldResource(resource.clone())),
+        );
+        let (opened, ()) = opened.edit_execution_presentation(|presentation| {
+            presentation.maintenance_scope = Some(Arc::new(MaintenanceResourceScope {
+                resource,
+                instance,
+                enclosing: presentation.maintenance_scope.clone(),
+            }));
+        })?;
+        Ok(opened)
+    }
+
+    pub(in crate::surface::proof) fn leave_maintenance_resource_scope(
+        &self,
+        expected: Option<&ResourceClause>,
+    ) -> Result<Self, ClickError> {
+        let scope = self
+            .execution()
+            .and_then(|execution| execution.presentation.maintenance_scope.clone())
+            .ok_or_else(|| self.step_error("maintenance resource restoration has no open scope"))?;
+        if expected.is_some_and(|resource| resource != &scope.resource) {
+            return Err(self.step_error("maintenance resource scopes must close in order"));
+        }
+        let restored = if self.is_at_function_exit() {
+            self.defer_post_execution_source_tactic(
+                0,
+                usize::MAX,
+                PostExecutionTactic::CloseOpen {
+                    resource: scope.resource.clone(),
+                    restoration: Some(OpenResourceRestoration::Named(scope.instance.clone())),
+                    retain_deferred_body: false,
+                },
+                None,
+            )?
+        } else if self.holds_open_instance(&scope.instance)? {
+            self.clone()
+        } else {
+            self.apply_explicit_open_instance_fold(&scope.resource, &scope.instance)?
+        };
+        Ok(restored
+            .edit_execution_presentation(|presentation| {
+                presentation.maintenance_scope = scope.enclosing.clone();
+            })?
+            .0)
+    }
+
+    pub(in crate::surface::proof) fn restore_maintenance_scopes(
+        mut self,
+    ) -> Result<Self, ClickError> {
+        while self
+            .execution()
+            .is_some_and(|execution| execution.presentation.maintenance_scope.is_some())
+        {
+            self = self.leave_maintenance_resource_scope(None)?;
+        }
+        Ok(self)
+    }
+}
+
 impl<'a> ProofScope<'a> {
     pub(in crate::surface::proof) fn is_complete(&self) -> bool {
         self.body.is_complete()

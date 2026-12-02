@@ -1278,6 +1278,7 @@ impl<'a> Proof<'a> {
         // abstraction below and installs the mark that abstraction reached
         // (`record_interface_branch_join`). A counter the surface chose is
         // exactly what was not being checked.
+        self.retain_loop_paths_at_live_join(&mut execution, parent_execution, &arms)?;
         migrate_arm_metadata(&mut execution, &arms, false);
         execution.presentation.branch_path.clear();
         let ProofContext::Execution(context) = self.context.as_ref() else {
@@ -1934,6 +1935,7 @@ impl<'a> Proof<'a> {
             let mut paths = Vec::new();
             let mut execution_evidence = Vec::new();
             let mut outcome_evidence: Vec<OutcomeEvidence> = Vec::new();
+            let mut inherited_guards = std::collections::HashSet::new();
             for (arm_index, arm) in arms.iter().enumerate() {
                 let completed = arm
                     .execution
@@ -1962,6 +1964,27 @@ impl<'a> Proof<'a> {
                 });
                 for (arm_path_index, path) in completed.paths().iter().enumerate() {
                     let mut path_evidence = arm.execution.evidence_for_outcome(arm_path_index);
+                    // A guard that finished before this split never takes
+                    // either of these arms. Both copied its retained path.
+                    if let Some(returned) = &path_evidence.loop_return
+                        && let Some(guard) = &returned.otherwise
+                        && parent_execution
+                            .presentation
+                            .loop_return_proofs
+                            .get(&returned.loop_index)
+                            .and_then(|planned| planned.paths.get(guard.ordinal))
+                            .and_then(|planned| planned.otherwise.as_ref())
+                            .is_some_and(|planned| Arc::ptr_eq(planned, guard))
+                    {
+                        if inherited_guards.insert(Arc::as_ptr(guard)) {
+                            paths.push(path.clone());
+                            execution_evidence.push(
+                                arm.execution.core.execution_evidence[arm_path_index].clone(),
+                            );
+                            outcome_evidence.push(path_evidence);
+                        }
+                        continue;
+                    }
                     if path_evidence
                         .checked_leaf_facts
                         .as_deref()
@@ -2351,6 +2374,45 @@ impl<'a> Proof<'a> {
         })
     }
 
+    fn retain_loop_paths_at_live_join(
+        &self,
+        execution: &mut ExecutionProofState,
+        parent: &ExecutionProofState,
+        arms: &[CheckedExecutionJoinArm<'_>; 2],
+    ) -> Result<(), ClickError> {
+        for arm in arms {
+            let paths = arm
+                .execution
+                .core
+                .pending_loop_paths_since(&parent.core)
+                .ok_or_else(|| self.step_error("joining arm lost its inherited loop exits"))?;
+            for path in paths {
+                let index = path
+                    .loop_index
+                    .ok_or_else(|| self.step_error("loop path has no owner"))?;
+                let planned = arm
+                    .execution
+                    .presentation
+                    .loop_return_proofs
+                    .get(&index)
+                    .ok_or_else(|| self.step_error("loop path lost its surface owner"))?;
+                if let Some(existing) = execution.presentation.loop_return_proofs.get(&index)
+                    && !Arc::ptr_eq(&existing.paths, &planned.paths)
+                {
+                    return Err(self.step_error(
+                        "both joining arms retained different exits for the same loop",
+                    ));
+                }
+                execution
+                    .presentation
+                    .loop_return_proofs
+                    .insert(index, planned.clone());
+                execution.core.append_checked_pending_loop_path(path);
+            }
+        }
+        Ok(())
+    }
+
     /// The merge law for a checked two-arm execution join: verifies both
     /// arms reached the shared continuation with identical C states and
     /// matching condition polarity, re-applies each arm's introduction
@@ -2468,6 +2530,7 @@ impl<'a> Proof<'a> {
         advance_joined_kernel_variable_mark(&mut execution, &arms)
             .map_err(|message| self.step_error(message))?;
         append_execution_effect_facts(&mut execution.core.effect_facts, &joined_effect);
+        self.retain_loop_paths_at_live_join(&mut execution, parent_execution, &arms)?;
         migrate_arm_metadata(&mut execution, &arms, true);
         // The joined C arms discharge only their own split. Execution was
         // cloned from the parent, so retain its enclosing proof cases and
@@ -3131,6 +3194,7 @@ impl<'a> Proof<'a> {
                     return false;
                 };
                 presentation.case_assumptions.push(CaseAssumption {
+                    loop_guard: None,
                     disjunction_arm: None,
                     tactic_index: source_index,
                     condition: condition.clone(),

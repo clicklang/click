@@ -26,6 +26,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
             }));
             returns.push((
                 Arc::new(LoopReturnProof {
+                    otherwise: None,
                     loop_index: index,
                     owners: PersistentSequence::default(),
                     case_path: Vec::new(),

@@ -228,6 +228,14 @@ impl<'a> Proof<'a> {
                 self.step_error("post-execution tactics can be scheduled only at function exit")
             );
         }
+        if execution.presentation.finished_by_loop_guard
+            && !matches!(tactic, PostExecutionTactic::ImplicitSolve)
+        {
+            return Err(self
+                .clone()
+                .at_source_tactic(source_index)
+                .step_error("the loop's finishing guard leaves no continuation for this tactic"));
+        }
         // A terminal join restores the parent's locals. Each arm's deferred
         // tactics still refer to the aliases its checked calls introduced.
         // Capture the persistent map here, before that lexical scope is left.

@@ -619,6 +619,7 @@ fn split_execution_proof_branch_contexts(
                 case_path: {
                     let mut case_path = context.case_path.clone();
                     case_path.push(ProofCaseChoice {
+                        loop_guard: None,
                         disjunction: false,
                         condition: surface_program_condition(
                             condition,
@@ -729,10 +730,11 @@ fn advance_execution_proof_statement(
                 &guard_points_by_context.expect("checked guard point records")[context_index][index]
             });
             let (index, tactics) = otherwise.expect("only installed for an otherwise block");
+            let (prefix, finishing) = crate::surface::verification::split_loop_otherwise(tactics);
             match verify_loop_otherwise(
                 expansion_capture.as_deref_mut(),
                 index,
-                tactics,
+                prefix,
                 loop_entry,
                 exit_state,
                 facts,
@@ -742,7 +744,11 @@ fn advance_execution_proof_statement(
             ) {
                 Ok((facts, certificate)) => {
                     otherwise_certificate = Some(certificate);
-                    Some(crate::kernel::LoopOtherwiseExit::Joining(facts))
+                    Some(if finishing.is_some() {
+                        crate::kernel::LoopOtherwiseExit::Finishing(facts)
+                    } else {
+                        crate::kernel::LoopOtherwiseExit::Joining(facts)
+                    })
                 }
                 Err(error) => {
                     otherwise_error = Some(locate_loop_phase_error(

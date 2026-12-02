@@ -7855,15 +7855,31 @@ pub(in crate::surface) fn validate_region_proof_clause(
     if let Some(tactics) = region_proof_clause
         .otherwise_proof()
         .and_then(SourceProof::tactics)
-        && tactics
+    {
+        let (prefix, _) = split_loop_otherwise(tactics);
+        if prefix
             .iter()
             .any(|tactic| !matches!(tactic, ProofTactic::Have(_)))
-    {
-        return Err(ClickError::new(
-            "`otherwise` takes `have` statements; put proof tactics in a `have` body",
-        ));
+        {
+            return Err(ClickError::new(
+                "`otherwise` takes `have` statements before `finish()`",
+            ));
+        }
     }
     Ok(())
+}
+
+/// The fact-producing prefix and the optional private suffix of a loop guard.
+pub(in crate::surface) fn split_loop_otherwise(
+    tactics: &[ProofTactic],
+) -> (&[ProofTactic], Option<&[ProofTactic]>) {
+    match tactics
+        .iter()
+        .position(|tactic| matches!(tactic, ProofTactic::Finish))
+    {
+        Some(index) => (&tactics[..index], Some(&tactics[index + 1..])),
+        None => (tactics, None),
+    }
 }
 
 pub(in crate::surface) fn validate_loop_phase_proof(

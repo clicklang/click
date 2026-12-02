@@ -54,6 +54,7 @@ pub(super) enum ProofMatchDestination {
 
 #[derive(Clone)]
 pub(super) struct CaseAssumption {
+    pub(super) loop_guard: Option<usize>,
     /// The split's disjunction and whether this is its left arm, separate
     /// from the individual proposition assumed by this path.
     pub(super) disjunction_arm: Option<Arc<(SyntaxProposition, bool)>>,
@@ -1165,6 +1166,11 @@ pub(super) fn append_surface_steps_at_step_branch_path(
                 then_proof,
                 else_proof,
                 ..
+            })
+            | Some(ProofStep::Branch {
+                then_proof,
+                else_proof,
+                ..
             }) => (then_proof, else_proof),
             Some(ProofStep::Cases {
                 ensuring: None,
@@ -1191,6 +1197,7 @@ pub(super) fn append_surface_steps_at_step_branch_path(
         current.last(),
         Some(
             ProofStep::If { .. }
+                | ProofStep::Branch { .. }
                 | ProofStep::Cases { ensuring: None, .. }
                 | ProofStep::CallOutcomes { .. }
         )
@@ -2057,12 +2064,20 @@ pub(super) struct PlannedLoopReturns {
 /// finalization still checks the kernel outcome and all contract obligations.
 #[derive(Clone)]
 pub(super) struct LoopReturnProof {
+    pub(super) otherwise: Option<Arc<FinishingLoopOutcome>>,
     pub(super) loop_index: usize,
     pub(super) owners: PersistentSequence<(usize, usize)>,
     pub(super) case_path: Vec<ProofCaseChoice>,
     pub(super) tactics: PersistentSequence<DeferredPostExecutionTactic>,
     pub(super) capture: Option<DeferredTacticCapture>,
     pub(super) batch_captures: imbl::OrdMap<usize, DeferredTacticCapture>,
+}
+
+pub(super) struct FinishingLoopOutcome {
+    pub(super) evidence: OutcomeEvidence,
+    pub(super) facts: PureFactStore,
+    pub(super) ordinal: usize,
+    pub(super) branch_path: Option<Vec<bool>>,
 }
 
 #[derive(Clone)]
@@ -2444,11 +2459,33 @@ pub(super) fn append_loop_return_closers(
     fn arm<'a>(
         steps: &'a mut Vec<ProofStep>,
         choices: &[ProofCaseChoice],
+        mut start: usize,
     ) -> Result<&'a mut Vec<ProofStep>, ClickError> {
+        let mut choices = choices;
+        while let Some((choice, rest)) = choices.split_first()
+            && let Some(loop_index) = choice.loop_guard
+        {
+            let next = steps[start..].iter().position(|step| {
+                matches!(step, ProofStep::Loop(clause) if clause.region == CodeRegion::Loop(loop_index))
+            }).map(|offset| start + offset).ok_or_else(|| {
+                ClickError::new("loop return lost its nested guard phase")
+            })?;
+            if choice.value {
+                let ProofStep::Loop(clause) = &mut steps[next] else {
+                    unreachable!()
+                };
+                let otherwise = clause.otherwise_proof.as_mut().ok_or_else(|| {
+                    ClickError::new("loop return lost its nested otherwise proof")
+                })?;
+                return arm(otherwise.steps_mut(), rest, 0);
+            }
+            choices = rest;
+            start = next + 1;
+        }
         let Some((choice, rest)) = choices.split_first() else {
             return Ok(steps);
         };
-        let position = steps
+        let position = steps[start..]
             .iter()
             .position(|step| match step {
                 ProofStep::If { condition, .. } => {
@@ -2457,6 +2494,7 @@ pub(super) fn append_loop_return_closers(
                 ProofStep::Match { .. } => choice.match_arm.is_some(),
                 _ => false,
             })
+            .map(|offset| start + offset)
             .ok_or_else(|| ClickError::new("loop return lost its preservation arm"))?;
         match &mut steps[position] {
             ProofStep::If {
@@ -2470,6 +2508,7 @@ pub(super) fn append_loop_return_closers(
                     else_proof.steps_mut()
                 },
                 rest,
+                0,
             ),
             ProofStep::Match {
                 arms, continuation, ..
@@ -2488,7 +2527,7 @@ pub(super) fn append_loop_return_closers(
                         })?
                     }
                 };
-                arm(proof.steps_mut(), rest)
+                arm(proof.steps_mut(), rest, 0)
             }
             _ => unreachable!(),
         }
@@ -2509,32 +2548,69 @@ pub(super) fn append_loop_return_closers(
             crate::instrumentation::record_deterministic_work(1);
             match step {
                 ProofStep::Loop(clause) => {
-                    if let Some(preserve) = clause.preserve_proof.as_mut() {
-                        if let CodeRegion::Loop(index) = clause.region
-                            && let Some(returns) = by_loop.remove(&index)
-                        {
-                            for (returned, suffix) in returns {
-                                let target = arm(preserve.steps_mut(), &returned.case_path)?;
-                                let certificate = ProofCertificate::from_proof_tactics(&suffix)
-                                    .map_err(|error| {
-                                        ClickError::new(format!(
-                                            "loop return closer is not simple: {error}"
-                                        ))
-                                    })?;
+                    if let CodeRegion::Loop(index) = clause.region
+                        && let Some(returns) = by_loop.remove(&index)
+                    {
+                        for (returned, suffix) in returns {
+                            let phase = if returned.otherwise.is_some() {
+                                clause.otherwise_proof.as_mut()
+                            } else {
+                                clause.preserve_proof.as_mut()
+                            }
+                            .ok_or_else(|| {
+                                ClickError::new("loop return lost its enclosing proof phase")
+                            })?;
+                            let target = arm(phase.steps_mut(), &returned.case_path, 0)?;
+                            let certificate = ProofCertificate::from_proof_tactics(&suffix)
+                                .map_err(|error| {
+                                    ClickError::new(format!(
+                                        "loop return closer is not simple: {error}"
+                                    ))
+                                })?;
+                            if let Some(path) = returned
+                                .otherwise
+                                .as_ref()
+                                .and_then(|guard| guard.branch_path.as_deref())
+                                && !path.is_empty()
+                            {
+                                append_surface_steps_at_step_branch_path(
+                                    target,
+                                    path,
+                                    certificate.into_steps(),
+                                    true,
+                                )
+                                .map_err(ClickError::new)?;
+                            } else {
                                 target.extend(certificate.into_steps());
                             }
                         }
+                    }
+                    if let Some(preserve) = clause.preserve_proof.as_mut() {
                         visit(preserve.steps_mut(), by_loop)?;
+                    }
+                    if let Some(otherwise) = clause.otherwise_proof.as_mut() {
+                        visit(otherwise.steps_mut(), by_loop)?;
                     }
                 }
                 ProofStep::If {
                     then_proof,
                     else_proof,
                     ..
+                }
+                | ProofStep::Branch {
+                    then_proof,
+                    else_proof,
+                    ..
+                }
+                | ProofStep::Cases {
+                    left_proof: then_proof,
+                    right_proof: else_proof,
+                    ..
                 } => {
                     visit(then_proof.steps_mut(), by_loop)?;
                     visit(else_proof.steps_mut(), by_loop)?;
                 }
+                ProofStep::Open { proof, .. } => visit(proof.steps_mut(), by_loop)?,
                 ProofStep::Match {
                     arms, continuation, ..
                 } => {
@@ -2595,69 +2671,91 @@ pub(super) fn complete_loop_return_expansion(
     }) else {
         return Ok(());
     };
-    fn find(steps: &[ProofStep], index: usize) -> Option<&ProofStep> {
-        for step in steps {
-            match step {
-                ProofStep::Loop(clause) if clause.region == CodeRegion::Loop(index) => {
-                    return Some(step);
-                }
-                ProofStep::Loop(clause) => {
-                    if let Some(found) = clause
-                        .preserve_proof
-                        .as_ref()
-                        .and_then(|proof| find(proof.steps(), index))
-                    {
-                        return Some(found);
-                    }
-                }
-                ProofStep::Match {
-                    arms, continuation, ..
-                } => {
-                    for arm in arms {
-                        if let Some(found) = find(arm.proof.steps(), index) {
-                            return Some(found);
-                        }
-                    }
-                    if let Some(found) = continuation
-                        .as_ref()
-                        .and_then(|proof| find(proof.steps(), index))
-                    {
-                        return Some(found);
-                    }
-                }
-                ProofStep::CallOutcomes {
-                    returned_proof,
-                    threw_proof,
-                    ..
-                } => {
-                    if let Some(found) = find(returned_proof.steps(), index)
-                        .or_else(|| find(threw_proof.steps(), index))
-                    {
-                        return Some(found);
-                    }
-                }
-                ProofStep::If {
-                    then_proof,
-                    else_proof,
-                    ..
-                } => {
-                    if let Some(found) =
-                        find(then_proof.steps(), index).or_else(|| find(else_proof.steps(), index))
-                    {
-                        return Some(found);
-                    }
-                }
-                _ => {}
-            }
-        }
-        None
-    }
-    let step = find(steps, loop_index)
+    let step = checked_loop_step(steps, loop_index)
         .ok_or_else(|| ClickError::new("selected loop return expansion lost its loop"))?;
     capture.result = Some(Ok(
         ProofCertificate::from_steps(vec![step.clone()])?.to_proof_tactics()
     ));
     Ok(())
+}
+
+pub(super) fn checked_loop_step(steps: &[ProofStep], index: usize) -> Option<&ProofStep> {
+    for step in steps {
+        match step {
+            ProofStep::Loop(clause) if clause.region == CodeRegion::Loop(index) => {
+                return Some(step);
+            }
+            ProofStep::Loop(clause) => {
+                if let Some(found) = clause
+                    .preserve_proof
+                    .as_ref()
+                    .and_then(|proof| checked_loop_step(proof.steps(), index))
+                    .or_else(|| {
+                        clause
+                            .otherwise_proof
+                            .as_ref()
+                            .and_then(|proof| checked_loop_step(proof.steps(), index))
+                    })
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::Match {
+                arms, continuation, ..
+            } => {
+                for arm in arms {
+                    if let Some(found) = checked_loop_step(arm.proof.steps(), index) {
+                        return Some(found);
+                    }
+                }
+                if let Some(found) = continuation
+                    .as_ref()
+                    .and_then(|proof| checked_loop_step(proof.steps(), index))
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::CallOutcomes {
+                returned_proof,
+                threw_proof,
+                ..
+            } => {
+                if let Some(found) = checked_loop_step(returned_proof.steps(), index)
+                    .or_else(|| checked_loop_step(threw_proof.steps(), index))
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::If {
+                then_proof,
+                else_proof,
+                ..
+            }
+            | ProofStep::Branch {
+                then_proof,
+                else_proof,
+                ..
+            }
+            | ProofStep::Cases {
+                left_proof: then_proof,
+                right_proof: else_proof,
+                ..
+            } => {
+                if let Some(found) = checked_loop_step(then_proof.steps(), index)
+                    .or_else(|| checked_loop_step(else_proof.steps(), index))
+                {
+                    return Some(found);
+                }
+            }
+            ProofStep::Open { proof, .. } => {
+                if let Some(found) = checked_loop_step(proof.steps(), index) {
+                    return Some(found);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 #[cfg(test)]

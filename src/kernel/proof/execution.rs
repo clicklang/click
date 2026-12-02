@@ -213,28 +213,37 @@ impl ExecutionEvidence {
 /// The combined stream is still the complete candidate presentation. The delta
 /// is what its producer added beyond the context already retained on the trace.
 #[derive(Clone)]
-pub(crate) struct CompletedExecutionFacts {
-    pub(in crate::kernel) facts: ExecutionFacts,
-    pub(in crate::kernel) additional: Option<ExecutionFacts>,
+pub(crate) enum CompletedExecutionFacts {
+    Fresh {
+        facts: ExecutionFacts,
+        additional: Option<ExecutionFacts>,
+    },
+    Retained(crate::kernel::FunctionExecutionCandidate),
 }
 
 impl CompletedExecutionFacts {
     pub(crate) fn from_facts(facts: ExecutionFacts) -> Self {
-        Self {
+        Self::Fresh {
             facts,
             additional: None,
         }
     }
 
     pub(crate) fn push(&mut self, fact: ExecutionPureFact) {
-        self.facts.push(fact.clone());
-        if let Some(additional) = &mut self.additional {
+        let Self::Fresh { facts, additional } = self else {
+            unreachable!("a retained candidate already has its final fact streams");
+        };
+        facts.push(fact.clone());
+        if let Some(additional) = additional {
             additional.push(fact);
         }
     }
 
     pub(crate) fn into_facts(self) -> ExecutionFacts {
-        self.facts
+        let Self::Fresh { facts, .. } = self else {
+            unreachable!("a retained candidate keeps its partitioned facts");
+        };
+        facts
     }
 }
 
@@ -6207,7 +6216,7 @@ pub(crate) struct PendingLoopReturnPath {
     /// premises are read at.
     pub(crate) loop_index: Option<usize>,
     pub(crate) outcome: FunctionOutcome,
-    pub(crate) execution_facts: ExecutionFacts,
+    pub(crate) publication: CompletedExecutionFacts,
     pub(crate) obligations: Vec<crate::kernel::ProofObligation>,
     pub(crate) pure_facts: PureFactStore,
     pub(crate) borrow_evidence: crate::kernel::borrows::CheckedBorrowCallEvidenceSequence,
@@ -6956,6 +6965,20 @@ fn check_evidence_events(
         // A completed path's context follows its completion and changes
         // nothing the walk follows.
         if matches!(event, CheckedExecutionEvent::CompletedContext(_)) {
+            continue;
+        }
+        if let Some(
+            StatementOutcome::LoopTestFalse(state)
+            | StatementOutcome::Break(state)
+            | StatementOutcome::Continue(state)
+            | StatementOutcome::Jump { state, .. },
+        ) = &mut completed
+            && let CheckedExecutionEvent::ResourceRewrite(rewrite) = event
+        {
+            if **state != rewrite.before_state {
+                return None;
+            }
+            **state = rewrite.after_state.clone();
             continue;
         }
         if let Some(StatementOutcome::Return {
@@ -8749,12 +8772,73 @@ impl ExecutionProofCore {
             trace,
             loop_index,
             outcome,
-            execution_facts: completed_execution_facts,
+            publication: CompletedExecutionFacts::from_facts(completed_execution_facts),
             obligations: completed_obligations,
             pure_facts,
             borrow_evidence,
         });
         Ok(())
+    }
+
+    /// Retain an outcome reached by the exact checked false-guard cursor.
+    /// Its trace includes the loop's normal exit followed by the actual
+    /// statements the private proof ran outside the loop.
+    pub(crate) fn retain_finished_loop_guard(
+        &mut self,
+        guard: &Self,
+        finished: &Self,
+        path_index: usize,
+        pure_facts: PureFactStore,
+        loop_index: usize,
+        return_index: usize,
+    ) -> Result<(), EvidenceRefusal> {
+        let trace = finished
+            .execution_evidence
+            .get(path_index)
+            .ok_or_else(|| EvidenceRefusal::from("finishing loop guard lost its checked trace"))?;
+        if guard.execution_evidence.len() != 1
+            || !finished.evidence_completed
+            || trace.suffix_since(&guard.execution_evidence[0]).is_none()
+        {
+            return Err("finishing loop guard does not descend from its checked exit".into());
+        }
+        let candidate = finished
+            .frontier
+            .execution()
+            .and_then(|outcomes| outcomes.candidate_at(path_index))
+            .ok_or_else(|| {
+                EvidenceRefusal::from("finishing loop guard lost its checked outcome")
+            })?;
+        self.pending_loop_returns.push(PendingLoopReturnPath {
+            return_index,
+            trace: trace.clone(),
+            loop_index: Some(loop_index),
+            outcome: candidate.outcome().clone(),
+            publication: CompletedExecutionFacts::Retained(candidate.clone()),
+            obligations: candidate.obligations().to_vec(),
+            pure_facts,
+            borrow_evidence: candidate.borrow_evidence().clone(),
+        });
+        self.next_opaque_call = self.next_opaque_call.max(finished.next_opaque_call);
+        self.advance_kernel_variable_mark(
+            self.kernel_variable_mark()
+                .max(finished.kernel_variable_mark()),
+        )
+        .map_err(EvidenceRefusal::from)
+    }
+
+    /// A live join receives only the terminal exits introduced in this arm.
+    /// Each retains its original trace and fact store.
+    pub(crate) fn pending_loop_paths_since(
+        &self,
+        parent: &Self,
+    ) -> Option<Vec<PendingLoopReturnPath>> {
+        self.pending_loop_returns
+            .suffix_since(&parent.pending_loop_returns)
+    }
+
+    pub(crate) fn append_checked_pending_loop_path(&mut self, path: PendingLoopReturnPath) {
+        self.pending_loop_returns.push(path);
     }
 
     /// Already checked returns retained while the continuing path advances.
@@ -8967,7 +9051,7 @@ impl ExecutionProofCore {
                 facts.extend_shared(&self.effect_facts.selected(&accepted));
                 facts
             });
-        CompletedExecutionFacts {
+        CompletedExecutionFacts::Fresh {
             facts,
             additional: Some(delta.clone()),
         }
@@ -10905,7 +10989,7 @@ impl ExecutionProofCore {
             "resource fold",
             "resource fold: construct selected instance",
         );
-        if self.evidence_completed {
+        if self.evidence_completed && !self.is_at_loop_resource_boundary() {
             return Err("a resource rewrite was recorded after the trace completed".into());
         }
         let definition = function
@@ -11221,6 +11305,13 @@ impl ExecutionProofCore {
         Ok((result, after_facts))
     }
 
+    /// A bounded iteration already left its C region, but the proof can
+    /// still restore resource scopes before it publishes the exit state.
+    fn is_at_loop_resource_boundary(&self) -> bool {
+        self.frontier.is_at_region_boundary()
+            && (self.frontier.in_loop_body || self.frontier.region == ExecutionRegionKind::LoopBody)
+    }
+
     /// A proof `fold` whose owned head packages a borrow-backed view places one
     /// hold on that borrow's scope. The rewrite check applies that exact hold
     /// transition to the input ledger rather than accepting any ledger change.
@@ -11237,7 +11328,7 @@ impl ExecutionProofCore {
         borrow_holds: &[crate::kernel::CheckedBorrowTransition],
         defer: bool,
     ) -> Result<(), ResourceRewriteCheckError> {
-        if self.evidence_completed {
+        if self.evidence_completed && !self.is_at_loop_resource_boundary() {
             return Err("a resource rewrite was recorded after the trace completed"
                 .to_string()
                 .into());

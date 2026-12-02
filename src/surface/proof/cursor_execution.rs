@@ -914,6 +914,7 @@ fn execute_concrete_loop_head_step(
             None,
             context,
             None,
+            None,
         )?;
     } else {
         record_statement_program_state(
@@ -1548,25 +1549,32 @@ pub(super) fn collect_planning_statement_transitions<R>(
     (result, transitions)
 }
 
-pub(super) fn execute_step_from_frontier_position(
+pub(super) enum FinishingLoopGuard {
+    OnlyContinuation,
+    Separate(Box<ExecutionPointStepSuccessor>),
+}
+
+/// Follow the checked loop rule. A written finishing arm receives its own
+/// cursor at the exact false-guard edge of the same certified step.
+pub(super) fn execute_verified_loop_step(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
     available_pure_facts: &mut PureFactList,
-    tactic_name: &str,
-    prerequisite_policy: StatementPrerequisitePolicy,
-    loop_step_policy: LoopStepPolicy,
-) -> Result<Vec<Proposition>, ClickError> {
-    execute_step_from_frontier_position_selecting_path(
+) -> Result<(Vec<Proposition>, Option<FinishingLoopGuard>), ClickError> {
+    let mut guard = None;
+    let introduced = execute_step_from_frontier_position_selecting_path(
         execution,
         proof_context,
         available_pure_facts,
-        tactic_name,
-        prerequisite_policy,
-        loop_step_policy,
+        "loop",
+        StatementPrerequisitePolicy::Exact,
+        LoopStepPolicy::ApplyVerifiedRule,
         None,
         None,
         None,
-    )
+        Some(&mut guard),
+    )?;
+    Ok((introduced, guard))
 }
 
 pub(super) struct ExecutionPointStepSuccessor {
@@ -1992,6 +2000,7 @@ pub(super) fn execute_step_successor_from_frontier_position(
         None,
         context,
         None,
+        None,
     )?;
     Ok(ExecutionPointStepSuccessor {
         execution: successor,
@@ -2044,6 +2053,7 @@ fn execute_step_from_frontier_position_selecting_path(
     selected_path_fact: Option<&Proposition>,
     context: Option<&PureFactContext>,
     path_cases: Option<&mut Vec<CertifiedStatementTransition>>,
+    loop_guard: Option<&mut Option<FinishingLoopGuard>>,
 ) -> Result<Vec<Proposition>, ClickError> {
     let function_block = proof_context.function_block;
     let function = proof_context.function;
@@ -2372,6 +2382,57 @@ fn execute_step_from_frontier_position_selecting_path(
         return Err(ClickError::new(
             "checked loop return outcomes do not align with their preservation proofs",
         ));
+    }
+    if let Some(output) = loop_guard
+        && let Some(index) = transitions
+            .iter()
+            .position(|transition| transition.native_step.finishes_loop_guard())
+    {
+        let has_continuation = transitions.iter().enumerate().any(|(other, transition)| {
+            other != index
+                && matches!(
+                    transition.outcome,
+                    StatementOutcome::Normal(_) | StatementOutcome::Jump { .. }
+                )
+        });
+        if has_continuation {
+            let guard = transitions.remove(index);
+            let mut successor = execution.clone();
+            // Earlier completed exits already travel with the ordinary arm.
+            successor.core.clear_pending_loop_returns();
+            let mut facts = available_pure_facts.clone();
+            let introduced = apply_certified_statement_successor(
+                &mut successor,
+                proof_context,
+                &mut facts,
+                tactic_name,
+                prerequisite_policy,
+                loop_step_policy,
+                None,
+                context,
+                guard,
+                Vec::new(),
+                execution_start_state.clone(),
+                current_state.clone(),
+                step_statement.clone(),
+                remaining.clone(),
+                statement_index,
+                source_region.continuation_node,
+                loop_index,
+                None,
+                false,
+                false,
+            )?;
+            *output = Some(FinishingLoopGuard::Separate(Box::new(
+                ExecutionPointStepSuccessor {
+                    execution: successor,
+                    pure_facts: facts,
+                    introduced_facts: introduced,
+                },
+            )));
+        } else {
+            *output = Some(FinishingLoopGuard::OnlyContinuation);
+        }
     }
     let mut loop_return_transitions = Vec::new();
     if matches!(loop_step_policy, LoopStepPolicy::ApplyVerifiedRule)
@@ -2872,6 +2933,61 @@ fn execute_step_from_frontier_position_selecting_path(
         .into_iter()
         .next()
         .expect("one statement transition was required");
+    apply_certified_statement_successor(
+        execution,
+        proof_context,
+        available_pure_facts,
+        tactic_name,
+        prerequisite_policy,
+        loop_step_policy,
+        selected_path_fact,
+        context,
+        transition,
+        loop_return_transitions,
+        execution_start_state,
+        current_state,
+        step_statement,
+        remaining,
+        statement_index,
+        source_region.continuation_node,
+        loop_index,
+        test_owner,
+        hidden_test,
+        phase_source
+            .is_some_and(|phase| phase.test_position == crate::kernel::LoopTestPosition::AfterBody),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_certified_statement_successor(
+    execution: &mut ExecutionProofState,
+    proof_context: &ExecutionProofContext<'_>,
+    available_pure_facts: &mut PureFactList,
+    tactic_name: &str,
+    prerequisite_policy: StatementPrerequisitePolicy,
+    loop_step_policy: LoopStepPolicy,
+    selected_path_fact: Option<&Proposition>,
+    context: Option<&PureFactContext>,
+    transition: CertifiedStatementTransition,
+    loop_return_transitions: Vec<CertifiedStatementTransition>,
+    execution_start_state: ExecutionState,
+    current_state: ExecutionState,
+    step_statement: ProgramStatement,
+    remaining: Option<ProgramStatement>,
+    statement_index: usize,
+    continuation_node: usize,
+    loop_index: Option<usize>,
+    test_owner: Option<crate::kernel::proof::LoopPhaseSource>,
+    hidden_test: bool,
+    post_test: bool,
+) -> Result<Vec<Proposition>, ClickError> {
+    let function_block = proof_context.function_block;
+    let function = proof_context.function;
+    let arguments = proof_context.arguments;
+    let parameter_binding = proof_context.parameter_binding();
+    let function_environment = proof_context.function_environment;
+    let claim_label = proof_context.claim_label;
+    let tactic_index = proof_context.tactic_index;
     execution
         .presentation
         .record_generated_load_bindings(&transition.generated_load_bindings);
@@ -3274,7 +3390,7 @@ fn execute_step_from_frontier_position_selecting_path(
                 );
             }
             let remaining = if let Some(remaining) = remaining {
-                execution.core.frontier.next_statement_index = source_region.continuation_node;
+                execution.core.frontier.next_statement_index = continuation_node;
                 Some(remaining)
             } else {
                 resume_after_completed_region(&mut execution.core.frontier)
@@ -3302,7 +3418,7 @@ fn execute_step_from_frontier_position_selecting_path(
                     record_statement_program_state(
                         &mut execution.presentation.recorded_states,
                         function_block,
-                        source_region.continuation_node,
+                        continuation_node,
                         ProgramPointKind::Entry,
                         *next_state,
                     );
@@ -3415,7 +3531,7 @@ fn execute_step_from_frontier_position_selecting_path(
                     execution_start_state,
                     completed,
                 )?;
-                execution.core.frontier.next_statement_index = source_region.continuation_node;
+                execution.core.frontier.next_statement_index = continuation_node;
                 execution.core.state = execution_state.into();
             }
         }
@@ -3529,7 +3645,7 @@ fn execute_step_from_frontier_position_selecting_path(
                 execution_start_state,
                 completed,
             )?;
-            execution.core.frontier.next_statement_index = source_region.continuation_node;
+            execution.core.frontier.next_statement_index = continuation_node;
             execution.core.state = execution_state.into();
         }
         StatementOutcome::UndefinedBehavior(kind) => {
@@ -3639,8 +3755,7 @@ fn execute_step_from_frontier_position_selecting_path(
     // A source-invisible post-test occupies the old loop-head step. Once it
     // succeeds, enter the unchanged post-test loop's body in that same step.
     if phase_test_succeeded
-        && phase_source
-            .is_some_and(|phase| phase.test_position == crate::kernel::LoopTestPosition::AfterBody)
+        && post_test
         && matches!(
             execution.core.frontier.position,
             FrontierPosition::StatementEntry { .. }
@@ -3660,6 +3775,7 @@ fn execute_step_from_frontier_position_selecting_path(
             loop_step_policy,
             selected_path_fact,
             context,
+            None,
             None,
         )?;
     }
@@ -4035,7 +4151,7 @@ fn append_pending_loop_returns(
     for pending in core.complete_pending_loop_returns() {
         completed_outcomes.push((
             pending.outcome,
-            crate::kernel::proof::CompletedExecutionFacts::from_facts(pending.execution_facts),
+            pending.publication,
             pending.obligations,
             pending.borrow_evidence,
         ));
