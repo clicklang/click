@@ -6441,18 +6441,10 @@ impl ContractSegment {
         self.end
             .machine_word(crate::kernel::MachineIntegerType::UInt64)
             .is_some_and(|word| {
-                let input = match word {
-                    crate::kernel::MachineOperandView::Old(term) => Some(term),
-                    crate::kernel::MachineOperandView::Shared(root) => {
-                        root.retained_machine_input()
-                    }
-                };
                 matches!(
                     crate::kernel::SymbolicLayoutName::of_operand(word),
                     Some((_, None))
-                ) || input
-                    .and_then(crate::kernel::TypeParameterName::of_size_term)
-                    .is_some()
+                ) || crate::kernel::TypeParameterName::of_size_operand(word).is_some()
             })
     }
 

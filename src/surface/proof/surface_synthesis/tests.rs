@@ -6597,6 +6597,11 @@ fn pure_machine_layout_calls_raise_to_the_written_query() {
         let root =
             crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, &word);
         let exports = crate::kernel::KernelTermExport::machine_export_count();
+        assert_eq!(
+            crate::kernel::TypeParameterName::of_size_operand(MachineOperandView::Shared(&root))
+                .is_some(),
+            producer == "sizeof<T>"
+        );
         let raised = raise_kernel_term(
             &root,
             ParameterBinding::default(),
