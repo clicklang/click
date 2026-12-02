@@ -327,9 +327,9 @@ search for additional facts or scan of the inherited memory or facts.
 Bare `if`, `cases`, and `match` in function proofs rejoin when their
 arms meet at a live program point. They can also join fact-only arms in
 a loop body and over the shared returned state. In proposition proofs,
-bare `if` and `cases` rejoin the checked arms that still owe the enclosing
-proposition. A bare proposition `match` can join fact-only arms. Explicit
-proposition interfaces use the shared checked fact-join code. Live call outcomes can rejoin after a catch. Loop interfaces
+bare `if`, `cases`, and `match` rejoin the checked arms that still owe the
+enclosing proposition. Explicit proposition interfaces use the shared
+checked fact-join code. Live call outcomes can rejoin after a catch. Loop interfaces
 apply to ordinary exits, including breaks. Function returns from the loop
 have their own goals.
 

@@ -1,9 +1,9 @@
-# Structural induction retains surrounding helpers and match continuations
+# Structural induction retains surrounding helpers
 
 A declaration introduces the hypothesis at its written position. Helper facts
-before and after it survive the ordinary match, whose arms can continue into
-shared proof steps. A helper named `ih` before the local declaration remains
-an ordinary theorem application.
+before and after it are available to the constructor arms. Each arm
+finishes the proposition using its own constructor equality. A helper named
+`ih` before the local declaration remains an ordinary theorem application.
 
 ```click
 spec enum Chain { Nil, Link(Chain) }
@@ -23,13 +23,18 @@ theorem surrounding(xs: Chain, n: int32) {
         let ih = induct(xs);
         have between: n >= 0 by close() using { before; };
         match xs {
-            Chain::Nil => { unfold(copy_chain(Chain::Nil)); }
+            Chain::Nil => {
+                finish();
+                unfold(copy_chain(Chain::Nil));
+                close();
+            }
             Chain::Link(tail) => {
+                finish();
                 apply(ih(tail));
                 unfold(copy_chain(Chain::Link(tail)));
+                close();
             }
         }
-        close();
     }
 }
 
@@ -58,13 +63,18 @@ theorem branch_before_declaration(xs: Chain, n: int32) {
         else { have n >= 0 by close(); }
         let ih = induct(xs);
         match xs {
-            Chain::Nil => { unfold(copy_chain(Chain::Nil)); }
+            Chain::Nil => {
+                finish();
+                unfold(copy_chain(Chain::Nil));
+                close();
+            }
             Chain::Link(tail) => {
+                finish();
                 apply(ih(tail));
                 unfold(copy_chain(Chain::Link(tail)));
+                close();
             }
         }
-        close();
     }
 }
 
@@ -75,13 +85,18 @@ theorem branch_after_declaration(xs: Chain, n: int32) {
         if n == 0 { have n >= 0 by close(); }
         else { have n >= 0 by close(); }
         match xs {
-            Chain::Nil => { unfold(copy_chain(Chain::Nil)); }
+            Chain::Nil => {
+                finish();
+                unfold(copy_chain(Chain::Nil));
+                close();
+            }
             Chain::Link(tail) => {
+                finish();
                 apply(ih(tail));
                 unfold(copy_chain(Chain::Link(tail)));
+                close();
             }
         }
-        close();
     }
 }
 

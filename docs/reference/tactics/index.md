@@ -2745,8 +2745,10 @@ the body runs (`mdtests/loop_body_proof_match_ensuring_rejoins.md`).
 
 The constructor equation is an entry assumption of the whole function only
 when the `match` ran before any C step. Proposition proof arms use fresh,
-typed payload bindings and the constructor equation. With `ensuring`, they
-prove the listed facts and export their common facts to the enclosing proof.
+typed payload bindings and the constructor equation. In a bare match,
+the arms that still owe the enclosing proposition rejoin before the
+continuation. With `ensuring`, they prove the listed facts and export
+their common facts to the enclosing proof.
 
 Payload names are local to the written arm, including when tactics follow the
 match. The kernel reduces the goal to universally quantified constructor

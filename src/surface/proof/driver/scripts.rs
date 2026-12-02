@@ -694,6 +694,56 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         done.join_focused_both(&marker, split, ids).map(Some)
     }
 
+    fn run_joining_pure_match(
+        &self,
+        root: &Proof<'a>,
+        plan: &super::proof_object::PureMatchPlan,
+        source: &ProofMatch,
+        site: &ProofStepSite,
+        implicit_tail: bool,
+    ) -> Result<Proof<'a>, ClickError> {
+        let branches = plan
+            .joining_arms()
+            .ok_or_else(|| root.step_error("constructor match lost its join"))?;
+        let marker = self.proof.checkpoint();
+        let mut entered = self.proof.clone();
+        let mut common = ReturnJoinFacts::default();
+        let mut certificates = Vec::with_capacity(branches.len());
+        let mut trace = root.new_pure_match_trace(source);
+        for (index, (pattern, &branch)) in source.arms.iter().zip(branches).enumerate() {
+            let (arm, equation) = entered
+                .focus_branch(branch)?
+                .restore_branch_local_scope_from(root)
+                .enter_pure_match_case(plan, index)?;
+            let arm_marker = arm.checkpoint();
+            let finish = script_finish_position(&pattern.tactics);
+            let sites = (0..pattern.tactics.len())
+                .filter(|slot| Some(*slot) != finish)
+                .map(|slot| site.in_arm(index, "case", slot))
+                .collect::<Vec<_>>();
+            entered = arm
+                .driver()
+                .run_proposition_arm(&pattern.tactics, &sites, implicit_tail)?;
+            certificates.push(entered.certificate_since(&arm_marker)?);
+            if let Some(trace) = &mut trace {
+                let equation = equation
+                    .as_ref()
+                    .expect("traced constructor case checked its equation");
+                trace.arms[index] =
+                    Some(entered.pure_match_arm_trace(&arm, &arm_marker, source, index, equation));
+            }
+            if !entered.focused_discharged() {
+                let case = equation.as_ref().and_then(|equation| {
+                    Proof::nullary_match_case_spelling(&source.scrutinee, pattern, equation)
+                });
+                common.include_with_case(root, &entered, case.as_ref())?;
+            }
+        }
+        entered
+            .join_pure_match_arms(plan, root, common.into_common())?
+            .finish_execution_match(&marker, source, certificates, trace)
+    }
+
     /// Keep the kernel's binary splits and joins in goal order. Source sites
     /// retain the written arm index even when its proof runs earlier or later.
     fn run_conjunct_proofs(
@@ -1320,6 +1370,24 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         return Err(proof
                             .step_error("a structural induction match does not take `ensuring`"));
                     }
+                    let joining = pure_source && common.is_none() && source.ensuring.is_none();
+                    if joining {
+                        let (prepared, plan) = proof.prepare_pure_match(source, true)?;
+                        proof = prepared
+                            .driver()
+                            .run_joining_pure_match(
+                                &proof,
+                                &plan,
+                                source,
+                                &sites[index],
+                                implicit_tail,
+                            )?
+                            .at_site(&sites[index]);
+                        if let Some(capture) = nested_capture {
+                            capture.finish(&proof);
+                        }
+                        continue;
+                    }
                     let assertions = source.ensuring.as_deref().or_else(|| {
                         (common.is_none()
                             && !proof.uses_structural_induction()
@@ -1354,7 +1422,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         }
                         continue;
                     }
-                    let (prepared, plan) = proof.prepare_pure_match(source)?;
+                    let (prepared, plan) = proof.prepare_pure_match(source, false)?;
                     let marker = prepared.checkpoint();
                     let bodies = source
                         .arms

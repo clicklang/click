@@ -1223,12 +1223,22 @@ pub(in crate::surface::proof) struct PureMatchPlan {
     locals: ProofLocals,
     site: ProofStepSite,
     induction_case: bool,
+    join: Option<
+        crate::kernel::proof::PropositionMatchSplit<ProofLocals, Obligation, ExecutionProofState>,
+    >,
+}
+
+impl PureMatchPlan {
+    pub(in crate::surface::proof) fn joining_arms(&self) -> Option<&[BranchId]> {
+        self.join.as_ref().map(|record| record.branches())
+    }
 }
 
 impl<'a> Proof<'a> {
     pub(in crate::surface::proof) fn prepare_pure_match(
         &self,
         source: &Arc<ProofMatch>,
+        joining: bool,
     ) -> Result<(Self, PureMatchPlan), ClickError> {
         if source.ensuring.is_some() {
             return Err(self.step_error(
@@ -1325,10 +1335,20 @@ impl<'a> Proof<'a> {
                 _ => None,
             })
             .ok_or_else(|| self.step_error("pure match requires a proposition goal"))?;
-        let state = self
-            .state
-            .refine_proposition_algebraic_match(&value, &order)
-            .map_err(|message| self.step_error(message))?;
+        let (state, join) = if joining {
+            let (state, record) = self
+                .state
+                .split_proposition_match(&value, &order)
+                .map_err(|message| self.step_error(message))?;
+            (state, Some(record))
+        } else {
+            (
+                self.state
+                    .refine_proposition_algebraic_match(&value, &order)
+                    .map_err(|message| self.step_error(message))?,
+                None,
+            )
+        };
         // The match opens the same marker as an execution match, recording
         // the branch it runs on: a checkpoint of the incoming node would name
         // the branch of its last step, which after an `if` arm is a sibling.
@@ -1340,8 +1360,42 @@ impl<'a> Proof<'a> {
                 locals: self.state.locals().clone(),
                 site: self.site.clone(),
                 induction_case,
+                join,
             },
         ))
+    }
+
+    pub(in crate::surface::proof) fn join_pure_match_arms(
+        &self,
+        plan: &PureMatchPlan,
+        root: &Self,
+        common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
+    ) -> Result<Self, ClickError> {
+        let record = plan
+            .join
+            .as_ref()
+            .ok_or_else(|| self.step_error("constructor arms lost their checked split"))?;
+        let common = common
+            .into_iter()
+            .filter(|(fact, surface)| root.join_fact_in_scope(fact, surface))
+            .collect::<Vec<_>>();
+        let mut state = self
+            .state
+            .join_proposition_match(
+                record,
+                common.iter().map(|(fact, _)| fact.clone()).collect(),
+            )
+            .map_err(|message| root.step_error(message))?;
+        let mut locals = state.locals().clone();
+        locals.next_choice_variable = locals
+            .next_choice_variable
+            .max(self.state.locals().next_choice_variable);
+        state = state.with_locals(locals);
+        let mut joined = self.with_kernel_state(state);
+        for (fact, surface) in common {
+            joined = joined.with_local_surface_fact(&surface, &fact)?;
+        }
+        Ok(joined)
     }
 
     pub(in crate::surface::proof) fn split_pure_match_group(
@@ -1429,17 +1483,14 @@ impl<'a> Proof<'a> {
             locals.set_values(locals.values.with_inserted(name.clone(), expression));
             proof = proof.with_kernel_state(state.with_locals(locals));
         }
-        let mut arm_trace = None;
+        let mut constructor_equation = None;
         let state = proof
             .state
             .apply_intro(|_, introduction, introduced| {
                 assert!(matches!(introduction, PropositionIntroduction::Implication));
                 // Induction setup and goal refinement publish their own fact deltas.
                 // Save the equation from the introduction that actually added it.
-                arm_trace = proof.new_pure_match_trace(&plan.source).map(|trace| {
-                    let equation = introduced.expect("implication introduces its antecedent");
-                    (trace, equation.clone())
-                });
+                constructor_equation = introduced.cloned();
                 plan.presentation.clone()
             })
             .map_err(|_| {
@@ -1464,22 +1515,59 @@ impl<'a> Proof<'a> {
         );
         // Retain the constructor equation before running the arm, so even a
         // rejected first tactic has the checked case in its failure trace.
-        let constructor_equation = arm_trace.map(|(mut trace, equation)| {
+        if let (Some(mut trace), Some(equation)) = (
+            proof.new_pure_match_trace(&plan.source),
+            constructor_equation.as_ref(),
+        ) {
             let marker = entered.checkpoint();
             trace.arms[index] = Some(entered.pure_match_arm_trace(
                 &entered,
                 &marker,
                 &plan.source,
                 index,
-                &equation,
+                equation,
             ));
             crate::surface::proof_trace::record_match(
                 crate::surface::proof_trace::trace_node_key(&entered.node),
                 trace,
             );
-            equation
-        });
+        }
         Ok((entered, constructor_equation))
+    }
+
+    /// A nullary equation has no arm-local payload names and can be stated
+    /// at the join when it is shared by the continuing arms.
+    pub(in crate::surface::proof) fn nullary_match_case_spelling(
+        source: &SyntaxTerm,
+        pattern: &ProofInductionArm,
+        equation: &Proposition,
+    ) -> Option<SyntaxProposition> {
+        if !pattern.bindings.is_empty() {
+            return None;
+        }
+        let Proposition::Equal(_, Term::Algebraic(constructor)) = equation else {
+            return None;
+        };
+        let constructor_type = &constructor.old_form().algebraic_type;
+        let arguments = constructor_type
+            .arguments
+            .iter()
+            .map(super::super::pure_theorems::click_type_from_algebraic_value_type)
+            .collect::<Result<_, _>>()
+            .ok()?;
+        Some(SyntaxProposition::Comparison {
+            left: source.clone(),
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::AlgebraicConstructor {
+                algebraic_type: AlgebraicTypeApplication {
+                    rigid: false,
+                    name: constructor_type.name.clone(),
+                    arguments,
+                },
+                variant: pattern.variant.clone(),
+                arguments: Vec::new(),
+            },
+        })
     }
 
     pub(in crate::surface::proof) fn leave_pure_match_case(
