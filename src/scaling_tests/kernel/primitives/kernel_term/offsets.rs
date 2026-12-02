@@ -18,7 +18,7 @@ fn storing_raw_offset_equality_preserves_shared_operands_at_constant_cost() {
             panic!("the written equality must survive even when both operands are zero");
         };
         assert_eq!(arguments, &[expected.clone(), expected]);
-        assert!(root.cached_condition_output().is_some());
+        assert!(root.cached_condition_output().is_none());
         assert_eq!(work, 1, "size={size}");
     }
 }

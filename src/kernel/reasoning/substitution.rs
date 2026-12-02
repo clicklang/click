@@ -2190,6 +2190,10 @@ mod resource_frame_substitution_tests {
                 } else {
                     WrittenPointerEquality::Pointer([&left, &right]).stored()
                 };
+                assert!(condition.available_written().is_none());
+                if written_input {
+                    condition.try_old_form().expect("written pointer equality");
+                }
                 assert_eq!(condition.available_written().is_some(), written_input);
                 let body = Proposition::condition_is(condition, true);
 
