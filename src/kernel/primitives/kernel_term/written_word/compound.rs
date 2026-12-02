@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::RetainedProgramValue;
+use crate::kernel::execution_value::WrittenOperandLeaf;
 use crate::kernel::execution_value::storage_keys::AlgebraicStorageKey;
 
 /// An exact prefix spelling that a slot owns before its parent supplies a type.
@@ -19,6 +20,7 @@ pub(crate) enum WrittenCompoundPart {
     Choice(StoredConditionTerm),
     Fold(Variable, Variable),
     Match(StoredAlgebraicTerm, Box<[WrittenMatchDeclaration]>),
+    Atom(WrittenOperandLeaf),
     Leaf(WrittenWordSlot),
 }
 
@@ -139,21 +141,19 @@ impl WrittenCompound {
                     pending.extend(bodies.into_iter().rev());
                     Part::Match((*scrutinee).into(), declarations.into_boxed_slice())
                 }
-                leaf => Part::Leaf(leaf.into()),
+                leaf => match WrittenOperandLeaf::from_word(&leaf) {
+                    Some(atom) => Part::Atom(atom),
+                    None => Part::Leaf(leaf.into()),
+                },
             });
         }
-        let leaf_arithmetic = parts.iter().all(|part| {
-            matches!(
-                part,
-                Part::Binary(..)
-                    | Part::Unary(..)
-                    | Part::Leaf(WrittenWordSlot::Variable(..) | WrittenWordSlot::SharedLeaf(..))
-            )
-        });
+        let leaf_arithmetic = parts
+            .iter()
+            .all(|part| matches!(part, Part::Binary(..) | Part::Unary(..) | Part::Atom(_)));
         let has_written_source = parts.iter().any(|part| match part {
             Part::Choice(_) | Part::Fold(..) | Part::Match(..) => true,
             Part::Leaf(slot) => slot.has_written_source(),
-            Part::Binary(..) | Part::Unary(..) | Part::Cast(..) => false,
+            Part::Binary(..) | Part::Unary(..) | Part::Cast(..) | Part::Atom(_) => false,
         });
         Self {
             parts: parts.into_boxed_slice(),
@@ -229,6 +229,7 @@ impl WrittenCompound {
                             })
                             .collect(),
                     },
+                    Part::Atom(leaf) => leaf.word(),
                     Part::Leaf(slot) => slot.word().clone(),
                 };
                 values.push(word);

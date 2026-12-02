@@ -937,6 +937,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
+            | SurfaceTerm::AlgebraicVariable { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
@@ -1330,6 +1331,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
+            | SurfaceTerm::AlgebraicVariable { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
@@ -1507,6 +1509,18 @@ impl AnnotationLowerer<'_> {
             return self.lower_surface_algebraic(body, &body_environment);
         }
         // As the Syntax lowering reads a name among the algebraic bindings.
+        // As the Syntax lowering reads a resolved algebraic variable.
+        if let SurfaceTerm::AlgebraicVariable {
+            name,
+            algebraic_type,
+            binder_index,
+        } = term
+        {
+            if let Some(value) = environment.algebraic_values.get(name) {
+                return Ok(value.clone());
+            }
+            return self.symbolic_algebraic_variable(name, algebraic_type, *binder_index);
+        }
         if let SurfaceTerm::AlgebraicName { name, .. } = term {
             return environment
                 .algebraic_values
@@ -2514,6 +2528,22 @@ impl Elaborator<'_> {
                     operand: Box::new(self.native_surface_term(*operand, typing)),
                 }
             }
+            // A binder the clause declares, read by its C spelling, is a
+            // name at the type its binder declares.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.declares(name.as_str()) => match typing
+                .program_binding_click_type(name.as_str())
+                .and_then(|click_type| click_type.interface_type())
+            {
+                Some(interface_type) => SurfaceTerm::Name {
+                    name,
+                    ty: LeafType::Program(interface_type.to_kernel_type()),
+                },
+                None => SurfaceTerm::Untyped(SyntaxTerm::ProgramExpression(
+                    ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
+                )),
+            },
             // A C variable with a known declared type is a typed name; one
             // with no known type stays `Untyped`.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -2527,6 +2557,32 @@ impl Elaborator<'_> {
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
             },
+            // A generated binder the clause declares is read at the type
+            // its binder declares. One the clause does not declare has no
+            // declaration here: only a value lowering bound it to types it,
+            // so it stays `Untyped`.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                name @ crate::kernel::BindingName::Generated(_),
+            )) if typing.declares(&name)
+                && typing
+                    .program_binding_click_type(&name)
+                    .is_some_and(|click_type| click_type.interface_type().is_some()) =>
+            {
+                SurfaceTerm::Program {
+                    expression: ProgramExpression::Variable(name),
+                }
+            }
+            // A C name the front end resolved, with a known declared type,
+            // is read as the resolved name; one with no known type stays
+            // `Untyped`.
+            SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name))
+                if !matches!(name, crate::kernel::BindingName::Generated(_))
+                    && self.program_name_type(name.clone(), typing).is_some() =>
+            {
+                SurfaceTerm::Program {
+                    expression: ProgramExpression::Variable(name),
+                }
+            }
             // C types an unsuffixed decimal constant by its value. One too
             // large for `uint64` stays `Untyped`: lowering refuses it.
             SyntaxTerm::IntegerLiteral(text) => match text.parse::<u64>() {
@@ -3746,6 +3802,19 @@ impl Elaborator<'_> {
             );
         }
         // A resource field the parser typed as algebraic.
+        // A variable the parser resolved carries its binder and type.
+        if let SyntaxTerm::AlgebraicVariable {
+            name,
+            algebraic_type,
+            binder_index,
+        } = term
+        {
+            return SurfaceTerm::AlgebraicVariable {
+                name,
+                algebraic_type,
+                binder_index,
+            };
+        }
         if let SyntaxTerm::ResourceField(access) = &term
             && matches!(access.click_type, Some(ClickType::Algebraic(_)))
         {

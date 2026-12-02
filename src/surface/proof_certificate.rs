@@ -181,6 +181,7 @@ pub enum ProofStep {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CertificateStructuralClause {
     pub(super) region: CodeRegion,
+    pub(super) source_occurrence: Option<usize>,
     pub(super) label: Option<String>,
     pub(super) decreases: Option<TerminationMeasure>,
     pub(super) diverges: bool,
@@ -719,6 +720,7 @@ impl ProofStep {
             },
             ProofTactic::Loop(clause) => Self::Loop(CertificateStructuralClause {
                 region: clause.region,
+                source_occurrence: clause.source_occurrence,
                 label: clause.label.clone(),
                 decreases: clause.decreases.clone(),
                 diverges: clause.diverges,
@@ -1095,6 +1097,7 @@ impl ProofStep {
             }),
             Self::Loop(clause) => ProofTactic::Loop(StructuralClause::from(StructuralClauseData {
                 region: clause.region,
+                source_occurrence: clause.source_occurrence,
                 label: clause.label.clone(),
                 decreases: clause.decreases.clone(),
                 diverges: clause.diverges,

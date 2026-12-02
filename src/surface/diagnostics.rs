@@ -6166,19 +6166,14 @@ pub(super) fn describe_execution_value(
         if let Some(spelling) = exact_float_operand_spelling(float) {
             return spelling;
         }
-        if let Some(read) = describe_retained_float_read(float, parameter_binding) {
-            return read;
-        }
-        if float.negate().is_some() || float.binary().is_some() {
-            let suffix = match float.format() {
-                crate::kernel::KernelFloatType::Float32 => "f32",
-                crate::kernel::KernelFloatType::Float64 => "f64",
-            };
-            return typed_literal_spelling(
-                describe_float_diagnostic_operand(float, parameter_binding),
-                suffix,
-            );
-        }
+        let suffix = match float.format() {
+            crate::kernel::KernelFloatType::Float32 => "f32",
+            crate::kernel::KernelFloatType::Float64 => "f64",
+        };
+        return typed_literal_spelling(
+            describe_float_diagnostic_operand(float, parameter_binding),
+            suffix,
+        );
     }
     let Some((format, word)) = value.written_machine() else {
         return describe_program_value(&value.native(), parameter_binding);
@@ -9359,6 +9354,10 @@ fn describe_float_diagnostic_operand(
         return read;
     }
     if let FloatOperandView::Shared(root) = operand {
+        if let crate::kernel::KernelTermNode::FloatCall(call) = root.node() {
+            // This diagnostic names the call without spelling its arguments.
+            return format!("{}(<typed Click arguments>)", call.name);
+        }
         if let Some((carrier, bits)) = operand.literal() {
             return describe_written_machine_literal(carrier, bits);
         }
@@ -9374,8 +9373,8 @@ fn describe_float_diagnostic_operand(
 mod float_diagnostic_tests {
     use super::*;
     use crate::kernel::{
-        FloatBinaryOperator, FloatClassification, KernelFloatType, KernelTerm, KernelTermImport,
-        ProgramPoint, StoredConditionTerm, SymbolicMemory,
+        FloatBinaryOperator, FloatClassification, KernelFloatType, KernelTerm, KernelTermExport,
+        KernelTermImport, ProgramPoint, StoredConditionTerm, SymbolicMemory,
     };
 
     #[test]
@@ -9401,6 +9400,13 @@ mod float_diagnostic_tests {
             let read = import.float(format, &supplied_read);
             let literal = import.float(format, &bits);
             let variable = import.float(format, &declared);
+            assert_eq!(
+                describe_execution_value(
+                    &crate::kernel::ExecutionValue::Shared(variable.clone()),
+                    names,
+                ),
+                describe_bitvector(&declared)
+            );
             let compare = KernelTerm::float_compare(
                 format,
                 KernelComparisonOperator::LessThan,
@@ -9449,7 +9455,21 @@ mod float_diagnostic_tests {
                     expected
                 );
             }
-            for root in [read, literal, variable, negate, sum] {
+            let call = KernelTerm::float_call(
+                format,
+                "selected_float".to_owned(),
+                vec![(read.clone(), None), (variable.clone(), None)],
+            );
+            let exports = KernelTermExport::float_export_count();
+            assert_eq!(
+                describe_execution_value(
+                    &crate::kernel::ExecutionValue::Shared(call.clone()),
+                    names,
+                ),
+                "selected_float(<typed Click arguments>)"
+            );
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+            for root in [read, literal, variable, negate, sum, call] {
                 assert!(!root.has_cached_native_argument());
             }
         }

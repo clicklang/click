@@ -996,16 +996,21 @@ impl<'a> Proof<'a> {
         let mut path_indices = Vec::new();
         for (path_index, path) in checked.paths().iter().enumerate() {
             let outcome_evidence = execution.evidence_for_outcome(path_index);
+            let guard = outcome_evidence
+                .loop_return
+                .as_ref()
+                .and_then(|returned| returned.otherwise.as_ref());
             let retained_leaf = outcome_evidence
                 .checked_leaf_facts
                 .as_deref()
                 .filter(|(candidate, _, _)| candidate.shares_record_with(path))
                 .map(|(_, facts, holds_effects)| (facts, *holds_effects))
                 .filter(|_| {
-                    execution
-                        .core
-                        .pending_loop_return_pure_facts(path_index)
-                        .is_none()
+                    guard.is_none()
+                        && execution
+                            .core
+                            .pending_loop_return_pure_facts(path_index)
+                            .is_none()
                 })
                 .zip(ambient_delta.as_ref());
             // A returned path of a summarized loop keeps the fact base it was
@@ -1014,6 +1019,7 @@ impl<'a> Proof<'a> {
             let mut facts = execution
                 .core
                 .pending_loop_return_pure_facts(path_index)
+                .or_else(|| guard.map(|guard| &guard.facts))
                 .cloned()
                 .unwrap_or_else(|| self.facts().clone());
             // One checked statement may produce several candidate outcomes.

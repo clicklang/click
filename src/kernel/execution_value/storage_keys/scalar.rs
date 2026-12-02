@@ -414,6 +414,7 @@ impl ScalarStorageKey {
                     );
                     Self::new(ScalarShape::Match(scrutinee, arms))
                 }
+                Part::Atom(leaf) => Self::written_leaf(leaf.leaf()),
                 Part::Leaf(slot) => Self::for_written_slot(slot),
             };
             keys.push(key);

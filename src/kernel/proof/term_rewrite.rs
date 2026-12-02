@@ -981,6 +981,12 @@ fn collect_written_compound_carriers(
             2
         }
         Part::Fold(..) => 4,
+        Part::Atom(leaf) => {
+            if let WrittenMachineLeaf::Variable(variable) = leaf.leaf() {
+                collect_machine_variable_carriers(variable, variables);
+            }
+            0
+        }
         Part::Match(scrutinee, arms) => {
             let mut seen = BTreeSet::new();
             collect_algebraic_carriers_seen(scrutinee.old_form(), variables, &mut seen);

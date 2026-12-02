@@ -114,14 +114,13 @@ impl PureFactContext {
                         let a = walk(facts, V::Shared(a), *op_format, memo);
                         let count_format = V::Shared(b).binary_right_format(*operator, *op_format);
                         let b = walk(facts, V::Shared(b), count_format, memo);
-                        retain(
-                            crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
-                                *op_format,
-                                *operator,
-                                node(&a),
-                                node(&b),
-                            ),
-                        )
+                        let children = [node(&a), node(&b)];
+                        let operator = KernelTerm::machine_binary_shared(
+                            *op_format,
+                            *operator,
+                            children.clone(),
+                        );
+                        retain(crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(&operator, &children).unwrap_or(operator))
                     }
                     KernelTermNode::MachineUnary {
                         format: op_format,
@@ -306,6 +305,36 @@ mod tests {
             simplify(&true_path).operand_view().word32_constant(),
             Some(1)
         );
+    }
+
+    #[test]
+    fn simplifying_written_bitwise_operands_applies_the_checked_word_constructor() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let facts = PureFactContext::new();
+        let a = OldMachineTerm::var(Variable(1017191));
+        let zero = OldMachineTerm::constant(0);
+        for (op, expected) in [
+            (B::BitwiseAnd, zero.clone()),
+            (B::BitwiseOr, a.clone()),
+            (B::BitwiseXor, a.clone()),
+        ] {
+            let written = OldMachineTerm::Binary {
+                op,
+                format: T::Int32,
+                left: Box::new(a.clone()),
+                right: Box::new(zero.clone()),
+            };
+            let root = KernelTerm::retained_machine_operand(T::Int32, (&written).into());
+            let exports = KernelTermExport::machine_export_count();
+            let simplified =
+                facts.simplify_machine_operand_under_assumptions(V::Shared(&root), T::Int32);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(simplified.structural_value(), &expected);
+            assert_eq!(
+                facts.simplify_bitvector_under_assumptions(&written),
+                expected
+            );
+        }
     }
 
     #[test]

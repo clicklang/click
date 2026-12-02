@@ -34,7 +34,14 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
     proof_context: &ExecutionProofContext<'_>,
     available_pure_facts: &mut PureFactList,
     source_index: usize,
-) -> Result<(StructuralClause, Vec<Proposition>), ClickError> {
+) -> Result<
+    (
+        StructuralClause,
+        Vec<Proposition>,
+        Option<FinishingLoopGuard>,
+    ),
+    ClickError,
+> {
     let function_block = proof_context.function_block;
     let parsed_function = proof_context.parsed_function;
     let function_environment = proof_context.function_environment;
@@ -372,6 +379,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             case_path,
             next_opaque_call: execution.core.next_opaque_call,
             next_kernel_variable: execution.core.kernel_variable_mark(),
+            finishes_loop_guard: false,
             resume_at_statement: None,
         }],
         &mut next_statement_index,
@@ -387,7 +395,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         // continuation, and forward jumps leave through their own labels.
         for exit in exit_contexts
             .iter()
-            .filter(|exit| exit.resume_at_statement.is_none())
+            .filter(|exit| !exit.finishes_loop_guard && exit.resume_at_statement.is_none())
         {
             let mut successor = execution.clone();
             successor.core.state = exit.state.clone().into();
@@ -442,6 +450,7 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         },
     );
     let mut expanded_loop = loop_template.bound_to_loop(loop_index);
+    expanded_loop.source_occurrence = Some(source_index);
     expanded_loop.initialize_proof = Some(SourceProof::Script(
         certificates
             .initialize
@@ -494,14 +503,8 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         &annotated,
         &local_function_environment,
     );
-    let introduced = execute_step_from_frontier_position(
-        execution,
-        &loop_context,
-        available_pure_facts,
-        "loop",
-        StatementPrerequisitePolicy::Exact,
-        LoopStepPolicy::ApplyVerifiedRule,
-    )?;
+    let (introduced, mut guard) =
+        execute_verified_loop_step(execution, &loop_context, available_pure_facts)?;
     execution.record_terminal_loop_return_proofs(&certificates.returns)?;
     // A loop that leaves on one path names that pass's points after it: its
     // calls, its test and its body's statements, as the pass recorded them.
@@ -576,8 +579,27 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         .presentation
         .frontier_loop_clauses
         .push(scoped_template.bound_to_loop(loop_index));
+    if let Some(FinishingLoopGuard::Separate(private)) = &mut guard {
+        private
+            .execution
+            .core
+            .advance_kernel_variable_mark(execution.core.kernel_variable_mark())
+            .map_err(|message| {
+                ClickError::new(format!("`{claim_label}` tactic {tactic_index}: {message}"))
+            })?;
+        private
+            .execution
+            .presentation
+            .frontier_loop_clauses
+            .push(scoped_template.bound_to_loop(loop_index));
+        private
+            .execution
+            .core
+            .frontier_loop_rules
+            .push(loop_rule.clone());
+    }
     execution.core.frontier_loop_rules.push(loop_rule);
-    Ok((expanded_loop, introduced))
+    Ok((expanded_loop, introduced, guard))
 }
 
 /// A loop label names one loop on an execution path. `at(label.exit, ...)`

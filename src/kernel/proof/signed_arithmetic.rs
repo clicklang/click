@@ -2,13 +2,12 @@
 //! Internal plans expand into ordinary bounds and observation identities.
 use super::super::{BitvectorBinaryOp, OldMachineTerm, Proposition, Variable};
 use crate::kernel::MachineBinaryOp;
+use crate::kernel::MachineCastSpelling;
 use crate::kernel::MachineIntegerType;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
-use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{MachineOperandView, WrittenMachineLeaf};
-use crate::kernel::{binary_term, unary_term};
 use num_bigint::BigInt;
 use num_traits::{One, Zero};
 use std::collections::BTreeMap;
@@ -146,7 +145,7 @@ impl SignedArithmeticAtom {
 
 fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticAtom> {
     let mut tokens = Vec::new();
-    let mut pending = vec![root];
+    let mut pending = vec![MachineOperandView::from(root)];
     macro_rules! push_token {
         ($token:expr) => {{
             let growth = if tokens.len() == tokens.capacity() {
@@ -162,14 +161,14 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
     }
     while let Some(term) = pending.pop() {
         let units = match term {
-            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+            word if let Some(value) = word.written_word32() => {
                 (u32::BITS - value.leading_zeros()) as usize + 2
             }
-            word if word.written_variable().is_some() => 2,
-            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+            word if word.variable().is_some() => 2,
+            word if let Some((name, arguments)) = word.word_call() => {
                 name.len().saturating_add(arguments.len()).saturating_add(3)
             }
-            unary_term!(Int32, BitwiseNot, _) => 2,
+            word if signed_not(word).is_some() => 2,
             term if signed_binary(term).is_some() => 3,
             _ => 1,
         };
@@ -177,19 +176,17 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
             return None;
         }
         match term {
-            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+            word if let Some(value) = word.written_word32() => {
                 push_token!(SignedArithmeticAtomToken::Constant(value));
             }
-            word if let Some(variable) = word.written_variable() => {
+            word if let Some(variable) = word.variable() => {
                 push_token!(SignedArithmeticAtomToken::Variable(*variable));
             }
-            OldMachineTerm::MemoryLoad(..) => {
-                let read = crate::kernel::KernelTermImport::default()
-                    .machine_arithmetic(MachineIntegerType::Int32, term)?;
+            word if let Some(read) = signed_read(word) => {
                 push_token!(SignedArithmeticAtomToken::Read(read));
             }
-            cast_term!(UInt32From64, value) => {
-                if let Some(variable) = value.as_ref().written_variable() {
+            word if let Some((MachineCastSpelling::UInt32From64, _, _, value)) = word.cast() => {
+                if let Some(variable) = value.variable() {
                     push_token!(SignedArithmeticAtomToken::Narrow64Variable(*variable));
                     continue;
                 }
@@ -198,65 +195,63 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
                 // assuming that its arithmetic does not wrap or deriving any
                 // bound on its signed result.
                 push_token!(SignedArithmeticAtomToken::Narrow64Expression);
-                let mut native_pending = vec![value.as_ref()];
+                let mut native_pending = vec![value];
                 while let Some(native) = native_pending.pop() {
                     if crate::instrumentation::deadline_exceeded_with_work(1) {
                         return None;
                     }
                     let (operator, left, right) = match native {
-                        word if let Some(variable) = word.written_variable() => {
+                        word if let Some(variable) = word.variable() => {
                             push_token!(SignedArithmeticAtomToken::Variable(*variable));
                             continue;
                         }
-                        OldMachineTerm::MemoryLoad(..) => {
-                            let read = crate::kernel::KernelTermImport::default()
-                                .machine_arithmetic(MachineIntegerType::Int32, native)?;
+                        word if let Some(read) = signed_read(word) => {
                             push_token!(SignedArithmeticAtomToken::Read(read));
                             continue;
                         }
                         word if let Some(WrittenMachineLeaf::Literal(
                             MachineIntegerType::UInt64,
                             bits,
-                        )) = MachineOperandView::from(word).written_leaf() =>
+                        )) = word.written_leaf() =>
                         {
                             push_token!(SignedArithmeticAtomToken::NativeConstant(bits as u64));
                             continue;
                         }
-                        native => match native.as_binary() {
-                            Some(
-                                binary @ (
-                                    BitvectorBinaryOp::Machine(
-                                        MachineIntegerType::UInt64,
-                                        MachineBinaryOp::Add
-                                        | MachineBinaryOp::Subtract
-                                        | MachineBinaryOp::Multiply
-                                        | MachineBinaryOp::Divide
-                                        | MachineBinaryOp::Remainder,
-                                    ),
-                                    _,
-                                    _,
-                                ),
-                            ) => binary,
-                            _ => return None,
-                        },
+                        native => {
+                            let (
+                                format @ MachineIntegerType::UInt64,
+                                op @ (MachineBinaryOp::Add
+                                | MachineBinaryOp::Subtract
+                                | MachineBinaryOp::Multiply
+                                | MachineBinaryOp::Divide
+                                | MachineBinaryOp::Remainder),
+                                [left, right],
+                            ) = native.binary()?
+                            else {
+                                return None;
+                            };
+                            (BitvectorBinaryOp::Machine(format, op), left, right)
+                        }
                     };
                     push_token!(SignedArithmeticAtomToken::NativeBinary(operator));
                     native_pending.push(right);
                     native_pending.push(left);
                 }
             }
-            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+            word if let Some((name, arguments)) = word.word_call() => {
                 push_token!(SignedArithmeticAtomToken::PureFunction {
-                    name: name.clone(),
+                    name: name.to_owned(),
                     arity: arguments.len(),
                 });
-                pending.extend(arguments.iter().rev());
+                for index in (0..arguments.len()).rev() {
+                    pending.push(arguments.get(index)?);
+                }
             }
-            unary_term!(Int32, BitwiseNot, operand) => {
+            word if let Some(operand) = signed_not(word) => {
                 push_token!(SignedArithmeticAtomToken::UnaryNot);
                 pending.push(operand);
             }
-            term if let Some((value, source, destination)) = widened_narrowed_cast(term) => {
+            term if let Some((value, source, destination)) = widened_narrowed_operand(term) => {
                 push_token!(SignedArithmeticAtomToken::Cast {
                     source,
                     destination,
@@ -265,29 +260,14 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
             }
             // The `int32` widening of an 8- or 16-bit value is that value: an
             // opaque observation of its operand, as a 32-bit variable is.
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                from: source,
-                to: destination @ MachineIntegerType::Int32,
-            } if source.format().bits() < 32 => {
+            word if let Some((MachineCastSpelling::Generic, source, destination, value)) =
+                word.cast()
+                && ((destination == MachineIntegerType::Int32 && source.format().bits() < 32)
+                    || crate::kernel::is_sign_cast32(source, destination)) =>
+            {
                 push_token!(SignedArithmeticAtomToken::Cast {
-                    source: *source,
-                    destination: *destination,
-                });
-                pending.push(value);
-            }
-            // σ, the 32-bit sign cast, is a node of its own: `u as int32` is
-            // an opaque observation of its operand, as a variable is.
-            OldMachineTerm::Cast {
-                spelling: MachineCastSpelling::Generic,
-                value,
-                from: source,
-                to: destination,
-            } if crate::kernel::is_sign_cast32(*source, *destination) => {
-                push_token!(SignedArithmeticAtomToken::Cast {
-                    source: *source,
-                    destination: *destination,
+                    source,
+                    destination
                 });
                 pending.push(value);
             }
@@ -310,18 +290,43 @@ fn signed_arithmetic_atom_key(root: &OldMachineTerm) -> Option<SignedArithmeticA
 /// `design/machine-integers.md`; such a certificate is refused, and its
 /// author writes the `int32` value).
 fn signed_binary(
-    term: &OldMachineTerm,
-) -> Option<(BitvectorBinaryOp, &OldMachineTerm, &OldMachineTerm)> {
-    term.as_binary().filter(|(operator, _, _)| {
-        matches!(
-            operator,
-            BitvectorBinaryOp::Machine(crate::kernel::MachineIntegerType::Int32, _)
-                | BitvectorBinaryOp::Machine(
-                    crate::kernel::MachineIntegerType::UInt32,
-                    crate::kernel::MachineBinaryOp::ShiftRight
-                )
-        )
-    })
+    term: MachineOperandView<'_>,
+) -> Option<(
+    BitvectorBinaryOp,
+    MachineOperandView<'_>,
+    MachineOperandView<'_>,
+)> {
+    let (format, op, [left, right]) = term.binary()?;
+    (format == MachineIntegerType::Int32
+        || (format == MachineIntegerType::UInt32 && op == MachineBinaryOp::ShiftRight))
+        .then_some((BitvectorBinaryOp::Machine(format, op), left, right))
+}
+
+fn signed_not(term: MachineOperandView<'_>) -> Option<MachineOperandView<'_>> {
+    let (MachineIntegerType::Int32, crate::kernel::MachineUnaryOp::BitwiseNot, operand) =
+        term.unary()?
+    else {
+        return None;
+    };
+    Some(operand)
+}
+
+fn signed_read(term: MachineOperandView<'_>) -> Option<crate::kernel::KernelTerm> {
+    match term {
+        MachineOperandView::Old(word @ OldMachineTerm::MemoryLoad(..)) => {
+            crate::kernel::KernelTermImport::default()
+                .machine_arithmetic(MachineIntegerType::Int32, word)
+        }
+        MachineOperandView::Shared(root)
+            if matches!(
+                root.node(),
+                crate::kernel::KernelTermNode::MemoryLoad { .. }
+            ) =>
+        {
+            Some(root.with_machine_observation_type(MachineIntegerType::Int32))
+        }
+        _ => None,
+    }
 }
 
 /// A normalized signed-machine affine proposition.
@@ -369,36 +374,38 @@ pub(crate) enum SignedArithmeticComparison {
 /// An 8- or 16-bit value is a value of its own width, so its 32-bit
 /// observation is its widening, which every one- and two-byte value keeps.
 /// One match on the root.
+fn widened_narrowed_operand(
+    term: MachineOperandView<'_>,
+) -> Option<(
+    MachineOperandView<'_>,
+    MachineIntegerType,
+    MachineIntegerType,
+)> {
+    let (MachineCastSpelling::Generic, widened_from, MachineIntegerType::Int32, narrowed) =
+        term.cast()?
+    else {
+        return None;
+    };
+    let (MachineCastSpelling::Generic, source, destination, value) = narrowed.cast()? else {
+        return None;
+    };
+    (widened_from == destination && narrowed_word_cast(source, destination)).then_some((
+        value,
+        source,
+        destination,
+    ))
+}
+
+/// The surface planner still keeps its pending native operands by reference.
 pub(crate) fn widened_narrowed_cast(
     term: &OldMachineTerm,
-) -> Option<(
-    &OldMachineTerm,
-    crate::kernel::MachineIntegerType,
-    crate::kernel::MachineIntegerType,
-)> {
-    let OldMachineTerm::Cast {
-        spelling: MachineCastSpelling::Generic,
-        value: narrowed,
-        from: widened_from,
-        to: crate::kernel::MachineIntegerType::Int32,
-    } = term
+) -> Option<(&OldMachineTerm, MachineIntegerType, MachineIntegerType)> {
+    let (MachineOperandView::Old(value), source, destination) =
+        widened_narrowed_operand(MachineOperandView::Old(term))?
     else {
         return None;
     };
-    let OldMachineTerm::Cast {
-        spelling: MachineCastSpelling::Generic,
-        value,
-        from: source,
-        to: destination,
-    } = narrowed.as_ref()
-    else {
-        return None;
-    };
-    (widened_from == destination && narrowed_word_cast(*source, *destination)).then_some((
-        value,
-        *source,
-        *destination,
-    ))
+    Some((value, source, destination))
 }
 
 /// A conversion `IntervalNarrowedCast` may relate to its operand: from a
@@ -645,32 +652,22 @@ fn charge_bigint_binary_work(left: &BigInt, right: &BigInt) -> bool {
 }
 
 fn charge_term_work(root: &OldMachineTerm) -> bool {
-    let mut pending = vec![root];
+    let mut pending = vec![MachineOperandView::from(root)];
     while let Some(term) = pending.pop() {
         let units = match term {
-            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+            word if let Some(value) = word.written_word32() => {
                 (u32::BITS - value.leading_zeros()) as usize + 2
             }
-            word if word.written_variable().is_some() => 2,
-            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+            word if word.variable().is_some() => 2,
+            word if let Some((name, arguments)) = word.word_call() => {
                 name.len().saturating_add(arguments.len()).saturating_add(2)
             }
-            binary_term!(Int32, Add, left, right)
-            | binary_term!(Int32, Subtract, left, right)
-            | binary_term!(Int32, Multiply, left, right)
-            | binary_term!(Int32, Divide, left, right)
-            | binary_term!(Int32, Remainder, left, right)
-            | binary_term!(Int32, ShiftLeft, left, right)
-            | binary_term!(Int32, ShiftRight, left, right)
-            | binary_term!(UInt32, ShiftRight, left, right)
-            | binary_term!(Int32, BitwiseAnd, left, right)
-            | binary_term!(Int32, BitwiseOr, left, right)
-            | binary_term!(Int32, BitwiseXor, left, right) => {
+            word if let Some((_, left, right)) = signed_binary(word) => {
                 pending.push(left);
                 pending.push(right);
                 3
             }
-            unary_term!(Int32, BitwiseNot, operand) => {
+            word if let Some(operand) = signed_not(word) => {
                 pending.push(operand);
                 2
             }
@@ -701,37 +698,28 @@ fn signed_atom_work(atom: &SignedArithmeticAtom) -> usize {
 #[cfg(test)]
 fn signed_term_work(root: &OldMachineTerm) -> usize {
     let mut units = 0usize;
-    let mut pending = vec![root];
+    let mut pending = vec![MachineOperandView::from(root)];
     while let Some(term) = pending.pop() {
         units = units.saturating_add(1);
         match term {
-            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+            word if let Some(value) = word.written_word32() => {
                 units = units.saturating_add((u32::BITS - value.leading_zeros()) as usize + 1);
             }
-            word if word.written_variable().is_some() => {}
-            binary_term!(Int32, Add, left, right)
-            | binary_term!(Int32, Subtract, left, right)
-            | binary_term!(Int32, Multiply, left, right)
-            | binary_term!(Int32, Divide, left, right)
-            | binary_term!(Int32, Remainder, left, right)
-            | binary_term!(Int32, ShiftLeft, left, right)
-            | binary_term!(Int32, ShiftRight, left, right)
-            | binary_term!(UInt32, ShiftRight, left, right)
-            | binary_term!(Int32, BitwiseAnd, left, right)
-            | binary_term!(Int32, BitwiseOr, left, right)
-            | binary_term!(Int32, BitwiseXor, left, right) => {
+            word if word.variable().is_some() => {}
+            word if let Some((_, left, right)) = signed_binary(word) => {
                 pending.push(left);
                 pending.push(right);
             }
-            unary_term!(Int32, BitwiseNot, operand) => pending.push(operand),
-            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+            word if let Some(operand) = signed_not(word) => pending.push(operand),
+            word if let Some((name, arguments)) = word.word_call() => {
                 // Function application identity compares the name and every
                 // argument. Arguments are restricted to this same safe
                 // machine-term fragment, so an iterative walk charges the
                 // complete payload without formatting or allocating it.
                 units = units.saturating_add(name.len());
                 units = units.saturating_add(arguments.len());
-                pending.extend(arguments.iter());
+                pending
+                    .extend((0..arguments.len()).map(|i| arguments.get(i).expect("call argument")));
             }
             _ => {
                 // Unsupported opaque payloads are rejected before they can
@@ -1189,16 +1177,21 @@ mod format_tests {
     #[test]
     fn the_signed_fragment_refuses_a_uint32_sign_free_operator() {
         let operand = || Box::new(OldMachineTerm::var(Variable(186_001)));
-        assert!(signed_binary(&binary_node!(Int32, Add, operand(), operand())).is_some());
-        assert!(signed_binary(&binary_node!(Int32, Divide, operand(), operand())).is_some());
-        assert!(signed_binary(&binary_node!(UInt32, ShiftRight, operand(), operand())).is_some());
+        assert!(signed_binary((&binary_node!(Int32, Add, operand(), operand())).into()).is_some());
+        assert!(
+            signed_binary((&binary_node!(Int32, Divide, operand(), operand())).into()).is_some()
+        );
+        assert!(
+            signed_binary((&binary_node!(UInt32, ShiftRight, operand(), operand())).into())
+                .is_some()
+        );
         for node in [
             binary_node!(UInt32, Add, operand(), operand()),
             binary_node!(UInt32, Multiply, operand(), operand()),
             binary_node!(UInt32, Divide, operand(), operand()),
             binary_node!(UInt32, Remainder, operand(), operand()),
         ] {
-            assert!(signed_binary(&node).is_none(), "{node:?}");
+            assert!(signed_binary((&node).into()).is_none(), "{node:?}");
         }
     }
 }

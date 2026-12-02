@@ -2546,6 +2546,7 @@ fn join_loop_exits(
     )>,
     assumptions: &PureFactContext,
     exit_fact_scope: Option<&LoopExitFactScope<'_>>,
+    check_interface: bool,
     mode: LoopExitFactsMode,
     variables: &mut KernelVariableGenerator,
     budget: &mut ExecutionBudget,
@@ -2614,8 +2615,13 @@ fn join_loop_exits(
         mode,
     )?;
     if let Some((scope, source_exits)) = exit_fact_scope.zip(source_exits) {
-        let (admitted, written_exports) =
-            scope(&exit_state, &head.iterations, &source_exits, &facts);
+        let (admitted, written_exports) = scope(
+            &exit_state,
+            &head.iterations,
+            &source_exits,
+            &facts,
+            check_interface,
+        );
         facts = facts
             .into_iter()
             .zip(admitted)
@@ -2671,6 +2677,7 @@ fn retained_loop_invariant_correspondence(
     LoopInvariantCorrespondence {
         invariants: (!correspondence.is_empty()).then(|| correspondence.into()),
         iterations: None,
+        finishes_guard_proof: false,
     }
 }
 
@@ -4862,6 +4869,7 @@ fn execute_program_loop_exit_paths(
                 otherwise_exits.into_iter().map(|(exit, _)| exit).collect(),
                 assumptions,
                 None,
+                false,
                 guard_exit_mode,
                 variables,
                 budget,
@@ -4884,16 +4892,40 @@ fn execute_program_loop_exit_paths(
         };
         if let Some(((state, mut facts, mut obligations, evidence, _), points_index)) = false_exit {
             let proven = prove(&head.entry, &state, &facts, points_index);
+            let finishes = matches!(proven, Some(LoopOtherwiseExit::Finishing(_)));
             facts = facts.filtered(ExecutionPureFact::is_public);
-            if let Some(proven) = proven {
-                facts.extend(proven);
-            } else {
-                obligations.push(
-                    ProofObligation::verification_condition(false_equals_true_proposition())
-                        .with_context("loop otherwise proof failed"),
-                );
+            match proven {
+                Some(LoopOtherwiseExit::Joining(proven) | LoopOtherwiseExit::Finishing(proven)) => {
+                    facts.extend(proven);
+                }
+                None => {
+                    obligations.push(
+                        ProofObligation::verification_condition(false_equals_true_proposition())
+                            .with_context("loop otherwise proof failed"),
+                    );
+                }
             }
-            early_exit_entries.insert(0, (state, facts, obligations, evidence, None));
+            let exit = (state, facts, obligations, evidence, None);
+            if finishes {
+                if let Some(mut path) = join_loop_exits(
+                    &head,
+                    body,
+                    &Default::default(),
+                    &binders,
+                    vec![exit],
+                    assumptions,
+                    exit_fact_scope,
+                    false,
+                    LoopExitFactsMode::Common,
+                    variables,
+                    budget,
+                ) {
+                    path.loop_invariant_correspondence.finishes_guard_proof = true;
+                    paths.push(path);
+                }
+            } else {
+                early_exit_entries.insert(0, exit);
+            }
         }
     }
     if let Some(path) = join_loop_exits(
@@ -4904,6 +4936,7 @@ fn execute_program_loop_exit_paths(
         guard_exits.into_iter().chain(early_exit_entries).collect(),
         assumptions,
         exit_fact_scope,
+        true,
         LoopExitFactsMode::Common,
         variables,
         budget,
@@ -4921,6 +4954,7 @@ fn execute_program_loop_exit_paths(
             exits,
             assumptions,
             exit_fact_scope,
+            true,
             LoopExitFactsMode::Common,
             variables,
             budget,

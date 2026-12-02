@@ -821,22 +821,25 @@ closure as one `have <member> by { ... }` per member at the end of the
 ([`close_invariants_is_retired.md`](https://github.com/clicklang/click/blob/master/mdtests/close_invariants_is_retired.md)).
 
 An optional `otherwise { ... }` block checks `have` statements at the
-loop's false-guard exit. The block has no implicit goal. It sees the state
-and facts on that exit, including the loop invariants available there.
+loop's false-guard exit. It sees the state and facts on that exit, including
+the loop invariants available there. An optional `finish()` after those
+statements takes the arm out of the loop join. The remaining tactics run
+from the false-guard exit and prove the nearest enclosing goal.
 Short-circuit guard paths join before the block. The block can reason from
 the ways the guard can be false. A false first test runs it before any
 iteration, a post-tested loop runs it after the body, and a `break` exits
 through `maintain`. The facts explicitly proved in the block contribute
 to the ordinary exit join. After the loop, a fact is available when every
-exit established it and the enclosing proof can express it. An optional
-`ensuring { ... }` interface checks additional assertions on the ordinary
-exit join. A return from the loop proves its own function claims. A back
+joining exit established it and the enclosing proof can express it. An
+optional `ensuring { ... }` interface checks additional assertions on the
+exits that join. A return from the loop proves its own function claims. A back
 edge owes the loop's preservation and decrease obligations. For example,
 prove a disjunction in `otherwise` to use it after a short-circuit loop
 whose only exits are false guard tests.
 
 **Checked examples:** [Proving a fact on the false-guard exit](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise.md)
-and [A break skips the block](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_does_not_run_on_break.md).
+[A break skips the block](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_does_not_run_on_break.md),
+and [A false-guard arm finishes separately](https://github.com/clicklang/click/blob/master/mdtests/loop_otherwise_finishes_outside_the_join.md).
 
 Inside the loop's clauses and its `initialize` and `maintain` phases,
 `iterations` is the mathematical

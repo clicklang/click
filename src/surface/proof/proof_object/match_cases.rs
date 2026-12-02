@@ -981,6 +981,7 @@ impl<'a> Proof<'a> {
                 presentation.resource_body_clauses.push(clause.clone());
             }
             presentation.case_assumptions.push(CaseAssumption {
+                loop_guard: None,
                 disjunction_arm: None,
                 tactic_index,
                 condition: surface.clone(),
@@ -1226,6 +1227,7 @@ impl<'a> Proof<'a> {
         let condition = plan.condition(continuing);
         let (proof, ()) = self.edit_execution_presentation(|presentation| {
             presentation.case_assumptions.push(CaseAssumption {
+                loop_guard: None,
                 disjunction_arm: None,
                 tactic_index: source_index,
                 condition: condition.clone(),
