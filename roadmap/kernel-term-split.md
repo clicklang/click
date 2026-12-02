@@ -1320,6 +1320,12 @@ Memory-resolution equality memos and recursion guards share the prepared typed
 word keys for their selected operands. Guard reentry and incomplete-query
 handling stay within the same branch and proof scope.
 
+The comparison read collector keeps the exact point and address of its first
+selected structural read for each key. Presence checks use the retained
+descriptor directly, and diagnostic output renders the selected descriptor.
+Atomic load canonicalization and comparison-form word caches keep their written
+results. Cold and warm reads preserve each selected address's declaration.
+
 Machine condition-side indexes and overflow decisions use typed operand keys.
 When canonicalization preserves read-free arithmetic, the index reuses the
 retained arithmetic identity. A lookup still returns the admitted condition
