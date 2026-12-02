@@ -99,6 +99,20 @@ impl AlgebraicStorageKey {
     fn tag(value: u8) -> Self {
         Self::atom(Atom::Tag(value))
     }
+    fn variable(ty: &AlgebraicType, variable: Variable) -> Self {
+        VARIABLE_KEYS.with(|keys| {
+            keys.borrow_mut()
+                .entry((ty.clone(), variable))
+                .or_insert_with(|| {
+                    Self::list(vec![
+                        Self::atom(Atom::Type(ty.clone())),
+                        Self::tag(0),
+                        Self::atom(Atom::Variable(variable)),
+                    ])
+                })
+                .clone()
+        })
+    }
     fn program_payload(value: ProgramStorageKey) -> Self {
         match value {
             ProgramStorageKey::Algebraic(key) => Self::list(vec![Self::tag(16), key]),
@@ -171,11 +185,11 @@ impl AlgebraicStorageKey {
         let KernelType::Algebraic(ty) = root.ty() else {
             unreachable!("algebraic key")
         };
+        if let KernelTermNode::Variable(variable) = root.node() {
+            return Self::variable(ty, *variable);
+        }
         let mut parts = vec![Self::atom(Atom::Type(ty.clone()))];
         match root.node() {
-            KernelTermNode::Variable(v) => {
-                parts.extend([Self::tag(0), Self::atom(Atom::Variable(*v))])
-            }
             KernelTermNode::Constructor(c) => parts.extend([
                 Self::tag(1),
                 Self::atom(Atom::Name(c.variant.clone())),
@@ -227,11 +241,7 @@ impl AlgebraicStorageKey {
     }
     pub(in crate::kernel) fn native(value: &AlgebraicTerm) -> Self {
         if let AlgebraicTermNode::Variable(variable) = &value.node {
-            return Self::list(vec![
-                Self::atom(Atom::Type(value.algebraic_type.clone())),
-                Self::tag(0),
-                Self::atom(Atom::Variable(*variable)),
-            ]);
+            return Self::variable(&value.algebraic_type, *variable);
         }
         for_root(&KernelTermImport::for_exact_field_inputs().algebraic(value))
     }
@@ -307,9 +317,13 @@ impl Drop for AlgebraicStorageKey {
         }
     }
 }
-thread_local! { static KEYS: std::cell::RefCell<crate::id_hash::U64Map<AlgebraicStorageKey>> = Default::default(); }
+thread_local! {
+    static KEYS: std::cell::RefCell<crate::id_hash::U64Map<AlgebraicStorageKey>> = Default::default();
+    static VARIABLE_KEYS: std::cell::RefCell<std::collections::HashMap<(AlgebraicType, Variable), AlgebraicStorageKey>> = Default::default();
+}
 pub(super) fn clear_session_key_memos() {
     KEYS.with(|keys| keys.borrow_mut().clear());
+    VARIABLE_KEYS.with(|keys| keys.borrow_mut().clear());
 }
 fn dependencies(root: &KernelTerm) -> Vec<&KernelTerm> {
     let children: Vec<&KernelTerm> = match root.node() {
