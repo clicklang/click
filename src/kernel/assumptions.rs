@@ -24,6 +24,7 @@ use crate::kernel::{
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::borrow::Cow;
+use std::hash::{Hash, Hasher};
 
 /// These queries return numbers, so the identity can discard written source
 /// locations and declarations belonging to the input producer.
@@ -38,7 +39,32 @@ impl NumericWordKey {
     fn written(term: &OldMachineTerm) -> Self {
         ScalarAtom::native(term)
             .map(Self::Atom)
-            .unwrap_or_else(|| Self::Compound(ScalarStorageKey::native(term)))
+            .unwrap_or_else(|| Self::Compound(Self::compound(term)))
+    }
+
+    fn compound(term: &OldMachineTerm) -> ScalarStorageKey {
+        let mut hash = crate::id_hash::FingerprintHasher::default();
+        term.hash(&mut hash);
+        let bucket = hash.finish();
+        // Comparing an opaque argument may consult an Integer observation.
+        // Release the memo borrow before reading its exact typed witness.
+        let candidates = NUMERIC_WORD_KEYS.with(|memo| memo.borrow().get(&bucket).cloned());
+        if let Some(key) = candidates
+            .into_iter()
+            .flatten()
+            .find(|key| key.matches_native(term))
+        {
+            return key;
+        }
+        let key = ScalarStorageKey::native(term);
+        NUMERIC_WORD_KEYS.with(|memo| {
+            let mut memo = memo.borrow_mut();
+            if memo.len() >= DECIDE_MEMO_LIMIT {
+                memo.clear();
+            }
+            memo.entry(bucket).or_default().push(key.clone());
+        });
+        key
     }
 }
 
@@ -1296,6 +1322,9 @@ thread_local! {
     static TRANSPORT_EQUAL_MEMO: RefCell<
         std::collections::HashMap<(u64, NumericWordKey, NumericWordKey), bool>,
     > = RefCell::new(std::collections::HashMap::new());
+    static NUMERIC_WORD_KEYS: RefCell<
+        crate::id_hash::U64Map<Vec<ScalarStorageKey>>,
+    > = Default::default();
     static CONSTANT_NORMALIZATION_MEMO: RefCell<
         std::collections::HashMap<(u64, NumericWordKey), Option<i64>>,
     > = RefCell::new(std::collections::HashMap::new());
@@ -1322,6 +1351,7 @@ pub(crate) fn clear_assumption_memos() {
     ASSUMPTIONS_MEMO_IDS.with(|ids| ids.borrow_mut().clear());
     LOGICAL_READ_MEMO_IDS.with(|ids| ids.borrow_mut().clear());
     TRANSPORT_EQUAL_MEMO.with(|memo| memo.borrow_mut().clear());
+    NUMERIC_WORD_KEYS.with(|memo| memo.borrow_mut().clear());
     CONSTANT_NORMALIZATION_MEMO.with(|memo| memo.borrow_mut().clear());
     SIGNED_INTERVAL_MEMO.with(|memo| memo.borrow_mut().clear());
     ATOMIC_DERIVATION_MEMO.with(|memo| memo.borrow_mut().clear());
