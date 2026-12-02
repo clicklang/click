@@ -1583,6 +1583,8 @@ mod tests {
             let view = MachineOperandView::Shared(&root);
             assert_eq!(view.written_literal_bits(), Some((format, bits)));
             assert!(view.written_literal().is_none());
+            assert!(root.machine_literal().is_none());
+            assert!(root.machine_constant_reading().is_none());
             assert_eq!(
                 crate::kernel::KernelTermExport::machine(&root).unwrap(),
                 input

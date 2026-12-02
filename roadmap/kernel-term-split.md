@@ -224,6 +224,18 @@ A shift count retains its own width. The unsized call slots in
 [PR 4999](https://github.com/clicklang/click/pull/4999) also preserve high
 bits outside the declared format in their storage keys and written outputs.
 
+[PR 5005](https://github.com/clicklang/click/pull/5005) merged at
+`bb69f26f74`. A cached read can select its arithmetic root directly. Local
+operator lookup indexes the written operator and its operands without
+constructing placeholder literal children.
+
+[PR 5009](https://github.com/clicklang/click/pull/5009) merged at
+`cdf73c99a4`. An unsized literal slot retains its typed producer through
+selection and explicit native output. Use
+`KernelTerm::written_machine_literal(format, bits)` for an exact written
+input, including high bits outside its format. Use
+`KernelTerm::machine_word(format, bits)` for a computed arithmetic result.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two

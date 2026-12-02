@@ -107,15 +107,13 @@ impl KernelTerm {
     /// Read only literal roots, including a selected native compatibility input.
     pub(in crate::kernel) fn machine_literal(&self) -> Option<KernelMachineLiteral> {
         match self.node() {
-            KernelTermNode::MachineLiteral(value) => Some(value.clone()),
+            KernelTermNode::MachineLiteral(_) => MachineOperandView::Shared(self).written_literal(),
+            node if node.written_word_slots().is_some() => None,
             _ => {
-                let OldMachineTerm::Constant { format, bits } = self
+                let word = self
                     .retained_machine_input()
-                    .or_else(|| self.written_machine_input())?
-                else {
-                    return None;
-                };
-                Some(KernelMachineLiteral::from_term_bits(*format, *bits))
+                    .or_else(|| self.written_machine_input())?;
+                MachineOperandView::from(word).written_literal()
             }
         }
     }
@@ -591,6 +589,7 @@ pub(super) fn native_constant_reading(operand: &OldMachineTerm) -> Option<Kernel
 /// signed overflow and undefined division/shift readings remain absent.
 pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLiteral> {
     match node {
+        KernelTermNode::MachineLiteral(KernelMachineLiteral::Unmasked(..)) => None,
         KernelTermNode::MachineLiteral(value) => Some(value.clone()),
         // The native word reader recognizes the exact null address. Keep
         // the written zero offset distinct from an expression that evaluates to zero.
