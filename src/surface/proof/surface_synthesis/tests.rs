@@ -7990,6 +7990,59 @@ fn machine_comparison_used_as_a_boolean_word_raises_without_exporting_the_guard(
 }
 
 #[test]
+fn a_written_narrow_boolean_cast_raises_its_selected_guard() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let declaration = Variable(992733);
+    let guard = StoredConditionTerm::variable(declaration);
+    let format = MachineIntegerType::UInt8;
+    let cast = OldMachineTerm::bool_cast_stored(format, guard.clone());
+    let zero = OldMachineTerm::literal_word(format, 0);
+    let field = StoredConditionTerm::written_machine_comparison(
+        format,
+        CompareRelation::Equal,
+        [&cast, &zero].map(MachineOperandView::Old),
+    );
+    let crate::kernel::KernelTermNode::BoolCompare {
+        arguments: [word, _],
+        ..
+    } = field.root().unwrap().node()
+    else {
+        panic!("a retained written comparison");
+    };
+    assert!(matches!(
+        word.node(),
+        crate::kernel::KernelTermNode::WrittenMachine(_)
+    ));
+    let names = BTreeMap::from([
+        (declaration, SurfaceBinder::from("selected")),
+        (Variable(992734), SurfaceBinder::from("other")),
+    ]);
+    let state = ExecutionState::new();
+    assert!(
+        synthesize_boolean_cell_read(
+            field.operand_view(),
+            ParameterBinding::default(),
+            &state,
+            &names,
+        )
+        .is_none()
+    );
+    assert!(!word.node().written_boolean_cast_has_native_output());
+    let Some(SyntaxTerm::CUnary {
+        operand,
+        lowered: ProgramExpression::Cast { target_type, .. },
+    }) = raise_kernel_term(word, ParameterBinding::default(), &state, &names)
+    else {
+        panic!("the written cast and its guard");
+    };
+    assert_eq!(target_type, ProgramType::UInt8);
+    assert_eq!(*operand, SyntaxTerm::Binding("selected".into()));
+    assert!(!guard.root().unwrap().has_cached_native_argument());
+    assert!(!word.has_cached_machine_leaf());
+    assert!(!word.node().written_boolean_cast_has_native_output());
+}
+
+#[test]
 fn shared_pointer_comparisons_preserve_native_spelling() {
     use crate::kernel::Pointer;
     let _session = crate::kernel::VerificationSession::enter();
