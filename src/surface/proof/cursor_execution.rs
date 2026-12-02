@@ -1371,7 +1371,7 @@ pub(super) fn route_throw_to_handler(
     tactic_name: &str,
     prerequisite_policy: StatementPrerequisitePolicy,
     context: Option<&PureFactContext>,
-    throw_value: &ProgramValue,
+    throw_value: &crate::kernel::StoredExecutionValue,
     thrown_state: &ExecutionState,
     throw_facts: &PureFactList,
 ) -> Result<bool, ClickError> {
@@ -1871,7 +1871,7 @@ pub(super) fn apply_prepared_call_outcome_transition(
             "outcomes",
             StatementPrerequisitePolicy::Retained,
             context,
-            &value.native(),
+            value,
             state,
             &successor_pure_facts,
         )? {
@@ -3336,7 +3336,7 @@ fn execute_step_from_frontier_position_selecting_path(
                     tactic_name,
                     prerequisite_policy,
                     context,
-                    &value.native(),
+                    value,
                     state,
                     &successor_pure_facts,
                 )?
