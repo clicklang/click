@@ -137,7 +137,7 @@ impl DifferenceGraph {
         let named_read = matches!(term, OldMachineTerm::Variable(variable)
             if crate::kernel::is_load_variable(variable));
         if !named_read && matches!(term, OldMachineTerm::Variable(_))
-            || V::Old(term).literal().is_some()
+            || V::Old(term).written_literal_bits().is_some()
         {
             self.shared_queries.invalidate(Read::Operand(
                 domain,

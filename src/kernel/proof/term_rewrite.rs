@@ -393,7 +393,7 @@ fn bool_operand(term: &OldMachineTerm) -> Option<MachineOperandView<'_>> {
     else {
         return None;
     };
-    matches!(zero.literal(), Some(int32_constant!(0))).then_some(operand)
+    (zero.written_literal_bits() == Some((MachineIntegerType::Int32, 0))).then_some(operand)
 }
 
 /// The variable of a `bool` match binder: a `Bool` binder carried as its

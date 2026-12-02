@@ -1256,6 +1256,14 @@ impl<'a> MachineOperandView<'a> {
         Some((left, constant_u32(value)))
     }
 
+    /// Read the exact written bits, independently of the observation's type.
+    pub(crate) fn written_literal_bits(self) -> Option<(MachineIntegerType, u128)> {
+        match self.written_leaf()? {
+            WrittenMachineLeaf::Literal(format, bits) => Some((format, bits)),
+            _ => None,
+        }
+    }
+
     /// The literal at this root, keeping its written width and signedness.
     pub(crate) fn written_literal(self) -> Option<KernelMachineLiteral> {
         if let Self::Shared(root) = self
@@ -1263,9 +1271,7 @@ impl<'a> MachineOperandView<'a> {
         {
             return Some(literal.clone());
         }
-        let WrittenMachineLeaf::Literal(format, bits) = self.written_leaf()? else {
-            return None;
-        };
+        let (format, bits) = self.written_literal_bits()?;
         (bits <= format.format().mask()).then(|| KernelMachineLiteral::from_term_bits(format, bits))
     }
 
@@ -1291,11 +1297,8 @@ impl<'a> MachineOperandView<'a> {
     /// The two written 32-bit literal forms. Constant-valued operations retain
     /// their own roots and are read separately by `word32_constant`.
     pub(crate) fn written_word32(self) -> Option<u32> {
-        match self.written_leaf()? {
-            WrittenMachineLeaf::Literal(
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                bits,
-            ) => Some(bits as u32),
+        match self.written_literal_bits()? {
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits) => Some(bits as u32),
             _ => None,
         }
     }

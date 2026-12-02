@@ -368,9 +368,9 @@ impl CheckedOrderBounds {
             .operands
             .each_ref()
             .map(|operand| operand.operand_view());
-        let (term, upper) = if right.literal().is_some() {
+        let (term, upper) = if right.written_literal_bits().is_some() {
             (left, true)
-        } else if left.literal().is_some() {
+        } else if left.written_literal_bits().is_some() {
             (right, false)
         } else {
             return None;

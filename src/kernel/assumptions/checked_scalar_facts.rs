@@ -108,7 +108,7 @@ fn selected_call_expression(root: MachineOperandView<'_>) -> bool {
             MachineOperandView::Old(OldMachineTerm::ClickFunctionApplication { .. })
         ) {
             has_call = true;
-        } else if view.variable().is_some() || view.literal().is_some() {
+        } else if view.variable().is_some() || view.written_literal_bits().is_some() {
         } else if let Some((_, _, operands)) = view.binary() {
             pending.extend(operands);
         } else if let Some((_, _, operand)) = view.unary() {
