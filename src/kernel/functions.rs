@@ -18794,7 +18794,7 @@ fn evaluate_resource_clause_with_dependencies(
     entry_state: &ExecutionState,
     state: &ExecutionState,
     resource: &ResourceSpec,
-    selected_load_values: &BTreeMap<(Address, ProgramType), ProgramValue>,
+    selected_load_values: &SelectedResourceLoadValues,
     mutex_storage: &mut Option<Arc<MemoryRange>>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -20268,7 +20268,7 @@ fn evaluate_function_resource_spec_with_entry_and_selected_loads(
     entry_state: &ExecutionState,
     state: &ExecutionState,
     resource: &ResourceSpec,
-    selected_load_values: &BTreeMap<(Address, ProgramType), ProgramValue>,
+    selected_load_values: &SelectedResourceLoadValues,
     mutex_storage: &mut Option<Arc<MemoryRange>>,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
@@ -20984,7 +20984,7 @@ fn evaluate_function_declared_resource_spec(
     argument_state_sources: &[ResourceStateSource],
     parameter_types: &[ProgramType],
     source_arguments: Option<&[String]>,
-    selected_load_values: &BTreeMap<(Address, ProgramType), ProgramValue>,
+    selected_load_values: &SelectedResourceLoadValues,
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Result<ResourceFact, RuntimeError>> {
@@ -21048,9 +21048,7 @@ fn evaluate_function_declared_resource_spec(
                 Ok(ProgramValue::Pointer(address))
                     if !argument_state.memory().has_known_cell_at(address.address()) =>
                 {
-                    selected_load_values
-                        .get(&(address.address().clone(), *value_type))
-                        .cloned()
+                    selected_load_values.get(&(address.address().clone(), *value_type))
                 }
                 _ => None,
             }
@@ -21061,7 +21059,7 @@ fn evaluate_function_declared_resource_spec(
         // heap cell was materialized after the modular call. A cached cell,
         // when present, follows the ordinary evaluator instead.
         let value = if let Some(value) = selected_value {
-            value
+            value.clone().into_native()
         } else if let Some(element_count) = allocation_element_count {
             let count = match evaluate_loop_effect_segment_value(
                 argument_state,
