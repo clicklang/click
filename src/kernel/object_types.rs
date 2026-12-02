@@ -223,21 +223,15 @@ pub(super) fn check_requirements(
     memory: &SymbolicMemory,
     assumptions: &PureFactContext,
 ) -> Option<RuntimeError> {
-    check_requirement_slice(
-        name,
-        parameters,
-        requirements,
-        values,
-        memory,
-        assumptions,
-        0,
-    )
+    check_requirement_slice(name, parameters, requirements, values, 0, |value, class| {
+        refine_object_pointer_argument(value, class, memory, assumptions)
+    })
 }
 
 pub(super) fn check_value_requirements(
     name: &str,
     interface: &FunctionContractInterface,
-    values: &mut [ProgramValue],
+    values: &mut [crate::kernel::StoredProgramValue],
     memory: &SymbolicMemory,
     assumptions: &PureFactContext,
 ) -> Option<RuntimeError> {
@@ -246,20 +240,30 @@ pub(super) fn check_value_requirements(
         interface.value_parameters(),
         interface.object_type_requirements(),
         values,
-        memory,
-        assumptions,
         interface.parameters().len(),
+        |value, class| {
+            let Some(pointer) = value.value().pointer() else {
+                return false;
+            };
+            let mut refined = ProgramValue::Pointer(pointer.clone());
+            if !refine_object_pointer_argument(&mut refined, class, memory, assumptions) {
+                return false;
+            }
+            if !matches!(&refined, ProgramValue::Pointer(result) if result == pointer) {
+                *value = refined.into();
+            }
+            true
+        },
     )
 }
 
-fn check_requirement_slice(
+fn check_requirement_slice<V>(
     name: &str,
     parameters: &[ProgramParameter],
     requirements: &ObjectTypeRequirements,
-    values: &mut [ProgramValue],
-    memory: &SymbolicMemory,
-    assumptions: &PureFactContext,
+    values: &mut [V],
     offset: usize,
+    mut refine: impl FnMut(&mut V, &crate::kernel::effective_type::CAccessClass) -> bool,
 ) -> Option<RuntimeError> {
     requirements
         .range(offset..offset + parameters.len())
@@ -272,7 +276,7 @@ fn check_requirement_slice(
                     parameters[local].name()
                 )));
             };
-            (!refine_object_pointer_argument(value, class, memory, assumptions)).then(|| {
+            (!refine(value, class)).then(|| {
             RuntimeError::FunctionContract(format!(
                 "call to `{name}` parameter `{}` requires original object class `{class}` or null",
                 parameters[local].name()

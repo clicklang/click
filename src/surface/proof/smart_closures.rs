@@ -4775,27 +4775,38 @@ fn source_backed_call_requirement_surface(
     for (name, value) in site.value_arguments.iter() {
         let expression = if let Some(written) = written_values.get(name.as_str()) {
             (*written).clone()
-        } else if matches!(value, crate::kernel::integer_c_value!(word) if MachineIntegerType::from_program_type(value.program_type()).is_some_and(|format| super::resources::is_requirement_literal(format, word.into())))
+        } else if value
+            .value()
+            .written_machine()
+            .is_some_and(|(format, word)| super::resources::is_requirement_literal(format, word))
         {
             SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()))
         } else {
-            let term = match value {
-                ProgramValue::Int32(term)
-                | ProgramValue::UInt32(term)
-                | ProgramValue::Int64(term)
-                | ProgramValue::UInt64(term) => term,
-                _ => return None,
+            let (format, term) = value.value().written_machine()?;
+            if !matches!(
+                format,
+                MachineIntegerType::Int32
+                    | MachineIntegerType::UInt32
+                    | MachineIntegerType::Int64
+                    | MachineIntegerType::UInt64
+            ) {
+                return None;
+            }
+            let locals = execution.core.state.locals();
+            let same_carrier = |name: &&crate::kernel::BindingName| {
+                locals
+                    .get((*name).clone())
+                    .is_some_and(|local| local.program_type() == format.program_type())
             };
-            // A local holding the value names it; otherwise one of the
-            // caller's own parameters does, including a value parameter of
-            // its contract, which has no local in the execution state.
-            match execution
-                .core
-                .state
-                .locals()
-                .names_holding_integer(term)
-                .next()
-            {
+            let local = match term {
+                crate::kernel::MachineOperandView::Shared(root) => {
+                    locals.names_holding_kernel_integer(root).find(same_carrier)
+                }
+                crate::kernel::MachineOperandView::Old(word) => {
+                    locals.names_holding_integer(word).find(same_carrier)
+                }
+            };
+            match local {
                 Some(local) => SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                     crate::kernel::program_local_source_name(local).to_owned(),
                 )),
@@ -4807,7 +4818,7 @@ fn source_backed_call_requirement_surface(
                         .zip(context.arguments.iter())
                         .find(|(_, argument)| {
                             matches!(argument, ProgramExpression::Value(held)
-                                if held.retained().numeric_value().value().matches_written_integer(term) && held.retained().numeric_value().program_type() == value.program_type())
+                                if held.retained().numeric_value().value().written_machine().is_some_and(|(ty,word)| ty==format && term.same_predicate_operand(word)))
                         })?;
                     SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                         parameter.name().to_owned().into(),

@@ -3166,7 +3166,7 @@ struct FunctionContractApplication<'a> {
     /// declaration, if this application is one.
     representation_copy: Option<RepresentationCopyEffect>,
     /// The values a named contract's fact fixed for its value parameters.
-    value_arguments: &'a [ProgramValue],
+    value_arguments: &'a [StoredProgramValue],
 }
 
 fn representation_copy_arguments(
@@ -6264,7 +6264,10 @@ fn prepare_verified_function_call<'a>(
             &path_assumptions,
             budget,
         )? {
-            Ok(values) => values,
+            Ok(values) => values
+                .into_iter()
+                .map(StoredProgramValue::from)
+                .collect::<Vec<_>>(),
             Err(message) => {
                 return Ok(Err(FunctionPath::new(
                     FunctionOutcome::RuntimeError(RuntimeError::FunctionContract(message)),
@@ -6312,16 +6315,18 @@ fn prepare_verified_function_call<'a>(
         .iter()
         .zip(application_value_arguments)
     {
-        entry_state.locals.set_typed_qualified_with_all_qualifiers(
-            parameter.binding_name().clone(),
-            value.clone(),
-            parameter.program_type(),
-            SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
-            false,
-            false,
-            false,
-            false,
-        );
+        entry_state
+            .locals
+            .set_retained_typed_qualified_with_all_qualifiers(
+                parameter.binding_name().clone(),
+                value.value().clone(),
+                parameter.program_type(),
+                SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
+                false,
+                false,
+                false,
+                false,
+            );
     }
     let path_assumptions =
         assumptions_with_path_context(assumptions, &arguments_path.facts, &argument_obligations);
@@ -7609,7 +7614,7 @@ pub(super) fn contracts_for_pointer(
                 .iter()
                 .skip(2)
                 .map(|argument| match argument {
-                    Term::ProgramValue(value) => Some(value.old_form().clone()),
+                    Term::ProgramValue(value) => Some(value.clone()),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()?;
@@ -8151,7 +8156,7 @@ fn function_contract_requirement_is_proven(
             let Some(values) = values
                 .iter()
                 .map(|value| match value {
-                    Term::ProgramValue(value) => Some(value.old_form().clone()),
+                    Term::ProgramValue(value) => Some(value.clone()),
                     _ => None,
                 })
                 .collect::<Option<Vec<_>>>()

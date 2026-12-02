@@ -1,5 +1,51 @@
 use super::*;
 
+#[test]
+fn named_contract_refinement_binds_the_selected_machine_argument() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, StoredProgramValue,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let contract = FunctionContract::new(
+        "Captured",
+        program_function(
+            ProgramType::Void,
+            "callback",
+            vec![program_parameter("n", ProgramType::UInt32)],
+            ProgramStatement::Skip,
+        )
+        .with_contract(vec![], vec![], vec![], vec![], true),
+    )
+    .unwrap()
+    .with_value_parameters(1)
+    .unwrap();
+    let capture = KernelTerm::checked_call(
+        KernelType::Program(ProgramType::UInt32),
+        "captured_parameter".into(),
+        vec![],
+    );
+    let value = StoredProgramValue::from(ExecutionValue::Shared(capture.clone()));
+    let exports = KernelTermExport::machine_export_count();
+    let instantiated = contract.instantiated(std::slice::from_ref(&value)).unwrap();
+    assert_eq!(instantiated.value_arguments()[0].root(), Some(&capture));
+    let mut entry = ExecutionState::new();
+    crate::kernel::bind_contract_value_parameters(
+        &mut entry,
+        instantiated.interface().value_parameters(),
+        instantiated.value_arguments(),
+    );
+    assert_eq!(entry.locals().get("n").unwrap().shared(), Some(&capture));
+    assert!(
+        contract
+            .instantiated(&[StoredProgramValue::from(ExecutionValue::Shared(
+                KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999972)),
+            ))])
+            .is_none()
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!capture.has_cached_native_argument());
+}
+
 // These older interface-algebra fixtures deliberately supply descriptions,
 // without a fact establishing a callback's contract. Keep their raw admission
 // controls separate from the production established-fact entry point.

@@ -4042,22 +4042,28 @@ impl FunctionContract {
     /// This contract as a fact attaching it to a function value found it:
     /// its value parameters fixed to `values`. `None` when the values do not
     /// have the parameters' number and types.
-    pub(crate) fn instantiated(&self, values: &[ProgramValue]) -> Option<Self> {
+    pub(crate) fn instantiated(
+        &self,
+        values: &[impl crate::kernel::functions::ContractArgumentValue],
+    ) -> Option<Self> {
         let parameters = self.interface.value_parameters();
-        if values.len() != parameters.len()
-            || !values
-                .iter()
-                .zip(parameters)
-                .all(|(value, parameter)| value.program_type() == parameter.program_type())
-        {
+        if values.len() != parameters.len() {
             return None;
         }
+        let value_arguments = values
+            .iter()
+            .zip(parameters)
+            .map(|(value, parameter)| {
+                let value = value.execution_value();
+                (value.program_type() == parameter.program_type()).then(|| value.into())
+            })
+            .collect::<Option<Vec<_>>>()?;
         let mut instantiated = self.clone();
-        instantiated.value_arguments = values.to_vec();
+        instantiated.value_arguments = value_arguments;
         Some(instantiated)
     }
 
-    pub(crate) fn value_arguments(&self) -> &[ProgramValue] {
+    pub(crate) fn value_arguments(&self) -> &[StoredProgramValue] {
         &self.value_arguments
     }
 
