@@ -528,6 +528,7 @@ impl StoredMemoryValue {
                             | KernelTermNode::FloatRead(_)
                     )
             }
+            StoredProgramPayload::PointerInteger { .. } => true,
             StoredProgramPayload::Value(ExecutionValue::Native(_)) => false,
         }
     }
@@ -659,6 +660,7 @@ impl std::hash::Hash for StoredMemoryValue {
         }
         // Historical memory IDs include the complete C pointer word's raw hash.
         let complete_word = match &self.0.value {
+            StoredProgramPayload::PointerInteger { word, .. } => return word.hash_native(state),
             StoredProgramPayload::Value(ExecutionValue::Native(value)) => Some(value),
             StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
                 match root.written_argument() {
@@ -1478,7 +1480,38 @@ enum StoredProgramPayload {
         written: WrittenMachineProducer,
         output: std::sync::OnceLock<ExecutionValue>,
     },
+    PointerInteger {
+        word: WrittenPointerInteger,
+        output: std::sync::OnceLock<ExecutionValue>,
+    },
     Value(ExecutionValue),
+}
+
+#[derive(Debug)]
+struct WrittenPointerInteger {
+    numeric: RetainedProgramValue,
+    pointer: Box<Pointer>,
+    kind: PointerIntegerKind,
+}
+
+impl WrittenPointerInteger {
+    fn output(&self) -> ExecutionValue {
+        ProgramValue::PointerInteger(PointerIntegerValue {
+            numeric: Box::new(self.numeric.old_form().clone()),
+            pointer: self.pointer.clone(),
+            kind: self.kind.clone(),
+        })
+        .into()
+    }
+
+    fn hash_native(&self, state: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        // Memory identity uses the native complete-word discriminant and fields.
+        0isize.hash(state);
+        self.numeric.old_form().hash(state);
+        self.pointer.hash(state);
+        self.kind.hash(state);
+    }
 }
 
 #[derive(Debug)]
@@ -1695,6 +1728,21 @@ impl StoredProgramPayload {
         let ExecutionValue::Native(native) = value else {
             return Self::Value(value);
         };
+        let native = match native {
+            ProgramValue::PointerInteger(word) => {
+                return Self::PointerInteger {
+                    word: WrittenPointerInteger {
+                        numeric: RetainedProgramValue::from_payload(Self::memory(
+                            (*word.numeric).into(),
+                        )),
+                        pointer: word.pointer,
+                        kind: word.kind,
+                    },
+                    output: Default::default(),
+                };
+            }
+            native => native,
+        };
         if let Some(FloatOperandView::Native(format, word)) = FloatOperandView::from_value(&native)
         {
             let root = match word {
@@ -1808,6 +1856,7 @@ impl StoredProgramPayload {
                 written,
                 output,
             } => output.get_or_init(|| written.output(*carrier)),
+            Self::PointerInteger { word, output } => output.get_or_init(|| word.output()),
             Self::Value(value) => value,
         }
     }
@@ -1821,13 +1870,16 @@ impl StoredProgramPayload {
             } => output
                 .into_inner()
                 .unwrap_or_else(|| written.output(carrier)),
+            Self::PointerInteger { word, output } => {
+                output.into_inner().unwrap_or_else(|| word.output())
+            }
             Self::Value(value) => value,
         }
     }
 
     fn root(&self) -> Option<&KernelTerm> {
         match self {
-            Self::Machine { .. } => None,
+            Self::Machine { .. } | Self::PointerInteger { .. } => None,
             Self::Value(value) => value.shared(),
         }
     }
@@ -1846,7 +1898,7 @@ impl StoredProgramPayload {
                 written: WrittenMachineProducer::Word(slot),
                 ..
             } => slot.written_leaf(),
-            Self::Machine { .. } => None,
+            Self::Machine { .. } | Self::PointerInteger { .. } => None,
             Self::Value(ExecutionValue::Shared(root)) => {
                 MachineOperandView::Shared(root).written_leaf()
             }
@@ -1857,6 +1909,7 @@ impl StoredProgramPayload {
     fn program_type(&self) -> ProgramType {
         match self {
             Self::Machine { carrier, .. } => carrier.program_type(),
+            Self::PointerInteger { word, .. } => word.numeric.program_type(),
             Self::Value(value) => value.program_type(),
         }
     }
@@ -1873,6 +1926,11 @@ impl StoredProgramPayload {
             Self::Machine {
                 carrier, written, ..
             } => ProgramStorageKey::Scalar(carrier.program_type(), written.key()),
+            Self::PointerInteger { word, .. } => ProgramStorageKey::complete_pointer_word(
+                word.numeric.storage_key().clone(),
+                &word.pointer,
+                &word.kind,
+            ),
             Self::Value(value) => ProgramStorageKey::for_value(value),
         }
     }
@@ -1885,14 +1943,18 @@ impl From<ProgramValue> for RetainedProgramValue {
 }
 impl From<ExecutionValue> for RetainedProgramValue {
     fn from(value: ExecutionValue) -> Self {
-        Self(std::sync::Arc::new(RetainedProgramData {
-            word_output: Default::default(),
-            value: StoredProgramPayload::new(value),
-            key: Default::default(),
-        }))
+        Self::from_payload(StoredProgramPayload::new(value))
     }
 }
 impl RetainedProgramValue {
+    fn from_payload(value: StoredProgramPayload) -> Self {
+        Self(std::sync::Arc::new(RetainedProgramData {
+            word_output: Default::default(),
+            value,
+            key: Default::default(),
+        }))
+    }
+
     pub(in crate::kernel) fn written_leaf_binary(&self) -> Option<&WrittenLeafBinary> {
         let StoredProgramPayload::Machine {
             written: WrittenMachineProducer::Binary(operation),
@@ -1911,8 +1973,12 @@ impl RetainedProgramValue {
     /// Naming a pointer-sized integer uses its numeric word. Other values
     /// keep the producer selected by the declaration or recorded point.
     pub(crate) fn numeric_value(&self) -> Self {
-        let StoredProgramPayload::Value(value) = &self.0.value else {
-            return self.clone();
+        let value = match &self.0.value {
+            StoredProgramPayload::Value(value) => value,
+            StoredProgramPayload::PointerInteger { word, .. } => {
+                return word.numeric.numeric_value();
+            }
+            StoredProgramPayload::Machine { .. } => return self.clone(),
         };
         let written = match value {
             ExecutionValue::Native(value) => Some(value),
@@ -1940,6 +2006,7 @@ impl RetainedProgramValue {
     pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
         match &self.0.value {
             StoredProgramPayload::Value(value) => value.shared().cloned(),
+            StoredProgramPayload::PointerInteger { .. } => None,
             StoredProgramPayload::Machine {
                 carrier, written, ..
             } => match written {

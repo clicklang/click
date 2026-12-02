@@ -294,13 +294,21 @@ impl ProgramStorageKey {
             ProgramValue::Parameter(value) => Self::Algebraic(AlgebraicStorageKey::native(value)),
             ProgramValue::Void => Self::Void,
             ProgramValue::PointerInteger(word) => {
-                Self::PointerInteger(Arc::new(PointerIntegerStorageKey {
-                    numeric: Self::native(&word.numeric),
-                    pointer: PointerStorageKey::native(&word.pointer),
-                    kind: word.kind.clone(),
-                }))
+                Self::complete_pointer_word(Self::native(&word.numeric), &word.pointer, &word.kind)
             }
         }
+    }
+
+    pub(super) fn complete_pointer_word(
+        numeric: Self,
+        pointer: &Pointer,
+        kind: &PointerIntegerKind,
+    ) -> Self {
+        Self::PointerInteger(Arc::new(PointerIntegerStorageKey {
+            numeric,
+            pointer: PointerStorageKey::native(pointer),
+            kind: kind.clone(),
+        }))
     }
 
     pub(super) fn shared(root: &KernelTerm) -> Self {
