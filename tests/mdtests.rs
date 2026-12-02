@@ -36,16 +36,10 @@ const PROMPT_EXPLICIT_FRAME_FAILURE_WORK_LIMIT: usize = 250_000;
 /// green gate. Run one with `MDTEST_FILTER=<name>`, or all of them with
 /// `CLICK_RUN_QUARANTINED=1`. Each entry names the reason; remove entries as
 /// they are fixed (see docs/internals/testing.md).
-const QUARANTINED: &[(&str, &str)] = &[
-    (
-        "an_interface_resource_argument_reads_through_a_model_pointer.md",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
-        "loop_break_exit_contract_call_joins_another_call.md",
-        "point-named reads: break exits through a contract call no longer join",
-    ),
-];
+const QUARANTINED: &[(&str, &str)] = &[(
+    "loop_break_exit_contract_call_joins_another_call.md",
+    "point-named reads: break exits through a contract call no longer join",
+)];
 
 /// Mdtests the ten-minute gate leaves to the nightly run
 /// (`scripts/check.sh --nightly`), with the time each took in the parallel
