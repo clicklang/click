@@ -119,12 +119,8 @@ pub(super) fn load_free(root: V<'_>) -> bool {
                             .into_iter()
                             .map(|v| v.operand_view()),
                     ),
-                    OldMachineTerm::Float32Binary { left, right, .. }
-                    | OldMachineTerm::Float64Binary { left, right, .. } => {
-                        pending.extend([V::Old(left), V::Old(right)]);
-                    }
-                    OldMachineTerm::Float32Negate(value) | OldMachineTerm::Float64Negate(value) => {
-                        pending.push(V::Old(value))
+                    OldMachineTerm::FloatArithmetic(operation) => {
+                        pending.extend(operation.written_operands().map(V::Old));
                     }
                     OldMachineTerm::PureFunctionApplication { arguments, .. } => {
                         pending.extend(arguments.iter().map(V::Old))

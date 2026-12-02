@@ -453,6 +453,9 @@ fn term_mentions_pointer(term: &OldMachineTerm, target: &crate::kernel::Address)
                     return true;
                 }
             }
+            OldMachineTerm::FloatArithmetic(operation) => {
+                pending.extend(operation.written_operands())
+            }
             binary_term!(Bits32, Add, left, right)
             | binary_term!(Bits32, Subtract, left, right)
             | binary_term!(Bits32, Multiply, left, right)
@@ -468,9 +471,7 @@ fn term_mentions_pointer(term: &OldMachineTerm, target: &crate::kernel::Address)
                     | MachineBinaryOp::BitwiseOr,
                 left,
                 right,
-            }
-            | OldMachineTerm::Float32Binary { left, right, .. }
-            | OldMachineTerm::Float64Binary { left, right, .. } => {
+            } => {
                 pending.push(left);
                 pending.push(right);
             }

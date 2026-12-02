@@ -2624,14 +2624,14 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
             hash_memory_blind_bitvector(left, hasher);
             hash_memory_blind_bitvector(right, hasher);
         }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            hash_memory_blind_bitvector(left, hasher);
-            hash_memory_blind_bitvector(right, hasher);
+        OldMachineTerm::FloatArithmetic(operation) => {
+            std::hash::Hash::hash(&operation.format(), hasher);
+            std::hash::Hash::hash(&operation.operator().is_some(), hasher);
+            for operand in operation.written_operands() {
+                hash_memory_blind_bitvector(operand, hasher);
+            }
         }
-        OldMachineTerm::Float32Negate(value) | OldMachineTerm::Float64Negate(value) => {
-            hash_memory_blind_bitvector(value, hasher)
-        }
+
         OldMachineTerm::If {
             condition,
             then_term,
@@ -3191,13 +3191,24 @@ fn collect_bitvector_memory_loads_with_width(
             loads,
             seen_integers,
         ),
-        crate::kernel::binary_machine_term!(left, right)
-        | OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            let child_width = if matches!(
-                term,
-                crate::kernel::binary_wide_term!(..) | OldMachineTerm::Float64Binary { .. }
-            ) {
+        OldMachineTerm::FloatArithmetic(operation) => {
+            let child_width = match operation.format() {
+                crate::kernel::KernelFloatType::Float32 => width,
+                crate::kernel::KernelFloatType::Float64 => Some(8),
+            };
+            for operand in operation.written_operands() {
+                collect_bitvector_memory_loads_with_width(
+                    operand,
+                    current_memory,
+                    loads,
+                    child_width,
+                    seen_integers,
+                )?;
+            }
+            Ok(())
+        }
+        crate::kernel::binary_machine_term!(left, right) => {
+            let child_width = if matches!(term, crate::kernel::binary_wide_term!(..)) {
                 Some(8)
             } else {
                 width
@@ -3223,14 +3234,8 @@ fn collect_bitvector_memory_loads_with_width(
         | cast_term!(UInt32From64, value)
         | cast_term!(UInt64FromInt32, value)
         | cast_term!(UInt64FromInt64, value)
-        | OldMachineTerm::Unary { operand: value, .. }
-        | OldMachineTerm::Float32Negate(value)
-        | OldMachineTerm::Float64Negate(value) => {
-            let child_width = if matches!(term, OldMachineTerm::Float64Negate(_)) {
-                Some(8)
-            } else {
-                width
-            };
+        | OldMachineTerm::Unary { operand: value, .. } => {
+            let child_width = width;
             collect_bitvector_memory_loads_with_width(
                 value,
                 current_memory,

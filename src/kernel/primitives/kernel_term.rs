@@ -21,7 +21,7 @@ mod algebraic_equality;
 mod float;
 mod machine;
 pub(crate) use float::FloatOperandView;
-pub use float::{KernelFloatCall, KernelFloatType};
+pub use float::{KernelFloatCall, KernelFloatType, StoredFloatArithmetic};
 mod matches;
 pub(crate) use matches::KernelMatchArm;
 pub(crate) use matches::{KernelConstructor, KernelMatch};
@@ -1480,8 +1480,11 @@ impl KernelTerm {
     }
 
     fn intern_node(ty: KernelType, node: KernelTermNode) -> Self {
+        Self::from_node_key(NodeKey::new(ty, node))
+    }
+
+    fn from_node_key(key: NodeKey) -> Self {
         static INTERNER: OnceLock<Mutex<Interner>> = OnceLock::new();
-        let key = NodeKey::new(ty, node);
         INTERNER
             .get_or_init(Default::default)
             .lock()

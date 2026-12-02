@@ -6466,7 +6466,7 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
     // resolution is structural and assumption-free, and the havoc's retention
     // decision is re-checked during certification, so this adds no alias
     // approximation of its own.
-    if let OldMachineTerm::Variable(variable) = &canonical
+    if let Some(variable) = canonical.written_variable()
         && let OldMachineTerm::MemoryLoad(_, _, kind) = bits
         && registered_load_kind_for_variable(variable) == Some(*kind)
     {

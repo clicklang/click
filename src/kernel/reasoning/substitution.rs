@@ -4130,9 +4130,12 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
         }
-        unary_term!(Int32, BitwiseNot, value)
-        | OldMachineTerm::Float32Negate(value)
-        | OldMachineTerm::Float64Negate(value) => {
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                collect_bitvector_bound_variables(operand, variables);
+            }
+        }
+        unary_term!(Int32, BitwiseNot, value) => {
             collect_bitvector_bound_variables(value, variables);
         }
         OldMachineTerm::BoolCast { value, .. } => {
@@ -4210,9 +4213,7 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
         | OldMachineTerm::Unary { operand: value, .. } => {
             collect_bitvector_bound_variables(value, variables)
         }
-        crate::kernel::binary_wide_term!(left, right)
-        | OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
+        crate::kernel::binary_wide_term!(left, right) => {
             collect_bitvector_bound_variables(left, variables);
             collect_bitvector_bound_variables(right, variables);
         }

@@ -119,7 +119,7 @@ fn float_literal_operations_check_one_cited_bound_as_ambient_bounds_grow() {
         (FloatBinaryOperator::Subtract, 2.0f32, -12.0),
     ]
     .map(|(operation, literal, endpoint)| {
-        let result = OldMachineTerm::float32_binary(
+        let result = crate::kernel::KernelFloatType::Float32.evaluated_machine_binary(
             x.clone(),
             OldMachineTerm::constant(literal.to_bits()),
             operation,
@@ -184,7 +184,11 @@ fn float_pair_checks_two_cited_bounds_as_ambient_bounds_grow() {
         (FloatBinaryOperator::Subtract, le, -10.0, -9.0),
     ] {
         let goal = bound(
-            OldMachineTerm::float32_binary(x.clone(), y.clone(), operator),
+            crate::kernel::KernelFloatType::Float32.evaluated_machine_binary(
+                x.clone(),
+                y.clone(),
+                operator,
+            ),
             0.0,
             ge,
         );
@@ -362,7 +366,11 @@ fn float_quotient_range_checks_only_four_cited_endpoints() {
     let ge = ComparisonOperator::GreaterEqual;
     let le = ComparisonOperator::LessEqual;
     let goal = bound(
-        OldMachineTerm::float32_binary(x.clone(), y.clone(), FloatBinaryOperator::Divide),
+        crate::kernel::KernelFloatType::Float32.evaluated_machine_binary(
+            x.clone(),
+            y.clone(),
+            FloatBinaryOperator::Divide,
+        ),
         0.0,
         le,
     );

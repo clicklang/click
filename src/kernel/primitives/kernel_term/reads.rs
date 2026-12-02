@@ -62,15 +62,7 @@ impl KernelMemoryRead {
     }
 
     pub(crate) fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {
-        let address = self.address.written().expect("written read address");
-        KernelTerm::scalar_read_descriptor(format, &self.point, address, kind).unwrap_or_else(
-            || {
-                KernelTerm::retained_machine_operand(
-                    format,
-                    MachineOperandView::Old(&self.written_scalar(kind)),
-                )
-            },
-        )
+        KernelTerm::shared_scalar_read_descriptor(format, &self.point, &self.address, kind)
     }
 
     pub(crate) fn observe(&self, address: SharedAddress) -> Self {
@@ -822,32 +814,67 @@ mod tests {
     }
 
     #[test]
-    fn opaque_index_identity_does_not_replace_its_annotation_payload() {
+    fn selected_reads_and_integer_addresses_keep_opaque_index_annotations() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
-        let _session = VerificationSession::enter();
-        let mut retained = Vec::new();
-        for class in [CScalarClass::Int, CScalarClass::Char] {
-            let expected = Some(CAccessClass::Scalar(class));
-            let index = AddressOffset::scaled_int64_node(
-                OldMachineTerm::IntegerAddress(
+        for order in [
+            [CScalarClass::Int, CScalarClass::Char],
+            [CScalarClass::Char, CScalarClass::Int],
+        ] {
+            let _session = VerificationSession::enter();
+            let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+            let roots = order.map(|class| {
+                let index = OldMachineTerm::IntegerAddress(
                     Box::new(Address::symbolic(Variable(993161))),
-                    crate::kernel::AddressObjectClass::new(expected.clone()),
-                ),
-                1,
-                true,
-            );
-            let crate::kernel::OffsetView::Int64Scaled { index: value, .. } = index.clone().view()
-            else {
-                unreachable!()
-            };
-            assert!(value.shared_operand().is_none());
-            let OldMachineTerm::IntegerAddress(_, actual) = value.structural_value() else {
-                panic!("address payload")
-            };
-            assert_eq!(actual.class(), expected);
-            retained.push(index);
+                    crate::kernel::AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                );
+                let address = Address::new(
+                    AddressBase::Symbolic(Variable(993162)),
+                    AddressOffset::scaled_int64_node(index, 1, true),
+                );
+                [
+                    KernelMemoryRead::at(point.clone(), &address)
+                        .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32),
+                    KernelTerm::numeric_address_term(
+                        MachineIntegerType::UInt64,
+                        &address,
+                        AddressObjectClass::NONE,
+                    ),
+                ]
+            });
+            for (first, second) in roots[0].iter().zip(&roots[1]) {
+                assert_ne!(first, second);
+                assert_eq!(first.scalar_storage_key(), second.scalar_storage_key());
+            }
+            for ([read, word], class) in roots.iter().zip(order) {
+                let KernelTermNode::MemoryLoad {
+                    address: cell,
+                    point: selected,
+                    kind,
+                    ..
+                } = read.node()
+                else {
+                    panic!("selected read");
+                };
+                assert!(selected.written_read_key() == point.written_read_key());
+                assert_eq!(*kind, LoadKind::Int32);
+                let KernelTermNode::IntegerAddress { address, .. } = word.node() else {
+                    panic!("integer address");
+                };
+                for source in [cell, address] {
+                    let OffsetView::Int64Scaled { index, .. } =
+                        source.written().unwrap().offset.view()
+                    else {
+                        panic!("scaled index");
+                    };
+                    assert!(index.shared_operand().is_none());
+                    let OldMachineTerm::IntegerAddress(_, annotation) = index.structural_value()
+                    else {
+                        panic!("written address index");
+                    };
+                    assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));
+                }
+            }
         }
-        assert_eq!(retained[0], retained[1]); // The annotations are not numeric identity.
     }
 
     #[test]

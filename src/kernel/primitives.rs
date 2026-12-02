@@ -1124,6 +1124,7 @@ impl Ord for AddressObjectClass {
 }
 
 #[derive(Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
+#[repr(isize)]
 pub enum OldMachineTerm {
     /// A constant of `format`, its two's-complement bits in the low
     /// `format` bits of `bits` (`bits <= format`'s mask; every builder masks
@@ -1243,18 +1244,7 @@ pub enum OldMachineTerm {
         from: MachineIntegerType,
         to: MachineIntegerType,
     },
-    Float32Negate(Box<OldMachineTerm>),
-    Float32Binary {
-        operator: FloatBinaryOperator,
-        left: Box<OldMachineTerm>,
-        right: Box<OldMachineTerm>,
-    },
-    Float64Negate(Box<OldMachineTerm>),
-    Float64Binary {
-        operator: FloatBinaryOperator,
-        left: Box<OldMachineTerm>,
-        right: Box<OldMachineTerm>,
-    },
+    FloatArithmetic(kernel_term::StoredFloatArithmetic),
     /// Rule C1 (`design/machine-integers.md`, Stage 5): the integer value of
     /// the `Bool` `value` at the format `to`, `value as to`. It is 1 when
     /// `value` holds and 0 otherwise, which lie in every format, so it owes
@@ -1264,10 +1254,12 @@ pub enum OldMachineTerm {
     /// [`OldMachineTerm::bool_cast`], which folds a constant. It follows
     /// the preexisting variants, so the derived order of the terms before it is
     /// unchanged.
+    /// Its discriminant also keeps the following atomic memory keys aligned
+    /// with their existing cold hashes after retirement of the four float trees.
     BoolCast {
         to: MachineIntegerType,
         value: StoredConditionTerm,
-    },
+    } = 17,
     /// A typed leaf crossing an interface which still carries old machine syntax.
     SharedLeaf(SharedMachineLeaf),
     /// The element count, a `UInt64`, of the slice a slice-valued pure
@@ -1412,28 +1404,7 @@ impl std::fmt::Debug for OldMachineTerm {
             Self::Cast {
                 spelling, value, ..
             } => f.debug_tuple(spelling.name()).field(value).finish(),
-            Self::Float32Negate(value) => f.debug_tuple("Float32Negate").field(value).finish(),
-            Self::Float32Binary {
-                operator,
-                left,
-                right,
-            } => f
-                .debug_struct("Float32Binary")
-                .field("operator", operator)
-                .field("left", left)
-                .field("right", right)
-                .finish(),
-            Self::Float64Negate(value) => f.debug_tuple("Float64Negate").field(value).finish(),
-            Self::Float64Binary {
-                operator,
-                left,
-                right,
-            } => f
-                .debug_struct("Float64Binary")
-                .field("operator", operator)
-                .field("left", left)
-                .field("right", right)
-                .finish(),
+            Self::FloatArithmetic(operation) => operation.fmt(f),
             Self::BoolCast { to, value } => f
                 .debug_struct("BoolCast")
                 .field("to", to)
@@ -2471,14 +2442,12 @@ macro_rules! cast_op {
 }
 pub(crate) use cast_op;
 
-/// Matches every one-operand [`OldMachineTerm`] operation and conversion, binding its operand to
+/// Matches a machine integer unary operation or conversion, binding its operand to
 /// `$term`.
 macro_rules! unary_machine_term {
     ($term:pat) => {
         $crate::kernel::OldMachineTerm::Unary { operand: $term, .. }
             | $crate::kernel::OldMachineTerm::Cast { value: $term, .. }
-            | $crate::kernel::OldMachineTerm::Float32Negate($term)
-            | $crate::kernel::OldMachineTerm::Float64Negate($term)
     };
 }
 pub(crate) use unary_machine_term;
@@ -4371,25 +4340,6 @@ impl<T> FloatCondition<T> {
                 value: map(value),
             },
         }
-    }
-}
-
-impl FloatCondition {
-    pub(crate) fn for_each_bitvector_term(&self, mut visit: impl FnMut(&OldMachineTerm)) {
-        match self {
-            Self::Comparison { left, right, .. } => {
-                visit(left);
-                visit(right);
-            }
-            Self::Classification { value, .. } => visit(value),
-        }
-    }
-
-    pub(crate) fn map_bitvector_terms(
-        &self,
-        mut map: impl FnMut(&OldMachineTerm) -> OldMachineTerm,
-    ) -> Self {
-        self.map_operands(|operand| Box::new(map(operand)))
     }
 }
 

@@ -83,7 +83,7 @@ fn numeric_call_certification_refuses_unsupported_float_syntax_without_exporting
         let _session = VerificationSession::enter();
         let mut source = OldMachineTerm::Variable(Variable(995953));
         for _ in 0..depth {
-            source = OldMachineTerm::Float32Negate(Box::new(source));
+            source = crate::kernel::KernelFloatType::Float32.written_negate(&source);
         }
         let native = OldMachineTerm::ClickFunctionApplication {
             name: "numeric_boundary".into(),
@@ -214,4 +214,30 @@ fn pointer_certification_visits_shared_address_dags_without_exporting_them() {
         samples[0] > 0 && samples[1] <= 5 * samples[0] && samples[2] <= 5 * samples[1],
         "{samples:?}"
     );
+}
+
+#[test]
+fn rewritten_pointer_widths_check_each_shared_pair_once() {
+    for depth in [8, 32, 128] {
+        let _session = VerificationSession::enter();
+        let mut width = KernelTerm::int32_literal(3);
+        for _ in 0..depth {
+            width = KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                [width.clone(), width],
+            );
+        }
+        let exports = KernelTermExport::machine_export_count();
+        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
+            Comparison::default().machine_operands(
+                Operand::Shared(&width),
+                Operand::Shared(&width),
+                true,
+            )
+        });
+        assert!(equal);
+        assert!(work >= depth && work <= 8 * depth + 32, "{depth}: {work}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 }

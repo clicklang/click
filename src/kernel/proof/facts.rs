@@ -3132,10 +3132,10 @@ fn collect_bitvector_atoms(term: &OldMachineTerm, atoms: &mut BTreeSet<Bitvector
             collect_bitvector_atoms(left, atoms);
             collect_bitvector_atoms(right, atoms);
         }
-        OldMachineTerm::Float32Binary { left, right, .. }
-        | OldMachineTerm::Float64Binary { left, right, .. } => {
-            collect_bitvector_atoms(left, atoms);
-            collect_bitvector_atoms(right, atoms);
+        OldMachineTerm::FloatArithmetic(operation) => {
+            for operand in operation.written_operands() {
+                collect_bitvector_atoms(operand, atoms);
+            }
         }
         crate::kernel::unary_machine_term!(value) => collect_bitvector_atoms(value, atoms),
         OldMachineTerm::BoolCast { value, .. } => {

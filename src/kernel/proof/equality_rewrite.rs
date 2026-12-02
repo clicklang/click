@@ -801,7 +801,7 @@ fn rewrite_through_load_variable(
     term: &OldMachineTerm,
     rewrite_pointer: &impl Fn(&Address) -> Address,
 ) -> Option<OldMachineTerm> {
-    let OldMachineTerm::Variable(variable) = term else {
+    let Some(variable) = term.written_variable() else {
         return None;
     };
     if !crate::kernel::is_load_variable(variable) {

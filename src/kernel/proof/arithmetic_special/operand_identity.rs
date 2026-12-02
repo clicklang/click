@@ -117,7 +117,9 @@ pub(super) fn equal(left: View<'_>, right: View<'_>) -> bool {
             let (Some(left), Some(right)) = (read_identity(left), read_identity(right)) else {
                 return false;
             };
-            if left != right {
+            // A cited premise can retain its written site while a numeric operand
+            // observes the same load. The certificate compares the cell and kind.
+            if left.scalar_storage_key() != right.scalar_storage_key() {
                 return false;
             }
             continue;

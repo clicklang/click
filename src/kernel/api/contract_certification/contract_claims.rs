@@ -527,20 +527,23 @@ fn retained_values_equal_for_memory_resolution(
     if left.same_written_value(right) {
         return true;
     }
-    if let (Some((left_format, a)), Some((right_format, b))) =
-        (left.written_machine(), right.written_machine())
-    {
-        if left_format != right_format {
-            return false;
+    match (left.written_machine(), right.written_machine()) {
+        (Some((af, a)), Some((bf, b))) => {
+            af == bf
+                && crate::kernel::reasoning::machine_values_equal_for_memory_resolution(
+                    af,
+                    a,
+                    b,
+                    assumptions,
+                )
         }
-        return crate::kernel::reasoning::machine_values_equal_for_memory_resolution(
-            left_format,
-            a,
-            b,
+        (None, None) => program_values_proven_equal_for_memory_resolution(
+            &left.native(),
+            &right.native(),
             assumptions,
-        );
+        ),
+        _ => false,
     }
-    program_values_proven_equal_for_memory_resolution(&left.native(), &right.native(), assumptions)
 }
 
 /// Compares the observable program portion of two outcomes, leaving ghost
@@ -3384,6 +3387,13 @@ mod materialized_function_load_tests {
                 &value,
                 &other.clone().into(),
                 &facts
+            ));
+            let void = ExecutionValue::Native(ProgramValue::Void);
+            assert!(!retained_values_equal_for_memory_resolution(
+                &value, &void, &facts
+            ));
+            assert!(!retained_values_equal_for_memory_resolution(
+                &void, &value, &facts
             ));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!first.has_cached_machine_leaf());

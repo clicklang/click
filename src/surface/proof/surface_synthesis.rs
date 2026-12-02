@@ -1138,11 +1138,11 @@ fn bitvector_term_exceeds_depth_limit_from(root: &OldMachineTerm, depth: usize) 
                 pending.push((left, depth + 1));
                 pending.push((right, depth + 1));
             }
-            OldMachineTerm::Float32Binary { left, right, .. }
-            | OldMachineTerm::Float64Binary { left, right, .. } => {
-                pending.push((left, depth + 1));
-                pending.push((right, depth + 1));
-            }
+            OldMachineTerm::FloatArithmetic(operation) => pending.extend(
+                operation
+                    .written_operands()
+                    .map(|operand| (operand, depth + 1)),
+            ),
             crate::kernel::unary_machine_term!(value) => {
                 pending.push((value, depth + 1));
             }
@@ -6018,7 +6018,7 @@ fn bitvector_spells_uint32(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> bool {
-    if let OldMachineTerm::Variable(variable) = term
+    if let Some(variable) = term.written_variable()
         && bound_variables.contains_key(variable)
     {
         return false;
@@ -6068,7 +6068,7 @@ fn synthesize_population_entry_count(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let OldMachineTerm::Variable(variable) = term else {
+    let Some(variable) = term.written_variable() else {
         return None;
     };
     let population = state.population_with_entry_count(*variable)?;
@@ -6282,7 +6282,7 @@ fn synthesize_surface_bitvector(
         record_surface_synthesis_exhaustion("bitvector");
         return None;
     }
-    if let OldMachineTerm::Variable(variable) = term
+    if let Some(variable) = term.written_variable()
         && let Some(name) =
             folds::binder_name(false, *variable).or_else(|| bound_variables.get(variable).cloned())
     {
@@ -6335,7 +6335,7 @@ fn synthesize_surface_bitvector(
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable((name).into()))
         });
     }
-    if let OldMachineTerm::Variable(variable) = term
+    if let Some(variable) = term.written_variable()
         && let Some(name) = proof_binder_name(*variable)
     {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -6537,10 +6537,7 @@ fn synthesize_surface_bitvector(
         ))),
         // Floating-point operation terms are not integer surface fragments;
         // callers that need them retain the original C expression instead.
-        OldMachineTerm::Float32Negate(_)
-        | OldMachineTerm::Float32Binary { .. }
-        | OldMachineTerm::Float64Negate(_)
-        | OldMachineTerm::Float64Binary { .. } => None,
+        OldMachineTerm::FloatArithmetic(_) => None,
         OldMachineTerm::IntegerAddress(pointer, _) => {
             let pointer =
                 synthesize_surface_pointer(pointer, parameter_binding, state, bound_variables)?;

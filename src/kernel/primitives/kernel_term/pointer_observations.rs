@@ -55,21 +55,13 @@ impl KernelTerm {
         )
     }
 
-    /// A written numeric address uses a shared observation when its indices
-    /// are admitted. Opaque indices keep the exact native leaf.
+    /// Retain the written address, including any producer-owned scaled index.
     pub(in crate::kernel) fn numeric_address_term(
         format: MachineIntegerType,
         address: &Address,
         object_class: AddressObjectClass,
     ) -> Self {
-        if let Some(shared) = Self::scalar_read_address(address) {
-            Self::shared_pointer_address_observation(format, shared, object_class)
-        } else {
-            Self::imported_scalar(
-                format.program_type(),
-                &OldMachineTerm::IntegerAddress(Box::new(address.clone()), object_class),
-            )
-        }
+        Self::shared_pointer_address_observation(format, address.shared().clone(), object_class)
     }
 
     /// The numeric word of a pointer, including a pointer made from an integer.

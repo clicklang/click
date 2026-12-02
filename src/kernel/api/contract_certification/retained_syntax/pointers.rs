@@ -4,7 +4,6 @@ use crate::kernel::{
     Address, AddressBase, AddressOffset, KernelAddressOffset, OffsetTree, OffsetView, Pointer,
     RetainedPointerMetadata, SharedAddress, SharedAddressOffset, SharedPointer,
 };
-use std::borrow::Cow;
 
 #[derive(Clone, Copy)]
 enum BorrowedAddress<'a> {
@@ -281,22 +280,7 @@ impl Comparison {
                 if !self.addresses(ap, bp) {
                     return false;
                 }
-                // A written width keeps the original certificate admission
-                // rules, including refusal of an identical Integer conversion.
-                if let (Operand::Old(a), Operand::Old(b)) = (aw, bw) {
-                    return self.machine(Operand::Old(a), Operand::Old(b));
-                }
-                // Rewritten bounds may have only a kernel width. Its exported
-                // call arguments and conditional guards have stricter admission
-                // than ordinary shared machine comparison.
-                let native = |value| match value {
-                    Operand::Old(value) => Cow::Borrowed(value),
-                    Operand::Shared(root) => Cow::Owned(
-                        crate::kernel::KernelTermExport::machine(root).expect("bounds width"),
-                    ),
-                };
-                let (aw, bw) = (native(aw), native(bw));
-                self.machine(Operand::Old(&aw), Operand::Old(&bw))
+                self.machine_operands(aw, bw, true)
             }
             (None, None) => true,
             _ => false,
