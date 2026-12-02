@@ -5561,7 +5561,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_program_expression<'r>
     match expression {
         ProgramExpression::StringLiteral(_) => expression.clone(),
         ProgramExpression::Value(value) => ProgramExpression::value(
-            BitvectorSubstitution::new(from, to).stored_program_value(value.value()),
+            BitvectorSubstitution::from_operand(from, to).stored_program_value(value.value()),
         ),
         ProgramExpression::Variable(name) => ProgramExpression::Variable(name.clone()),
         ProgramExpression::FunctionAddress(name) => {
