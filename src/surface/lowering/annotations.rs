@@ -316,15 +316,7 @@ impl SpecElaborationContext {
         &self,
         name: &Q,
     ) -> Option<ProgramType> {
-        self.values.get(name).and_then(|value| match value {
-            SpecExpression::Value(value) => value.value().pointer()?.program_type().pointee_type(),
-            // Any other bound value reads at its own type's pointee, such as
-            // a generated binder bound to its cast to the declared pointer.
-            value => spec_expression_click_type(value)?
-                .interface_type()?
-                .to_kernel_type()
-                .pointee_type(),
-        })
+        self.values.get(name).and_then(bound_value_pointee_type)
     }
 
     /// The type of a name bound to a program value, as a program binding
@@ -10783,6 +10775,19 @@ fn subslice_parts(
         SyntaxTerm::Add(Box::new(data), Box::new(start.clone())),
         SyntaxTerm::Subtract(Box::new(end.clone()), Box::new(start.clone())),
     )
+}
+
+/// The type a bound value points to: a pointer value's pointee, and any
+/// other value's own type's pointee, such as a generated binder bound to its
+/// cast to the pointer type its binder declared.
+fn bound_value_pointee_type(value: &SpecExpression) -> Option<ProgramType> {
+    match value {
+        SpecExpression::Value(value) => value.value().pointer()?.program_type().pointee_type(),
+        value => spec_expression_click_type(value)?
+            .interface_type()?
+            .to_kernel_type()
+            .pointee_type(),
+    }
 }
 
 fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> {

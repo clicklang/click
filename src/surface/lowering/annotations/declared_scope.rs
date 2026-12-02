@@ -13,6 +13,9 @@ pub(super) struct DeclaredScope<'a> {
     pub(super) declarations: &'a Declarations<'a>,
     pub(super) integer_values: &'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
     pub(super) algebraic_values: &'a PersistentBinderMap<SpecAlgebraicExpression>,
+    /// The program values the context binds: a proof's generated binder is
+    /// typed by its value, which carries the type its binder declared.
+    pub(super) values: &'a PersistentBinderMap<SpecExpression>,
     /// Whether bare `result` names the function's return value here.
     pub(super) contract_result_in_scope: bool,
 }
@@ -28,6 +31,7 @@ impl<'a> DeclaredScope<'a> {
             declarations,
             integer_values: &context.integer_values,
             algebraic_values: &context.algebraic_values,
+            values: &context.values,
             contract_result_in_scope: context.contract_result_in_scope,
         }
     }
@@ -113,6 +117,11 @@ impl TypeScope for DeclaredScope<'_> {
         &self,
         name: &dyn crate::surface::binders::BinderKey,
     ) -> Option<ProgramType> {
+        // A generated binder has no declaration: its value carries the type
+        // its binder declared.
+        if let Some(crate::surface::binders::BinderKeyRef::Generated(_)) = name.binder_key() {
+            return super::bound_value_pointee_type(self.values.get(name)?);
+        }
         self.declared_type(name)
             .filter(|ty| ty.is_pointer())?
             .pointee_type()

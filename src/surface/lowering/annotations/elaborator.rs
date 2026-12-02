@@ -1534,10 +1534,12 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
     let algebraic_values = algebraic_values.clone().into_iter().collect();
+    let values = PersistentBinderMap::default();
     let declared = super::declared_scope::DeclaredScope {
         declarations: &declarations,
         integer_values,
         algebraic_values: &algebraic_values,
+        values: &values,
         contract_result_in_scope: result_in_scope,
     };
     let mut captures = BTreeSet::<QuantifierCapture>::new();
