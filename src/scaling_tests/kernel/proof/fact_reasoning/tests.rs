@@ -127,11 +127,13 @@ fn machine_affine_equality_work_is_linear_in_the_sum() {
         let variable = |index: u64| OldMachineTerm::var(Variable(97_000 + index));
         let sum = |order: &mut dyn Iterator<Item = u64>| {
             let first = variable(order.next().unwrap());
-            order.fold(first, |sum, index| OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: Box::new(sum),
-                right: Box::new(variable(index)),
+            order.fold(first, |sum, index| {
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Add,
+                    sum,
+                    variable(index),
+                )
             })
         };
         let forward = sum(&mut (0..size));

@@ -2797,8 +2797,8 @@ mod resource_frame_substitution_tests {
             binary_node!(
                 Int32,
                 Add,
-                Box::new(OldMachineTerm::var(from)),
-                Box::new(OldMachineTerm::constant(1)),
+                OldMachineTerm::var(from),
+                OldMachineTerm::constant(1),
             ),
         );
         let statement = ProgramStatement::Loop {
@@ -10849,12 +10849,7 @@ mod integer_range_fold_substitution_tests {
         let source = Variable(70_060);
         let mut payload = OldMachineTerm::var(source);
         for _ in 0..64 {
-            payload = binary_node!(
-                Int32,
-                Add,
-                Box::new(payload),
-                Box::new(OldMachineTerm::constant(1))
-            );
+            payload = binary_node!(Int32, Add, payload, OldMachineTerm::constant(1));
         }
         let term = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,

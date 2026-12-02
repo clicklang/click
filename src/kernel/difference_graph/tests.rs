@@ -28,12 +28,7 @@ fn constant(value: i32) -> OldMachineTerm {
 }
 
 fn plus(term: &OldMachineTerm, value: i32) -> OldMachineTerm {
-    binary_node!(
-        Int32,
-        Add,
-        Box::new(term.clone()),
-        Box::new(constant(value))
-    )
+    binary_node!(Int32, Add, term.clone(), constant(value))
 }
 
 fn lt(a: &OldMachineTerm, b: &OldMachineTerm) -> crate::kernel::StoredConditionTerm {
@@ -386,63 +381,62 @@ fn check_arithmetic_decisions_in_every_model(cases: usize) {
     }
     let values = [i32::MIN, i32::MIN + 1, -1, 0, 1, i32::MAX - 1, i32::MAX];
     let variables = (0..3).map(variable).collect::<Vec<_>>();
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
     let mut pool = variables.clone();
     pool.push(plus(&variables[0], 1));
     pool.push(binary_node!(
         Int32,
         Subtract,
-        boxed(&variables[1]),
-        boxed(&constant(1))
+        variables[1].clone(),
+        constant(1)
     ));
     pool.push(binary_node!(
         Int32,
         Subtract,
-        boxed(&constant(0)),
-        boxed(&variables[2])
+        constant(0),
+        variables[2].clone()
     ));
     pool.push(binary_node!(
         Int32,
         Subtract,
-        boxed(&variables[0]),
-        boxed(&variables[1])
+        variables[0].clone(),
+        variables[1].clone()
     ));
     pool.push(binary_node!(
         Int32,
         Add,
-        boxed(&variables[1]),
-        boxed(&variables[2])
+        variables[1].clone(),
+        variables[2].clone()
     ));
     pool.push(binary_node!(
         Int32,
         Multiply,
-        boxed(&variables[0]),
-        boxed(&constant(2))
+        variables[0].clone(),
+        constant(2)
     ));
     // A sign-bit flip moves a value of known sign by half the modulus.
     pool.push(binary_node!(
         Int32,
         BitwiseXor,
-        boxed(&constant(i32::MIN)),
-        boxed(&variables[1]),
+        constant(i32::MIN),
+        variables[1].clone(),
     ));
     pool.push(binary_node!(
         Int32,
         BitwiseXor,
-        boxed(&variables[2]),
-        boxed(&constant(i32::MIN)),
+        variables[2].clone(),
+        constant(i32::MIN),
     ));
     pool.push(binary_node!(
         Int32,
         Remainder,
-        boxed(&variables[0]),
-        boxed(&constant(2))
+        variables[0].clone(),
+        constant(2)
     ));
     pool.push(binary_node!(
         Int32,
         Remainder,
-        boxed(&variables[1]),
-        boxed(&constant(-3))
+        variables[1].clone(),
+        constant(-3)
     ));
     let constants = [i32::MIN, -1, 0, 1, i32::MAX].map(constant);
     use crate::kernel::MachineOperandView as V;
@@ -717,9 +711,8 @@ fn tightening_bounds_skips_exclusion_runs_in_each_fork() {
 #[test]
 fn a_named_compound_term_keeps_its_operands_bounds() {
     let (x, y) = (variable(0), variable(1));
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let difference = binary_node!(Int32, Subtract, boxed(&y), boxed(&x));
-    let less_one = binary_node!(Int32, Subtract, boxed(&difference), boxed(&constant(1)));
+    let difference = binary_node!(Int32, Subtract, y.clone(), x.clone());
+    let less_one = binary_node!(Int32, Subtract, difference.clone(), constant(1));
     let graph = graph(&[
         (le(&constant(0), &less_one), true),
         (lt(&x, &y), true),
@@ -740,7 +733,6 @@ fn a_named_compound_term_keeps_its_operands_bounds() {
 #[test]
 fn overflow_facts_shifts_and_products_are_read() {
     let (x, y) = (variable(0), variable(1));
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
     let recorded = graph(&[(
         StoredConditionTerm::signed_add_overflows(x.clone(), y.clone()),
         false,
@@ -778,7 +770,7 @@ fn overflow_facts_shifts_and_products_are_read() {
         )),
         Some(false)
     );
-    let doubled = binary_node!(Int32, Multiply, boxed(&x), boxed(&constant(2)));
+    let doubled = binary_node!(Int32, Multiply, x.clone(), constant(2));
     assert_eq!(
         byte.decide_stored(&StoredConditionTerm::signed_subtract_overflows(
             doubled.clone(),
@@ -834,8 +826,7 @@ fn graph_of_negative(term: &OldMachineTerm) -> DifferenceGraph {
 #[test]
 fn a_remainder_by_a_constant_is_bounded() {
     let x = variable(0);
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let remainder = |k: i32| binary_node!(Int32, Remainder, boxed(&x), boxed(&constant(k)));
+    let remainder = |k: i32| binary_node!(Int32, Remainder, x.clone(), constant(k));
     let zero = graph(&[(
         StoredConditionTerm::int32_equal(x.clone(), constant(0)),
         true,
@@ -995,11 +986,13 @@ fn a_zero_extension_reads_its_operands_bounds() {
     let wide = |term: &OldMachineTerm| {
         OldMachineTerm::legacy_cast(MachineCastSpelling::Int64FromUInt32, boxed(term))
     };
-    let sum = |a: &OldMachineTerm, b: &OldMachineTerm| T::Binary {
-        format: MachineIntegerType::Int64,
-        op: MachineBinaryOp::Add,
-        left: boxed(a),
-        right: boxed(b),
+    let sum = |a: &OldMachineTerm, b: &OldMachineTerm| {
+        T::written_binary(
+            MachineIntegerType::Int64,
+            MachineBinaryOp::Add,
+            a.clone(),
+            b.clone(),
+        )
     };
     let at_most = |a: &OldMachineTerm, k: i64| {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -1049,13 +1042,12 @@ fn a_zero_extension_reads_its_operands_bounds() {
 fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
     use OldMachineTerm as T;
     let (x, y) = (variable(0), variable(1));
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let quotient = T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Divide,
-        left: Box::new(T::uint64_constant(u64::MAX)),
-        right: boxed(&y),
-    };
+    let quotient = T::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Divide,
+        T::uint64_constant(u64::MAX),
+        y.clone(),
+    );
     let fits = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
@@ -1110,13 +1102,12 @@ fn an_unsigned_quotient_by_a_positive_divisor_is_bounded() {
 fn a_constant_mask_bounds_an_unsigned_value() {
     use OldMachineTerm as T;
     let x = variable(0);
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let low_half = T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::BitwiseAnd,
-        left: boxed(&x),
-        right: Box::new(T::uint64_constant(65535)),
-    };
+    let low_half = T::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::BitwiseAnd,
+        x.clone(),
+        T::uint64_constant(65535),
+    );
     let at_least = |k| {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
@@ -1218,12 +1209,12 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
     let divisor = OldMachineTerm::legacy_cast(MachineCastSpelling::Int64From32, boxed(&d));
     let remainder = OldMachineTerm::legacy_cast(
         MachineCastSpelling::UInt32From64,
-        Box::new(T::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Remainder,
-            left: boxed(&n),
-            right: Box::new(divisor.clone()),
-        }),
+        Box::new(T::written_binary(
+            MachineIntegerType::Int64,
+            MachineBinaryOp::Remainder,
+            n.clone(),
+            divisor.clone(),
+        )),
     );
     let positive = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
@@ -1246,12 +1237,12 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
         ),
         Some(false)
     );
-    let quotient = T::Binary {
-        format: MachineIntegerType::Int64,
-        op: MachineBinaryOp::Divide,
-        left: boxed(&n),
-        right: Box::new(divisor),
-    };
+    let quotient = T::written_binary(
+        MachineIntegerType::Int64,
+        MachineBinaryOp::Divide,
+        n.clone(),
+        divisor,
+    );
     assert_eq!(
         pinned.decide_stored(&StoredConditionTerm::int64_signed_add_overflows(
             quotient,
@@ -1262,15 +1253,12 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
     // A divisor that may be zero bounds nothing, and an undecided condition
     // leaves either branch.
     let unknown = graph(&[]);
-    let any_quotient = T::Binary {
-        format: MachineIntegerType::Int64,
-        op: MachineBinaryOp::Divide,
-        left: boxed(&n),
-        right: Box::new(OldMachineTerm::legacy_cast(
-            MachineCastSpelling::Int64From32,
-            boxed(&d),
-        )),
-    };
+    let any_quotient = T::written_binary(
+        MachineIntegerType::Int64,
+        MachineBinaryOp::Divide,
+        n.clone(),
+        OldMachineTerm::legacy_cast(MachineCastSpelling::Int64From32, boxed(&d)),
+    );
     assert_eq!(
         unknown.decide_stored(&StoredConditionTerm::int64_signed_add_overflows(
             any_quotient,
@@ -1311,19 +1299,18 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
 fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
     use OldMachineTerm as T;
     let x = variable(0);
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let remainder = T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Remainder,
-        left: boxed(&x),
-        right: Box::new(T::uint64_constant(4)),
-    };
-    let rounded = T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Subtract,
-        left: boxed(&x),
-        right: Box::new(remainder.clone()),
-    };
+    let remainder = T::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Remainder,
+        x.clone(),
+        T::uint64_constant(4),
+    );
+    let rounded = T::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Subtract,
+        x.clone(),
+        remainder.clone(),
+    );
     let unknown = graph(&[]);
     assert_eq!(
         unknown.decide_stored(&StoredConditionTerm::from_written_machine_comparison(
@@ -1335,12 +1322,12 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
     );
     // `x % y` by a divisor that may be zero is opaque: it bounds nothing
     // until the facts exclude zero.
-    let by_variable = T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Remainder,
-        left: boxed(&x),
-        right: Box::new(variable(1)),
-    };
+    let by_variable = T::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Remainder,
+        x.clone(),
+        variable(1),
+    );
     let dividend_bound = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
@@ -1351,12 +1338,12 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
         [
-            &T::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Remainder,
-                left: boxed(&x),
-                right: Box::new(T::uint64_constant(0)),
-            },
+            &T::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Remainder,
+                x.clone(),
+                T::uint64_constant(0),
+            ),
             &x,
         ],
     );
@@ -1405,12 +1392,11 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
 fn a_sign_flip_of_known_sign_is_bounded() {
     use OldMachineTerm as T;
     let (a, b) = (variable(0), variable(1));
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
     let flipped = binary_node!(
         Int32,
         BitwiseXor,
-        Box::new(T::constant(i32::MIN as u32)),
-        Box::new(binary_node!(Int32, Subtract, boxed(&a), boxed(&b))),
+        T::constant(i32::MIN as u32),
+        binary_node!(Int32, Subtract, a.clone(), b.clone()),
     );
     let below_zero = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
@@ -1446,15 +1432,8 @@ fn a_sign_flip_of_known_sign_is_bounded() {
 fn an_unsigned_quotient_of_words_is_bounded() {
     use OldMachineTerm as T;
     let (x, y) = (variable(0), variable(1));
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let flip = |term: OldMachineTerm| {
-        binary_node!(
-            Int32,
-            BitwiseXor,
-            Box::new(T::constant(i32::MIN as u32)),
-            Box::new(term)
-        )
-    };
+    let flip =
+        |term: OldMachineTerm| binary_node!(Int32, BitwiseXor, T::constant(i32::MIN as u32), term);
     let fits = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::Int32,
         CompareRelation::LessEqual,
@@ -1463,8 +1442,8 @@ fn an_unsigned_quotient_of_words_is_bounded() {
             &flip(binary_node!(
                 UInt32,
                 Divide,
-                Box::new(T::constant(u32::MAX)),
-                boxed(&y),
+                T::constant(u32::MAX),
+                y.clone(),
             )),
         ],
     );
@@ -1715,13 +1694,12 @@ fn a_narrow_cast_with_a_known_value_names_its_operand() {
 fn an_unsigned_difference_that_cannot_wrap_is_at_most_its_minuend() {
     use OldMachineTerm as T;
     let (a, b) = (variable(0), variable(1));
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let difference = T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Subtract,
-        left: boxed(&a),
-        right: boxed(&b),
-    };
+    let difference = T::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Subtract,
+        a.clone(),
+        b.clone(),
+    );
     let at_most = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessEqual,
@@ -1782,17 +1760,21 @@ fn low_bits_from_alignment_survive_tagged_word_arithmetic() {
     let address = |pointer: Address| {
         T::IntegerAddress(Box::new(pointer), crate::kernel::AddressObjectClass::NONE)
     };
-    let and = |a: &OldMachineTerm, mask| T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::BitwiseAnd,
-        left: boxed(a),
-        right: Box::new(u(mask)),
+    let and = |a: &OldMachineTerm, mask| {
+        T::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::BitwiseAnd,
+            a.clone(),
+            u(mask),
+        )
     };
-    let add = |a: &OldMachineTerm, b: &OldMachineTerm| T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Add,
-        left: boxed(a),
-        right: boxed(b),
+    let add = |a: &OldMachineTerm, b: &OldMachineTerm| {
+        T::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Add,
+            a.clone(),
+            b.clone(),
+        )
     };
     let equal = |a: &OldMachineTerm, b: &OldMachineTerm| {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -1849,8 +1831,7 @@ fn low_bits_from_alignment_survive_tagged_word_arithmetic() {
 #[test]
 fn a_no_overflow_fact_answers_its_operands_under_other_names() {
     let (l, r, v) = (variable(0), variable(1), variable(2));
-    let boxed = |term: &OldMachineTerm| Box::new(term.clone());
-    let one_more = |x: &OldMachineTerm| binary_node!(Int32, Add, boxed(&constant(1)), boxed(x));
+    let one_more = |x: &OldMachineTerm| binary_node!(Int32, Add, constant(1), x.clone());
     let overflows =
         |x: &OldMachineTerm| StoredConditionTerm::signed_add_overflows(one_more(x), r.clone());
     let graph = graph(&[
@@ -1862,11 +1843,10 @@ fn a_no_overflow_fact_answers_its_operands_under_other_names() {
     assert_eq!(other.decide_stored(&overflows(&v)), None);
 
     fn graph_of_other(l: &OldMachineTerm, r: &OldMachineTerm) -> DifferenceGraph {
-        let boxed = |term: &OldMachineTerm| Box::new(term.clone());
         // `1 + l` with `l` unrelated to `v`.
         super::tests::graph(&[(
             StoredConditionTerm::signed_add_overflows(
-                binary_node!(Int32, Add, boxed(&constant(1)), boxed(l)),
+                binary_node!(Int32, Add, constant(1), l.clone()),
                 r.clone(),
             ),
             false,
@@ -1986,12 +1966,12 @@ fn wide_offset_equalities_retain_the_full_index_in_both_polarities() {
 #[test]
 fn excluding_one_masked_wide_table_slot_selects_the_other() {
     use crate::kernel::AddressOffset as O;
-    let index = OldMachineTerm::uint64_from_32(OldMachineTerm::Binary {
-        format: MachineIntegerType::UInt32,
-        op: MachineBinaryOp::BitwiseAnd,
-        left: Box::new(variable(989_981)),
-        right: Box::new(OldMachineTerm::uint32_constant(1)),
-    });
+    let index = OldMachineTerm::uint64_from_32(OldMachineTerm::written_binary(
+        MachineIntegerType::UInt32,
+        MachineBinaryOp::BitwiseAnd,
+        variable(989_981),
+        OldMachineTerm::uint32_constant(1),
+    ));
     let offset = O::scaled_int64_node(index, 8, true);
     for first in [0, 8] {
         let facts = graph(&[(
@@ -2040,12 +2020,12 @@ fn cached_context_graph_tracks_shared_order_addition() {
             let native = StoredConditionTerm::machine_compare(
                 format,
                 relation,
-                OldMachineTerm::Binary {
+                OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::Multiply,
-                    left: Box::new(OldMachineTerm::var(Variable(993221))),
-                    right: Box::new(OldMachineTerm::var(Variable(993221))),
-                },
+                    MachineBinaryOp::Multiply,
+                    OldMachineTerm::var(Variable(993221)),
+                    OldMachineTerm::var(Variable(993221)),
+                ),
                 OldMachineTerm::var(Variable(993222)),
             );
 
@@ -2240,12 +2220,12 @@ fn native_equality_after_shared_admission_keeps_existing_bounds() {
             CompareRelation::LessEqual,
             [V::Shared(&root), V::Old(&five)],
         );
-        let native_root = OldMachineTerm::Binary {
+        let native_root = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::var(Variable(993261))),
-            right: Box::new(OldMachineTerm::var(Variable(993261))),
-        };
+            MachineBinaryOp::Multiply,
+            OldMachineTerm::var(Variable(993261)),
+            OldMachineTerm::var(Variable(993261)),
+        );
         let y = variable(993262);
         let native_alias = StoredConditionTerm::machine_compare(
             format,
@@ -2389,16 +2369,18 @@ fn shared_narrow_sources_widen_without_export_and_follow_context_changes() {
 #[test]
 fn a_rounded_down_value_stays_below_the_bound_of_its_dividend() {
     use OldMachineTerm as T;
-    let round = |value: T, divisor: T| T::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Subtract,
-        left: Box::new(value.clone()),
-        right: Box::new(T::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Remainder,
-            left: Box::new(value),
-            right: Box::new(divisor),
-        }),
+    let round = |value: T, divisor: T| {
+        T::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Subtract,
+            value.clone(),
+            T::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Remainder,
+                value,
+                divisor,
+            ),
+        )
     };
     let at_most = |left: &T, right: &T| {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(

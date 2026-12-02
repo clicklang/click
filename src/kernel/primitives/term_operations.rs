@@ -751,12 +751,17 @@ impl OldMachineTerm {
             | cast_term!(UInt64FromInt32, _)
             | cast_term!(UInt64FromInt64, _)
             | crate::kernel::binary_wide_term!(..) => None,
-            Self::Binary {
+            Self::RetainedBinary {
                 format: format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                 op,
                 left,
                 right,
-            } => op.evaluate_word32(*format, left.as_const()?, right.as_const()?),
+            } => op.evaluate_word32(
+                *format,
+                left.root().written_arithmetic_reading()?.word32()?,
+                right.root().written_arithmetic_reading()?.word32()?,
+            ),
+
             Self::RetainedUnary(unary) => {
                 let (format, _, operand) = unary.parts();
                 (format.format().bits() == 32)
@@ -777,36 +782,32 @@ impl OldMachineTerm {
     }
 
     pub(in crate::kernel) fn add_const_base(&self, value: u32) -> Option<Self> {
-        match self {
-            binary_term!(Int32, Add, left, right) if right.as_ref() == &Self::constant(value) => {
-                Some(left.as_ref().clone())
-            }
-            binary_term!(Int32, Add, left, right) if left.as_ref() == &Self::constant(value) => {
-                Some(right.as_ref().clone())
-            }
-            _ => None,
-        }
+        let binary_term!(Int32, Add, left, right) = self else {
+            return None;
+        };
+        [(right, left), (left, right)]
+            .into_iter()
+            .find_map(|(literal, base)| {
+                (MachineOperandView::Shared(literal.root()).written_literal_bits()
+                    == Some((MachineIntegerType::Int32, u128::from(value))))
+                .then(|| base.written().clone())
+            })
     }
 
     pub(in crate::kernel) fn add_const_parts(&self) -> Option<(Self, u32)> {
-        match self {
-            binary_term!(Int32, Add, left, right) => match (left.as_ref(), right.as_ref()) {
-                (base, literal_word)
-                    if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                        &literal_word.written_literal_bits() =>
-                {
-                    Some((base.clone(), constant_u32(*value)))
-                }
-                (literal_word, base)
-                    if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
-                        &literal_word.written_literal_bits() =>
-                {
-                    Some((base.clone(), constant_u32(*value)))
-                }
-                _ => None,
-            },
-            _ => None,
-        }
+        let binary_term!(Int32, Add, left, right) = self else {
+            return None;
+        };
+        [(right, left), (left, right)]
+            .into_iter()
+            .find_map(|(literal, base)| {
+                let (MachineIntegerType::Int32, bits) =
+                    MachineOperandView::Shared(literal.root()).written_literal_bits()?
+                else {
+                    return None;
+                };
+                Some((base.written().clone(), constant_u32(bits)))
+            })
     }
 
     /// `left + right` at `int32`, folded (`Self::add_at`).
@@ -856,11 +857,32 @@ impl OldMachineTerm {
 
     /// The 32-bit operator node `left op right` at `format`, unfolded.
     fn node32(format: MachineIntegerType, op: MachineBinaryOp, left: Self, right: Self) -> Self {
-        Self::Binary {
-            op,
-            format,
-            left: Box::new(left),
-            right: Box::new(right),
+        Self::written_binary(format, op, left, right)
+    }
+
+    fn operands_at32(
+        &self,
+        format: MachineIntegerType,
+        operator: MachineBinaryOp,
+    ) -> Option<(
+        &kernel_term::StoredBinaryOperand,
+        &kernel_term::StoredBinaryOperand,
+    )> {
+        match self {
+            Self::RetainedBinary {
+                op,
+                format: found,
+                left,
+                right,
+            } if matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32
+            ) && *found == format
+                && *op == operator =>
+            {
+                Some((left, right))
+            }
+            _ => None,
         }
     }
 
@@ -872,41 +894,30 @@ impl OldMachineTerm {
             Self::operand32(format, left),
             Self::operand32(format, right),
         );
-        let subtraction = |term: &Self| match term {
-            binary_term!(Bits32 @ found, Subtract, base, subtrahend) if *found == format => {
-                Some((base.as_ref().clone(), subtrahend.as_ref().clone()))
-            }
-            _ => None,
-        };
-        let addition = |term: &Self| match term {
-            binary_term!(Bits32 @ found, Add, base, addend) if *found == format => {
-                Some((base.as_ref().clone(), addend.as_ref().clone()))
-            }
-            _ => None,
-        };
         if let (Some(left), Some(right)) = (left.word_constant(), right.word_constant()) {
             return Self::constant_at32(format, left.wrapping_add(right));
         }
-        if let Some((base, subtrahend)) = subtraction(&right)
-            && subtrahend == left
+        if let Some((base, subtrahend)) = right.operands_at32(format, MachineBinaryOp::Subtract)
+            && subtrahend.key().matches_native(&left)
         {
-            return base;
+            return base.written().clone();
         }
-        if let Some((base, subtrahend)) = subtraction(&left)
-            && subtrahend == right
+        if let Some((base, subtrahend)) = left.operands_at32(format, MachineBinaryOp::Subtract)
+            && subtrahend.key().matches_native(&right)
         {
-            return base;
+            return base.written().clone();
         }
         for (negation, sum) in [(&left, &right), (&right, &left)] {
-            if let (Some((zero, subtrahend)), Some((first, second))) =
-                (subtraction(negation), addition(sum))
-                && zero.word_constant() == Some(0)
+            if let (Some((zero, subtrahend)), Some((first, second))) = (
+                negation.operands_at32(format, MachineBinaryOp::Subtract),
+                sum.operands_at32(format, MachineBinaryOp::Add),
+            ) && MachineOperandView::Shared(zero.root()).written_word32() == Some(0)
             {
                 if subtrahend == first {
-                    return second;
+                    return second.written().clone();
                 }
                 if subtrahend == second {
-                    return first;
+                    return first.written().clone();
                 }
             }
         }
@@ -932,12 +943,6 @@ impl OldMachineTerm {
             Self::operand32(format, left),
             Self::operand32(format, right),
         );
-        let addition = |term: &Self| match term {
-            binary_term!(Bits32 @ found, Add, base, addend) if *found == format => {
-                Some((base.as_ref().clone(), addend.as_ref().clone()))
-            }
-            _ => None,
-        };
         if let (Some(left), Some(right)) = (left.word_constant(), right.word_constant()) {
             return Self::constant_at32(format, left.wrapping_sub(right));
         }
@@ -948,36 +953,38 @@ impl OldMachineTerm {
             return Self::constant_at32(format, 0);
         }
         let zero = || Self::constant_at32(format, 0);
-        if let (Some((left_base, left_addend)), Some((right_base, right_addend))) =
-            (addition(&left), addition(&right))
+        if let (Some((left_base, left_addend)), Some((right_base, right_addend))) = (
+            left.operands_at32(format, MachineBinaryOp::Add),
+            right.operands_at32(format, MachineBinaryOp::Add),
+        ) {
+            for (a, remainder_left) in [(left_base, left_addend), (left_addend, left_base)] {
+                for (b, remainder_right) in [(right_base, right_addend), (right_addend, right_base)]
+                {
+                    if a == b {
+                        return Self::subtract_at(
+                            format,
+                            remainder_left.written().clone(),
+                            remainder_right.written().clone(),
+                        );
+                    }
+                }
+            }
+        }
+        if let Some((left_base, left_addend)) = left.operands_at32(format, MachineBinaryOp::Add) {
+            if left_base.key().matches_native(&right) {
+                return left_addend.written().clone();
+            }
+            if left_addend.key().matches_native(&right) {
+                return left_base.written().clone();
+            }
+        }
+        if let Some((right_base, right_addend)) = right.operands_at32(format, MachineBinaryOp::Add)
         {
-            if left_base == right_base {
-                return Self::subtract_at(format, left_addend, right_addend);
+            if right_base.key().matches_native(&left) {
+                return Self::subtract_at(format, zero(), right_addend.written().clone());
             }
-            if left_base == right_addend {
-                return Self::subtract_at(format, left_addend, right_base);
-            }
-            if left_addend == right_base {
-                return Self::subtract_at(format, left_base, right_addend);
-            }
-            if left_addend == right_addend {
-                return Self::subtract_at(format, left_base, right_base);
-            }
-        }
-        if let Some((left_base, left_addend)) = addition(&left) {
-            if left_base == right {
-                return left_addend;
-            }
-            if left_addend == right {
-                return left_base;
-            }
-        }
-        if let Some((right_base, right_addend)) = addition(&right) {
-            if left == right_base {
-                return Self::subtract_at(format, zero(), right_addend);
-            }
-            if left == right_addend {
-                return Self::subtract_at(format, zero(), right_base);
+            if right_addend.key().matches_native(&left) {
+                return Self::subtract_at(format, zero(), right_base.written().clone());
             }
         }
         Self::node32(format, MachineBinaryOp::Subtract, left, right)
@@ -1013,13 +1020,13 @@ impl OldMachineTerm {
                     None => binary_node!(
                         Int32,
                         Divide,
-                        Box::new(Self::constant(left_bits)),
-                        Box::new(Self::constant(right_bits)),
+                        Self::constant(left_bits),
+                        Self::constant(right_bits),
                     ),
                 }
             }
             (_, Some(1)) => left,
-            _ => binary_node!(Int32, Divide, Box::new(left), Box::new(right)),
+            _ => binary_node!(Int32, Divide, left, right),
         }
     }
 
@@ -1050,12 +1057,12 @@ impl OldMachineTerm {
                     None => binary_node!(
                         Int32,
                         Remainder,
-                        Box::new(Self::constant(left_bits)),
-                        Box::new(Self::constant(right_bits)),
+                        Self::constant(left_bits),
+                        Self::constant(right_bits),
                     ),
                 }
             }
-            _ => binary_node!(Int32, Remainder, Box::new(left), Box::new(right)),
+            _ => binary_node!(Int32, Remainder, left, right),
         }
     }
 
@@ -1085,12 +1092,12 @@ impl OldMachineTerm {
                     None => binary_node!(
                         Int32,
                         ShiftLeft,
-                        Box::new(Self::constant(left_bits)),
-                        Box::new(Self::constant(right_bits)),
+                        Self::constant(left_bits),
+                        Self::constant(right_bits),
                     ),
                 }
             }
-            _ => binary_node!(Int32, ShiftLeft, Box::new(left), Box::new(right)),
+            _ => binary_node!(Int32, ShiftLeft, left, right),
         }
     }
 
@@ -1102,12 +1109,12 @@ impl OldMachineTerm {
                 None => binary_node!(
                     Int32,
                     ShiftLeft,
-                    Box::new(Self::constant(left_bits)),
-                    Box::new(Self::constant(right_bits)),
+                    Self::constant(left_bits),
+                    Self::constant(right_bits),
                 ),
             },
             (_, Some(0)) => left,
-            _ => binary_node!(Int32, ShiftLeft, Box::new(left), Box::new(right)),
+            _ => binary_node!(Int32, ShiftLeft, left, right),
         }
     }
 
@@ -1120,13 +1127,13 @@ impl OldMachineTerm {
                     None => binary_node!(
                         Int32,
                         ShiftRight,
-                        Box::new(Self::constant(left_bits)),
-                        Box::new(Self::constant(right_bits)),
+                        Self::constant(left_bits),
+                        Self::constant(right_bits),
                     ),
                 }
             }
             (_, Some(0)) => left,
-            _ => binary_node!(Int32, ShiftRight, Box::new(left), Box::new(right)),
+            _ => binary_node!(Int32, ShiftRight, left, right),
         }
     }
 
@@ -1200,56 +1207,12 @@ impl OldMachineTerm {
             Self::operand32(format, left),
             Self::operand32(format, right),
         );
-        fn flatten(
-            format: MachineIntegerType,
-            term: OldMachineTerm,
-            constant: &mut u32,
-            terms: &mut Vec<OldMachineTerm>,
-        ) {
-            match term {
-                literal_word if let Some(value) = literal_word.written_word32_bits() => {
-                    *constant ^= constant_u32(value)
-                }
-                OldMachineTerm::Binary {
-                    op: MachineBinaryOp::BitwiseXor,
-                    format: found,
-                    left,
-                    right,
-                } if found == format => {
-                    flatten(format, *left, constant, terms);
-                    flatten(format, *right, constant, terms);
-                }
-                term => terms.push(term),
-            }
-        }
-
-        let mut constant = 0;
-        let mut terms = Vec::new();
-        flatten(format, left, &mut constant, &mut terms);
-        flatten(format, right, &mut constant, &mut terms);
-        terms.sort();
-
-        let mut normalized = Vec::new();
-        let mut index = 0;
-        while index < terms.len() {
-            let mut end = index + 1;
-            while end < terms.len() && terms[end] == terms[index] {
-                end += 1;
-            }
-            if (end - index) % 2 == 1 {
-                normalized.push(terms[index].clone());
-            }
-            index = end;
-        }
-        if constant != 0 {
-            normalized.push(Self::constant_at32(format, constant));
-            normalized.sort();
-        }
-
-        normalized
-            .into_iter()
-            .reduce(|left, right| Self::node32(format, MachineBinaryOp::BitwiseXor, left, right))
-            .unwrap_or(Self::constant_at32(format, 0))
+        let root = KernelTerm::checked_word32_xor(
+            format,
+            KernelTerm::owned_written_machine_operand(format, left),
+            KernelTerm::owned_written_machine_operand(format, right),
+        );
+        KernelTermExport::machine(&root).expect("normalized written XOR")
     }
 
     pub(in crate::kernel) fn bitwise_not(value: Self) -> Self {
@@ -1328,17 +1291,21 @@ fn int64_constant(term: &OldMachineTerm) -> Option<i64> {
             .word_constant()
             .map(i64::from)
             .or_else(|| int64_constant(value)),
-        OldMachineTerm::Binary {
+        OldMachineTerm::RetainedBinary {
             format: MachineIntegerType::Int64,
             op,
             left,
             right,
         } => {
-            let left = int64_constant(left)?;
+            let left = left.root().written_arithmetic_reading()?.signed64()?;
             let right = if op.is_shift() {
-                i64::from(int64_shift_count_constant(right)?)
+                i64::from(
+                    MachineOperandView::Shared(right.root())
+                        .written_literal()?
+                        .shift_count()?,
+                )
             } else {
-                int64_constant(right)?
+                right.root().written_arithmetic_reading()?.signed64()?
             };
             op.evaluate_int64(left, right)
         }
@@ -1383,17 +1350,21 @@ fn uint64_constant(term: &OldMachineTerm) -> Option<u64> {
             Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int64, bits)) => Some(bits as u64),
             _ => uint64_constant(value),
         },
-        OldMachineTerm::Binary {
+        OldMachineTerm::RetainedBinary {
             format: MachineIntegerType::UInt64,
             op,
             left,
             right,
         } => {
-            let left = uint64_constant(left)?;
+            let left = left.root().written_arithmetic_reading()?.unsigned64()?;
             let right = if op.is_shift() {
-                u64::from(int64_shift_count_constant(right)?)
+                u64::from(
+                    MachineOperandView::Shared(right.root())
+                        .written_literal()?
+                        .shift_count()?,
+                )
             } else {
-                uint64_constant(right)?
+                right.root().written_arithmetic_reading()?.unsigned64()?
             };
             op.evaluate_uint64(left, right)
         }
@@ -2008,53 +1979,36 @@ impl OldMachineTerm {
                 }
             }
         }
-        match value {
-            Self::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: a,
-                right: b,
-            } => match (*a, *b) {
-                (a, literal_word)
-                    if let Some((crate::kernel::MachineIntegerType::UInt64, b)) =
-                        literal_word.written_literal_bits() =>
-                {
-                    Self::add(root(a), Self::constant(constant_u64(b) as u32))
-                }
-                (literal_word, b)
-                    if let Some((crate::kernel::MachineIntegerType::UInt64, a)) =
-                        literal_word.written_literal_bits() =>
-                {
-                    Self::add(Self::constant(constant_u64(a) as u32), root(b))
-                }
-                (a, b) => root(Self::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(a),
-                    right: Box::new(b),
-                }),
-            },
-            Self::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Subtract,
-                left: a,
-                right: b,
-            } => match (*a, *b) {
-                (a, literal_word)
-                    if let Some((crate::kernel::MachineIntegerType::UInt64, b)) =
-                        literal_word.written_literal_bits() =>
-                {
-                    Self::subtract(root(a), Self::constant(constant_u64(b) as u32))
-                }
-                (a, b) => root(Self::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Subtract,
-                    left: Box::new(a),
-                    right: Box::new(b),
-                }),
-            },
-            value => root(value),
+        if let Self::RetainedBinary {
+            format: MachineIntegerType::UInt64,
+            op: op @ (MachineBinaryOp::Add | MachineBinaryOp::Subtract),
+            left,
+            right,
+        } = &value
+        {
+            let low_literal = |operand: &kernel_term::StoredBinaryOperand| {
+                let (MachineIntegerType::UInt64, bits) =
+                    MachineOperandView::Shared(operand.root()).written_literal_bits()?
+                else {
+                    return None;
+                };
+                Some(Self::constant(constant_u64(bits) as u32))
+            };
+            if let Some(low) = low_literal(right) {
+                let left = root(left.written().clone());
+                return if *op == MachineBinaryOp::Add {
+                    Self::add(left, low)
+                } else {
+                    Self::subtract(left, low)
+                };
+            }
+            if *op == MachineBinaryOp::Add
+                && let Some(low) = low_literal(left)
+            {
+                return Self::add(low, root(right.written().clone()));
+            }
         }
+        root(value)
     }
 
     pub(crate) fn uint64_from_32(value: Self) -> Self {
@@ -2183,22 +2137,15 @@ impl OldMachineTerm {
         operation: impl FnOnce(i64, i64) -> Option<i64>,
         op: MachineBinaryOp,
     ) -> Self {
-        let constructor = |left, right| Self::Binary {
-            format: MachineIntegerType::Int64,
-            op,
-            left,
-            right,
-        };
+        let constructor =
+            |left, right| Self::written_binary(MachineIntegerType::Int64, op, left, right);
         match (int64_constant(&left), int64_constant(&right)) {
             (Some(left), Some(right)) => operation(left, right)
                 .map(Self::int64_constant)
                 .unwrap_or_else(|| {
-                    constructor(
-                        Box::new(Self::int64_constant(left)),
-                        Box::new(Self::int64_constant(right)),
-                    )
+                    constructor(Self::int64_constant(left), Self::int64_constant(right))
                 }),
-            _ => constructor(Box::new(left), Box::new(right)),
+            _ => constructor(left, right),
         }
     }
 
@@ -2233,11 +2180,26 @@ impl OldMachineTerm {
                 Self::operand32(format, right),
             );
         }
-        Self::Binary {
+        Self::written_binary(format, op, left, right)
+    }
+
+    /// Construct the binary operator as written, without evaluating either operand.
+    pub(crate) fn written_binary(
+        format: MachineIntegerType,
+        op: MachineBinaryOp,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
+    ) -> Self {
+        let right_format = MachineOperandView::from(&right).binary_right_format(op, format);
+        Self::RetainedBinary {
             format,
             op,
-            left: Box::new(left),
-            right: Box::new(right),
+            left: kernel_term::StoredBinaryOperand::new(KernelTerm::owned_written_machine_operand(
+                format, left,
+            )),
+            right: kernel_term::StoredBinaryOperand::new(
+                KernelTerm::owned_written_machine_operand(right_format, right),
+            ),
         }
     }
 
@@ -2245,8 +2207,7 @@ impl OldMachineTerm {
     /// smart constructor. Division, remainder and right shift are signed at
     /// a signed format and unsigned at an unsigned one; every other operator
     /// is built at the format asked, over operands in that format
-    /// (`design/machine-integers.md`, "Every format its own nodes"). No
-    /// other format has [`Self::Binary`] nodes.
+    /// (`design/machine-integers.md`, "Every format its own nodes").
     pub(crate) fn machine_binary(
         format: MachineIntegerType,
         op: MachineBinaryOp,
@@ -2305,7 +2266,7 @@ impl OldMachineTerm {
         op: MachineUnaryOp,
         operand: OldMachineTerm,
     ) -> Self {
-        let child = KernelTerm::written_operator_operand(format, operand);
+        let child = KernelTerm::owned_written_machine_operand(format, operand);
         let root = KernelTerm::machine_unary_shared(format, op, child);
         Self::RetainedUnary(kernel_term::StoredMachineUnary::from_root(&root))
     }
@@ -2402,12 +2363,7 @@ impl OldMachineTerm {
         });
         match folded {
             Some(bits) => Self::narrow_constant(format, bits),
-            None => Self::Binary {
-                format,
-                op,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            None => Self::written_binary(format, op, left, right),
         }
     }
 
@@ -2456,67 +2412,69 @@ impl OldMachineTerm {
             (Some(left), Some(count)) if left >= 0 && count < 64 => {
                 checked_int64_shift_left(left, count)
                     .map(Self::int64_constant)
-                    .unwrap_or_else(|| Self::Binary {
-                        format: MachineIntegerType::Int64,
-                        op: MachineBinaryOp::ShiftLeft,
-                        left: Box::new(Self::int64_constant(left)),
-                        right: Box::new(right),
+                    .unwrap_or_else(|| {
+                        Self::written_binary(
+                            MachineIntegerType::Int64,
+                            MachineBinaryOp::ShiftLeft,
+                            Self::int64_constant(left),
+                            right,
+                        )
                     })
             }
-            _ => Self::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::ShiftLeft,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::ShiftLeft,
+                left,
+                right,
+            ),
         }
     }
 
     pub(crate) fn int64_arithmetic_shift_right(left: Self, right: Self) -> Self {
         match (int64_constant(&left), int64_shift_count_constant(&right)) {
             (Some(left), Some(count)) if count < 64 => Self::int64_constant(left >> count),
-            _ => Self::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::ShiftRight,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::ShiftRight,
+                left,
+                right,
+            ),
         }
     }
 
     pub(crate) fn int64_bitwise_and(left: Self, right: Self) -> Self {
         match (int64_constant(&left), int64_constant(&right)) {
             (Some(left), Some(right)) => Self::int64_constant(left & right),
-            _ => Self::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::BitwiseAnd,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::BitwiseAnd,
+                left,
+                right,
+            ),
         }
     }
 
     pub(crate) fn int64_bitwise_or(left: Self, right: Self) -> Self {
         match (int64_constant(&left), int64_constant(&right)) {
             (Some(left), Some(right)) => Self::int64_constant(left | right),
-            _ => Self::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::BitwiseOr,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::BitwiseOr,
+                left,
+                right,
+            ),
         }
     }
 
     pub(crate) fn int64_bitwise_xor(left: Self, right: Self) -> Self {
         match (int64_constant(&left), int64_constant(&right)) {
             (Some(left), Some(right)) => Self::int64_constant(left ^ right),
-            _ => Self::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::BitwiseXor,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::BitwiseXor,
+                left,
+                right,
+            ),
         }
     }
 
@@ -2535,22 +2493,15 @@ impl OldMachineTerm {
         operation: impl FnOnce(u64, u64) -> Option<u64>,
         op: MachineBinaryOp,
     ) -> Self {
-        let constructor = |left, right| Self::Binary {
-            format: MachineIntegerType::UInt64,
-            op,
-            left,
-            right,
-        };
+        let constructor =
+            |left, right| Self::written_binary(MachineIntegerType::UInt64, op, left, right);
         match (uint64_constant(&left), uint64_constant(&right)) {
             (Some(left), Some(right)) => operation(left, right)
                 .map(Self::uint64_constant)
                 .unwrap_or_else(|| {
-                    constructor(
-                        Box::new(Self::uint64_constant(left)),
-                        Box::new(Self::uint64_constant(right)),
-                    )
+                    constructor(Self::uint64_constant(left), Self::uint64_constant(right))
                 }),
-            _ => constructor(Box::new(left), Box::new(right)),
+            _ => constructor(left, right),
         }
     }
 
@@ -2572,7 +2523,7 @@ impl OldMachineTerm {
             // the identity holds for every `x`. A fold's end restated one
             // lower and stepped back is the end itself.
             (
-                Self::Binary {
+                Self::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Subtract,
                     left: inner,
@@ -2613,7 +2564,7 @@ impl OldMachineTerm {
         // `(x + c) - c` is `x`, by the same wrapping identity as in
         // `uint64_add`.
         if let (
-            Self::Binary {
+            Self::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Add,
                 left: inner,
@@ -2671,24 +2622,24 @@ impl OldMachineTerm {
             (Some(left), Some(count)) if count < 64 => {
                 Self::uint64_constant(left.wrapping_shl(count))
             }
-            _ => Self::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::ShiftLeft,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::ShiftLeft,
+                left,
+                right,
+            ),
         }
     }
 
     pub(crate) fn uint64_logical_shift_right(left: Self, right: Self) -> Self {
         match (uint64_constant(&left), int64_shift_count_constant(&right)) {
             (Some(left), Some(count)) if count < 64 => Self::uint64_constant(left >> count),
-            _ => Self::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::ShiftRight,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::ShiftRight,
+                left,
+                right,
+            ),
         }
     }
 
@@ -2697,7 +2648,7 @@ impl OldMachineTerm {
         // identity that keeps tag arithmetic such as `(w & 1) & ~1` in a
         // shape the decision rules recognize.
         if let (
-            Self::Binary {
+            Self::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::BitwiseAnd,
                 left: inner_left,
@@ -2728,7 +2679,7 @@ impl OldMachineTerm {
         // A mask distributes over an or with a constant: `(x | c) & m` is
         // `(x & m) | (c & m)`, so a tag set inside the mask reads back.
         if let (
-            Self::Binary {
+            Self::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::BitwiseOr,
                 left: inner_left,
@@ -2751,12 +2702,12 @@ impl OldMachineTerm {
         }
         match (uint64_constant(&left), uint64_constant(&right)) {
             (Some(left), Some(right)) => Self::uint64_constant(left & right),
-            _ => Self::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::BitwiseAnd,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseAnd,
+                left,
+                right,
+            ),
         }
     }
 
@@ -2765,7 +2716,7 @@ impl OldMachineTerm {
         // have is that constant: `(x & m) | k` is `k` when `m` lies inside
         // `k`.
         if let (
-            Self::Binary {
+            Self::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::BitwiseAnd,
                 left: masked_left,
@@ -2788,24 +2739,24 @@ impl OldMachineTerm {
         }
         match (uint64_constant(&left), uint64_constant(&right)) {
             (Some(left), Some(right)) => Self::uint64_constant(left | right),
-            _ => Self::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::BitwiseOr,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseOr,
+                left,
+                right,
+            ),
         }
     }
 
     pub(crate) fn uint64_bitwise_xor(left: Self, right: Self) -> Self {
         match (uint64_constant(&left), uint64_constant(&right)) {
             (Some(left), Some(right)) => Self::uint64_constant(left ^ right),
-            _ => Self::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::BitwiseXor,
-                left: Box::new(left),
-                right: Box::new(right),
-            },
+            _ => Self::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseXor,
+                left,
+                right,
+            ),
         }
     }
 

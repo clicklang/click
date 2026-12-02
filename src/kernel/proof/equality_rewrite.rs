@@ -1147,10 +1147,7 @@ fn rewrite_term(
         }
     }
     let binary = |left: &OldMachineTerm, right: &OldMachineTerm| {
-        (
-            Box::new(rewrite_term(left, from, to)),
-            Box::new(rewrite_term(right, from, to)),
-        )
+        (rewrite_term(left, from, to), rewrite_term(right, from, to))
     };
     // Substituting a constant can leave a two-constant operation
     // (`0 + 1` after `rewrite(len, 0)` in a `len + 1` goal); folding
@@ -1160,7 +1157,7 @@ fn rewrite_term(
         OldMachineTerm::SharedLeaf(_) => term.clone(),
         binary_term!(Int32, Add, left, right) => {
             let (left, right) = binary(left, right);
-            match (left.as_ref(), right.as_ref()) {
+            match (&left, &right) {
                 (left_word, right_word)
                     if let Some(first) = &left_word.written_word32_bits()
                         && let Some(second) = &right_word.written_word32_bits() =>
@@ -1174,7 +1171,7 @@ fn rewrite_term(
         }
         binary_term!(Int32, Subtract, left, right) => {
             let (left, right) = binary(left, right);
-            match (left.as_ref(), right.as_ref()) {
+            match (&left, &right) {
                 (left_word, right_word)
                     if let Some(first) = &left_word.written_word32_bits()
                         && let Some(second) = &right_word.written_word32_bits() =>
@@ -2178,8 +2175,8 @@ fn rewrite_atomic_proposition_by_exact_equality(
         ) -> OldMachineTerm {
             let binary = |left_term: &OldMachineTerm, right_term: &OldMachineTerm| {
                 (
-                    Box::new(rewrite_load_pointers(left_term, rewrite_pointer)),
-                    Box::new(rewrite_load_pointers(right_term, rewrite_pointer)),
+                    rewrite_load_pointers(left_term, rewrite_pointer),
+                    rewrite_load_pointers(right_term, rewrite_pointer),
                 )
             };
             match term {
@@ -4344,12 +4341,12 @@ mod tests {
         for term in terms {
             let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
                 MachineIntegerType::Int64,
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int64,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::var(Variable(193_043))),
-                    right: Box::new(term),
-                },
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::Int64,
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(193_043)),
+                    term,
+                ),
             ));
             let goal = integer_equality(observed.clone(), IntegerTerm::add(x.clone(), x.clone()));
             let expected =
@@ -4469,14 +4466,14 @@ mod tests {
             };
             let mask = |value| {
                 if wide {
-                    OldMachineTerm::Binary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::BitwiseAnd,
-                        left: Box::new(value),
-                        right: Box::new(one.clone()),
-                    }
+                    OldMachineTerm::written_binary(
+                        MachineIntegerType::UInt64,
+                        MachineBinaryOp::BitwiseAnd,
+                        value,
+                        one.clone(),
+                    )
                 } else {
-                    binary_node!(Int32, BitwiseAnd, Box::new(value), Box::new(one.clone()))
+                    binary_node!(Int32, BitwiseAnd, value, one.clone())
                 }
             };
             let eq = |a, b| {
@@ -4517,18 +4514,18 @@ mod tests {
                     kind,
                 )),
                 if wide {
-                    OldMachineTerm::Binary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::BitwiseOr,
-                        left: Box::new(load(&after, pointer.clone(), kind)),
-                        right: Box::new(one.clone()),
-                    }
+                    OldMachineTerm::written_binary(
+                        MachineIntegerType::UInt64,
+                        MachineBinaryOp::BitwiseOr,
+                        load(&after, pointer.clone(), kind),
+                        one.clone(),
+                    )
                 } else {
                     binary_node!(
                         Int32,
                         BitwiseOr,
-                        Box::new(load(&after, pointer.clone(), kind)),
-                        Box::new(one.clone()),
+                        load(&after, pointer.clone(), kind),
+                        one.clone(),
                     )
                 },
             ] {
@@ -4560,12 +4557,12 @@ mod tests {
                 LoadKind::Bits64,
             );
             for index in 0..size {
-                term = OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::BitwiseXor,
-                    left: Box::new(term),
-                    right: Box::new(OldMachineTerm::var(Variable(931_000 + index))),
-                };
+                term = OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::BitwiseXor,
+                    term,
+                    OldMachineTerm::var(Variable(931_000 + index)),
+                );
             }
             term
         };

@@ -50,12 +50,12 @@ fn shared_machine_collectors_preserve_carriers_binders_and_loads() {
             converted,
             crate::kernel::eval::registered_load_term_for_variable(&load).unwrap(),
         ] {
-            let native = OldMachineTerm::Binary {
+            let native = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: OldMachineTerm::var(machine_variable).into(),
-                right: leaf.into(),
-            };
+                MachineBinaryOp::Add,
+                OldMachineTerm::var(machine_variable),
+                leaf,
+            );
             let machine = shared(&native, format);
             let KernelTermNode::MachineBinary { arguments, .. } =
                 machine.shared_operand().unwrap().node()
@@ -259,12 +259,12 @@ fn shared_fold_endpoint_collectors_keep_outer_variables_and_inner_binders() {
     let outer = Variable(989971);
     let item = Variable(989972);
     let accumulator = Variable(989973);
-    let native = OldMachineTerm::Binary {
+    let native = OldMachineTerm::written_binary(
         format,
-        op: MachineBinaryOp::Add,
-        left: OldMachineTerm::var(outer).into(),
-        right: OldMachineTerm::var(item).into(),
-    };
+        MachineBinaryOp::Add,
+        OldMachineTerm::var(outer),
+        OldMachineTerm::var(item),
+    );
     let machine = shared(&native, format);
     let endpoint = SharedIntegerRangeEndpoint::intern(OldMachineTerm::constant(0))
         .with_shared_operand(machine.shared_operand().unwrap().clone())

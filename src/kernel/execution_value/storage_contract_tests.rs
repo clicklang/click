@@ -9,6 +9,73 @@ fn hash(value: &impl Hash) -> u64 {
 }
 
 #[test]
+fn captured_machine_call_keys_leave_each_complete_written_output_cold() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let pointer = ProgramValue::Pointer(Pointer::new(
+            Address::symbolic(Variable(998915)),
+            ProgramType::Int32Pointer,
+        ));
+        let keys = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            let arguments = vec![
+                PureFunctionArgument::Value(ProgramValue::Float64(
+                    OldMachineTerm::uint64_constant(0x7ff8_0000_0000_0021),
+                )),
+                PureFunctionArgument::ArrayRef {
+                    point: Some(point.clone()),
+                    pointer: pointer.clone(),
+                    element_type: ProgramType::Int32,
+                },
+            ];
+            let application =
+                SharedPureApplication::intern("stored_capture".into(), arguments.clone());
+            let root =
+                KernelTermImport::default().machine_call(MachineIntegerType::Int32, &application);
+            assert_eq!(
+                root.captured_machine_application().unwrap().payload_id(),
+                application.payload_id()
+            );
+            let key = storage_keys::ProgramStorageKey::for_value(&ExecutionValue::from(root));
+            let expected = storage_keys::ProgramStorageKey::native(&ProgramValue::Int32(
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "stored_capture".into(),
+                    arguments,
+                },
+            ));
+            assert_eq!(key.cmp(&expected), std::cmp::Ordering::Equal);
+            assert_eq!(hash(&key), hash(&expected));
+            let (output, work) =
+                crate::instrumentation::measure_deterministic_work(|| application.native_call());
+            assert!(
+                work > 0,
+                "construct the complete output only on explicit request"
+            );
+            let OldMachineTerm::ClickFunctionApplication { arguments, .. } = output else {
+                panic!("written machine call");
+            };
+            let PureFunctionArgument::ArrayRef {
+                point: Some(selected),
+                ..
+            } = &arguments[1]
+            else {
+                panic!("selected array read");
+            };
+            assert!(selected.written_read_key() == point.written_read_key());
+            key
+        });
+        assert_eq!(keys[0], keys[1]);
+    }
+}
+
+#[test]
 fn stored_float_words_keep_exact_literal_bits_and_the_selected_operation() {
     let _session = VerificationSession::enter();
     for (format, carrier, bits) in [
@@ -291,12 +358,12 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
     let literal = OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0x101);
     let variable = OldMachineTerm::var(Variable(997551));
     for [left, right] in [[literal.clone(), variable.clone()], [variable, literal]] {
-        let word = OldMachineTerm::Binary {
-            op: crate::kernel::MachineBinaryOp::Subtract,
-            format: MachineIntegerType::Int32,
-            left: Box::new(left),
-            right: Box::new(right),
-        };
+        let word = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            crate::kernel::MachineBinaryOp::Subtract,
+            left,
+            right,
+        );
         let original = ProgramValue::UInt32(word);
         let stored = RetainedProgramValue::from(original.clone());
         let StoredProgramPayload::Machine {
@@ -969,12 +1036,12 @@ fn nonnumeric_storage_keys_preserve_native_pairwise_order_and_hash_classes() {
             to: MachineIntegerType::UInt8,
             value: crate::kernel::StoredConditionTerm::constant(true),
         },
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt8,
-            op: MachineBinaryOp::BitwiseAnd,
-            left: Box::new(OldMachineTerm::var(Variable(998601))),
-            right: Box::new(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1)),
-        },
+        OldMachineTerm::written_binary(
+            MachineIntegerType::UInt8,
+            MachineBinaryOp::BitwiseAnd,
+            OldMachineTerm::var(Variable(998601)),
+            OldMachineTerm::literal_word(MachineIntegerType::UInt8, 1),
+        ),
         OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
         OldMachineTerm::var(Variable(998601)),
         OldMachineTerm::bool_cast_stored(
@@ -1049,6 +1116,145 @@ fn float_storage_preserves_exact_call_argument_carrier_distinctions() {
             assert_eq!(left == right, a == b);
             assert_eq!(left.cmp(&right), a.cmp(b));
             assert_eq!(left.same_native_value(&right), a == b);
+            let memory_left = StoredMemoryValue::from(a.clone());
+            let memory_right = StoredMemoryValue::from(b.clone());
+            assert_eq!(memory_left.cmp(&memory_right), a.cmp(b));
+            let mut native_key = std::collections::hash_map::DefaultHasher::new();
+            ProgramStorageKey::native(a).hash_memory(&mut native_key);
+            assert_eq!(hash(&memory_left), std::hash::Hasher::finish(&native_key));
+            assert_eq!(memory_left.native(), a);
+        }
+    }
+}
+
+#[test]
+fn stored_float_calls_keep_their_selected_argument_read_point() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(998_613));
+        let inputs = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            let word = OldMachineTerm::read_named(point, address.clone(), LoadKind::Float64);
+            ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
+                name: "stored_float_argument".into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Float64(word))],
+            })
+        });
+        let exports = KernelTermExport::float_export_count();
+        let cells = [exact_first, !exact_first]
+            .into_iter()
+            .zip(&inputs)
+            .map(|(exact, value)| {
+                let local = StoredExecutionValue::from(value.clone());
+                let cell = StoredMemoryValue::from(value.clone());
+                let Some(KernelTermNode::FloatCall(call)) =
+                    cell.value().shared().map(KernelTerm::node)
+                else {
+                    panic!("retained float call");
+                };
+                let KernelTermNode::FloatRead(read) = call.arguments[0].node() else {
+                    panic!("retained float argument");
+                };
+                assert_eq!(read.parts().0.is_exact_read(), exact);
+                assert_eq!(local.shared(), cell.value().shared());
+                cell
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(cells[0], cells[1]);
+        assert_eq!(cells[0].cmp(&cells[1]), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&cells[0]), hash(&cells[1]));
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        let location = Address::symbolic(Variable(998_614));
+        let unrelated = Address::symbolic(Variable(998_615));
+        let base = SymbolicMemory::new();
+        let [first, second] = inputs.map(|value| base.clone().store(location.clone(), value));
+        let second = second.store(unrelated, ProgramValue::Int32(OldMachineTerm::constant(1)));
+        for (branch, expected) in [(&second, !exact_first), (&first, exact_first)] {
+            let point = ProgramPoint::starting_at(branch);
+            let Some(ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
+                arguments,
+                ..
+            })) = point.memory().indexed_stored_value(&location)
+            else {
+                panic!("stored Float64 call");
+            };
+            let [
+                PureFunctionArgument::Value(ProgramValue::Float64(OldMachineTerm::MemoryLoad(
+                    read,
+                    cell,
+                    LoadKind::Float64,
+                ))),
+            ] = arguments.as_slice()
+            else {
+                panic!("stored call's float argument");
+            };
+            assert_eq!(read.is_exact_read(), expected);
+            assert_eq!(cell.address(), &address);
+        }
+    }
+}
+
+#[test]
+fn stored_float_conversions_keep_their_selected_operand_read_point() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let source = Address::symbolic(Variable(998_616));
+        let target = Address::symbolic(Variable(998_617));
+        let words = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            ProgramValue::Float64(OldMachineTerm::PureFunctionApplication {
+                name: "c_float32_to_float64".into(),
+                arguments: vec![OldMachineTerm::read_named(
+                    point,
+                    source.clone(),
+                    LoadKind::Float32,
+                )],
+            })
+        });
+        let keys = words.each_ref().map(|word| {
+            let expected = ProgramStorageKey::native(word);
+            let local = StoredExecutionValue::from(word.clone());
+            let root = local.shared().expect("retained conversion");
+            assert!(matches!(root.node(), KernelTermNode::FloatConvert { .. }));
+            assert_eq!(ProgramStorageKey::shared(root), expected);
+            expected
+        });
+        assert_eq!(keys[0], keys[1]);
+        assert_eq!(keys[0].cmp(&keys[1]), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&keys[0]), hash(&keys[1]));
+        let base = SymbolicMemory::new();
+        let [first, second] = words.map(|word| base.clone().store(target.clone(), word));
+        assert_eq!(first, second);
+        for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
+            let point = ProgramPoint::starting_at(branch);
+            let Some(ProgramValue::Float64(OldMachineTerm::PureFunctionApplication {
+                name,
+                arguments,
+            })) = point.memory().indexed_stored_value(&target)
+            else {
+                panic!("stored conversion");
+            };
+            assert_eq!(name, "c_float32_to_float64");
+            let [OldMachineTerm::MemoryLoad(read, cell, LoadKind::Float32)] = arguments.as_slice()
+            else {
+                panic!("stored conversion operand");
+            };
+            assert_eq!(read.is_exact_read(), exact);
+            assert_eq!(cell.address(), &source);
         }
     }
 }

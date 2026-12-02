@@ -201,8 +201,8 @@ fn native_call_import_before_shared_production_keeps_argument_handles() {
         let argument = crate::kernel::binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::var(Variable(995942))),
-            Box::new(OldMachineTerm::constant(1))
+            OldMachineTerm::var(Variable(995942)),
+            OldMachineTerm::constant(1)
         );
         let application = SharedPureApplication::intern(
             "native_then_shared".into(),

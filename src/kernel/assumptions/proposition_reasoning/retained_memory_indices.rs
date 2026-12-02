@@ -12,12 +12,7 @@ fn binary(
     a: OldMachineTerm,
     b: OldMachineTerm,
 ) -> OldMachineTerm {
-    OldMachineTerm::Binary {
-        format,
-        op,
-        left: Box::new(a),
-        right: Box::new(b),
-    }
+    OldMachineTerm::written_binary(format, op, a, b)
 }
 fn reads() -> [OldMachineTerm; 3] {
     let pointer = Address::new("retained-retained_state".into(), AddressOffset::constant(0));

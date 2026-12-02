@@ -476,26 +476,25 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
             let left = normalize_bitvector(left);
             let right = normalize_bitvector(right);
             bitvector32_divide(left.clone(), right.clone())
-                .unwrap_or_else(|_| binary_node!(Int32, Divide, Box::new(left), Box::new(right)))
+                .unwrap_or_else(|_| binary_node!(Int32, Divide, left, right))
         }
         binary_term!(Int32, Remainder, left, right) => {
             let left = normalize_bitvector(left);
             let right = normalize_bitvector(right);
             bitvector32_remainder(left.clone(), right.clone())
-                .unwrap_or_else(|_| binary_node!(Int32, Remainder, Box::new(left), Box::new(right)))
+                .unwrap_or_else(|_| binary_node!(Int32, Remainder, left, right))
         }
         binary_term!(Int32, ShiftLeft, left, right) => {
             let left = normalize_bitvector(left);
             let right = normalize_bitvector(right);
             bitvector32_shift_left(left.clone(), right.clone())
-                .unwrap_or_else(|_| binary_node!(Int32, ShiftLeft, Box::new(left), Box::new(right)))
+                .unwrap_or_else(|_| binary_node!(Int32, ShiftLeft, left, right))
         }
         binary_term!(Int32, ShiftRight, left, right) => {
             let left = normalize_bitvector(left);
             let right = normalize_bitvector(right);
-            bitvector32_shift_right(left.clone(), right.clone()).unwrap_or_else(|_| {
-                binary_node!(Int32, ShiftRight, Box::new(left), Box::new(right))
-            })
+            bitvector32_shift_right(left.clone(), right.clone())
+                .unwrap_or_else(|_| binary_node!(Int32, ShiftRight, left, right))
         }
         binary_term!(Int32, BitwiseAnd, left, right) => {
             bitvector32_and(normalize_bitvector(left), normalize_bitvector(right))
@@ -905,7 +904,7 @@ mod tests {
 
         let _session = crate::kernel::VerificationSession::enter();
         let word = OldMachineTerm::var(Variable(982815));
-        let add = |left, right| binary_node!(Int32, Add, Box::new(left), Box::new(right));
+        let add = |left, right| binary_node!(Int32, Add, left, right);
         let cases = [
             (
                 Ty::Int32,

@@ -21,12 +21,7 @@ fn exact_coordinate_reconstruction_preserves_native_signed_shapes() {
             T::UInt64 => OldMachineTerm::uint64_constant(n as u64),
             _ => unreachable!(),
         };
-        let raw = |a, b| OldMachineTerm::Binary {
-            format: ty,
-            op: MachineBinaryOp::Add,
-            left: Box::new(a),
-            right: Box::new(b),
-        };
+        let raw = |a, b| OldMachineTerm::written_binary(ty, MachineBinaryOp::Add, a, b);
         for value in [
             variable.clone(),
             constant(0),
@@ -304,12 +299,7 @@ fn extension_constant_readings_keep_native_literal_requirements() {
         };
         for operand in [
             constant(3),
-            OldMachineTerm::Binary {
-                format: source,
-                op: MachineBinaryOp::Add,
-                left: Box::new(constant(1)),
-                right: Box::new(constant(2)),
-            },
+            OldMachineTerm::written_binary(source, MachineBinaryOp::Add, constant(1), constant(2)),
         ] {
             let native = encoding.unary(source, destination).build_raw(operand);
             let shared = retained(destination, &native);

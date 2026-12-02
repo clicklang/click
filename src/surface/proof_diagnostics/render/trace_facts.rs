@@ -143,12 +143,12 @@ mod tests {
                         MachineIntegerType::Int64,
                         CompareRelation::Equal,
                         [
-                            &OldMachineTerm::Binary {
-                                format: MachineIntegerType::UInt64,
-                                op: MachineBinaryOp::BitwiseAnd,
-                                left: Box::new(word),
-                                right: Box::new(OldMachineTerm::uint64_constant(1)),
-                            },
+                            &OldMachineTerm::written_binary(
+                                MachineIntegerType::UInt64,
+                                MachineBinaryOp::BitwiseAnd,
+                                word,
+                                OldMachineTerm::uint64_constant(1),
+                            ),
                             &OldMachineTerm::uint64_constant(0),
                         ]
                         .map(MachineOperandView::Old),
@@ -358,25 +358,25 @@ mod tests {
 
     #[test]
     fn machine_operations_keep_width_signedness_and_casts() {
-        let a = Box::new(OldMachineTerm::var(Variable(986_703)));
-        let b = Box::new(OldMachineTerm::constant(2));
+        let a = OldMachineTerm::var(Variable(986_703));
+        let b = OldMachineTerm::constant(2);
         for (value, expected) in [
             (
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int64,
-                    op: MachineBinaryOp::Divide,
-                    left: a.clone(),
-                    right: b.clone(),
-                },
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::Int64,
+                    MachineBinaryOp::Divide,
+                    a.clone(),
+                    b.clone(),
+                ),
                 "int64(",
             ),
             (
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Divide,
-                    left: a.clone(),
-                    right: b.clone(),
-                },
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Divide,
+                    a.clone(),
+                    b.clone(),
+                ),
                 "uint64(",
             ),
             (
@@ -385,7 +385,7 @@ mod tests {
             ),
             (binary_node!(Int32, ShiftRight, a.clone(), b), "ashr"),
             (
-                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt32, a),
+                OldMachineTerm::legacy_cast(MachineCastSpelling::UInt64FromInt32, Box::new(a)),
                 "UInt64FromInt32(",
             ),
         ] {

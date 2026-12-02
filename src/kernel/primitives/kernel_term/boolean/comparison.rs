@@ -254,12 +254,12 @@ mod tests {
                 closed.operand_view().constant(),
                 Some(relation.holds(i32::MIN, 1))
             );
-            let sum = OldMachineTerm::Binary {
-                format: MachineIntegerType::Int32,
-                op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::constant(2)),
-                right: Box::new(OldMachineTerm::constant(3)),
-            };
+            let sum = OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                OldMachineTerm::constant(2),
+                OldMachineTerm::constant(3),
+            );
             assert_eq!(
                 compare(sum, OldMachineTerm::constant(4))
                     .operand_view()
@@ -404,12 +404,12 @@ mod tests {
                 OldMachineTerm::int64_constant(i64::MIN),
                 OldMachineTerm::uint32_constant(u32::MAX),
                 OldMachineTerm::uint64_constant(u64::MAX),
-                OldMachineTerm::Binary {
+                OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::BitwiseAnd,
-                    left: Box::new(variable),
-                    right: Box::new(constant(1)),
-                },
+                    MachineBinaryOp::BitwiseAnd,
+                    variable,
+                    constant(1),
+                ),
             ];
             for relation in [
                 CompareRelation::Equal,
@@ -487,11 +487,8 @@ mod tests {
             Box::new(Address::symbolic(Variable(971_105))),
             AddressObjectClass::NONE,
         );
-        let binary = |op, left, right| OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op,
-            left: Box::new(left),
-            right: Box::new(right),
+        let binary = |op, left, right| {
+            OldMachineTerm::written_binary(MachineIntegerType::UInt64, op, left, right)
         };
         let values = [
             OldMachineTerm::var(Variable(971_106)),
@@ -541,12 +538,12 @@ mod tests {
         let variable = OldMachineTerm::var(Variable(971_115));
         let mask = OldMachineTerm::uint64_constant(7);
         for (left, right) in [(variable.clone(), mask.clone()), (mask.clone(), variable)] {
-            let masked = OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::BitwiseAnd,
-                left: Box::new(left),
-                right: Box::new(right),
-            };
+            let masked = OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseAnd,
+                left,
+                right,
+            );
             let strict = StoredConditionTerm::uint64_less_than(masked.clone(), mask.clone());
             let (format, relation, _) = strict.producer_view().comparison().unwrap();
             assert_eq!(
@@ -573,12 +570,12 @@ mod tests {
             address.clone(),
             OldMachineTerm::uint64_constant(0),
             OldMachineTerm::uint64_constant(u64::MAX),
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::BitwiseAnd,
-                left: Box::new(address),
-                right: Box::new(OldMachineTerm::uint64_constant(7)),
-            },
+            OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::BitwiseAnd,
+                address,
+                OldMachineTerm::uint64_constant(7),
+            ),
         ];
         for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
             for relation in [
@@ -629,12 +626,12 @@ mod tests {
             let term = if format.format().bits() == 128 {
                 OldMachineTerm::var(variable)
             } else {
-                OldMachineTerm::Binary {
+                OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(OldMachineTerm::var(variable)),
-                    right: Box::new(zero.clone()),
-                }
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(variable),
+                    zero.clone(),
+                )
             };
             for relation in [
                 CompareRelation::Equal,

@@ -388,12 +388,12 @@ mod tests {
             .with_provenance(address.clone())
             .with_bounds(Some(SubobjectBounds::new(
                 address,
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int32,
-                    op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::var(Variable(1010002)).into(),
-                    right: OldMachineTerm::constant(4).into(),
-                },
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(1010002)),
+                    OldMachineTerm::constant(4),
+                ),
             )))
             .with_bounds_owner(Some(Address::symbolic(Variable(1010001))))
     }

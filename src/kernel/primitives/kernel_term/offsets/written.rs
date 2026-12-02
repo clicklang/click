@@ -329,7 +329,7 @@ impl AddressOffset {
             {
                 return Self::scale_int32(index.as_ref().clone(), byte_width);
             }
-            if let OldMachineTerm::Binary {
+            if let OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Multiply,
                 left,

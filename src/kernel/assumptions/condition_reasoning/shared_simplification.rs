@@ -318,12 +318,7 @@ mod tests {
             (B::BitwiseOr, a.clone()),
             (B::BitwiseXor, a.clone()),
         ] {
-            let written = OldMachineTerm::Binary {
-                op,
-                format: T::Int32,
-                left: Box::new(a.clone()),
-                right: Box::new(zero.clone()),
-            };
+            let written = OldMachineTerm::written_binary(T::Int32, op, a.clone(), zero.clone());
             let root = KernelTerm::retained_machine_operand(T::Int32, (&written).into());
             let exports = KernelTermExport::machine_export_count();
             let simplified =

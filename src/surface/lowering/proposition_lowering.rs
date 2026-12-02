@@ -82,7 +82,7 @@ pub(in crate::surface) fn bitvector32_add(
         }
         _ if matches!(right_literal, Some((_, 0))) => left,
         _ if left_literal == Some((Int32, 0)) => right,
-        _ => binary_node!(Int32, Add, Box::new(left), Box::new(right)),
+        _ => binary_node!(Int32, Add, left, right),
     }
 }
 
@@ -135,7 +135,7 @@ pub(in crate::surface) fn bitvector32_subtract(
         {
             bitvector32_subtract(OldMachineTerm::constant(0), right_base.as_ref().clone())
         }
-        _ => binary_node!(Int32, Subtract, Box::new(left), Box::new(right)),
+        _ => binary_node!(Int32, Subtract, left, right),
     }
 }
 
@@ -148,7 +148,7 @@ pub(in crate::surface) fn bitvector32_multiply(
         (_, Some((_, 1))) => left,
         (Some((Int32, 1)), _) => right,
         (_, Some((_, 0))) | (Some((Int32, 0)), _) => OldMachineTerm::constant(0),
-        _ => binary_node!(Int32, Multiply, Box::new(left), Box::new(right)),
+        _ => binary_node!(Int32, Multiply, left, right),
     }
 }
 
@@ -167,7 +167,7 @@ pub(in crate::surface) fn bitvector32_divide(
             ((left as i32) / (right as i32)) as u32,
         )),
         (_, Some((_, 1))) => Ok(left),
-        _ => Ok(binary_node!(Int32, Divide, Box::new(left), Box::new(right))),
+        _ => Ok(binary_node!(Int32, Divide, left, right)),
     }
 }
 
@@ -186,12 +186,7 @@ pub(in crate::surface) fn bitvector32_remainder(
             ((left as i32) % (right as i32)) as u32,
         )),
         (_, Some((_, 1))) => Ok(OldMachineTerm::constant(0)),
-        _ => Ok(binary_node!(
-            Int32,
-            Remainder,
-            Box::new(left),
-            Box::new(right)
-        )),
+        _ => Ok(binary_node!(Int32, Remainder, left, right)),
     }
 }
 
@@ -221,12 +216,7 @@ pub(in crate::surface) fn bitvector32_shift_left(
                 Ok(OldMachineTerm::constant((shifted as i32) as u32))
             }
         }
-        _ => Ok(binary_node!(
-            Int32,
-            ShiftLeft,
-            Box::new(left),
-            Box::new(right)
-        )),
+        _ => Ok(binary_node!(Int32, ShiftLeft, left, right)),
     }
 }
 
@@ -244,12 +234,7 @@ pub(in crate::surface) fn bitvector32_shift_right(
             Ok(OldMachineTerm::constant(((left as i32) >> count) as u32))
         }
         (_, Some((_, 0))) => Ok(left),
-        _ => Ok(binary_node!(
-            Int32,
-            ShiftRight,
-            Box::new(left),
-            Box::new(right),
-        )),
+        _ => Ok(binary_node!(Int32, ShiftRight, left, right,)),
     }
 }
 
@@ -263,7 +248,7 @@ pub(in crate::surface) fn bitvector32_and(
         (Some((Int32, 0xFFFF_FFFF)), _) => right,
         (_, Some((_, 0))) | (Some((Int32, 0)), _) => OldMachineTerm::constant(0),
         _ if left == right => left,
-        _ => binary_node!(Int32, BitwiseAnd, Box::new(left), Box::new(right)),
+        _ => binary_node!(Int32, BitwiseAnd, left, right),
     }
 }
 
@@ -279,7 +264,7 @@ pub(in crate::surface) fn bitvector32_or(
             OldMachineTerm::constant(u32::MAX)
         }
         _ if left == right => left,
-        _ => binary_node!(Int32, BitwiseOr, Box::new(left), Box::new(right)),
+        _ => binary_node!(Int32, BitwiseOr, left, right),
     }
 }
 
@@ -292,7 +277,7 @@ pub(in crate::surface) fn bitvector32_xor(
         (_, Some((_, 0))) => left,
         (Some((Int32, 0)), _) => right,
         _ if left == right => OldMachineTerm::constant(0),
-        _ => binary_node!(Int32, BitwiseXor, Box::new(left), Box::new(right)),
+        _ => binary_node!(Int32, BitwiseXor, left, right),
     }
 }
 
@@ -366,23 +351,18 @@ mod tests {
         let division = bitvector32_divide(numerator.clone(), divisor.clone()).unwrap();
         assert_eq!(
             division,
-            OldMachineTerm::Binary {
-                format: Int32,
-                op: MachineBinaryOp::Divide,
-                left: Box::new(numerator.clone()),
-                right: Box::new(divisor),
-            }
+            OldMachineTerm::written_binary(
+                Int32,
+                MachineBinaryOp::Divide,
+                numerator.clone(),
+                divisor
+            )
         );
         let count = written(MachineIntegerType::UInt64, 2);
         let shift = bitvector32_shift_right(numerator.clone(), count.clone()).unwrap();
         assert_eq!(
             shift,
-            OldMachineTerm::Binary {
-                format: Int32,
-                op: MachineBinaryOp::ShiftRight,
-                left: Box::new(numerator),
-                right: Box::new(count),
-            }
+            OldMachineTerm::written_binary(Int32, MachineBinaryOp::ShiftRight, numerator, count)
         );
         assert_eq!(
             bitvector32_shift_right(OldMachineTerm::constant(i32::MIN as u32), 2u32.into()),

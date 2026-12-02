@@ -884,8 +884,8 @@ fn known_scalar_equality_uses_congruence_without_building_a_fact_index() {
     let a = OldMachineTerm::var(Variable(990_001));
     let b = OldMachineTerm::var(Variable(990_002));
     let c = OldMachineTerm::var(Variable(990_003));
-    let left = binary_node!(Int32, Add, Box::new(a.clone()), Box::new(c.clone()));
-    let right = binary_node!(Int32, Add, Box::new(b.clone()), Box::new(c));
+    let left = binary_node!(Int32, Add, a.clone(), c.clone());
+    let right = binary_node!(Int32, Add, b.clone(), c);
     let before = PureFactContext::new();
     assert!(!before.int32_values_known_equal(&left, &right));
     let sibling = before.clone();
@@ -961,12 +961,7 @@ fn pure_rewrite_scenario() -> PureRewriteScenario {
     let left = OldMachineTerm::var(left_var);
     let amount = OldMachineTerm::var(amount_var);
     let total = OldMachineTerm::var(total_var);
-    let product = binary_node!(
-        Int32,
-        Multiply,
-        Box::new(left.clone()),
-        Box::new(amount.clone())
-    );
+    let product = binary_node!(Int32, Multiply, left.clone(), amount.clone());
     let value_equality = Proposition::condition_is(
         StoredConditionTerm::int32_equal(value.clone(), product.clone()),
         true,
@@ -975,12 +970,7 @@ fn pure_rewrite_scenario() -> PureRewriteScenario {
         Proposition::condition_is(StoredConditionTerm::int32_equal(product, total), true);
     let conclusion = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            binary_node!(
-                Int32,
-                Multiply,
-                Box::new(value.clone()),
-                Box::new(amount.clone())
-            ),
+            binary_node!(Int32, Multiply, value.clone(), amount.clone()),
             left.clone(),
         ),
         true,
@@ -1556,12 +1546,7 @@ fn one_plus_rules_retain_their_exact_max_bound_and_operand_order() {
         StoredConditionTerm::signed_greater_than(int_max.clone(), value.clone()),
         true,
     );
-    let one_plus = binary_node!(
-        Int32,
-        Add,
-        Box::new(OldMachineTerm::constant(1)),
-        Box::new(value.clone()),
-    );
+    let one_plus = binary_node!(Int32, Add, OldMachineTerm::constant(1), value.clone(),);
     let defined_goal = Proposition::condition_is(
         StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
@@ -1605,8 +1590,8 @@ fn symbolic_add_definedness_retains_both_exact_named_theorem_bounds() {
     let headroom = binary_node!(
         Int32,
         Subtract,
-        Box::new(OldMachineTerm::constant(i32::MAX as u32)),
-        Box::new(amount.clone()),
+        OldMachineTerm::constant(i32::MAX as u32),
+        amount.clone(),
     );
     let amount_nonnegative = Proposition::condition_is(
         StoredConditionTerm::signed_greater_equal(amount.clone(), OldMachineTerm::constant(0)),
@@ -1822,12 +1807,7 @@ fn predecessor_derivations_retain_their_exact_named_rule_premises() {
     let value = OldMachineTerm::var(Variable(221));
     let bound = OldMachineTerm::var(Variable(222));
     let zero = OldMachineTerm::constant(0);
-    let predecessor = binary_node!(
-        Int32,
-        Subtract,
-        Box::new(value.clone()),
-        Box::new(OldMachineTerm::constant(1)),
-    );
+    let predecessor = binary_node!(Int32, Subtract, value.clone(), OldMachineTerm::constant(1),);
     let positive = Proposition::condition_is(
         StoredConditionTerm::signed_greater_than(value.clone(), zero.clone()),
         true,
@@ -1929,12 +1909,7 @@ fn predecessor_derivations_retain_their_exact_named_rule_premises() {
 fn predecessor_derivation_retains_equal_one_path_instead_of_a_derived_bound() {
     let value = OldMachineTerm::var(Variable(223));
     let one = OldMachineTerm::constant(1);
-    let predecessor = binary_node!(
-        Int32,
-        Subtract,
-        Box::new(value.clone()),
-        Box::new(one.clone())
-    );
+    let predecessor = binary_node!(Int32, Subtract, value.clone(), one.clone());
     let equal_one = Proposition::condition_is(
         StoredConditionTerm::int32_equal(one.clone(), value.clone()),
         true,
@@ -1983,12 +1958,7 @@ fn predecessor_zero_derivation_retains_its_equal_one_path() {
     let value = OldMachineTerm::var(Variable(224));
     let one = OldMachineTerm::constant(1);
     let zero = OldMachineTerm::constant(0);
-    let predecessor = binary_node!(
-        Int32,
-        Subtract,
-        Box::new(value.clone()),
-        Box::new(one.clone())
-    );
+    let predecessor = binary_node!(Int32, Subtract, value.clone(), one.clone());
     let equal_one = Proposition::condition_is(
         StoredConditionTerm::int32_equal(one.clone(), value.clone()),
         true,
@@ -2072,7 +2042,7 @@ fn scalar_graph_literal_evaluation_supplies_checkable_solve_equality() {
     );
     let goal = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            binary_node!(Int32, Add, Box::new(left.clone()), Box::new(right.clone())),
+            binary_node!(Int32, Add, left.clone(), right.clone()),
             OldMachineTerm::constant(2),
         ),
         true,
@@ -2085,7 +2055,7 @@ fn scalar_graph_literal_evaluation_supplies_checkable_solve_equality() {
     // representative search or arithmetic normalization is required.
     PureFactContext::reset_bitvector_equality_index_fact_visits();
     assert!(assumptions.int32_values_known_equal(
-        &binary_node!(Int32, Add, Box::new(left.clone()), Box::new(right.clone())),
+        &binary_node!(Int32, Add, left.clone(), right.clone()),
         &OldMachineTerm::constant(2),
     ));
     assert_eq!(PureFactContext::bitvector_equality_index_fact_visits(), 0);
@@ -2100,7 +2070,7 @@ fn scalar_graph_literal_evaluation_supplies_checkable_solve_equality() {
         .is_none()
     );
     assert!(!assumptions.int32_values_known_equal(
-        &binary_node!(Int32, Add, Box::new(left), Box::new(right)),
+        &binary_node!(Int32, Add, left, right),
         &OldMachineTerm::constant(3),
     ));
 }
@@ -4014,12 +3984,7 @@ fn unsigned_order_chain_bounds_its_low_end_in_signed_order() {
         .assume_condition_field(
             StoredConditionTerm::unsigned_less_than(
                 x.clone(),
-                binary_node!(
-                    Int32,
-                    Subtract,
-                    Box::new(n),
-                    Box::new(OldMachineTerm::constant(1))
-                ),
+                binary_node!(Int32, Subtract, n, OldMachineTerm::constant(1)),
             ),
             true,
         );
@@ -5243,13 +5208,8 @@ fn assumptions_use_finite_forall_fact_to_prove_condition() {
     );
     let consequent = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
-            binary_node!(
-                Int32,
-                Add,
-                Box::new(base_left.clone()),
-                Box::new(k_bits.clone())
-            ),
-            binary_node!(Int32, Add, Box::new(base_right.clone()), Box::new(k_bits)),
+            binary_node!(Int32, Add, base_left.clone(), k_bits.clone()),
+            binary_node!(Int32, Add, base_right.clone(), k_bits),
         ),
         true,
     );
@@ -5262,18 +5222,8 @@ fn assumptions_use_finite_forall_fact_to_prove_condition() {
         &(assumptions),
         &Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                binary_node!(
-                    Int32,
-                    Add,
-                    Box::new(base_left),
-                    Box::new(OldMachineTerm::constant(1))
-                ),
-                binary_node!(
-                    Int32,
-                    Add,
-                    Box::new(base_right),
-                    Box::new(OldMachineTerm::constant(1))
-                ),
+                binary_node!(Int32, Add, base_left, OldMachineTerm::constant(1)),
+                binary_node!(Int32, Add, base_right, OldMachineTerm::constant(1)),
             ),
             true,
         )
@@ -5915,7 +5865,7 @@ fn signed_intervals_range_sums_of_any_depth() {
     for depth in [8, 32, 64, 128] {
         let mut sum = x.clone();
         for _ in 0..depth {
-            sum = binary_node!(Int32, Add, Box::new(sum), Box::new(x.clone()));
+            sum = binary_node!(Int32, Add, sum, x.clone());
         }
         let condition = StoredConditionTerm::written_overflow(
             MachineIntegerType::Int32,
@@ -6710,12 +6660,7 @@ fn signed_order_provers_agree_on_successor_terms() {
     let x = OldMachineTerm::var(Variable(89_300));
     let y = OldMachineTerm::var(Variable(89_301));
     let plus = |t: &OldMachineTerm, c: u32| {
-        binary_node!(
-            Int32,
-            Add,
-            Box::new(t.clone()),
-            Box::new(OldMachineTerm::constant(c))
-        )
+        binary_node!(Int32, Add, t.clone(), OldMachineTerm::constant(c))
     };
     let constant = |value: i32| OldMachineTerm::constant(value as u32);
     let facts = PureFactContext::new()
@@ -7055,13 +7000,7 @@ fn int32_remainder_bridge_matches_independent_signed_boundary_models() {
         conclusion.as_ref(),
         &Proposition::condition_is(
             crate::kernel::IntegerComparisonOperator::Equal.written(
-                observe(binary_node!(
-                    Int32,
-                    Remainder,
-                    left.clone().into(),
-                    right.clone().into()
-                ))
-                .into(),
+                observe(binary_node!(Int32, Remainder, left.clone(), right.clone())).into(),
                 IntegerTerm::truncating_remainder(observe(left), observe(right)).into(),
             ),
             true
@@ -7949,7 +7888,7 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
                 constant_i64(*value) as u64
             }
             binary_term!(Bits32, BitwiseOr, a, b)
-            | OldMachineTerm::Binary {
+            | OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::BitwiseOr,
                 left: a,
@@ -7958,7 +7897,7 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
             binary_term!(Bits32, ShiftLeft, a, b) => {
                 u64::from((word(a) as u32).wrapping_shl(word(b) as u32))
             }
-            OldMachineTerm::Binary {
+            OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::ShiftLeft,
                 left: a,

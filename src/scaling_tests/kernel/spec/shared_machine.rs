@@ -68,12 +68,12 @@ fn signed_available_operand_production_is_linear_beside_unrelated_terms() {
         for size in [16, 64, 256] {
             let mut operand = OldMachineTerm::var(Variable(985000));
             for _ in 0..size {
-                operand = OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int64,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(operand),
-                    right: Box::new(OldMachineTerm::int64_constant(1)),
-                };
+                operand = OldMachineTerm::written_binary(
+                    MachineIntegerType::Int64,
+                    MachineBinaryOp::Add,
+                    operand,
+                    OldMachineTerm::int64_constant(1),
+                );
             }
             let expression = SpecExpression::Add(
                 Box::new(SpecExpression::value(ProgramValue::Int64(operand))),

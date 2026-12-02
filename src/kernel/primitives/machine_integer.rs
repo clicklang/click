@@ -1838,14 +1838,14 @@ mod tests {
             binary_term!(Bits32 @ format, Add, left, right) => Some(binary_node!(
                 @ *format,
                 Add,
-                right.clone(),
-                left.clone()
+                right.written().clone(),
+                left.written().clone()
             )),
             _ => None,
         };
         let (a, b) = (
-            Box::new(OldMachineTerm::var(crate::kernel::Variable(186_021))),
-            Box::new(OldMachineTerm::var(crate::kernel::Variable(186_022))),
+            OldMachineTerm::var(crate::kernel::Variable(186_021)),
+            OldMachineTerm::var(crate::kernel::Variable(186_022)),
         );
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
             let sum = binary_node!(@ format, Add, a.clone(), b.clone());
@@ -1866,7 +1866,7 @@ mod tests {
     #[test]
     fn bit_readers_read_a_32_bit_operator_at_either_format() {
         use crate::kernel::binary_node;
-        let constant = |value| Box::new(OldMachineTerm::constant(value));
+        let constant = OldMachineTerm::constant;
         for (signed, unsigned) in [
             (
                 binary_node!(Int32, Add, constant(7), constant(u32::MAX)),
@@ -1880,12 +1880,12 @@ mod tests {
                 OldMachineTerm::written_unary(
                     MachineIntegerType::Int32,
                     crate::kernel::MachineUnaryOp::BitwiseNot,
-                    *constant(0),
+                    constant(0),
                 ),
                 OldMachineTerm::written_unary(
                     MachineIntegerType::UInt32,
                     crate::kernel::MachineUnaryOp::BitwiseNot,
-                    *constant(0),
+                    constant(0),
                 ),
             ),
         ] {

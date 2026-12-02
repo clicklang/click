@@ -4711,12 +4711,7 @@ fn observed_projection_tracks_loaded_address_prerequisite() {
         // Keep the load nested in the bound expression, as it is after
         // lowering an indexed composite member rather than a hand-written
         // standalone cell range.
-        binary_node!(
-            Int32,
-            Add,
-            Box::new(selector_load),
-            Box::new(OldMachineTerm::constant(0)),
-        ),
+        binary_node!(Int32, Add, selector_load, OldMachineTerm::constant(0),),
     ));
     let unrelated = ResourceFact::view_memory(MemoryRange::new(
         Address::new(
@@ -4786,12 +4781,7 @@ fn observed_projection_tracks_loaded_base_and_start_prerequisites() {
     let start_projected = ResourceFact::view_memory(MemoryRange::new(
         Address::new("base-start-data".into(), AddressOffset::constant(8)),
         selector_load.clone(),
-        binary_node!(
-            Int32,
-            Add,
-            Box::new(selector_load),
-            Box::new(OldMachineTerm::constant(1)),
-        ),
+        binary_node!(Int32, Add, selector_load, OldMachineTerm::constant(1),),
     ));
     let unrelated = ResourceFact::view_memory(MemoryRange::new(
         Address::new("base-start-unrelated".into(), AddressOffset::constant(0)),
@@ -5950,12 +5940,7 @@ mod population_quantity_totals {
         let assumptions = PureFactContext::new();
         let available = OldMachineTerm::var(Variable(11));
         let used = OldMachineTerm::var(Variable(12));
-        let remainder = binary_node!(
-            Int32,
-            Subtract,
-            Box::new(available.clone()),
-            Box::new(used.clone())
-        );
+        let remainder = binary_node!(Int32, Subtract, available.clone(), used.clone());
         assert_eq!(
             merged_quantity(used.clone(), remainder.clone(), &assumptions),
             Some(available.clone())
