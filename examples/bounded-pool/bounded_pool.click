@@ -165,12 +165,24 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
     ensures second->value == 22;
     ensures valid_pool(pool);
 } by {
+    with(pool_storage(pool)) {
+        have separate(memory(*pool), memory(first->value)) by { close(); }
+        have separate(memory(*pool), memory(second->value)) by { close(); }
+    }
     step();
+    have separate(pool_control(pool), memory(first->value)) by { close(); }
+    have separate(pool_slot(pool), memory(first->value)) by { close(); }
+    have separate(pool_control(pool), memory(second->value)) by { close(); }
+    have separate(pool_slot(pool), memory(second->value)) by { close(); }
     have defined(count(pool_object(pool, _)) + 1);
     step();
     have defined(count(pool_object(pool, _)) + 1);
     step();
-    with(pool_object(pool, first)) { step(); have first->value == 11; }
+    with(pool_object(pool, first)) {
+        have separate(pool_object(pool, second), memory(first->value)) by { close(); }
+        step();
+        have first->value == 11;
+    }
     with(pool_object(pool, second)) {
         have separate(memory(second->value), memory(first->value)) by { close(); }
         step();
@@ -187,11 +199,42 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
         have second->value == 22;
     }
     step();
-    have first->value == 11;
+    have separate(statement(5).footprint, memory(first->value)) by {
+        close() using {
+            separate(memory(*pool), memory(first->value));
+            separate(memory(second->value), memory(first->value));
+            separate(pool_control(pool), memory(first->value));
+            separate(pool_object(pool, second), memory(first->value));
+            separate(pool_slot(pool), memory(first->value));
+        };
+    }
+    have first->value == at(statement(5).entry, first->value) by {
+        preserve(memory(first->value), statement(5));
+    }
+    have first->value == 11 by {
+        rewrite(first->value, at(statement(5).entry, first->value));
+        close();
+    }
     have second->value == 22;
+    have separate(pool_object(pool, first), memory(second->value)) by { close(); }
     step();
+    have separate(statement(6).footprint, memory(second->value)) by {
+        close() using {
+            separate(memory(*pool), memory(second->value));
+            separate(memory(second->value), memory(first->value));
+            separate(pool_control(pool), memory(second->value));
+            separate(pool_object(pool, first), memory(second->value));
+            separate(pool_slot(pool), memory(second->value));
+        };
+    }
     have first->value == 11;
-    have second->value == 22;
+    have second->value == at(statement(6).entry, second->value) by {
+        preserve(memory(second->value), statement(6));
+    }
+    have second->value == 22 by {
+        rewrite(second->value, at(statement(6).entry, second->value));
+        close();
+    }
     unfold(pool_control(pool));
     have count(pool_object(pool, _)) == 0 by {
         rewrite(old(count(pool_object(pool, _))), 0);
@@ -214,8 +257,34 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
     }
     fold(pool_control(pool));
     step();
-    have first->value == 11;
-    have second->value == 22;
+    have separate(statement(7).footprint, memory(first->value)) by {
+        close() using {
+            separate(memory(*pool), memory(first->value));
+            separate(pool_control(pool), memory(first->value));
+            separate(pool_slot(pool), memory(first->value));
+        };
+    }
+    have first->value == at(statement(7).entry, first->value) by {
+        preserve(memory(first->value), statement(7));
+    }
+    have first->value == 11 by {
+        rewrite(first->value, at(statement(7).entry, first->value));
+        close();
+    }
+    have separate(statement(7).footprint, memory(second->value)) by {
+        close() using {
+            separate(memory(*pool), memory(second->value));
+            separate(pool_control(pool), memory(second->value));
+            separate(pool_slot(pool), memory(second->value));
+        };
+    }
+    have second->value == at(statement(7).entry, second->value) by {
+        preserve(memory(second->value), statement(7));
+    }
+    have second->value == 22 by {
+        rewrite(second->value, at(statement(7).entry, second->value));
+        close();
+    }
     step_until(function.exit); unfold(valid_pool(pool));
 }
 
