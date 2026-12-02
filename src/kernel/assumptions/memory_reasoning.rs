@@ -944,12 +944,14 @@ impl PureFactContext {
             let left = self.simplify_bitvector_under_assumptions(left);
             let right = self.simplify_bitvector_under_assumptions(right);
             left == right
-                || self.decide(&OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::Equal,
-                    left: Box::new(left.clone()),
-                    right: Box::new(right.clone()),
-                }) == Some(true)
+                || self.decide_boolean_operand(
+                    StoredConditionTerm::from_written_machine_comparison(
+                        MachineIntegerType::Int32,
+                        CompareRelation::Equal,
+                        [&left, &right],
+                    )
+                    .producer_view(),
+                ) == Some(true)
                 || crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
                     &left, &right, self,
                 )
@@ -3493,10 +3495,7 @@ impl PureFactContext {
         // fact files its address endpoints by object, so a context with none
         // filed asks nothing.
         if self.equality_graph.has_wide_pointer_sources()
-            && self.uint64_values_known_equal(
-                &OldMachineTerm::integer_address(left.clone()),
-                &OldMachineTerm::integer_address(right.clone()),
-            )
+            && self.equality_graph.numeric_pointer_words_equal(left, right)
         {
             return true;
         }

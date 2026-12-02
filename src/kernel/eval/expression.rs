@@ -1137,14 +1137,13 @@ fn cast_program_value_to_type_with_integer_origin(
                 "function addresses do not convert to integers".to_string(),
             ));
         }
-        let address = OldMachineTerm::object_pointer_address(
-            pointer.address().clone(),
-            pointer.object_class(),
-        );
-        let numeric = match target_type {
-            ProgramType::UInt64 => ProgramValue::UInt64(address),
-            _ => ProgramValue::Int64(address),
-        };
+        let format = MachineIntegerType::from_program_type(target_type).expect("LP64 pointer cast");
+        let numeric =
+            format.value_from_term(crate::kernel::KernelTerm::written_object_pointer_word(
+                format,
+                pointer.address(),
+                pointer.object_class(),
+            ));
         return Ok(ProgramValue::PointerInteger(PointerIntegerValue {
             numeric: Box::new(numeric),
             pointer: Box::new(pointer.clone()),
@@ -3921,17 +3920,14 @@ fn read_retained_lvalue_paths_without_ranges(
                     Some((entry, point))
                 });
                 let mut paths = if let Some((entry, point)) = entry_read {
-                    vec![
-                        super::memory_loads::evaluate_indexed_read(
-                            entry,
-                            point,
-                            pointer.clone(),
-                            lvalue.value_type,
-                            facts,
-                            obligations,
-                        )
-                        .map_value(Into::into),
-                    ]
+                    vec![super::memory_loads::evaluate_retained_indexed_read(
+                        entry,
+                        point,
+                        pointer.clone(),
+                        lvalue.value_type,
+                        facts,
+                        obligations,
+                    )]
                 } else {
                     evaluate_retained_memory_load_paths(
                         &point,

@@ -148,6 +148,8 @@ fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> 
     if operand.cast().is_some()
         || operand.integer_conversion_destination().is_some()
         || operand.conditional_view().is_some()
+        || operand.fold().is_some()
+        || operand.counted_application().is_some()
     {
         return None;
     }
@@ -505,22 +507,10 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
                 normalize_bitvector(else_term),
             ),
         },
-        OldMachineTerm::RangeFold {
-            start,
-            end,
-            initial,
-            accumulator,
-            item,
-            body,
-        } => {
-            let arguments = [start, end, initial, body].map(|value| normalize_bitvector(value));
-            let fold = crate::kernel::KernelFold::from_machine_parts(
-                &mut crate::kernel::KernelTermImport::for_exact_field_inputs(),
-                *accumulator,
-                *item,
-                arguments.each_ref(),
-            );
-            let result = fold.simplify_machine().unwrap_or_else(|| fold.into_term());
+        OldMachineTerm::RangeFold { .. } => {
+            let root = crate::kernel::KernelTermImport::for_exact_field_inputs()
+                .machine(MachineIntegerType::Int32, term);
+            let result = machine::normalize(&root).expect("machine fold");
             crate::kernel::KernelTermExport::machine(&result).expect("normalized machine fold")
         }
         OldMachineTerm::PureFunctionApplication { name, arguments } => {
@@ -532,8 +522,11 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
         OldMachineTerm::ClickFunctionApplication { .. }
         | OldMachineTerm::PureApplicationCount(_)
         | OldMachineTerm::AlgebraicMatch { .. } => term.clone(),
-        OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-            OldMachineTerm::read_named(memory.clone(), pointer.clone(), *kind)
+        OldMachineTerm::MemoryLoad(..) => {
+            let (cell, kind) = crate::kernel::MachineOperandView::Old(term)
+                .written_cell()
+                .expect("written load");
+            cell.written_scalar(kind)
         }
         OldMachineTerm::IntegerAddress(_, _) => term.clone(),
         term => match (term.as_binary(), term.as_unary()) {
@@ -557,6 +550,60 @@ mod tests {
 
     mod scaling_tests {
         include!("../../scaling_tests/surface/checking/normalization/tests.rs");
+    }
+
+    #[test]
+    fn machine_fold_normalization_preserves_outer_seed_and_both_callback_variables() {
+        use crate::kernel::{
+            KernelFold, KernelFoldIndex, KernelTermExport, KernelType, ProgramType,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let word =
+            |variable| KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable);
+        let acc = Variable(983401);
+        let item = Variable(983402);
+        let choose = |yes, no| {
+            KernelTerm::machine_if_shared(
+                MachineIntegerType::Int32,
+                [KernelTerm::boolean_literal(true), yes, no],
+            )
+        };
+        let start = word(Variable(983400));
+        let seed = word(item);
+        let inner = KernelFold::new(
+            KernelFoldIndex::Int32,
+            Variable(983403),
+            Variable(983404),
+            [
+                word(item),
+                KernelTerm::int32_literal(8),
+                word(acc),
+                word(Variable(983404)),
+            ],
+        )
+        .unwrap()
+        .into_term();
+        let make = |start, seed, body| {
+            KernelFold::new(
+                KernelFoldIndex::Int32,
+                acc,
+                item,
+                [start, KernelTerm::int32_literal(6), seed, body],
+            )
+            .unwrap()
+            .into_term()
+        };
+        let original = make(
+            choose(start.clone(), word(Variable(983405))),
+            choose(seed.clone(), word(Variable(983406))),
+            choose(inner.clone(), word(Variable(983407))),
+        );
+        let expected = make(start, seed, inner);
+        let before = KernelTermExport::machine_export_count();
+        let result = normalize_stored_bitvector(&StoredMachineTerm::from_root(original).unwrap());
+        assert_eq!(result.root(), Some(&expected));
+        assert_eq!(read_normalized_word_constant(&result), None);
+        assert_eq!(KernelTermExport::machine_export_count(), before);
     }
 
     #[test]

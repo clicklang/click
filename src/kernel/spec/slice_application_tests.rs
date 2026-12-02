@@ -119,8 +119,21 @@ fn count_observations_keep_each_producers_argument_descriptor() {
         );
         let mixed = slice.as_ptr().with_application_count(&second);
         assert!(mixed.whole_slice_application().is_none());
+        let exports = KernelTermExport::machine_export_count();
+        let written = mixed.shared().export().unwrap();
+        assert_eq!(slice, written, "pointer equality compares logical lengths");
+        assert!(!slice.same_written_slice_components(&written));
+        assert!(mixed.same_written_slice_components(&written));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
         let roots = [&first, &second].map(KernelTerm::application_count);
         assert_ne!(roots[0], roots[1]);
+        for root in &roots {
+            let exact = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+            assert!(
+                matches!(exact.operand_view(), MachineOperandView::Shared(word) if word == root)
+            );
+            assert!(!root.has_cached_machine_leaf());
+        }
         let values = roots
             .each_ref()
             .map(|root| SharedMachineIntegerTerm::observe_shared(format, root.clone()).unwrap());

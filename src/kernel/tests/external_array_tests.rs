@@ -205,7 +205,11 @@ fn external_array_copy_representatives_cover_source_and_destination_stem_cancell
         let mut cells = (*memory.cells).clone();
         cells.add_run(run);
         assert_eq!(
-            cells.map_cells(|p, v| (p.clone(), v.clone()), |_| None),
+            cells.map_cells(
+                |p, v| (p.clone(), v.clone()),
+                |p, v| (p.clone(), v.clone()),
+                |_| None
+            ),
             cells
         );
     }

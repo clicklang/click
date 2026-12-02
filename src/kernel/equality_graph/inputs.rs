@@ -474,6 +474,38 @@ mod read_trace_tests {
     }
 
     #[test]
+    fn written_read_deltas_keep_the_state_kind_and_wide_equality_spelling() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let mut graph = EqualityGraph::default();
+        let checkpoint = graph.read_equality_checkpoint();
+        let point = ProgramPoint::at(&memory);
+        let cell = pointer(305_002);
+        let word = OldMachineTerm::Variable(Variable(305_003));
+        let narrow = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32);
+        let wide = OldMachineTerm::read_named(point, cell, LoadKind::Bits64);
+        assert!(graph.add_int32_equality(&narrow, &word));
+        assert!(graph.add_uint64_equality(&word, &wide));
+        let narrow = exact_read_comparison_input(&narrow);
+        let wide = exact_read_comparison_input(&wide);
+        let delta = graph.read_equalities_since(&checkpoint);
+        assert_eq!(delta.equalities.len(), 2);
+        for (fact, (format, expected)) in delta.equalities.iter().zip([
+            (MachineIntegerType::Int32, [&narrow, &word]),
+            (MachineIntegerType::Int64, [&word, &wide]),
+        ]) {
+            let Proposition::ConditionIs(field, true) = fact else {
+                panic!("read equality")
+            };
+            assert_eq!(
+                field.written_comparison_operands(),
+                Some((format, CompareRelation::Equal, expected))
+            );
+            assert!(field.root().unwrap().cached_condition_output().is_none());
+        }
+    }
+
+    #[test]
     fn retained_scalar_inputs_replay_and_keep_the_read_delta_without_exports() {
         use crate::kernel::{
             KernelTerm, KernelTermExport, MachineBinaryOp, MachineOperandView as V,

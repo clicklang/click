@@ -2424,6 +2424,21 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<(SurfaceArray, ProgramType)> {
         match base {
+            // A name a binder here declares, such as a typed `let`, is read
+            // at its declared type's pointee, shadowing any declaration of
+            // the same name; a binder of another type is no array.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if typing.declares(name.as_str()) => {
+                match typing.binding_click_type(name.as_str()) {
+                    Some(ClickType::Program(pointer)) => Some((
+                        SurfaceArray::Name(name.clone()),
+                        pointer.to_kernel_type().pointee_type()?,
+                    )),
+                    _ => None,
+                }
+            }
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),

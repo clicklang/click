@@ -3382,10 +3382,12 @@ impl CellStore {
     /// itself and the rest of the run is asked as a whole.
     pub(crate) fn map_cells(
         &self,
-        mut map: impl FnMut(&Address, &ProgramValue) -> (Address, ProgramValue),
-        mut singled_out: impl FnMut(&CellRun) -> Option<u32>,
+        map_run_slot: impl FnMut(&Address, &ProgramValue) -> (Address, ProgramValue),
+        map_concrete: impl FnMut(&Address, &StoredMemoryValue) -> (Address, StoredMemoryValue),
+        singled_out: impl FnMut(&CellRun) -> Option<u32>,
     ) -> Self {
-        self.map_cells_preserving_runs(&mut map, &mut singled_out, |_| false)
+        let (result, rewritten) = self.map_runs(map_run_slot, singled_out, |_| false);
+        self.finish_mapped_cells(result, rewritten, map_concrete)
     }
 
     /// The same map with a caller's structural whole-run identity argument.
@@ -3395,9 +3397,22 @@ impl CellStore {
     pub(crate) fn map_cells_preserving_runs(
         &self,
         mut map: impl FnMut(&Address, &ProgramValue) -> (Address, ProgramValue),
+        singled_out: impl FnMut(&CellRun) -> Option<u32>,
+        unchanged: impl FnMut(&CellRun) -> bool,
+    ) -> Self {
+        let (result, rewritten) = self.map_runs(&mut map, singled_out, unchanged);
+        self.finish_mapped_cells(result, rewritten, |pointer, value| {
+            let (pointer, mapped) = map(pointer, value.native());
+            (pointer, value.with_native_value(mapped))
+        })
+    }
+
+    fn map_runs(
+        &self,
+        mut map: impl FnMut(&Address, &ProgramValue) -> (Address, ProgramValue),
         mut singled_out: impl FnMut(&CellRun) -> Option<u32>,
         mut unchanged: impl FnMut(&CellRun) -> bool,
-    ) -> Self {
+    ) -> (Self, Vec<(Address, StoredMemoryValue)>) {
         let mut result = Self::default();
         let mut rewritten = Vec::new();
         for (key, run) in self.runs.iter() {
@@ -3457,9 +3472,17 @@ impl CellStore {
                 rewritten.extend(cells);
             }
         }
+        (result, rewritten)
+    }
+
+    fn finish_mapped_cells(
+        &self,
+        mut result: Self,
+        rewritten: Vec<(Address, StoredMemoryValue)>,
+        mut map: impl FnMut(&Address, &StoredMemoryValue) -> (Address, StoredMemoryValue),
+    ) -> Self {
         for (pointer, value) in self.concrete.iter() {
-            let (pointer, mapped) = map(pointer, value.native());
-            let mapped = value.with_native_value(mapped);
+            let (pointer, mapped) = map(pointer, value);
             result.insert_retained(pointer, mapped);
         }
         for (pointer, value) in rewritten {

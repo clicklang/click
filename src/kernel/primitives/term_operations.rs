@@ -196,6 +196,15 @@ impl StoredConditionTerm {
         Self::written_word_comparison(format, relation, &left, &right)
     }
 
+    /// The signed C status test used for conditional resource transfer.
+    pub(in crate::kernel) fn written_int32_zero_test(status: &OldMachineTerm) -> Self {
+        Self::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [status, &OldMachineTerm::constant(0)],
+        )
+    }
+
     pub(in crate::kernel) fn signed_less_than(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         Self::word32_compare(
             MachineIntegerType::Int32,
@@ -642,25 +651,18 @@ impl OldMachineTerm {
         if let Some(bits) = pointer.integer_address_bits() {
             return bits.clone();
         }
-        if pointer == Address::null() {
-            Self::uint64_constant(0)
-        } else {
-            Self::IntegerAddress(Box::new(pointer), crate::kernel::AddressObjectClass::NONE)
-        }
+        Self::object_pointer_address(pointer, None)
     }
 
     pub(crate) fn object_pointer_address(
         pointer: Address,
         class: Option<crate::kernel::effective_type::CAccessClass>,
     ) -> Self {
-        if pointer == Address::null() {
-            Self::uint64_constant(0)
-        } else {
-            Self::IntegerAddress(
-                Box::new(pointer),
-                crate::kernel::AddressObjectClass::new(class),
-            )
-        }
+        crate::kernel::KernelTerm::written_object_pointer_word(
+            MachineIntegerType::UInt64,
+            &pointer,
+            class,
+        )
     }
 
     pub(crate) fn address_pointer(&self) -> Option<&Address> {
@@ -2944,16 +2946,22 @@ impl AddressOffset {
 }
 
 impl StoredConditionTerm {
+    /// Compare the numeric words of two pointers with the ordinary word-equality folds.
+    pub(in crate::kernel) fn numeric_pointer_address_equal(a: &Address, b: &Address) -> Self {
+        Self::from_root(
+            KernelTermImport::for_exact_field_inputs()
+                .integer_address_equality(MachineIntegerType::Int64, [a.shared(), b.shared()]),
+        )
+        .expect("Boolean address comparison")
+    }
+
     /// The program pointer reduction compares integer-derived addresses as unsigned words.
     pub(crate) fn reduced_pointer_equal(left: &Pointer, right: &Pointer) -> StoredConditionTerm {
         if matches!(
             left.equality_kind(right),
             PointerEqualityKind::IntegerAddress
         ) {
-            return StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(left.address().clone()),
-                OldMachineTerm::integer_address(right.address().clone()),
-            );
+            return Self::numeric_pointer_address_equal(left.address(), right.address());
         }
         StoredConditionTerm::pointer_equal(left, right)
     }
@@ -3118,16 +3126,11 @@ impl OldConditionTerm {
     /// `aligned(pointer, alignment)`; `alignment` must be a power of two.
     pub(crate) fn pointer_aligned(pointer: Address, alignment: u64) -> StoredConditionTerm {
         debug_assert!(alignment.is_power_of_two());
-        StoredConditionTerm::uint64_equal(
-            OldMachineTerm::uint64_bitwise_and(
-                OldMachineTerm::IntegerAddress(
-                    Box::new(pointer),
-                    crate::kernel::AddressObjectClass::NONE,
-                ),
-                OldMachineTerm::uint64_constant(alignment - 1),
-            ),
-            OldMachineTerm::uint64_constant(0),
-        )
+        if alignment == 1 || pointer == Address::null() {
+            return StoredConditionTerm::constant(true);
+        }
+        StoredConditionTerm::from_root(KernelTerm::word64_pointer_alignment(&pointer, alignment))
+            .expect("alignment is Boolean")
     }
 
     /// Recognizes the alignment shape in either operand order and with any
@@ -4340,11 +4343,9 @@ impl Address {
         }
         // Pointer values retain the selected read directly. Observation metadata
         // records the live source independently of the term's identity.
-        let bits = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::read_at(memory, site),
-            address.clone(),
-            LoadKind::Int32,
-        );
+        let bits =
+            crate::kernel::KernelMemoryRead::at(ProgramPoint::read_at(memory, site), address)
+                .written_scalar(LoadKind::Int32);
         Err(Self::loaded(&bits).expect("a pointer read has a structural descriptor"))
     }
 
@@ -5179,20 +5180,18 @@ pub(crate) fn proposition_holds_without_facts(proposition: &Proposition) -> bool
         {
             *value && pair.is_reflexive()
         }
-        condition_source_0 @ Proposition::ConditionIs(_, value)
-            if let Some((
-                condition @ OldConditionTerm::Compare {
-                    format,
-                    left,
-                    right,
-                    ..
-                },
-                _,
-            )) = condition_source_0.old_condition()
-                && (format.constant_from_term(left).is_some()
-                    && format.constant_from_term(right).is_some()) =>
+        Proposition::ConditionIs(condition, value)
+            if let Some((format, relation, [left, right])) =
+                condition.written_comparison_operands() =>
         {
-            PureFactContext::decide_intrinsically(condition) == Some(*value)
+            let actual = if format.constant_from_term(left).is_some()
+                && format.constant_from_term(right).is_some()
+            {
+                PureFactContext::decide_intrinsic_operand(condition.producer_view())
+            } else {
+                (left == right).then(|| relation.holds(0, 0))
+            };
+            actual == Some(*value)
         }
         Proposition::ConditionIs(condition, value) => {
             let operand = condition.producer_view();

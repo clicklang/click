@@ -3008,7 +3008,7 @@ fn indexed_loop_exit_load_equality(
     else {
         return None;
     };
-    if expected && let Some([left, right]) = written_word32_equality_operands(&condition) {
+    if expected && let Some([left, right]) = condition.written_word32_equality_operands() {
         if let Some(answer) = context.exact_written_condition_value(&condition) {
             return Some(answer);
         }
@@ -3023,7 +3023,7 @@ fn indexed_loop_exit_load_equality(
                     .keys()
                     .find_map(|condition| {
                         crate::instrumentation::record_deterministic_work(1);
-                        let [a, b] = written_word32_equality_operands(condition)?;
+                        let [a, b] = condition.written_word32_equality_operands()?;
                         if a == term {
                             b.as_const()
                         } else if b == term {
@@ -3050,19 +3050,6 @@ fn indexed_loop_exit_load_equality(
         }
         _ => None,
     }
-}
-
-fn written_word32_equality_operands(
-    condition: &StoredConditionTerm,
-) -> Option<[&OldMachineTerm; 2]> {
-    let (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal, _) =
-        condition.producer_view().comparison()?
-    else {
-        return None;
-    };
-    condition
-        .written_machine_predicate_operands()
-        .map(|(_, operands)| operands)
 }
 
 fn is_loop_exit_state_marker(block: &AddressBase) -> bool {
@@ -7916,16 +7903,13 @@ pub(super) fn collect_loop_effect_check_obligations(
             };
             !has_disjoint_effect_summary
                 || !explicit_atomic_equality_from_memory_derivations(
-                    &OldMachineTerm::read_named(
+                    &crate::kernel::KernelMemoryRead::at(
                         before_state.memory_named_point(),
-                        pointer.clone(),
-                        kind,
-                    ),
-                    &OldMachineTerm::read_named(
-                        after_state.memory_named_point(),
-                        pointer.clone(),
-                        kind,
-                    ),
+                        pointer,
+                    )
+                    .written_scalar(kind),
+                    &crate::kernel::KernelMemoryRead::at(after_state.memory_named_point(), pointer)
+                        .written_scalar(kind),
                     &effective_assumptions,
                 )
         })

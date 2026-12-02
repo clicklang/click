@@ -26,6 +26,31 @@ fn rewrite_pointer_index(
     }
 }
 
+fn rewrite_byte_count(
+    bytes: &StoredMachineTerm,
+    wide: bool,
+    from: &OldMachineTerm,
+    to: &OldMachineTerm,
+) -> StoredMachineTerm {
+    let format = if wide {
+        MachineIntegerType::UInt64
+    } else {
+        MachineIntegerType::Int32
+    };
+    if let Some(root) = bytes.root() {
+        if let Some(value) = shared::rewrite(root, from, to, |leaf| rewrite_term(leaf, from, to)) {
+            return StoredMachineTerm::from_value(
+                value.with_machine_observation_type(format).into(),
+            )
+            .expect("rewritten byte count");
+        }
+        if crate::instrumentation::deadline_exceeded() {
+            return bytes.clone();
+        }
+    }
+    StoredMachineTerm::new(format, rewrite_term(bytes.old_form(), from, to))
+}
+
 pub(in crate::kernel) use shared::clear as clear_shared_exact_rewrite_cache;
 /// Rebuild a rewritten comparison without folding it. Native 32-bit
 /// comparisons read words: selecting an unsigned literal arm must use the
@@ -577,7 +602,8 @@ fn rewrite_with_admitted_equality_reading(
                                 continue;
                             }
                             let view = condition.producer_view();
-                            let condition = if view.overflow().is_some()
+                            let condition = if view.comparison().is_some()
+                                || view.overflow().is_some()
                                 || view.float_predicate().is_some()
                                 || view.algebraic_equality().is_some()
                             {
@@ -1204,10 +1230,13 @@ fn rewrite_term(
             term,
             pointer.with_offset(rewrite_offset(&pointer.offset, from, to)),
         ),
-        OldMachineTerm::IntegerAddress(pointer, class) => OldMachineTerm::object_pointer_address(
-            pointer.with_offset(rewrite_offset(&pointer.offset, from, to)),
-            class.class(),
-        ),
+        OldMachineTerm::IntegerAddress(pointer, class) => {
+            crate::kernel::KernelTerm::written_object_pointer_word(
+                MachineIntegerType::UInt64,
+                &pointer.with_offset(rewrite_offset(&pointer.offset, from, to)),
+                class.class(),
+            )
+        }
         OldMachineTerm::Variable(_) => rewrite_through_load_variable(term, &|pointer| {
             pointer.with_offset(rewrite_offset(&pointer.offset, from, to))
         })
@@ -1284,7 +1313,7 @@ fn rewrite_atomic_by_word_equality(
         condition.producer_view(),
     )
     .expect("projected word comparison");
-    let mut rewrite = super::term_rewrite::TermRewrite::for_machine_operands_checked(
+    let mut rewrite = super::term_rewrite::TermRewrite::for_bits_checked(
         view.operands[0].operand_view(),
         view.operands[1].operand_view(),
     );
@@ -1791,7 +1820,11 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     rewrite_read_address(term, rewrite_pointer(pointer))
                 }
                 OldMachineTerm::IntegerAddress(pointer, class) => {
-                    OldMachineTerm::object_pointer_address(rewrite_pointer(pointer), class.class())
+                    crate::kernel::KernelTerm::written_object_pointer_word(
+                        MachineIntegerType::UInt64,
+                        &rewrite_pointer(pointer),
+                        class.class(),
+                    )
                 }
                 OldMachineTerm::Variable(_) => {
                     rewrite_through_load_variable(term, &rewrite_pointer)
@@ -2551,14 +2584,29 @@ fn rewrite_atomic_proposition_by_exact_equality(
                 .ok_or(
                     "`rewrite` cannot substitute this native equality in the selected condition",
                 )?;
-            Proposition::condition_is(
-                rebuild_goal_machine_comparison(
-                    operator,
-                    rewrite_term(goal_left, left, right),
-                    rewrite_term(goal_right, left, right),
-                ),
-                *expected,
-            )
+            let rewritten_left = rewrite_term(goal_left, left, right);
+            let rewritten_right = rewrite_term(goal_right, left, right);
+            let condition = if let BitvectorComparisonOp::Compare(
+                format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+                CompareRelation::Equal,
+            ) = operator
+                && matches!(rewritten_left, bits32_constant!(_))
+                && matches!(rewritten_right, bits32_constant!(_))
+                && (&rewritten_left != goal_left || &rewritten_right != goal_right)
+            {
+                // The outer rewrite already folds closed word equalities.
+                // Use that constructor directly once substitution has closed
+                // the goal, without building and exporting a predicate first.
+                StoredConditionTerm::machine_compare(
+                    format,
+                    CompareRelation::Equal,
+                    rewritten_left,
+                    rewritten_right,
+                )
+            } else {
+                rebuild_goal_machine_comparison(operator, rewritten_left, rewritten_right)
+            };
+            Proposition::condition_is(condition, *expected)
         }
         Proposition::ResourceSeparate {
             left: goal_left,
@@ -2601,14 +2649,7 @@ fn rewrite_atomic_proposition_by_exact_equality(
             point: point.clone(),
             memory: memory.clone(),
             base: base.with_offset(rewrite_offset_term(&base.offset, left, right)),
-            bytes: crate::kernel::StoredMachineTerm::new(
-                if *wide {
-                    crate::kernel::MachineIntegerType::UInt64
-                } else {
-                    crate::kernel::MachineIntegerType::Int32
-                },
-                rewrite_term(bytes.old_form(), left, right),
-            ),
+            bytes: rewrite_byte_count(bytes, *wide, left, right),
             wide: *wide,
         },
         Proposition::Equal(Term::Algebraic(goal_left), Term::Algebraic(goal_right)) => {

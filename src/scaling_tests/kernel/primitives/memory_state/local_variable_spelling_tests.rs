@@ -29,6 +29,38 @@ fn local_variable_spelling_work_does_not_grow_with_declared_slots() {
 }
 
 #[test]
+fn names_holding_a_count_visit_only_its_written_application() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let call = |index| {
+        SharedPureApplication::intern(
+            "held_bytes".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::constant(index),
+            ))],
+        )
+    };
+    let wanted = OldMachineTerm::PureApplicationCount(call(0));
+    for size in [4, 16, 64, 256] {
+        let mut state =
+            ExecutionState::new().with_local("wanted", ProgramValue::UInt64(wanted.clone()));
+        for index in 1..=size {
+            state = state.with_retained_local(
+                format!("other_{index}"),
+                ExecutionValue::Shared(KernelTerm::application_count(&call(index))),
+            );
+        }
+        let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
+            state
+                .locals()
+                .names_holding_integer(&wanted)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(names, [&BindingName::from("wanted")]);
+        assert!(work <= 2, "{size} other counts: {work}");
+    }
+}
+
+#[test]
 fn local_variable_spelling_does_not_traverse_unrelated_symbolic_values_or_heap_runs() {
     let variable = Variable(971_012);
     for depth in [4usize, 16, 64, 256, 1024] {

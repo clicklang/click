@@ -1,15 +1,16 @@
 use click::instrumentation;
 use click::surface::{ClickError, ClickErrorKind};
 
-const QUICK_SOLVE_WORK_LIMIT: usize = 50_000;
+pub(super) const QUICK_SOLVE_WORK_LIMIT: usize = 50_000;
 
 pub fn check_quick_solve(
     samples: &[instrumentation::TacticWorkSample],
     result: &Result<(), ClickError>,
+    work_limit: usize,
 ) -> Result<(), String> {
     let work_limit = std::env::var_os("CLICK_DISABLE_TACTIC_BUDGETS")
         .is_none()
-        .then_some(QUICK_SOLVE_WORK_LIMIT);
+        .then_some(work_limit);
     check_quick_solve_with_limit(samples, result, work_limit)
 }
 

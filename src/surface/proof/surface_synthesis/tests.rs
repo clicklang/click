@@ -7669,8 +7669,10 @@ fn check_equality_certificate(producer: EqualityProducer, order: [usize; 2], cac
             EqualityProducer::Offset => {
                 // A displacement has no base of its own. The address of its
                 // index read carries the local declaration.
-                let read = OldMachineTerm::read_named(
-                    state.program_point(),
+                // Admit the read selected for a load at this state. The state
+                // itself and the selected cell can have different read views.
+                let read = crate::kernel::canonical_form_of_load_at(
+                    &state.program_point(),
                     local.clone(),
                     LoadKind::Int32,
                 );
@@ -7814,6 +7816,25 @@ fn check_equality_certificate(producer: EqualityProducer, order: [usize; 2], cac
             else {
                 panic!("expected equality: {replay:?}")
             };
+            if matches!(producer, EqualityProducer::Offset) {
+                let read = |field: &StoredConditionTerm| {
+                    let sides = field.producer_view().written_offset_operands().unwrap();
+                    let crate::kernel::OffsetView::Int32Scaled { index, .. } =
+                        crate::kernel::OffsetTree::view(sides[i])
+                    else {
+                        panic!("expected scaled index")
+                    };
+                    index
+                        .operand_view()
+                        .written_cell()
+                        .expect("selected index read")
+                };
+                assert_eq!(
+                    read(lowered),
+                    read(written),
+                    "replay changed the selected read for {name}"
+                );
+            }
             assert_eq!(
                 lowered.root(),
                 written.root(),
@@ -11112,6 +11133,58 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
         matches!(&raised, Some(SyntaxTerm::Call { name, .. }) if name == "bytes_of"),
         "{raised:?}"
     );
+}
+
+#[test]
+fn a_slice_parameter_with_a_different_count_producer_does_not_hide_its_arguments() {
+    use crate::kernel::{
+        KernelTermExport, PureFunctionArgument, SharedMachineIntegerTerm, SharedPureApplication,
+        SliceElement,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let word = OldMachineTerm::constant(3);
+    let descriptors = [
+        PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+        PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+            MachineIntegerType::Int32,
+            word,
+        )),
+    ];
+    let [first, second] = descriptors
+        .map(|argument| SharedPureApplication::intern("bytes_of".into(), vec![argument]));
+    assert_eq!(first, second);
+    let ProgramValue::Pointer(data) =
+        ProgramValue::typed_pointer(Address::null(), ProgramType::UInt8Pointer)
+    else {
+        unreachable!()
+    };
+    let slice = data.clone().with_application_count(&second);
+    let parameters = [crate::languages::interface::ImportedParameter::new(
+        InterfaceType::Slice(SliceElement::UInt8),
+        "other".into(),
+        None,
+    )];
+    let arguments = [ProgramExpression::Value(ProgramValue::Pointer(
+        data.with_application_count(&first),
+    ))];
+    let binding = ParameterBinding::new(&parameters, &arguments);
+    let before = KernelTermExport::machine_export_count();
+    let raised =
+        slices::raise_slice(&slice, binding, &ExecutionState::new(), &BTreeMap::new()).unwrap();
+    let SyntaxTerm::Call { name, arguments } = raised else {
+        panic!("a separately constructed slice: {raised:?}")
+    };
+    assert_eq!(name, crate::surface::RUST_SLICE_FROM_RAW_PARTS);
+    let SyntaxTerm::Call {
+        name,
+        arguments: count,
+    } = &arguments[1]
+    else {
+        panic!("a slice count: {arguments:?}")
+    };
+    assert_eq!(name, crate::surface::RUST_SLICE_LEN);
+    assert!(matches!(count.as_slice(), [SyntaxTerm::Call { name, .. }] if name == "bytes_of"));
+    assert_eq!(KernelTermExport::machine_export_count(), before);
 }
 
 /// A slice no one value names raises as its construction,

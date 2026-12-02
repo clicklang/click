@@ -152,11 +152,11 @@ pub(crate) use contracts::{
 mod integer;
 pub(crate) use integer::clear_machine_observation_memo;
 mod kernel_term;
-pub(in crate::kernel) use kernel_term::wrap_exact_machine_value;
 pub(crate) use kernel_term::{
     BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
     KernelMatch, KernelTermExport, KernelTermImport,
 };
+pub(in crate::kernel) use kernel_term::{WrittenWordSlot, wrap_exact_machine_value};
 // Prepared rewrite interface for the following scoped consumers.
 pub(in crate::kernel) use kernel_term::ArrayObject;
 pub use kernel_term::{
@@ -1556,18 +1556,7 @@ impl AtomicConditionKey {
                 }
             }
             Self::MachinePredicate(operator, operands) => {
-                let [left, right] = operands.as_ref();
-                match *operator {
-                    BitvectorComparisonOp::Compare(format, relation) => {
-                        ConditionIdentity::comparison(format, relation, left, right)
-                    }
-                    BitvectorComparisonOp::Overflows(format, op) => ConditionIdentity::Overflows {
-                        format,
-                        op,
-                        left,
-                        right,
-                    },
-                }
+                ConditionIdentity::machine_predicate(*operator, operands.each_ref())
             }
             Self::IntegerComparison(operator, [left, right]) => {
                 ConditionIdentity::integer_comparison(*operator, left, right)
@@ -1624,6 +1613,23 @@ impl<'a> ConditionIdentity<'a> {
             IntegerComparisonOperator::GreaterEqual => Self::IntegerGreaterEqual(left, right),
             IntegerComparisonOperator::Equal => Self::IntegerEqual(left, right),
             IntegerComparisonOperator::NotEqual => Self::IntegerNotEqual(left, right),
+        }
+    }
+
+    fn machine_predicate(
+        operator: BitvectorComparisonOp,
+        [left, right]: [&'a OldMachineTerm; 2],
+    ) -> Self {
+        match operator {
+            BitvectorComparisonOp::Compare(format, relation) => {
+                Self::comparison(format, relation, left, right)
+            }
+            BitvectorComparisonOp::Overflows(format, op) => Self::Overflows {
+                format,
+                op,
+                left,
+                right,
+            },
         }
     }
 
@@ -2715,7 +2721,7 @@ impl Pointer {
         let ProgramType::SlicePointer(element) = slice_type else {
             panic!("internal error: a slice read at the thin type `{slice_type:?}`");
         };
-        let count = OldMachineTerm::read_named(point, cell.clone(), LoadKind::SliceCount);
+        let count = KernelMemoryRead::at(point, cell).written_scalar(LoadKind::SliceCount);
         let OldMachineTerm::MemoryLoad(_, read, _) = &count else {
             unreachable!("a named read is a memory load");
         };
@@ -2733,6 +2739,10 @@ impl Pointer {
             return None;
         };
         if !matches!(self.address().offset.view(), OffsetView::Constant(0)) {
+            return None;
+        }
+        let count = self.shared().element_count_operand()?;
+        if count.read_kind() != Some(LoadKind::SliceCount) {
             return None;
         }
         let OldMachineTerm::MemoryLoad(_, read, LoadKind::SliceCount) = self.len()? else {
@@ -2995,6 +3005,13 @@ impl Pointer {
             return self;
         }
         self.with_replaced_element_count(mapped)
+    }
+
+    /// Wide pointer metadata as the selected machine operand, retaining an application's arguments.
+    pub(in crate::kernel) fn metadata_operands(
+        &self,
+    ) -> impl Iterator<Item = MachineOperandView<'_>> {
+        self.shared().element_count_operand().into_iter()
     }
 
     /// Every numeric term a wide pointer's metadata holds, for variable
@@ -5107,11 +5124,8 @@ impl AlgebraicTermNode {
         pointer: &Address,
         algebraic_type: &AlgebraicType,
     ) -> OldMachineTerm {
-        crate::kernel::OldMachineTerm::read_named(
-            point.clone(),
-            pointer.clone(),
-            LoadKind::of_algebraic(algebraic_type),
-        )
+        KernelMemoryRead::at(point.clone(), pointer)
+            .written_scalar(LoadKind::of_algebraic(algebraic_type))
     }
 
     /// The [`AlgebraicTermNode::MemoryLoad`] whose carrier a rewrite of
