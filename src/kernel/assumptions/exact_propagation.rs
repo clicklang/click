@@ -25,6 +25,8 @@ pub(in crate::kernel) struct Index {
     known: PersistentSet<Literal>,
     consequences: Consequences,
     watches: PersistentMap<Literal, PersistentSet<u64>>,
+    guarded_read_watches: PersistentMap<Literal, PersistentSet<u64>>,
+    defer_guarded_reads: bool,
     clauses: PersistentMap<u64, PersistentSet<Literal>>,
     next_clause: u64,
     pending: imbl::Vector<Arc<Proposition>>,
@@ -40,6 +42,8 @@ impl Clone for Index {
             known: self.known.clone(),
             consequences: self.consequences.clone(),
             watches: self.watches.clone(),
+            guarded_read_watches: self.guarded_read_watches.clone(),
+            defer_guarded_reads: self.defer_guarded_reads,
             clauses: self.clauses.clone(),
             next_clause: self.next_clause,
             pending: self.pending.clone(),
@@ -196,6 +200,29 @@ fn falsehood() -> Proposition {
     Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true)
 }
 
+/// An equality of two observations of one written cell. Its exact endpoints
+/// can select its guarded source in a proposition proof.
+pub(in crate::kernel) fn is_read_version_equality(proposition: &Proposition) -> bool {
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        return false;
+    };
+    let Some((_, crate::kernel::CompareRelation::Equal, operands)) = condition
+        .producer_view()
+        .comparison()
+        .or_else(|| condition.operand_view().comparison())
+    else {
+        return false;
+    };
+    let [
+        Some((left_point, left, left_kind)),
+        Some((right_point, right, right_kind)),
+    ] = operands.map(crate::kernel::MachineOperandView::written_read_point)
+    else {
+        return false;
+    };
+    left_point != right_point && left == right && left_kind == right_kind
+}
+
 impl Index {
     fn admit(&mut self, proposition: &Proposition) -> Vec<Proposition> {
         let fact = literal(proposition, true);
@@ -211,8 +238,20 @@ impl Index {
             derived.push(fact.proposition.clone());
         }
         // This bucket is consumed, not rescanned on subsequent admissions.
-        if let Some(watches) = self.watches.get(&fact).cloned() {
+        let watches = self.watches.get(&fact).cloned();
+        if watches.is_some() {
             self.watches.remove(&fact);
+        }
+        let read_watches = if self.defer_guarded_reads {
+            None
+        } else {
+            let watches = self.guarded_read_watches.get(&fact).cloned();
+            if watches.is_some() {
+                self.guarded_read_watches.remove(&fact);
+            }
+            watches
+        };
+        for watches in watches.into_iter().chain(read_watches) {
             let excluded = literal(&fact.proposition, false);
             for id in watches.iter() {
                 crate::instrumentation::record_deterministic_work(1);
@@ -282,15 +321,21 @@ impl Index {
             },
             _ => unreachable!("only Boolean clauses are registered"),
         };
+        let guarded_read = match source {
+            Proposition::Implies(_, consequent) if is_read_version_equality(consequent) => {
+                Some(literal(consequent, true))
+            }
+            _ => None,
+        };
         let raw = self.remaining_literals(raw, false);
         let flat = self.remaining_literals(vec![(source, true)], true);
         if let Some(remaining) = &raw {
-            self.watch_clause(remaining.clone(), derived);
+            self.watch_clause(remaining.clone(), guarded_read.as_ref(), derived);
         }
         if flat != raw
             && let Some(remaining) = flat
         {
-            self.watch_clause(remaining, derived);
+            self.watch_clause(remaining, guarded_read.as_ref(), derived);
         }
     }
 
@@ -329,14 +374,25 @@ impl Index {
         Some(remaining)
     }
 
-    fn watch_clause(&mut self, remaining: PersistentSet<Literal>, derived: &mut Vec<Proposition>) {
+    fn watch_clause(
+        &mut self,
+        remaining: PersistentSet<Literal>,
+        guarded_read: Option<&Literal>,
+        derived: &mut Vec<Proposition>,
+    ) {
         let id = self.next_clause;
         self.next_clause += 1;
         if remaining.len() > 1 {
+            let guarded_read = guarded_read.filter(|read| remaining.contains(read));
             for entry in remaining.iter() {
                 let trigger = literal(&entry.proposition, false);
-                let watches = self.watches.get(&trigger).cloned().unwrap_or_default();
-                self.watches.insert(trigger, watches.with_value(id));
+                let index = if guarded_read.is_some_and(|read| read != entry) {
+                    &mut self.guarded_read_watches
+                } else {
+                    &mut self.watches
+                };
+                let watches = index.get(&trigger).cloned().unwrap_or_default();
+                index.insert(trigger, watches.with_value(id));
             }
         }
         self.finish_clause(id, remaining, derived);
@@ -369,6 +425,11 @@ impl Index {
 }
 
 impl PureFactContext {
+    pub(in crate::kernel) fn deferring_guarded_read_equalities(mut self) -> Self {
+        self.exact_propagation.defer_guarded_reads = true;
+        self
+    }
+
     /// The already constructed Boolean output since an ancestor checkpoint.
     /// Traverses only the appended suffix, never the older fact context.
     pub(crate) fn propagation_consequences_since(&self, ancestor: &Self) -> Vec<Arc<Proposition>> {

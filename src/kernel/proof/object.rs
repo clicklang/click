@@ -1554,7 +1554,7 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         let added_facts = introduced.into_iter().collect::<Vec<_>>();
         let mut facts = facts.clone().with_reserved_variables(witness);
         for fact in &added_facts {
-            facts = facts.with_fact(fact.clone());
+            facts = facts.with_introduced_antecedent(fact.clone());
         }
         let branch = self
             .state
