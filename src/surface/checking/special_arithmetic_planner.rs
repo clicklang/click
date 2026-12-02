@@ -14,7 +14,7 @@ use crate::kernel::proof::arithmetic_special::{
     is_float_bound, signed_constant_bound_on_view, signed_definedness_query,
 };
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{FloatClassification, OldConditionTerm, Proposition};
+use crate::kernel::{FloatClassification, Proposition};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
@@ -547,12 +547,7 @@ fn is_alignment_goal(p: &Proposition) -> bool {
     matches!(p, Proposition::ConditionIs(condition, _) if alignment_shape(condition).is_some())
 }
 fn is_pointer_relation(p: &Proposition) -> bool {
-    matches!(&p, condition_source_0 @ Proposition::ConditionIs(
-            _,
-            true
-        ) if matches!(condition_source_0.old_condition(), Some((OldConditionTerm::PointerEqual(..)
-                | OldConditionTerm::AddressEqual(_, _)
-                | OldConditionTerm::AddressOffsetEqual(_, _), _))))
+    matches!(p, Proposition::ConditionIs(field, true) if field.is_pointer_equality())
 }
 fn is_signed_scalar_bound(p: &Proposition) -> bool {
     matches!(p.machine_comparison_kind(), Some((MachineIntegerType::Int32, relation, true)) if relation != CompareRelation::Equal)
@@ -641,23 +636,19 @@ fn charge_proposition(proposition: &Proposition) -> bool {
         }
         return true;
     }
-    if let Some(float) = condition.operand_view().float_predicate() {
+    let view = condition.operand_view();
+    if let Some([left, right]) = view.written_offset_operands() {
+        return bounded_offset_work(left) && bounded_offset_work(right);
+    }
+    if let Some([left, right]) = view.written_address_operands() {
+        return bounded_pointer_work(left) && bounded_pointer_work(right);
+    }
+    if let Some(float) = view.float_predicate() {
         return float
             .operands()
             .all(|operand| operand.written_operand().is_some_and(bounded_term_work));
     }
-    let Some(written) = condition.try_old_form() else {
-        return true;
-    };
-    match written {
-        OldConditionTerm::AddressOffsetEqual(left, right) => {
-            bounded_offset_work(left) && bounded_offset_work(right)
-        }
-        OldConditionTerm::AddressEqual(left, right) => {
-            bounded_pointer_work(left) && bounded_pointer_work(right)
-        }
-        _ => true,
-    }
+    true
 }
 
 fn bounded_offset_work(root: &crate::kernel::AddressOffset) -> bool {

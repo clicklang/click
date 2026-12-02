@@ -935,9 +935,10 @@ mod tests {
                 else {
                     panic!("expected a guarded word")
                 };
-                let OldConditionTerm::AddressEqual(left, _) = condition.old_form() else {
-                    panic!("expected the address guard")
-                };
+                let [left, _] = condition
+                    .operand_view()
+                    .written_address_operands()
+                    .expect("address guard");
                 let AddressBase::AutomaticLocal { binding, .. } = &left.base else {
                     panic!("expected the local block")
                 };
