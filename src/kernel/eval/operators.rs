@@ -5,7 +5,7 @@ use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::comparison::condition_for_operand_views;
 use crate::kernel::{OffsetTree, OffsetView};
 
-mod division_domains;
+pub(super) mod division_domains;
 #[cfg(test)]
 mod signed_literal_shift_scaling_tests {
     include!("../../scaling_tests/kernel/eval/operators/signed_literal_shifts.rs");
@@ -4583,74 +4583,31 @@ fn apply_program_int32_division_like(
     assumptions: &PureFactContext,
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
-    let zero = OldMachineTerm::constant(0);
-    let divides_by_zero = StoredConditionTerm::int32_equal(right.clone(), zero);
-    match division_domains::decide_zero(&right, &divides_by_zero, assumptions, &facts) {
-        Some(true) => {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero),
-                facts,
-                obligations,
-            }];
-        }
-        Some(false) => {
-            return apply_program_int32_division_nonzero(
+    let format = MachineIntegerType::Int32;
+    let zero = StoredConditionTerm::machine_compare(
+        format,
+        CompareRelation::Equal,
+        right.clone(),
+        OldMachineTerm::constant(0),
+    );
+    let decision = division_domains::decide_zero((&right).into(), &zero, assumptions, &facts);
+    division_domains::split_zero(
+        decision,
+        zero,
+        facts,
+        obligations,
+        assumptions,
+        |facts, obligations| {
+            division_domains::apply_nonzero(
+                format,
                 left,
                 right,
                 facts,
                 obligations,
                 assumptions,
                 result,
-            );
-        }
-        None => {}
-    }
-
-    let mut normal_facts = facts.clone();
-    add_condition_path_fact(
-        &mut normal_facts,
-        assumptions,
-        divides_by_zero.clone(),
-        false,
-    )
-    .expect("unknown zero-divisor fact should be consistent");
-
-    let mut zero_facts = facts;
-    add_condition_path_fact(&mut zero_facts, assumptions, divides_by_zero, true)
-        .expect("unknown zero-divisor fact should be consistent");
-
-    let mut paths = apply_program_int32_division_nonzero(
-        left,
-        right,
-        normal_facts,
-        obligations.clone(),
-        assumptions,
-        result,
-    );
-    paths.push(ExpressionPath {
-        outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero),
-        facts: zero_facts,
-        obligations,
-    });
-    paths
-}
-
-fn apply_program_int32_division_nonzero(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
-) -> Vec<ExpressionPath> {
-    division_domains::apply_nonzero(
-        MachineIntegerType::Int32,
-        left,
-        right,
-        facts,
-        obligations,
-        assumptions,
-        result,
+            )
+        },
     )
 }
 
@@ -4687,63 +4644,36 @@ fn apply_program_int64_division_like(
     assumptions: &PureFactContext,
     result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
 ) -> Vec<ExpressionPath> {
-    let zero = StoredConditionTerm::int64_equal(right.clone(), OldMachineTerm::int64_constant(0));
-    match division_domains::decide_zero(&right, &zero, assumptions, &facts) {
-        Some(true) => {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero),
-                facts,
-                obligations,
-            }];
-        }
-        Some(false) => {}
-        None => {
-            let mut nonzero_facts = facts.clone();
-            add_condition_path_fact(&mut nonzero_facts, assumptions, zero.clone(), false)
-                .expect("unknown int64 divisor fact should be consistent");
-            let mut zero_facts = facts;
-            add_condition_path_fact(&mut zero_facts, assumptions, zero, true)
-                .expect("unknown int64 divisor fact should be consistent");
-            let mut paths = apply_program_int64_division_nonzero(
-                left,
-                right,
-                nonzero_facts,
-                obligations.clone(),
-                assumptions,
-                result,
-            );
-            paths.push(ExpressionPath {
-                outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::DivisionByZero),
-                facts: zero_facts,
-                obligations,
-            });
-            return paths;
-        }
-    }
-    apply_program_int64_division_nonzero(left, right, facts, obligations, assumptions, result)
-}
-
-fn apply_program_int64_division_nonzero(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    result: fn(OldMachineTerm, OldMachineTerm) -> OldMachineTerm,
-) -> Vec<ExpressionPath> {
-    division_domains::apply_nonzero(
-        MachineIntegerType::Int64,
-        left,
-        right,
+    let format = MachineIntegerType::Int64;
+    let zero = StoredConditionTerm::machine_compare(
+        format,
+        CompareRelation::Equal,
+        right.clone(),
+        OldMachineTerm::int64_constant(0),
+    );
+    let decision = division_domains::decide_zero((&right).into(), &zero, assumptions, &facts);
+    division_domains::split_zero(
+        decision,
+        zero,
         facts,
         obligations,
         assumptions,
-        result,
+        |facts, obligations| {
+            division_domains::apply_nonzero(
+                format,
+                left,
+                right,
+                facts,
+                obligations,
+                assumptions,
+                result,
+            )
+        },
     )
 }
 
-/// Keep C's divisor domain for the driver unless the evaluated operands' path
-/// already establishes it. Only facts available before this operation count.
+/// Keep the unsigned divisor domain unless it is already among the path facts.
+
 fn apply_program_unsigned_division_like(
     width: ScalarWidth,
     left: OldMachineTerm,
@@ -4763,16 +4693,12 @@ fn apply_program_unsigned_division_like(
         StoredConditionTerm::machine_compare(width.format(), CompareRelation::Equal, left, right)
     };
     let zero_divisor = equals(right.clone(), zero.clone());
-    let already_guarded = !facts.is_empty()
-        && (facts
-            .contains_indexed_proposition(&Proposition::condition_is(zero_divisor.clone(), false))
-            || facts.contains_indexed_proposition(&Proposition::condition_is(
-                equals(zero, right.clone()),
-                false,
-            )));
-    if !already_guarded {
-        obligations.push(ProofObligation::nonzero_unsigned_divisor(zero_divisor));
-    }
+    division_domains::unsigned_requirement(
+        &facts,
+        zero_divisor,
+        || equals(zero, right.clone()),
+        &mut obligations,
+    );
     vec![ExpressionPath {
         outcome: ExpressionOutcome::Value(wrap(result(left, right))),
         facts,
@@ -5243,8 +5169,8 @@ fn apply_program_int64_shift_left_nonnegative(
 ) -> Vec<ExpressionPath> {
     let fits = if signed_shift_fits_from_bounds(
         MachineIntegerType::Int64,
-        &left,
-        &right,
+        MachineOperandView::Old(&left),
+        MachineOperandView::Old(&right),
         unsigned_count,
         assumptions,
         &facts,
@@ -5575,8 +5501,8 @@ fn apply_program_int32_shift_left_nonnegative(
 ) -> Vec<ExpressionPath> {
     let fits = if signed_shift_fits_from_bounds(
         MachineIntegerType::Int32,
-        &left,
-        &right,
+        MachineOperandView::Old(&left),
+        MachineOperandView::Old(&right),
         unsigned_count,
         assumptions,
         &facts,
@@ -5598,22 +5524,21 @@ fn apply_program_int32_shift_left_nonnegative(
 /// The shift path has already checked the count and the left operand's sign.
 /// Use their own indexed upper bounds. After count validation, its low word
 /// or the source of an exact widening is the same nonnegative count.
-fn signed_shift_fits_from_bounds(
+pub(super) fn signed_shift_fits_from_bounds(
     format: MachineIntegerType,
-    left: &OldMachineTerm,
-    count: &OldMachineTerm,
+    left: MachineOperandView<'_>,
+    count: MachineOperandView<'_>,
     unsigned_count: bool,
     assumptions: &PureFactContext,
     facts: &ExecutionFacts,
 ) -> bool {
     use MachineIntegerType::{Int32, Int64, UInt32, UInt64};
-    use MachineOperandView as View;
     let bits = format.format().bits();
-    let upper = format
-        .constant_from_term(left)
+    let upper = left
+        .written_literal()
+        .and_then(|word| word.constant_at(format))
         .and_then(|value| value.to_i128())
         .or_else(|| {
-            let left = View::Old(left);
             let interval = if format == Int64 {
                 assumptions.indexed_signed_wide_constant_interval_view(left)
             } else {
@@ -5636,12 +5561,11 @@ fn signed_shift_fits_from_bounds(
         (Int64, true) => UInt64,
         _ => format,
     };
-    let view = View::Old(count);
     let fits = |format, count| bounded_shift_count(format, count, limit, assumptions, facts);
-    if fits(count_format, view) {
+    if fits(count_format, count) {
         return true;
     }
-    let Some((_, source, destination, operand)) = view.cast() else {
+    let Some((_, source, destination, operand)) = count.cast() else {
         return false;
     };
     if destination.format().bits() != bits {
@@ -5736,13 +5660,13 @@ fn indexed_condition_value(
 
 /// After validating the count and operand sign, retain an undecided
 /// representability check as a requirement on the shift's value path.
-fn signed_shift_result_path(
+pub(super) fn signed_shift_result_path<V>(
     fits: StoredConditionTerm,
     facts: ExecutionFacts,
     mut obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
-    result: impl FnOnce() -> ProgramValue,
-) -> Vec<ExpressionPath> {
+    result: impl FnOnce() -> V,
+) -> Vec<ExpressionPath<V>> {
     let outcome = match decide_stored_with_facts(assumptions, &facts, &fits) {
         Some(false) => ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::SignedOverflow),
         decision => {

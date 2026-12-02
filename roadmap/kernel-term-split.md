@@ -296,6 +296,18 @@ memory-index normalization and framed transport use the typed operands of
 `MachineBinary` and `MachineUnary`. Narrow complements retain their
 operand through both program execution and specification lowering.
 
+The Step 12 deletion probe on the checked execution branch removed the two
+recursive operator variants and compiled all targets with `fast-gate`.
+Rust reported missing variants at 503 distinct source lines in 142 files,
+including macro definitions. `KernelTermExport::machine` still recursively
+exports both children of `MachineBinary` and the child of `MachineUnary` to
+satisfy its `Result<OldMachineTerm, _>` output contract. Callers inspecting an
+operator can use `MachineOperandView::binary()` or `::unary()`. For a shift,
+read the count with `right.binary_right_format(op, format)`. The program
+state and specification keep different definedness contracts for a signed
+shift. Program paths retain the original invalid-count branches and signed
+overflow requirement.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two

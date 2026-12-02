@@ -38,8 +38,8 @@ fn signed_shift_headroom_uses_indexed_operand_extrema() {
             let (fits, work) = crate::instrumentation::measure_deterministic_work(|| {
                 signed_shift_fits_from_bounds(
                     MachineIntegerType::Int32,
-                    &left,
-                    &count,
+                    MachineOperandView::Old(&left),
+                    MachineOperandView::Old(&count),
                     false,
                     &facts,
                     &ExecutionFacts::new(),
@@ -87,8 +87,8 @@ fn signed_shift_headroom_uses_indexed_expression_guards() {
             let (fits, work) = crate::instrumentation::measure_deterministic_work(|| {
                 signed_shift_fits_from_bounds(
                     MachineIntegerType::Int32,
-                    &one,
-                    &count,
+                    MachineOperandView::Old(&one),
+                    MachineOperandView::Old(&count),
                     false,
                     &assumptions,
                     &guards,

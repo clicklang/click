@@ -10,39 +10,41 @@ impl StoredConditionTerm {
         left: &OldMachineTerm,
         right: &OldMachineTerm,
     ) -> [crate::kernel::StoredConditionTerm; 2] {
-        let (minimum, minus_one) = match format {
-            MachineIntegerType::Int8 | MachineIntegerType::Int16 => {
-                let bits = format.format().bits();
-                (
-                    OldMachineTerm::narrow_constant(format, 1 << (bits - 1)),
-                    OldMachineTerm::narrow_constant(format, (1 << bits) - 1),
-                )
-            }
-            MachineIntegerType::Int32 => (
-                OldMachineTerm::constant(i32::MIN as u32),
-                OldMachineTerm::constant(u32::MAX),
-            ),
-            MachineIntegerType::Int64 => (
-                OldMachineTerm::int64_constant(i64::MIN),
-                OldMachineTerm::int64_constant(-1),
-            ),
-            _ => unreachable!("unsupported signed division format"),
-        };
-        [
-            StoredConditionTerm::machine_compare(
-                format,
-                CompareRelation::Equal,
-                left.clone(),
-                minimum,
-            ),
-            StoredConditionTerm::machine_compare(
-                format,
-                CompareRelation::Equal,
-                right.clone(),
-                minus_one,
-            ),
-        ]
+        Self::signed_division_exception_views(format, left.into(), right.into())
     }
+
+    pub(crate) fn signed_division_exception_views(
+        format: MachineIntegerType,
+        left: MachineOperandView<'_>,
+        right: MachineOperandView<'_>,
+    ) -> [StoredConditionTerm; 2] {
+        let [minimum, minus_one] = signed_division_exception_constants(format);
+        [(left, &minimum), (right, &minus_one)].map(|(operand, constant)| {
+            Self::machine_compare_views(format, CompareRelation::Equal, [operand, constant.into()])
+        })
+    }
+}
+
+fn signed_division_exception_constants(format: MachineIntegerType) -> [OldMachineTerm; 2] {
+    let (minimum, minus_one) = match format {
+        MachineIntegerType::Int8 | MachineIntegerType::Int16 => {
+            let bits = format.format().bits();
+            (
+                OldMachineTerm::narrow_constant(format, 1 << (bits - 1)),
+                OldMachineTerm::narrow_constant(format, (1 << bits) - 1),
+            )
+        }
+        MachineIntegerType::Int32 => (
+            OldMachineTerm::constant(i32::MIN as u32),
+            OldMachineTerm::constant(u32::MAX),
+        ),
+        MachineIntegerType::Int64 => (
+            OldMachineTerm::int64_constant(i64::MIN),
+            OldMachineTerm::int64_constant(-1),
+        ),
+        _ => unreachable!("unsupported signed division format"),
+    };
+    [minimum, minus_one]
 }
 
 impl Proposition {
@@ -66,27 +68,18 @@ impl Proposition {
         left: MachineOperandView<'_>,
         right: MachineOperandView<'_>,
     ) -> Self {
-        let (minimum, minus_one) = match format {
-            MachineIntegerType::Int32 => (
-                OldMachineTerm::constant(i32::MIN as u32),
-                OldMachineTerm::constant(u32::MAX),
-            ),
-            MachineIntegerType::Int64 => (
-                OldMachineTerm::int64_constant(i64::MIN),
-                OldMachineTerm::int64_constant(-1),
-            ),
-            _ => unreachable!("native signed division uses int32 or int64"),
-        };
-        let compare = |view, constant: &OldMachineTerm| {
-            crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                format,
-                CompareRelation::Equal,
-                [view, MachineOperandView::Old(constant)],
-            )
-        };
+        let [minimum, minus_one] = signed_division_exception_constants(format);
+        let [minimum, minus_one] =
+            [(left, &minimum), (right, &minus_one)].map(|(operand, constant)| {
+                crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                    format,
+                    CompareRelation::Equal,
+                    [operand, constant.into()],
+                )
+            });
         Self::Or(
-            Box::new(Self::condition_is(compare(left, &minimum), false)),
-            Box::new(Self::condition_is(compare(right, &minus_one), false)),
+            Box::new(Self::condition_is(minimum, false)),
+            Box::new(Self::condition_is(minus_one, false)),
         )
     }
 
@@ -226,6 +219,28 @@ impl StoredConditionTerm {
         if matches!(left.written_literal_bits(), Some((_, 0))) {
             return StoredConditionTerm::constant(true);
         }
+        let (comparison_format, bound) = Self::signed_shift_bound(format, count, unsigned_count);
+        if unsigned_count {
+            // The masked count has the count's unsigned interpretation. The
+            // positive maximum shifts identically in either interpretation.
+            let left = left.observe(format).expect("signed shift operand");
+            let bound = MachineOperandView::Shared(&bound)
+                .observe(comparison_format)
+                .expect("unsigned shift bound");
+            return crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, bound);
+        }
+        crate::kernel::machine_integer::comparison::condition_for_operand_views(
+            format,
+            CompareRelation::LessEqual,
+            [left, MachineOperandView::Shared(&bound)],
+        )
+    }
+
+    pub(in crate::kernel) fn signed_shift_bound(
+        format: MachineIntegerType,
+        count: MachineOperandView<'_>,
+        unsigned_count: bool,
+    ) -> (MachineIntegerType, KernelTerm) {
         let comparison_format = match (format, unsigned_count) {
             (MachineIntegerType::Int32, true) => MachineIntegerType::UInt32,
             (MachineIntegerType::Int64, true) => MachineIntegerType::UInt64,
@@ -243,13 +258,21 @@ impl StoredConditionTerm {
                 left.machine_constant_reading(),
                 right.machine_constant_reading(),
             ) {
-                let value = OldMachineTerm::machine_binary(
-                    comparison_format,
-                    op,
-                    a.old_term(),
-                    b.old_term(),
-                );
-                KernelTerm::retained_native_machine_operand(comparison_format, &value)
+                if comparison_format.format().bits() == 32 {
+                    KernelTerm::checked_word32_literal_binary(
+                        comparison_format,
+                        op,
+                        (&left, a),
+                        (&right, b),
+                    )
+                } else {
+                    KernelTerm::checked_wide_literal_binary(
+                        comparison_format,
+                        op,
+                        (&left, a),
+                        (&right, b),
+                    )
+                }
             } else {
                 crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
                     comparison_format,
@@ -274,20 +297,7 @@ impl StoredConditionTerm {
             }),
             masked,
         );
-        if unsigned_count {
-            // The masked count has the count's unsigned interpretation. The
-            // positive maximum shifts identically in either interpretation.
-            let left = left.observe(format).expect("signed shift operand");
-            let bound = MachineOperandView::Shared(&bound)
-                .observe(comparison_format)
-                .expect("unsigned shift bound");
-            return crate::kernel::IntegerComparisonOperator::LessEqual.condition(left, bound);
-        }
-        crate::kernel::machine_integer::comparison::condition_for_operand_views(
-            format,
-            CompareRelation::LessEqual,
-            [left, MachineOperandView::Shared(&bound)],
-        )
+        (comparison_format, bound)
     }
 
     pub(crate) fn signed_shift_result_fits(

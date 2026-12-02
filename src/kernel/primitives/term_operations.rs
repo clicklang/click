@@ -133,6 +133,26 @@ impl StoredConditionTerm {
         }
     }
 
+    /// Apply the program's written machine comparison and its constructor reductions
+    /// to operands that already have a producer.
+    pub(in crate::kernel) fn machine_compare_views(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
+        if let [
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        ] = operands
+        {
+            return Self::machine_compare(format, relation, left.clone(), right.clone());
+        }
+        let arguments =
+            operands.map(|operand| KernelTerm::retained_machine_operand(format, operand));
+        Self::from_root(KernelTerm::boolean_comparison(format, relation, arguments))
+            .expect("machine comparison is Boolean")
+    }
+
     fn signed_word64_order(
         relation: CompareRelation,
         left: OldMachineTerm,
