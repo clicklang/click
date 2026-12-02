@@ -176,7 +176,21 @@ fn preserve_footprint(
     }
     let (address, bytes) = observation_footprint(kept)?;
     let observed = observation_type(kind, bytes, result)?;
-    observation_equality(footprint, address, observed, kind)
+    observation_equality(footprint, stored_address(address), observed, kind)
+}
+
+/// A separated cell spelled through a pointer read names the pointer that
+/// read's defining store wrote; the goal's reads are recorded at that address.
+/// One lookup on the read's own version, no history or facts.
+fn stored_address(address: Address) -> Address {
+    let stored = address.as_loaded_value().and_then(|read| {
+        let stored = read.point.indexed_pointer_store(&read.defining_address)?;
+        let OffsetView::Constant(bytes) = read.displacement.view() else {
+            return None;
+        };
+        Some(stored.address().offset_by_bytes(u32::try_from(bytes).ok()?))
+    });
+    stored.unwrap_or(address)
 }
 
 /// The footprint and separated cell determine the typed observation. A

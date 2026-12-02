@@ -2715,6 +2715,19 @@ impl ProgramPoint {
         Some(version)
     }
 
+    /// The pointer this indexed read's defining store wrote to exactly `cell`.
+    pub(crate) fn indexed_pointer_store(&self, cell: &Address) -> Option<&crate::kernel::Pointer> {
+        match self.indexed_write()? {
+            MemoryDerivation::Store { pointer, value, .. } if pointer == cell => {
+                match value.native() {
+                    ProgramValue::Pointer(stored) => Some(stored),
+                    _ => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
     /// The recorded value of this indexed read's defining store.
     pub(crate) fn indexed_integer_store_bits(&self) -> Option<&OldMachineTerm> {
         integer_store_bits(self.indexed_write()?).map(|(_, bits)| bits)
