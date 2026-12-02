@@ -16,6 +16,8 @@ thread_local! {
 pub(in crate::surface::proof) enum Decline {
     /// The driver does not check this proof shape.
     Shape,
+    /// A C branch arm completed a loop-rule path instead of falling through.
+    LoopArmTransfer,
     /// The arm that continues past a split, a `branch` or a proof `if` whose
     /// other arm returned, ran out of tactics before the function exits, so
     /// the diagnostic says the path was left open.
@@ -556,15 +558,6 @@ pub(in crate::surface::proof) fn terminal_cases_continuation_error() -> ClickErr
     )
     .with_failed_tactic("cases")
     .with_proof_refusal(ProofRefusal::Tactic)
-}
-
-fn check_if_continuation(
-    proof: &Proof<'_>,
-    source_index: usize,
-    ensuring: Option<&[ProofAssertion]>,
-    continuation: &InternalProofNode,
-) -> Result<(), ClickError> {
-    check_proposition_split_continuation(proof, source_index, ensuring, continuation, false)
 }
 
 fn check_proposition_split_continuation(
@@ -2227,6 +2220,7 @@ fn advance_case_split_arms<'a>(
         }
     }
 
+    let parent = split.clone();
     let mut advanced = split;
     let mut first_arm = None;
     for ((take_then, branch), finish) in [(true, then_branch), (false, else_branch)]
@@ -2287,16 +2281,17 @@ fn advance_case_split_arms<'a>(
         // It cannot be consumed by a second frontier join.
         return decline();
     }
-    if finishes != [None; 2] {
-        let continuation = function_continuation.expect("a finishing arm has a goal continuation");
-        let then_exit = first_arm.is_at_function_exit();
-        let else_exit = advanced.is_at_function_exit();
+    let then_exit = first_arm.is_at_function_exit();
+    let else_exit = advanced.is_at_function_exit();
+    if let Some(continuation) = function_continuation
+        && (finishes != [None; 2] || then_exit != else_exit)
+    {
         if then_exit != else_exit {
-            let continuing = advanced.focus_execution_if_arm(record, !then_exit)?;
-            if let Some(assertions) = ensuring
-                && !continuing.interface_facts_established(assertions)?
-            {
-                return decline();
+            let mut continuing = advanced
+                .focus_execution_if_arm(record, !then_exit)?
+                .restore_branch_local_scope_from(&parent);
+            if let Some(assertions) = ensuring {
+                continuing = continuing.check_sole_arm_interface(assertions)?;
             }
             advanced = driven!(advance_focused_execution_region(
                 continuing,
@@ -3678,6 +3673,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                     Err(Decline::TerminalMatchContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_match_continuation_error()),
+                                    Err(Decline::LoopArmTransfer) => diagnostic
+                                        .with_context("loop control leaves this checked tactic region")
+                                        .with_kind(ClickErrorKind::Unsupported),
                                     Ok(_) | Err(Decline::Shape) => {
                                         diagnostic.with_kind(ClickErrorKind::Internal)
                                     }
@@ -3975,54 +3973,63 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                 continuation,
                 ..
             } => {
-                proof = proof.with_execution_tactic_index(*index)?;
-                if [then_branch.as_ref(), else_branch.as_ref()]
-                    .iter()
-                    .any(|arm| direct_finish_position(arm).is_some())
-                {
-                    return advance_finishing_maintenance_branch(
-                        proof.at_source_tactic(*source_index),
-                        *index,
-                        *source_index,
-                        ensuring.as_deref(),
-                        [then_branch, else_branch],
-                        continuation,
-                        pending,
-                        expansion_capture,
-                        proof_site,
-                        owning_source_index,
-                        claim_label,
-                        leaves,
-                        refuted_case_paths,
-                        unfinished,
-                    );
-                }
-                let Ok((advanced, _, _, consumed_continuation)) =
-                    try_advance_checked_execution_branch(
-                        proof.at_source_tactic(*source_index),
+                proof = proof
+                    .with_execution_tactic_index(*index)?
+                    .at_source_tactic(*source_index);
+                let arms = [then_branch.as_ref(), else_branch.as_ref()];
+                if !arms.iter().any(|arm| direct_finish_position(arm).is_some()) {
+                    let mut captured = expansion_capture.as_deref().cloned();
+                    match try_advance_checked_execution_branch(
+                        proof.clone(),
                         *index,
                         ensuring,
                         then_branch,
                         else_branch,
                         continuation,
-                        expansion_capture.as_deref_mut(),
+                        captured.as_mut(),
                         proof_site,
                         owning_source_index,
                         0,
-                    )?
-                else {
-                    return Err(ClickError::new(format!(
-                        "`{claim_label}` tactic {index}: `branch` did not verify as a checked preservation operation"
-                    )));
-                };
-                proof = advanced;
-                node = if consumed_continuation {
-                    &DONE_PROOF
-                } else {
-                    continuation
-                };
-                last_tactic = Some((*index, "branch"));
-                continue;
+                    )? {
+                        Ok((advanced, _, _, consumed_continuation)) => {
+                            if let (Some(capture), Some(updated)) =
+                                (expansion_capture.as_deref_mut(), captured)
+                            {
+                                *capture = updated;
+                            }
+                            proof = advanced;
+                            node = if consumed_continuation {
+                                &DONE_PROOF
+                            } else {
+                                continuation
+                            };
+                            last_tactic = Some((*index, "branch"));
+                            continue;
+                        }
+                        Err(Decline::LoopArmTransfer) => {}
+                        Err(_) => {
+                            return Err(ClickError::new(format!(
+                                "`{claim_label}` tactic {index}: `branch` did not verify as a checked preservation operation"
+                            )));
+                        }
+                    }
+                }
+                return advance_detached_maintenance_branch(
+                    proof,
+                    *index,
+                    *source_index,
+                    ensuring.as_deref(),
+                    arms,
+                    continuation,
+                    pending,
+                    expansion_capture,
+                    proof_site,
+                    owning_source_index,
+                    claim_label,
+                    leaves,
+                    refuted_case_paths,
+                    unfinished,
+                );
             }
             InternalProofNode::CallOutcomes { .. } => Err(ClickError::new(
                 "loop preservation proofs cannot split a call with `outcomes`",
@@ -4057,10 +4064,10 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
     }
 }
 
-/// Check a C branch whose finishing arm takes the rest of the iteration
-/// privately. Retain separate iteration certificates for the two exits.
+/// Retain a separate certificate for each path of a C branch whose arms
+/// leave through different loop-rule or function destinations.
 #[allow(clippy::too_many_arguments)]
-fn advance_finishing_maintenance_branch<'a>(
+fn advance_detached_maintenance_branch<'a>(
     proof: Proof<'a>,
     index: usize,
     source_index: usize,
@@ -4077,14 +4084,7 @@ fn advance_finishing_maintenance_branch<'a>(
     unfinished: &mut Vec<UnfinishedPreservationPath<'a>>,
 ) -> Result<Proof<'a>, ClickError> {
     let (mut fork, record) = proof.split_focused_execution_branch()?;
-    let any_continuing = [true, false].into_iter().zip(arms).any(|(take_then, arm)| {
-        record.arm_id(take_then).is_some() && direct_finish_position(arm).is_none()
-    });
-    if !any_continuing && !ends_after_split(continuation) {
-        return Err(proof.step_error(
-            "every live `branch` arm finishes this iteration; move the following tactics into the arms",
-        ));
-    }
+    let mut any_continuing = false;
     for (take_then, arm) in [true, false].into_iter().zip(arms) {
         if record.arm_id(take_then).is_none() {
             note_dropped_execution_region(expansion_capture.as_deref_mut(), proof_site, arm);
@@ -4134,11 +4134,13 @@ fn advance_finishing_maintenance_branch<'a>(
             prefix = prefix
                 .at_source_tactic(site)
                 .finish_source_branch_arm(&record)?;
-        } else if prefix.is_at_region_boundary()
-            && prefix.execution_view()?.frontier.loop_control == LoopControlExit::BodyEnd
+        } else if prefix.is_at_function_exit()
+            || prefix.execution_view()?.frontier.loop_control != LoopControlExit::BodyEnd
         {
+            prefix = prefix.finish_source_branch_arm(&record)?;
+        } else if prefix.is_at_region_boundary() {
             prefix = prefix.continue_arm_into_parent_frontier(&record)?;
-        } else if !prefix.is_at_region_boundary() && !prefix.is_at_function_exit() {
+        } else {
             return Err(prefix.step_error("`branch` arm must reach its boundary before continuing"));
         }
         if finish_site.is_none() {
@@ -4150,6 +4152,7 @@ fn advance_finishing_maintenance_branch<'a>(
                 fork = prefix;
                 continue;
             }
+            any_continuing = true;
             if let Some(assertions) = ensuring {
                 prefix = prefix.check_sole_arm_interface(assertions)?;
             }
@@ -4167,6 +4170,11 @@ fn advance_finishing_maintenance_branch<'a>(
             unfinished,
             Some((index, "branch")),
         )?;
+    }
+    if !any_continuing && !ends_after_split(continuation) {
+        return Err(proof.step_error(
+            "every live `branch` arm leaves this iteration; move the following tactics into the arms",
+        ));
     }
     Ok(fork)
 }
@@ -5874,6 +5882,14 @@ fn advance_checked_branch_arms<'a>(
         };
         advanced = next;
     }
+    if record.is_direct_loop_body_branch()
+        && [true, false].into_iter().any(|arm| {
+            advanced.arm_loop_control(record, arm) != LoopControlExit::BodyEnd
+                || advanced.arm_at_function_exit(record, arm)
+        })
+    {
+        return Ok(Err(Decline::LoopArmTransfer));
+    }
     // A `branch` joins its arms at the `if`'s continuation. An arm that left
     // the loop through `break`, or jumped to the back edge through
     // `continue`, is not there to be joined: its path ends at the loop rule,
@@ -6300,7 +6316,6 @@ fn advance_checked_open_scope<'a>(
         ..
     } = body
     {
-        check_match_continuation(scope.body(), proof_match, *source_index, continuation)?;
         let scope = scope.with_execution_tactic_index(*index)?;
         let scope = driven!(scope.try_execution_match(
             proof_match.ensuring.is_some(),
@@ -6332,15 +6347,16 @@ fn advance_checked_open_scope<'a>(
         index,
         source_index,
         disjunction,
-        ensuring: Some(assertions),
+        ensuring,
         then_branch,
         else_branch,
         continuation,
     } = body
     {
         let scope = if scope.is_at_function_exit() {
+            let assertions = ensuring.as_deref().unwrap_or_default();
             let join =
-                return_cases_fact_join(disjunction, Some(assertions), then_branch, else_branch)
+                return_cases_fact_join(disjunction, ensuring.as_deref(), then_branch, else_branch)
                     .ok_or_else(cases_ensuring_after_exit_error)?;
             let scope = scope.defer_post_execution_source_tactic(
                 *index,
@@ -6358,7 +6374,7 @@ fn advance_checked_open_scope<'a>(
                 index: *index,
                 source_index: *source_index,
                 disjunction: disjunction.clone(),
-                ensuring: Some(assertions.clone()),
+                ensuring: ensuring.clone(),
                 then_branch: then_branch.clone(),
                 else_branch: else_branch.clone(),
                 continuation: Box::new(InternalProofNode::Done),
@@ -6452,7 +6468,6 @@ fn advance_checked_open_scope<'a>(
     }
     if let InternalProofNode::If {
         index,
-        source_index,
         condition,
         ensuring,
         then_branch,
@@ -6461,18 +6476,13 @@ fn advance_checked_open_scope<'a>(
         ..
     } = body
     {
-        check_if_continuation(
-            scope.body(),
-            *source_index,
-            ensuring.as_deref(),
-            continuation,
-        )?;
         let mut scope = scope.with_execution_tactic_index(*index)?;
         if ensuring.is_some() {
             scope = scope.prepare_entry_interface()?;
         }
         let (split, record) = scope.split_execution_if(condition.clone())?;
         let mut advanced = split;
+        let mut first_arm = None;
         for (take_then, branch) in [(true, then_branch.as_ref()), (false, else_branch.as_ref())] {
             let focused = advanced.focus_execution_if_arm(&record, take_then)?;
             let next = driven!(advance_focused_execution_region(
@@ -6484,16 +6494,31 @@ fn advance_checked_open_scope<'a>(
                 owning_source_index,
                 1,
             ));
-            if ensuring.is_some() && next.is_at_function_exit() {
+            if take_then {
+                first_arm = Some(next.clone());
+            }
+            advanced = next;
+        }
+        let first_arm = first_arm.expect("a scoped split checks its first arm");
+        let interface = ensuring
+            .clone()
+            .or_else(|| same_live_execution_point(&first_arm, &advanced).then(Vec::new));
+        if interface.is_some() {
+            if first_arm.is_at_function_exit() || advanced.is_at_function_exit() {
                 return Err(if_ensuring_arm_did_not_end());
             }
-            advanced = if ensuring.is_none() {
-                driven!(finish_terminal_if_arm(next))
-            } else {
-                next
-            };
+        } else {
+            for (take_then, at_exit) in [
+                (true, first_arm.is_at_function_exit()),
+                (false, advanced.is_at_function_exit()),
+            ] {
+                if !at_exit {
+                    let focused = advanced.focus_execution_if_arm(&record, take_then)?;
+                    advanced = driven!(finish_terminal_if_arm(focused));
+                }
+            }
         }
-        let scope = scope.join_execution_if(&advanced, &record, ensuring.clone())?;
+        let scope = scope.join_execution_if(&advanced, &record, interface)?;
         return advance_checked_open_scope(
             scope,
             continuation,

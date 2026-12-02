@@ -3,10 +3,9 @@
 A ranked loop's `maintain` runs one certified iteration. When the body contains
 an `if`, `branch` is the spelling that consumes it: each arm runs the source the
 guard selects and the two rejoin at the statement after the `if`, so the back
-edge sees one path and the measure is compared once. The proof-level `if` is the
-other spelling, and it is the one to use when the arms must stay apart — an arm
-that `break`s, or one whose resource state differs from its sibling's
-([`loop_body_break_in_branch_arm_rejected.md`](loop_body_break_in_branch_arm_rejected.md)).
+edge sees one path and the measure is compared once. If one arm leaves
+through `break`, only its sibling reaches the branch continuation
+([`loop_body_break_in_branch_arm_leaves_join.md`](loop_body_break_in_branch_arm_leaves_join.md)).
 
 `loop_branch_body` is the plain case: both arms are feasible and the join is
 described by the `branch`'s own `ensuring` interface.
