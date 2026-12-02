@@ -6866,7 +6866,7 @@ impl ResourceContext {
     ) -> (Self, Vec<(ResourceFact, ResourceOccurrenceId)>) {
         #[cfg(test)]
         let _fast = crate::kernel::search::FastOperationScope::enter("constructed body return");
-        let (mut frame, outputs) = transfer.into_parts();
+        let (frame, outputs) = transfer.into_parts();
         if frame.storage.facts.is_empty() {
             frame.synchronize_memory_equalities(assumptions);
         }

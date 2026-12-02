@@ -281,7 +281,7 @@ impl ResourceContext {
     {
         #[cfg(test)]
         let _fast = crate::kernel::search::FastOperationScope::enter("returned output partition");
-        let (retained, mut frame, outputs) = transfer.into_parts();
+        let (retained, frame, outputs) = transfer.into_parts();
         if frame.storage.facts.is_empty() {
             frame.synchronize_memory_equalities(assumptions);
         }
