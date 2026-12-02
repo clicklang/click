@@ -12,12 +12,7 @@ impl AtomicConditionKey {
 }
 
 fn export_machine_operands(operands: [MachineOperandView<'_>; 2]) -> Box<[OldMachineTerm; 2]> {
-    Box::new(operands.map(|operand| match operand {
-        MachineOperandView::Old(term) => term.clone(),
-        MachineOperandView::Shared(root) => {
-            KernelTermExport::condition_machine_operand(root).expect("written predicate operand")
-        }
-    }))
+    Box::new(operands.map(|operand| operand.written_predicate_operand().into_owned()))
 }
 
 impl KernelTerm {

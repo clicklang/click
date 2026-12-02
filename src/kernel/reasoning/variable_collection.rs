@@ -887,6 +887,74 @@ fn collect_machine_term_variables(
     });
 }
 
+/// Arithmetic nodes introduce no binders. Walk their shared operands once
+/// and accumulate leaves in the caller's set, including registered loads.
+fn collect_comparison_variables(
+    operands: [MachineOperandView<'_>; 2],
+    variables: &mut BTreeSet<Variable>,
+) {
+    let [left, right] = operands;
+    let mut pending = vec![right, left];
+    let mut seen = std::collections::HashSet::new();
+    while let Some(operand) = pending.pop() {
+        let root = match operand {
+            MachineOperandView::Shared(root) => root,
+            MachineOperandView::Old(word) => {
+                collect_bitvector_variables(word, variables);
+                continue;
+            }
+        };
+        match root.node() {
+            KernelTermNode::Variable(var) => {
+                collect_bitvector_variables(&OldMachineTerm::Variable(*var), variables);
+            }
+            KernelTermNode::MachineLiteral(_) => {}
+            KernelTermNode::MachineBinary { arguments, .. } => {
+                if seen.insert(root.id()) {
+                    if checked_collection_checkpoint() {
+                        return;
+                    }
+                    pending.extend(arguments.iter().rev().map(MachineOperandView::Shared));
+                }
+            }
+            KernelTermNode::MachineUnary { operand, .. }
+            | KernelTermNode::MachineCast { operand, .. } => {
+                if seen.insert(root.id()) {
+                    if checked_collection_checkpoint() {
+                        return;
+                    }
+                    pending.push(MachineOperandView::Shared(operand));
+                }
+            }
+            KernelTermNode::MemoryLoad {
+                point,
+                address,
+                kind,
+            } => {
+                if seen.insert(root.id()) {
+                    collect_machine_read_variables(
+                        point,
+                        address.written().expect("retained read address"),
+                        *kind,
+                        variables,
+                    );
+                }
+            }
+            _ if seen.insert(root.id()) => {
+                if let Some(word) = root
+                    .retained_machine_input()
+                    .or_else(|| root.written_machine_input())
+                {
+                    collect_bitvector_variables(word, variables);
+                } else {
+                    collect_machine_term_variables(operand, false, variables);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 pub(in crate::kernel) fn collect_term_bitvector_variables(
     term: &Term,
     variables: &mut BTreeSet<Variable>,
@@ -2459,26 +2527,8 @@ fn collect_stored_condition_bitvector_variables(
         collect_boolean_bitvector_variables(view, variables);
         return;
     }
-    // Connection indexing and execution ceilings accumulate into one set.
-    // An existing written comparison can contribute directly, without making
-    // a separate variable summary for each node of a machine operator chain.
-    if (collecting_connection_variables() || EXECUTION_CEILING_ONLY.with(std::cell::Cell::get))
-        && let Some(root) = condition.root()
-        && matches!(root.node(), KernelTermNode::BoolCompare { .. })
-        && let Some(written) = root.cached_condition_output()
-    {
-        collect_condition_bitvector_variables(written, variables);
-        return;
-    }
-    // The two atoms need no DAG summary. The ordinary variable reader also
-    // follows the address and state of a registered load name.
-    if let Some(root) = condition.root()
-        && let KernelTermNode::BoolCompare { arguments, .. } = root.node()
-        && let [Some(left), Some(right)] =
-            arguments.each_ref().map(KernelTerm::written_machine_atom)
-    {
-        collect_bitvector_variables(&left, variables);
-        collect_bitvector_variables(&right, variables);
+    if let Some((_, _, operands)) = view.comparison() {
+        collect_comparison_variables(operands, variables);
         return;
     }
     retained_folds::collect_boolean_variables(
@@ -2519,7 +2569,9 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
             for operand in &operands {
                 collect_integer_variables(operand, variables);
             }
-        } else if let Some((_, operands)) = leaf.machine_arguments() {
+        } else if let Some((_, _, operands)) = leaf.comparison() {
+            collect_comparison_variables(operands, variables);
+        } else if let Some((_, _, operands)) = leaf.overflow() {
             for operand in operands {
                 collect_machine_term_variables(operand, false, variables);
             }
