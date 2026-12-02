@@ -8318,6 +8318,32 @@ impl AnnotationLowerer<'_> {
                     parameter,
                     self.null_pointer_argument(definition, parameter, environment),
                 )),
+                crate::surface::SurfaceArgument::ArrayRef { array, view } => {
+                    let memory_independent = self
+                        .spec_definitions
+                        .functions
+                        .is_memory_independent(definition.name());
+                    let mut array_ref = self.lower_surface_array_ref(array, environment)?;
+                    // A character array of the other signedness is passed
+                    // as the parameter's own element pointer.
+                    if let Some(view) = view
+                        && let Some(pointer_type) = view.pointer_to()
+                    {
+                        array_ref.pointer =
+                            SpecExpression::Cast(Box::new(array_ref.pointer), pointer_type);
+                        array_ref.element_type = *view;
+                    }
+                    Ok(object_pointer_argument(
+                        parameter,
+                        crate::kernel::SpecPureFunctionArgument::ArrayRef {
+                            // A function that reads no memory reads its
+                            // pointer arguments at no state.
+                            point: (!memory_independent).then_some(array_ref.point),
+                            pointer: array_ref.pointer,
+                            element_type: array_ref.element_type,
+                        },
+                    ))
+                }
                 crate::surface::SurfaceArgument::Native(argument) => {
                     let value = self.lower_surface_native(argument, environment)?;
                     Ok(object_pointer_argument(

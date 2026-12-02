@@ -380,6 +380,38 @@ pub(crate) enum SurfaceLetValue {
     },
 }
 
+/// An array reference: a pointer read through, element by element, at
+/// `element_type`, which elaboration chose.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SurfaceArrayRef {
+    pub(crate) form: SurfaceArrayRefForm,
+    pub(crate) element_type: super::ProgramType,
+}
+
+/// How an array reference reaches its pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum SurfaceArrayRefForm {
+    /// A name, read where it is bound.
+    Name(String),
+    /// `old(array)`: the array as it is at the function's entry.
+    Old(Box<SurfaceArrayRef>),
+    /// `at(selector, array)`: the array as it is at the state `selector`
+    /// names.
+    At {
+        selector: super::ProgramPointSelector,
+        array: Box<SurfaceArrayRef>,
+    },
+    /// `array + offset`, or `array - offset` when `backward`: the array
+    /// moved by whole elements.
+    Step {
+        array: Box<SurfaceArrayRef>,
+        offset: SurfaceTerm,
+        backward: bool,
+    },
+    /// Any other pointer, read in the current state.
+    Pointer(SurfaceTerm),
+}
+
 /// The function pointer a contract predicate is applied to.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceContractFunction {
@@ -444,6 +476,12 @@ pub(crate) enum SurfaceArgument {
     Native(SurfaceTerm),
     /// The C null pointer constant at a pointer-typed parameter.
     NullPointer,
+    /// An array reference at an array-reference parameter, viewed as an
+    /// array of `view` when its elements are of the other signedness.
+    ArrayRef {
+        array: SurfaceArrayRef,
+        view: Option<super::ProgramType>,
+    },
     /// An argument at a parameter of another type, which lowering reads at
     /// that type.
     Untyped(SyntaxTerm),
@@ -1249,6 +1287,58 @@ mod scaling_tests {
     include!("../scaling_tests/surface/typed_surface.rs");
 }
 
+/// Whether a stored array reference refines the lowering context's: the
+/// same form and element type, its terms queued on `terms`.
+fn array_ref_refines<'a>(
+    stored: &'a SurfaceArrayRef,
+    context: &'a SurfaceArrayRef,
+    terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
+) -> bool {
+    let mut pending = vec![(stored, context)];
+    while let Some((stored, context)) = pending.pop() {
+        if stored.element_type != context.element_type {
+            return false;
+        }
+        match (&stored.form, &context.form) {
+            (SurfaceArrayRefForm::Name(name), SurfaceArrayRefForm::Name(context_name))
+                if name == context_name => {}
+            (SurfaceArrayRefForm::Old(array), SurfaceArrayRefForm::Old(context_array)) => {
+                pending.push((array, context_array));
+            }
+            (
+                SurfaceArrayRefForm::At { selector, array },
+                SurfaceArrayRefForm::At {
+                    selector: context_selector,
+                    array: context_array,
+                },
+            ) if selector == context_selector => pending.push((array, context_array)),
+            (
+                SurfaceArrayRefForm::Step {
+                    array,
+                    offset,
+                    backward,
+                },
+                SurfaceArrayRefForm::Step {
+                    array: context_array,
+                    offset: context_offset,
+                    backward: context_backward,
+                },
+            ) if backward == context_backward => {
+                pending.push((array, context_array));
+                terms.push((offset, context_offset));
+            }
+            (
+                SurfaceArrayRefForm::Pointer(pointer),
+                SurfaceArrayRefForm::Pointer(context_pointer),
+            ) => {
+                terms.push((pointer, context_pointer));
+            }
+            _ => return false,
+        }
+    }
+    true
+}
+
 /// Whether a stored resource refines the lowering context's: the same form
 /// with the same non-term parts, its terms queued on `terms`.
 fn resource_refines<'a>(
@@ -1645,9 +1735,20 @@ where
                     (SurfaceArgument::Integer(argument), SurfaceArgument::Integer(context))
                     | (SurfaceArgument::Algebraic(argument), SurfaceArgument::Algebraic(context))
                     | (SurfaceArgument::Native(argument), SurfaceArgument::Native(context)) => {
-                        pair(argument, context)
+                        terms.push((argument, context))
                     }
                     (SurfaceArgument::NullPointer, SurfaceArgument::NullPointer) => {}
+                    (
+                        SurfaceArgument::ArrayRef { array, view },
+                        SurfaceArgument::ArrayRef {
+                            array: context_array,
+                            view: context_view,
+                        },
+                    ) if view == context_view => {
+                        if !array_ref_refines(array, context_array, terms) {
+                            return false;
+                        }
+                    }
                     _ => return false,
                 }
             }
