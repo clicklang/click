@@ -6166,19 +6166,14 @@ pub(super) fn describe_execution_value(
         if let Some(spelling) = exact_float_operand_spelling(float) {
             return spelling;
         }
-        if let Some(read) = describe_retained_float_read(float, parameter_binding) {
-            return read;
-        }
-        if float.negate().is_some() || float.binary().is_some() {
-            let suffix = match float.format() {
-                crate::kernel::KernelFloatType::Float32 => "f32",
-                crate::kernel::KernelFloatType::Float64 => "f64",
-            };
-            return typed_literal_spelling(
-                describe_float_diagnostic_operand(float, parameter_binding),
-                suffix,
-            );
-        }
+        let suffix = match float.format() {
+            crate::kernel::KernelFloatType::Float32 => "f32",
+            crate::kernel::KernelFloatType::Float64 => "f64",
+        };
+        return typed_literal_spelling(
+            describe_float_diagnostic_operand(float, parameter_binding),
+            suffix,
+        );
     }
     let Some((format, word)) = value.written_machine() else {
         return describe_program_value(&value.native(), parameter_binding);
@@ -9401,6 +9396,13 @@ mod float_diagnostic_tests {
             let read = import.float(format, &supplied_read);
             let literal = import.float(format, &bits);
             let variable = import.float(format, &declared);
+            assert_eq!(
+                describe_execution_value(
+                    &crate::kernel::ExecutionValue::Shared(variable.clone()),
+                    names,
+                ),
+                describe_bitvector(&declared)
+            );
             let compare = KernelTerm::float_compare(
                 format,
                 KernelComparisonOperator::LessThan,
