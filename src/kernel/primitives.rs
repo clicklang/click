@@ -208,7 +208,6 @@ pub(crate) use kernel_term::{
 };
 pub(in crate::kernel) use kernel_term::{WrittenWordSlot, wrap_exact_machine_value};
 // Prepared rewrite interface for the following scoped consumers.
-pub(in crate::kernel) use kernel_term::ArrayObject;
 pub use kernel_term::{
     Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
     KernelImportedScalar, KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor,
@@ -219,6 +218,7 @@ pub use kernel_term::{
 pub(crate) use kernel_term::{
     AddressBlock, KernelMemoryRead, PointerRewrite, PointerRewriteError, SharedAddressBase,
 };
+pub(in crate::kernel) use kernel_term::{ArrayObject, PointerMetadata};
 pub(crate) use kernel_term::{
     KernelAddressOffset, KernelArrayObject, KernelMatchArm, OffsetTree, OffsetView,
     PointerMetadataKey, SharedAddress, SharedAddressOffset, SharedPointer,
@@ -2935,12 +2935,6 @@ impl Pointer {
         &self,
     ) -> impl Iterator<Item = MachineOperandView<'_>> {
         self.shared().element_count_operand().into_iter()
-    }
-
-    /// Every numeric term a wide pointer's metadata holds, for variable
-    /// collection beside [`Self::pointers`]: empty for a thin pointer.
-    pub(crate) fn metadata_terms(&self) -> impl Iterator<Item = &OldMachineTerm> {
-        self.written_element_count().into_iter()
     }
 
     /// Re-spell physical addresses without changing the value's origin.
