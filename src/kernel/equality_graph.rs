@@ -161,37 +161,8 @@ fn byte_product_offsets(
     Some((product, factors[index].clone(), stride))
 }
 
-/// A generic scalar or argument can own the exact machine input without
-/// belonging to the graph's shared arithmetic fragment. Borrow that producer
-/// when available, and adapt only the unsupported side of a comparison.
-fn graph_written_input(
-    operand: MachineOperandView<'_>,
-) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
-    let MachineOperandView::Shared(root) = operand else {
-        return None;
-    };
-    if root.is_shared_machine_operand() {
-        return None;
-    }
-    Some(
-        root.written_machine_input()
-            .map(std::borrow::Cow::Borrowed)
-            .unwrap_or_else(|| operand.written_predicate_operand()),
-    )
-}
-
-fn with_graph_machine_operands<const N: usize, R>(
-    operands: [MachineOperandView<'_>; N],
-    visit: impl FnOnce([MachineOperandView<'_>; N]) -> R,
-) -> R {
-    let written = operands.map(graph_written_input);
-    visit(std::array::from_fn(|i| {
-        written[i]
-            .as_deref()
-            .map(MachineOperandView::Old)
-            .unwrap_or(operands[i])
-    }))
-}
+mod machine_inputs;
+use machine_inputs::with_graph_machine_operands;
 
 impl BitvectorComparisonOp {
     /// The predicate families whose graph nodes consult pointer and read classes.
