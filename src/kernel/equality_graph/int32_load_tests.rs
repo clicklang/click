@@ -20,6 +20,39 @@ fn memory() -> SharedMemory {
 }
 
 #[test]
+fn arithmetic_pointer_registration_keeps_named_reads_under_unary_and_binary_words() {
+    use crate::kernel::{LoadKind, MachineBinaryOp, MachineUnaryOp, ProgramPoint};
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = memory();
+    let pointer = address(830_151);
+    let point = ProgramPoint::starting_at(memory.memory());
+    for (format, kind, bytes) in [
+        (MachineIntegerType::Int32, LoadKind::Int32, 4),
+        (MachineIntegerType::Int64, LoadKind::Bits64, 8),
+    ] {
+        let named = OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+            &point, &pointer, kind, bytes,
+        ));
+        let word = OldMachineTerm::machine_binary(
+            format,
+            MachineBinaryOp::BitwiseXor,
+            var(830_152),
+            OldMachineTerm::machine_unary(format, MachineUnaryOp::BitwiseNot, named),
+        );
+        assert_eq!(
+            EqualityGraph::expression_pointer_operands(
+                [MachineOperandView::Old(&word)],
+                [],
+                [],
+                [],
+                &mut Default::default(),
+            ),
+            [pointer.clone()]
+        );
+    }
+}
+
+#[test]
 fn int32_load_congruence_handles_early_and_late_offsets_and_scalar_parents() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = memory();
