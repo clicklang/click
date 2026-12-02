@@ -928,6 +928,24 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
     }
 }
 
+/// The declared types of a resource definition's C-valued parameters: what
+/// its condition and facts read each parameter name as, before anything
+/// binds it.
+fn resource_parameter_types(definition: &ResourceDefinition) -> BTreeMap<String, ProgramType> {
+    definition
+        .parameters()
+        .iter()
+        .filter_map(|parameter| match parameter.click_type() {
+            ClickType::Program(interface_type)
+            | ClickType::CObjectPointer { interface_type, .. } => Some((
+                parameter.name().to_string(),
+                interface_type.to_kernel_type(),
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
 pub(in crate::surface) fn lower_composite_resource_condition(
     definition: &ResourceDefinition,
     spec_definitions: SpecDefinitions<'_>,
@@ -954,7 +972,7 @@ pub(in crate::surface) fn lower_composite_resource_condition(
         result_type: ProgramType::Int32,
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
-        program_parameter_types: Default::default(),
+        program_parameter_types: resource_parameter_types(definition).into(),
         parameter_pointer_structs: Default::default(),
         click_parameter_types: Default::default(),
         result_pointer_struct: None,
@@ -1051,7 +1069,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         result_type: ProgramType::Int32,
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
-        program_parameter_types: Default::default(),
+        program_parameter_types: resource_parameter_types(definition).into(),
         parameter_pointer_structs: Default::default(),
         click_parameter_types: Default::default(),
         result_pointer_struct: None,
