@@ -415,8 +415,12 @@ elaborate to `SurfaceProposition::MutexHeld`, `LittleEndian` and
 `SurfaceProposition::ContractPredicate`: a written function resolved to its
 execution's address at the contract's signature type
 (`SurfaceContractFunction`), or any other native function pointer, and its
-value parameters' native arguments. A user
-predicate, and a call lowering refuses stay `Untyped`. A termination atom in
+value parameters' native arguments. A user predicate whose parameters are
+all C values elaborates to `SurfaceProposition::UserPredicate`, instantiated
+for its arguments: each an array reference, viewed as the parameter's own
+elements when its elements are of the other signedness, or a native value.
+A user predicate with any other parameter, which lowering inlines into its
+body, and a call lowering refuses stay `Untyped`. A termination atom in
 a `termination by` proof elaborates to `SurfaceProposition::TerminationAtom`,
 resolved in the proof's termination scope to the predicate it names.
 `separate(a, b)`, `contains(a, b)` and `viewable(r)` elaborate to
