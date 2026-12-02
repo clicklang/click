@@ -1406,12 +1406,11 @@ pub(in crate::surface) fn synthesize_stored_surface_value(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    let Some(root) = value.root() else {
+    let Some(root) = value.producer_root().filter(|root| {
+        matches!(root.ty(), crate::kernel::KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
+    }) else {
         return synthesize_surface_value(value.old_form(), parameter_binding, state);
     };
-    if value.value().written_machine().is_none() {
-        return synthesize_surface_value(value.old_form(), parameter_binding, state);
-    }
     if let Some(name) = pointer_names::stored_name(value) {
         return Some(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             name.into(),
@@ -1431,7 +1430,7 @@ pub(in crate::surface) fn synthesize_stored_surface_value(
         return Some(SyntaxTerm::RegionResult(region));
     }
     let _scope = SurfaceSynthesisScope::enter();
-    raise_kernel_term(root, parameter_binding, state, &BTreeMap::new())
+    raise_kernel_term(&root, parameter_binding, state, &BTreeMap::new())
 }
 
 pub(in crate::surface) fn synthesize_surface_value(
@@ -2883,8 +2882,8 @@ fn synthesize_surface_atomic_proposition(
         ) {
             return None;
         }
-        let element = match element.root() {
-            Some(root) => raise_kernel_term(root, parameter_binding, state, bound_variables)?,
+        let element = match element.producer_root() {
+            Some(root) => raise_kernel_term(&root, parameter_binding, state, bound_variables)?,
             None => synthesize_surface_sequence_element(
                 element.old_form(),
                 parameter_binding,

@@ -571,7 +571,7 @@ impl<'a> Proof<'a> {
                 name,
                 arguments,
                 schema.clone(),
-                proposed.into(),
+                crate::kernel::ResourceFieldValues::from_stored(proposed),
                 crate::surface::lowering::lower_resource_reference_arguments(resource, before)?,
             )
             .ok_or_else(|| self.step_error("invalid fold fields"))?;
@@ -3211,7 +3211,7 @@ impl<'a> Proof<'a> {
             &BTreeMap::from([(
                 "result".to_string(),
                 SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    goal.data.core.result.clone().into_native(),
+                    goal.data.core.result.clone(),
                 )),
             )]),
         )

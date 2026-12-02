@@ -85,6 +85,13 @@ impl KernelTerm {
         ))
     }
 
+    pub(crate) fn written_machine_literal(format: MachineIntegerType, bits: u128) -> Self {
+        Self::intern(
+            KernelType::Program(format.program_type()),
+            KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(format, bits)),
+        )
+    }
+
     pub(crate) fn int32_literal(bits: u32) -> Self {
         Self::intern(
             KernelType::Program(ProgramType::Int32),
@@ -437,6 +444,8 @@ pub enum KernelMachineLiteral {
     Int64(i64),
     UInt64(u64),
     Wide(MachineIntegerConstant),
+    /// Bits written in an unsized slot can exceed the width of its format tag.
+    Unmasked(MachineIntegerType, u128),
 }
 
 impl KernelMachineLiteral {
@@ -444,6 +453,7 @@ impl KernelMachineLiteral {
     /// 32-bit format. Every other width retains its written signedness.
     pub(crate) fn constant_at(&self, ty: MachineIntegerType) -> Option<MachineIntegerConstant> {
         let bits = match (self, ty) {
+            (Self::Unmasked(..), _) => return None,
             (_, MachineIntegerType::Int32 | MachineIntegerType::UInt32) => {
                 u128::from(self.word32()?)
             }
@@ -472,6 +482,9 @@ impl KernelMachineLiteral {
     }
 
     pub(in crate::kernel) fn from_term_bits(format: MachineIntegerType, bits: u128) -> Self {
+        if bits > format.format().mask() {
+            return Self::Unmasked(format, bits);
+        }
         match format {
             MachineIntegerType::Int32 => Self::Word32(bits as u32),
             MachineIntegerType::UInt32 => Self::UInt32(bits as u32),
@@ -550,6 +563,7 @@ impl KernelMachineLiteral {
             Self::Int64(v) => (T::Int64, u128::from(*v as u64)),
             Self::UInt64(v) => (T::UInt64, u128::from(*v)),
             Self::Wide(v) => (T::of_format(v.format()), v.bits()),
+            Self::Unmasked(format, bits) => (*format, *bits),
         }
     }
 
@@ -770,18 +784,14 @@ impl KernelTermImport {
         let arguments = words
             .iter()
             .map(|word| {
-                let format = match word {
-                    OldMachineTerm::SharedLeaf(leaf) => return Some(leaf.root().clone()),
-                    OldMachineTerm::PureApplicationCount(application) => {
-                        return Some(KernelTerm::application_count(application));
-                    }
-                    OldMachineTerm::Constant { format, .. }
-                    | OldMachineTerm::Unary { format, .. }
-                    | OldMachineTerm::Binary { format, .. } => *format,
-                    OldMachineTerm::Cast { to, .. } | OldMachineTerm::BoolCast { to, .. } => *to,
-                    OldMachineTerm::IntegerToMachine { destination, .. } => *destination,
-                    _ => return None,
-                };
+                let (format, operand) = MachineOperandView::from(word).word_argument();
+                if let MachineOperandView::Shared(root) = operand {
+                    return Some(root.clone());
+                }
+                if let OldMachineTerm::PureApplicationCount(application) = word {
+                    return Some(KernelTerm::application_count(application));
+                }
+                let format = format?;
                 // Certification of opaque pointer indices distinguishes unsupported
                 // conversions, including those nested inside a word argument.
                 self.machine_arithmetic(format, word)

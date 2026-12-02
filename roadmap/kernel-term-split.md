@@ -216,6 +216,14 @@ a binder with a written leaf also renames its occurrences in a read's
 stored state. Fold capture and read summaries use the same written-literal
 readers on master at `e3039a9a04` in [PR 4995](https://github.com/clicklang/click/pull/4995).
 
+[PR 5001](https://github.com/clicklang/click/pull/5001) merged at
+`12831e5a51`. Use `MachineOperandView::written_literal_bits()` to borrow a
+word's format and full `u128` payload independently of the enclosing
+carrier. Signed division, remainder and wide shifts use this reader.
+A shift count retains its own width. The unsized call slots in
+[PR 4999](https://github.com/clicklang/click/pull/4999) also preserve high
+bits outside the declared format in their storage keys and written outputs.
+
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
 missing arm at 70 distinct lines across 38 files, including tests. Two
@@ -1096,8 +1104,13 @@ handle producers and slice counts. For a word-only call with an unsized
 argument, `StoredMachineTerm::operand_view().word_call()` returns the name
 and ordered slots. `slots.get(index)` borrows one independent written
 producer. A bare variable has no argument format, and a read retains the
-point and cell chosen by its producer. Whole-word compatibility output is
-built on demand.
+point and cell chosen by its producer. Call construction can mix a
+`StoredMachineTerm` with raw words through
+`KernelTerm::written_word_call`. Each `slots.argument(index)` borrows the
+selected operand and reports its own optional result format. For a raw
+nested call or conditional, `word_call()` and `conditional_view()` expose
+its written children even when its result format is unknown. Whole-word
+compatibility output is built on demand.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)

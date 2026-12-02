@@ -981,14 +981,10 @@ impl<'a> Proof<'a> {
             Some((name, target)) => {
                 let state = &checked.execution.core.state;
                 let value = match target {
-                    FrontierResult::Local(target) => state
-                        .locals()
-                        .get(target)
-                        .map(|value| value.clone().into_native()),
-                    FrontierResult::Retained(step) => state
-                        .step_result(*step)
-                        .map(|value| value.clone().into_native()),
+                    FrontierResult::Local(target) => state.locals().get(target),
+                    FrontierResult::Retained(step) => state.step_result(*step),
                 }
+                .cloned()
                 .ok_or_else(|| {
                     self.step_error(format!(
                         "`let {{ result: {name} }} = step(...)` found no retained result"
@@ -1102,7 +1098,7 @@ impl<'a> Proof<'a> {
             .clone()
             .with_selected_call_binders(callee, parameters.len(), bindings);
         let before = outcome.map_or(&*execution.core.state, |goal| &*goal.data.core.state);
-        let result = outcome.map(|goal| goal.data.core.result.native());
+        let result = outcome.map(|goal| FixedStateResult::Retained(&goal.data.core.result));
         let pre_state = context.old_reference_state(&execution.core.frontier, before);
         let values = parameter_values(context.parameter_binding())?;
         let array_refs = array_refs_for_parameters(
@@ -1120,10 +1116,13 @@ impl<'a> Proof<'a> {
             if parameter.program_type().is_pointer()
                 && matches!(&argument, SyntaxTerm::IntegerLiteral(text) if text == "0")
             {
-                arguments.push(ProgramValue::typed_pointer(
-                    crate::kernel::Address::null(),
-                    parameter.program_type(),
-                ));
+                arguments.push(
+                    ProgramValue::typed_pointer(
+                        crate::kernel::Address::null(),
+                        parameter.program_type(),
+                    )
+                    .into(),
+                );
                 continue;
             }
             let (value, obligations) = capture_resource_field_initializer(
@@ -1134,7 +1133,7 @@ impl<'a> Proof<'a> {
                     .with_parameters(context.parameter_binding()),
                 pre_state,
                 before,
-                result.as_deref(),
+                result,
                 &execution.presentation.recorded_states,
                 context.spec_definitions,
             )
@@ -1153,10 +1152,15 @@ impl<'a> Proof<'a> {
                     .with_unresolved_requirement(&obligation),
                 )?;
             }
-            let crate::kernel::AlgebraicValue::Program(value) = value else {
-                unreachable!("a C parameter captures a C value")
-            };
-            arguments.push(value);
+            arguments.push(match value {
+                crate::kernel::StoredResourceField::Program(value) => {
+                    crate::kernel::StoredProgramValue::from(value)
+                }
+                crate::kernel::StoredResourceField::Input(
+                    crate::kernel::AlgebraicValue::Program(value),
+                ) => crate::kernel::StoredProgramValue::from(value),
+                _ => unreachable!("a C parameter captures a C value"),
+            });
         }
         let (state, facts, obligations) = execution
             .core

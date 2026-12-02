@@ -212,6 +212,15 @@ impl ExecutionValue {
         }
     }
 
+    pub(crate) fn resource_argument_at_type(self, expected: ProgramType) -> Self {
+        let actual = self.program_type();
+        if actual != expected && actual.is_pointer() && actual.pointer_types_compatible(expected) {
+            self.with_pointer_binding(expected)
+        } else {
+            self
+        }
+    }
+
     pub(in crate::kernel) fn with_pointer_binding(self, program_type: ProgramType) -> Self {
         if !self.program_type().is_pointer() {
             return self;
@@ -1446,7 +1455,10 @@ impl RetainedProgramValue {
     /// Naming a pointer-sized integer uses its numeric word. Other values
     /// keep the producer selected by the declaration or recorded point.
     pub(crate) fn numeric_value(&self) -> Self {
-        let written = match self.value() {
+        let StoredProgramPayload::Value(value) = &self.0.value else {
+            return self.clone();
+        };
+        let written = match value {
             ExecutionValue::Native(value) => Some(value),
             ExecutionValue::Shared(root) => match root.written_argument() {
                 Some(PureFunctionArgument::Value(value)) => Some(value),
@@ -1465,6 +1477,25 @@ impl RetainedProgramValue {
 
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
         self.0.value.root()
+    }
+
+    /// Recover a captured root or construct the exact descriptor the input names.
+    /// A declared variable may name a read elsewhere and still denotes that variable here.
+    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
+        match &self.0.value {
+            StoredProgramPayload::Value(value) => value.shared().cloned(),
+            StoredProgramPayload::Machine {
+                carrier, written, ..
+            } => match written {
+                WrittenMachineProducer::Leaf(leaf) => {
+                    KernelTerm::from_written_leaf(*carrier, *leaf)
+                }
+                WrittenMachineProducer::Read(read) => read.producer(*carrier),
+                WrittenMachineProducer::Address(address, class) => Some(
+                    KernelTerm::numeric_address_term(*carrier, address, class.clone()),
+                ),
+            },
+        }
     }
 
     pub(in crate::kernel) fn written_machine_leaf(&self) -> Option<WrittenMachineLeaf> {

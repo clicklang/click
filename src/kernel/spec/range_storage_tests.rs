@@ -52,6 +52,58 @@ fn native_wide_range_bounds_keep_their_carrier_after_replacement() {
     }
 }
 
+#[test]
+fn mixed_range_bounds_widen_the_selected_producer_at_its_written_signedness() {
+    use MachineIntegerType as T;
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Pointer::new(
+        Address::symbolic(Variable(10993612)),
+        ProgramType::Int32Pointer,
+    );
+    let end = KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(10993613));
+    for (source, spelling) in [
+        (T::Int32, MachineCastSpelling::UInt64FromInt32),
+        (T::Int64, MachineCastSpelling::UInt64FromInt64),
+    ] {
+        let variable = KernelTerm::variable(
+            KernelType::Program(source.program_type()),
+            Variable(10993614),
+        );
+        let input = KernelTerm::machine_binary_shared(
+            source,
+            MachineBinaryOp::Add,
+            [variable.clone(), variable],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let range =
+            MemoryRange::from_retained_bounds(&base, input.clone().into(), end.clone().into(), 4)
+                .unwrap();
+        let (lower, upper) = range.retained_bounds();
+        assert_eq!(
+            lower.root(),
+            Some(&KernelTerm::machine_cast_shared(
+                spelling,
+                source,
+                T::UInt64,
+                input
+            ))
+        );
+        assert_eq!(upper.root(), Some(&end));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+    let small = KernelTerm::machine_word(T::UInt64, 3);
+    let negative = KernelTerm::machine_word(T::Int32, u128::from(u32::MAX));
+    assert!(
+        MemoryRange::from_retained_bounds(&base, negative.clone().into(), small.into(), 4)
+            .is_none()
+    );
+    let wide = MemoryRange::from_retained_bounds(&base, negative.into(), end.into(), 4).unwrap();
+    assert_eq!(
+        wide.retained_bounds().0.root(),
+        Some(&KernelTerm::machine_word(T::UInt64, u128::from(u64::MAX)))
+    );
+}
+
 mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/spec/range_storage_tests.rs");

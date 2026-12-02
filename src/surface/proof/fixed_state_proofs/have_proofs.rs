@@ -952,12 +952,12 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
     contract_environment: ContractEnvironment<'_>,
     pre_state: &ExecutionState,
     state: &ExecutionState,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
     retained_states: &RecordedStates,
     spec_definitions: SpecDefinitions<'_>,
 ) -> Result<
     (
-        crate::kernel::AlgebraicValue,
+        crate::kernel::StoredResourceField,
         Vec<crate::kernel::ProofObligation>,
     ),
     String,
@@ -967,7 +967,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
         contract_environment,
         pre_state,
         state,
-        result.map(FixedStateResult::Native),
+        result,
     );
     match ty {
         crate::kernel::ResourceFieldType::Program(expected) => {
@@ -977,7 +977,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 &states.entry_state,
                 states.entry_values,
                 states.current_values,
-                result.map(FixedStateResult::Native),
+                result,
                 retained_states,
                 spec_definitions,
                 BTreeSet::new(),
@@ -993,10 +993,8 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
             if value.program_type() != *expected {
                 return Err("fold initializer has the wrong type".into());
             }
-            // Resource fields still store a native ProgramValue; convert only
-            // after checking the common root's type at this storage boundary.
             Ok((
-                crate::kernel::AlgebraicValue::Program(value.into_native()),
+                crate::kernel::StoredResourceField::from_program(value),
                 path.obligations,
             ))
         }
@@ -1018,7 +1016,14 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 Some(&states.entry_state),
                 assumptions,
             )
-            .map(|value| (crate::kernel::AlgebraicValue::Integer(value), Vec::new()))
+            .map(|value| {
+                (
+                    crate::kernel::StoredResourceField::Input(
+                        crate::kernel::AlgebraicValue::Integer(value),
+                    ),
+                    Vec::new(),
+                )
+            })
             .map_err(|refusal| {
                 crate::surface::proof_diagnostics::render::describe_spec_capture_refusal(&refusal)
             })
@@ -1032,7 +1037,7 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 states.current_values,
                 BTreeMap::new(),
                 &PersistentBinderMap::default(),
-                result.map(FixedStateResult::Native),
+                result,
                 retained_states,
                 spec_definitions,
                 BTreeSet::new(),
@@ -1044,7 +1049,14 @@ pub(in crate::surface::proof) fn capture_resource_field_initializer(
                 Some(&states.entry_state),
                 assumptions,
             )
-            .map(|value| (crate::kernel::AlgebraicValue::Algebraic(value), Vec::new()))
+            .map(|value| {
+                (
+                    crate::kernel::StoredResourceField::Input(
+                        crate::kernel::AlgebraicValue::Algebraic(value),
+                    ),
+                    Vec::new(),
+                )
+            })
         }
     }
 }
@@ -1073,6 +1085,7 @@ pub(in crate::surface) fn evaluate_program_expression_through_kernel(
         false,
         None,
     )
+    .map(crate::kernel::ExecutionValue::into_native)
     .map_err(expression_evaluation_error_message)
 }
 
@@ -1084,7 +1097,7 @@ pub(in crate::surface) fn evaluate_resource_fragment_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
-) -> Result<ProgramValue, String> {
+) -> Result<crate::kernel::ExecutionValue, String> {
     evaluate_program_expression_with_binding_policy(
         expression,
         assumptions,
@@ -1104,7 +1117,7 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
     contract_environment: ContractEnvironment<'_>,
     state: &ExecutionState,
     result: Option<FixedStateResult<'_>>,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     // Most resource fragments already carry their resolved C spelling.
     // Retain the source expression only where its `program::result` distinction
     // matters, and keep the typed null supplied by parameter lowering.
@@ -1139,7 +1152,7 @@ fn evaluate_program_expression_with_binding_policy(
     result: Option<FixedStateResult<'_>>,
     logical_arguments: bool,
     original: Option<&SyntaxTerm>,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     let fragment = SyntaxTerm::ProgramExpression(expression.clone());
     let elaborated = original.unwrap_or(&fragment);
     // Bind only the names the fragment reads: a contract evaluates one
@@ -1174,14 +1187,13 @@ fn evaluate_program_expression_with_binding_policy(
         BTreeMap::new(),
     )
     .map_err(ClickError::new)?;
-    let (value, obligations) =
-        crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-            &states.lowering_state,
-            &spec,
-            Some(&states.entry_state),
-            assumptions,
-        )
-        .map_err(ClickError::new)?;
+    let (value, obligations) = crate::kernel::evaluate_checked_resource_value(
+        &states.lowering_state,
+        &spec,
+        Some(&states.entry_state),
+        assumptions,
+    )
+    .map_err(ClickError::new)?;
     refuse_unproved_conversion_bounds(
         &obligations,
         assumptions,

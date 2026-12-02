@@ -36,7 +36,9 @@ pub(super) fn shared_name(value: &SharedPointer) -> Option<SurfaceBinder> {
 }
 
 pub(super) fn stored_name(value: &crate::kernel::StoredProgramValue) -> Option<SurfaceBinder> {
-    if let Some(pointer) = value.value().pointer() {
+    if crate::kernel::MachineIntegerType::from_program_type(value.program_type()).is_none()
+        && let Some(pointer) = value.value().pointer()
+    {
         return shared_name(pointer.shared());
     }
     PROOF_LOCAL_VALUE_NAMES.with(|names| {
@@ -175,10 +177,14 @@ mod tests {
                     BTreeMap::new(),
                 )
                 .unwrap();
-                let (value, _) = crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state, &spec, Some(&state), &PureFactContext::new(),
-                ).unwrap();
-                let ProgramValue::Pointer(restored) = value else {
+                let (value, _) = crate::kernel::evaluate_checked_resource_value(
+                    &state,
+                    &spec,
+                    Some(&state),
+                    &PureFactContext::new(),
+                )
+                .unwrap();
+                let Some(restored) = value.pointer() else {
                     panic!("pointer name")
                 };
                 assert!(retained.same_source_payload(restored.shared()));
@@ -273,15 +279,14 @@ mod tests {
                 BTreeMap::new(),
             )
             .unwrap();
-            let (restored, _) =
-                crate::kernel::program_evaluate_speresource_expression_with_checked_obligations(
-                    &state,
-                    &spec,
-                    Some(&state),
-                    &PureFactContext::new(),
-                )
-                .unwrap();
-            assert_eq!(restored, value, "{format:?}: {expression:?}");
+            let (restored, _) = crate::kernel::evaluate_checked_resource_value(
+                &state,
+                &spec,
+                Some(&state),
+                &PureFactContext::new(),
+            )
+            .unwrap();
+            assert_eq!(restored.into_native(), value, "{format:?}: {expression:?}");
         }
     }
 

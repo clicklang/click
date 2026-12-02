@@ -60,6 +60,9 @@ impl StoredMachineTerm {
             }
         }
     }
+    pub(in crate::kernel) fn format(&self) -> MachineIntegerType {
+        MachineIntegerType::from_program_type(self.0.program_type()).expect("machine descriptor")
+    }
     pub(crate) fn as_const(&self) -> Option<u32> {
         match self.0.written_machine_leaf() {
             Some(WrittenMachineLeaf::Literal(
@@ -74,11 +77,7 @@ impl StoredMachineTerm {
         &self,
         rewrite: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
-        Self::new(
-            MachineIntegerType::from_program_type(self.0.program_type())
-                .expect("machine descriptor"),
-            rewrite(self.old_form()),
-        )
+        Self::new(self.format(), rewrite(self.old_form()))
     }
     pub(crate) fn operand_view(&self) -> MachineOperandView<'_> {
         match self.root() {
@@ -92,7 +91,9 @@ impl StoredMachineTerm {
     pub(crate) fn root(&self) -> Option<&KernelTerm> {
         self.0.root()
     }
-    fn storage_key(&self) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
+    pub(in crate::kernel) fn storage_key(
+        &self,
+    ) -> &crate::kernel::execution_value::storage_keys::ScalarStorageKey {
         use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
         let ProgramStorageKey::Scalar(_, key) = self.0.storage_key() else {
             unreachable!("machine descriptor");
@@ -342,14 +343,8 @@ impl StoredProgramValue {
         self.0.program_type()
     }
 
-    /// Preserve a captured producer or introduce the exact written leaf
-    /// directly from its descriptor, including a registered variable's name.
     pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
-        self.root().cloned().or_else(|| {
-            let leaf = self.0.written_machine_leaf()?;
-            let carrier = MachineIntegerType::from_program_type(self.program_type())?;
-            KernelTerm::from_written_leaf(carrier, leaf)
-        })
+        self.0.producer_root()
     }
 
     pub(crate) fn machine_literal(&self) -> Option<MachineIntegerConstant> {
@@ -358,7 +353,7 @@ impl StoredProgramValue {
                 return None;
             };
             let carrier = MachineIntegerType::from_program_type(self.program_type())?;
-            return carrier.constant_from_term(&OldMachineTerm::Constant { format, bits });
+            return KernelMachineLiteral::from_term_bits(format, bits).constant_at(carrier);
         }
         let (format, word) = self.value().written_machine()?;
         word.written_input_view()

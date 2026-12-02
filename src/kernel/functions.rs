@@ -2725,7 +2725,7 @@ fn body_runs_no_code(body: &ProgramStatement) -> bool {
 pub(crate) fn prepare_verified_tactic_rule(
     state: &ExecutionState,
     name: &str,
-    arguments: &[ProgramValue],
+    arguments: &[crate::kernel::StoredProgramValue],
     assumptions: &PureFactContext,
     environment: &ExecutionEnvironment,
     next_kernel_variable: u64,
@@ -2751,16 +2751,16 @@ pub(crate) fn prepare_verified_tactic_rule(
             "tactic `{name}` has no verified rule in this proof"
         ));
     }
-    let expressions = arguments
+    let arguments: Vec<_> = arguments
         .iter()
         .cloned()
-        .map(ProgramExpression::value)
-        .collect::<Vec<_>>();
+        .map(ProgramExpression::Value)
+        .collect();
     let mut budget = ExecutionBudget::continuing_from(next_kernel_variable);
     let paths = execute_program_function_call_paths(
         state,
         function,
-        &expressions,
+        &arguments,
         &assumptions.clone().retaining_required_obligations(),
         ExecutionContext::apply_verified_rules(environment),
         &mut budget,

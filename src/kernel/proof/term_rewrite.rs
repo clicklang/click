@@ -5820,7 +5820,7 @@ impl<'a> TermRewrite<'a> {
     pub(in crate::kernel) fn substitute_written_machine_match(
         term: &OldMachineTerm,
         from: Variable,
-        to: &OldMachineTerm,
+        to: MachineOperandView<'_>,
     ) -> OldMachineTerm {
         use crate::kernel::reasoning::substitute_bitvector_variable;
         let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = term else {

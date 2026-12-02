@@ -18,10 +18,10 @@ mod claim_proofs;
 #[cfg(test)]
 pub(in crate::surface) use claim_proofs::count_flat_proof_units;
 pub(in crate::surface) use fixed_state_proofs::{
-    FixedStateLoweringOptions, evaluate_fixed_state_array_ref_through_kernel,
-    evaluate_fixed_state_expression_through_kernel, evaluate_program_expression_through_kernel,
-    evaluate_resource_argument_through_kernel, evaluate_resource_fragment_through_kernel,
-    lower_fixed_state_proposition_through_kernel,
+    FixedStateLoweringOptions, capture_fixed_state_retained_expression_with_guards,
+    evaluate_fixed_state_array_ref_through_kernel, evaluate_fixed_state_expression_through_kernel,
+    evaluate_program_expression_through_kernel, evaluate_resource_argument_through_kernel,
+    evaluate_resource_fragment_through_kernel, lower_fixed_state_proposition_through_kernel,
     lower_fixed_state_proposition_through_kernel_with,
     lower_fixed_state_proposition_through_kernel_with_facts,
 };
