@@ -128,7 +128,7 @@ impl MemoryStateLabels {
             OffsetView::Int32Scaled { index, byte_width } => {
                 format!(
                     "int32({}) * {byte_width} bytes",
-                    self.legend_bits(index.structural_value())
+                    self.legend_word(index.operand_view_preserving_casts())
                 )
             }
             OffsetView::Int64Scaled {
@@ -139,7 +139,7 @@ impl MemoryStateLabels {
                 let kind = if unsigned { "uint64" } else { "int64" };
                 format!(
                     "{kind}({}) * {byte_width} bytes",
-                    self.legend_bits(index.structural_value())
+                    self.legend_word(index.operand_view_preserving_casts())
                 )
             }
         }
