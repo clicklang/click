@@ -1,4 +1,5 @@
 use super::*;
+use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
 use crate::kernel::functions::bind_contract_exit_value;
 use crate::kernel::{BooleanOperandView, CompareRelation, KernelTermNode, MachineIntegerType};
 
@@ -2818,13 +2819,20 @@ struct CheckedPropositionIndex<'a> {
     by_claim: BTreeMap<FunctionContractClaimTarget, Vec<&'a CheckedFunctionProposition>>,
     by_literal_outcome: BTreeMap<
         FunctionContractClaimTarget,
-        BTreeMap<(bool, ProgramValue), Vec<&'a CheckedFunctionProposition>>,
+        BTreeMap<(bool, CompletionLiteral), Vec<&'a CheckedFunctionProposition>>,
     >,
+}
+
+#[derive(Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+enum CompletionLiteral {
+    Void,
+    Word(ProgramType, MachineIntegerType, u128),
+    PointerInteger(ProgramStorageKey),
 }
 
 /// Index only bounded scalar payloads; hashing an arbitrary symbolic value or
 /// an outcome's state would traverse the execution history on every lookup.
-fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, ProgramValue)> {
+fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, CompletionLiteral)> {
     let (exceptional, value) = match outcome {
         FunctionOutcome::Return { value, .. } => (false, value),
         FunctionOutcome::Throw { value, .. } => (true, value),
@@ -2832,34 +2840,50 @@ fn literal_completion_key(outcome: &FunctionOutcome) -> Option<(bool, ProgramVal
     };
     // Only a literal root can export as a native constant. Inspect that root
     // before the compatibility boundary; compound results are not index keys.
-    if let Some(root) = value.shared() {
-        return match root.node() {
-            KernelTermNode::MachineLiteral(_) => Some((
-                exceptional,
-                MachineIntegerType::from_program_type(value.program_type())?
-                    .value_from_term(root.retained_machine_leaf()?),
-            )),
-            KernelTermNode::ImportedScalar(input)
-                if input.value().written_literal_bits().is_some() =>
-            {
-                native_literal_completion_key(exceptional, root.program_value_native_compat()?)
+    let literal = if let Some(root) = value.shared() {
+        match root.node() {
+            KernelTermNode::MachineLiteral(literal) => {
+                let carrier = MachineIntegerType::from_program_type(value.program_type())?;
+                let (format, bits) = literal.written_bits();
+                if format != carrier
+                    && matches!(
+                        format,
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+                    )
+                {
+                    // Retagged words follow the execution carrier's existing
+                    // 32-bit and narrow constant conventions.
+                    native_literal_completion_key(&carrier.value_from_term(literal.old_term()))?
+                } else {
+                    CompletionLiteral::Word(carrier.program_type(), format, bits)
+                }
+            }
+            KernelTermNode::ImportedScalar(input) => {
+                let term @ OldMachineTerm::RetainedLiteral(_) = input.value() else {
+                    return None;
+                };
+                let (format, bits) = term.written_literal_bits()?;
+                CompletionLiteral::Word(input.carrier(), format, bits)
             }
             KernelTermNode::NativeDescriptor(_) | KernelTermNode::ObservedArgument(_) => {
-                native_literal_completion_key(exceptional, root.program_value_native_compat()?)
+                native_literal_completion_key(root.program_value_native_compat()?)?
             }
-            _ => None,
-        };
-    }
-    native_literal_completion_key(exceptional, value.native_payload()?)
+            _ => return None,
+        }
+    } else if let Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits)) =
+        value.written_machine_leaf()
+    {
+        CompletionLiteral::Word(value.program_type(), format, bits)
+    } else {
+        native_literal_completion_key(value.native_payload()?)?
+    };
+    Some((exceptional, literal))
 }
 
-fn native_literal_completion_key(
-    exceptional: bool,
-    value: &ProgramValue,
-) -> Option<(bool, ProgramValue)> {
+fn native_literal_completion_key(value: &ProgramValue) -> Option<CompletionLiteral> {
     let term = match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Void => return Some((exceptional, ProgramValue::Void)),
+        ProgramValue::Void => return Some(CompletionLiteral::Void),
         ProgramValue::Bool(term)
         | ProgramValue::Int8(term)
         | ProgramValue::Int16(term)
@@ -2875,9 +2899,16 @@ fn native_literal_completion_key(
         | ProgramValue::Float64(term) => term,
         ProgramValue::Pointer(_) | ProgramValue::Parameter(_) => return None,
     };
-    match term {
-        OldMachineTerm::RetainedLiteral(_) => Some((exceptional, value.clone())),
-        _ => None,
+    let OldMachineTerm::RetainedLiteral(_) = term else {
+        return None;
+    };
+    let (format, bits) = term.written_literal_bits()?;
+    if matches!(value, ProgramValue::PointerInteger(_)) {
+        Some(CompletionLiteral::PointerInteger(
+            ProgramStorageKey::native(value),
+        ))
+    } else {
+        Some(CompletionLiteral::Word(value.program_type(), format, bits))
     }
 }
 
