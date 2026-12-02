@@ -1510,6 +1510,15 @@ impl KernelTerm {
         {
             return Some(observation.clone());
         }
+        if matches!(
+            operand.node(),
+            KernelTermNode::MemoryLoad {
+                written_point: true,
+                ..
+            }
+        ) {
+            return SharedMachineIntegerTerm::from_selected_read_root(*format, operand.clone());
+        }
         SharedMachineIntegerTerm::from_shared(*format, operand.clone()).or_else(|| {
             Some(SharedMachineIntegerTerm::intern(
                 *format,

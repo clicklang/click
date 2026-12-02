@@ -822,7 +822,7 @@ enum MachineIntegerOperand {
     },
     Read {
         identity: SharedMachineIntegerTerm,
-        producer: WrittenMachineRead,
+        producer: Option<WrittenMachineRead>,
         root: OnceLock<KernelTerm>,
         word: OnceLock<OldMachineTerm>,
     },
@@ -975,12 +975,30 @@ impl SharedMachineIntegerTerm {
             ty,
             operand: MachineIntegerOperand::Read {
                 identity,
-                producer,
+                producer: Some(producer),
                 root: OnceLock::new(),
                 word: OnceLock::new(),
             },
             reading: OnceLock::new(),
         }))
+    }
+
+    pub(super) fn from_selected_read_root(
+        ty: MachineIntegerType,
+        root: KernelTerm,
+    ) -> Option<Self> {
+        let identity = Self::observe_shared(ty, root.clone())?;
+        Some(Self(Arc::new(SharedMachineIntegerNode {
+            id: identity.id(),
+            ty,
+            operand: MachineIntegerOperand::Read {
+                identity,
+                producer: None,
+                root: OnceLock::from(root),
+                word: OnceLock::new(),
+            },
+            reading: OnceLock::new(),
+        })))
     }
 
     fn intern_numeric(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
@@ -1202,6 +1220,7 @@ impl SharedMachineIntegerTerm {
     pub(crate) fn written_root(&self) -> Option<&KernelTerm> {
         if let MachineIntegerOperand::Read { producer, root, .. } = &self.0.operand {
             return Some(root.get_or_init(|| {
+                let producer = producer.as_ref().expect("selected read input");
                 producer.producer(self.ty()).unwrap_or_else(|| {
                     KernelTerm::owned_written_machine_operand(
                         self.ty(),
@@ -1258,9 +1277,16 @@ impl SharedMachineIntegerTerm {
     /// separate written-input cache can contain a registered read name.
     pub(crate) fn structural_value(&self) -> &OldMachineTerm {
         match &self.0.operand {
-            MachineIntegerOperand::Read { producer, word, .. } => {
-                word.get_or_init(|| producer.clone().into_word())
-            }
+            MachineIntegerOperand::Read {
+                producer,
+                root,
+                word,
+                ..
+            } => word.get_or_init(|| match producer {
+                Some(read) => read.clone().into_word(),
+                None => KernelTermExport::machine(root.get().expect("selected read root"))
+                    .expect("selected read"),
+            }),
             MachineIntegerOperand::ExactShared { producer, .. } => producer.structural_value(),
             MachineIntegerOperand::Shared {
                 term, structural, ..
