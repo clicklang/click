@@ -792,6 +792,62 @@ impl AnnotationLowerer<'_> {
                 }
                 Ok(lowered)
             }
+            // As the Syntax lowering reaches a native `match`: a constructor
+            // scrutinee selects its arm when some arm is not written as a
+            // leaf; otherwise each arm is lowered with its bindings bound to
+            // the variant's fields, and a constructor still selects its arm
+            // unless every arm is a pure `int32`.
+            SurfaceTerm::NativeMatch {
+                scrutinee,
+                arms,
+                leaf_arms,
+            } => {
+                let scrutinee = self.lower_surface_algebraic(scrutinee, environment)?;
+                let arm_shapes = || {
+                    arms.iter()
+                        .map(|arm| (arm.variant.as_str(), arm.bindings.as_slice()))
+                };
+                if leaf_arms.iter().any(|leaf| !leaf)
+                    && let Some((selected, environment)) =
+                        super::constructor_arm_scope(&scrutinee, arm_shapes(), environment)
+                {
+                    return self.lower_surface_native(&arms[selected].body, &environment);
+                }
+                let lowered_arms = arms
+                    .iter()
+                    .map(|arm| {
+                        let fields = scrutinee
+                            .algebraic_type
+                            .variants
+                            .iter()
+                            .find(|variant| variant.name == arm.variant)
+                            .map(|variant| variant.fields.clone())
+                            .ok_or_else(|| format!("unknown match variant `{}`", arm.variant))?;
+                        let body_environment =
+                            self.symbolic_match_scope(environment, &arm.bindings, &fields)?;
+                        Ok(crate::kernel::SpecAlgebraicMatchArm {
+                            variant: arm.variant.clone(),
+                            bindings: arm
+                                .bindings
+                                .iter()
+                                .map(SurfaceBinder::kernel_name)
+                                .collect(),
+                            binding_types: fields,
+                            body: self.lower_surface_native(&arm.body, &body_environment)?,
+                        })
+                    })
+                    .collect::<Result<Vec<_>, String>>()?;
+                if !crate::kernel::scalar_match_has_pure_int32_arms(&lowered_arms)
+                    && let Some((selected, environment)) =
+                        super::constructor_arm_scope(&scrutinee, arm_shapes(), environment)
+                {
+                    return self.lower_surface_native(&arms[selected].body, &environment);
+                }
+                Ok(SpecExpression::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee),
+                    arms: lowered_arms,
+                })
+            }
             // As the Syntax lowering reads a typed read the front end built.
             SurfaceTerm::Read {
                 pointer,
@@ -1270,6 +1326,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::SliceCast { .. }
             | SurfaceTerm::SliceFromRawParts { .. }
             | SurfaceTerm::Requires { .. }
+            | SurfaceTerm::NativeMatch { .. }
             | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::NativeIf { .. }
@@ -2384,6 +2441,40 @@ impl Elaborator<'_> {
             SyntaxTerm::BitwiseNot(operand) => SurfaceTerm::BitwiseNot {
                 operand: Box::new(self.native_surface_term(*operand, typing)),
             },
+            // A native `match` over a scrutinee of a known algebraic type,
+            // with one arm per variant: each body a native term elaborated
+            // with its bindings at its variant's field types, and whether it
+            // is written as a leaf, which lowering's arm selection reads.
+            SyntaxTerm::AlgebraicMatch { scrutinee, arms } => {
+                match self.match_arm_field_types(&scrutinee, &arms, typing) {
+                    Some(field_types) => SurfaceTerm::NativeMatch {
+                        leaf_arms: arms
+                            .iter()
+                            .map(|arm| {
+                                arm.body.generated_binder().is_some()
+                                    || matches!(
+                                        &arm.body,
+                                        SyntaxTerm::IntegerLiteral(_)
+                                            | SyntaxTerm::Binding(_)
+                                            | SyntaxTerm::ProgramBinding(_)
+                                            | SyntaxTerm::ProgramExpression(
+                                                ProgramExpression::Variable(_)
+                                                    | ProgramExpression::Value(_)
+                                            )
+                                    )
+                            })
+                            .collect(),
+                        arms: self.surface_match_arms(
+                            arms,
+                            field_types,
+                            typing,
+                            Self::native_surface_term,
+                        ),
+                        scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
+                    },
+                    None => SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch { scrutinee, arms }),
+                }
+            }
             // A native conditional: its condition a clause, its branches
             // native terms.
             SyntaxTerm::If {
@@ -2525,15 +2616,14 @@ impl Elaborator<'_> {
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) if typing.declares(name.as_str()) => {
-                match typing.binding_click_type(name.as_str()) {
-                    Some(ClickType::Program(pointer)) => Some((
-                        SurfaceArray::Name(name.clone()),
-                        pointer.to_kernel_type().pointee_type()?,
-                    )),
-                    _ => None,
-                }
-            }
+            )) if typing.declares(name.as_str()) => Some((
+                SurfaceArray::Name(name.clone()),
+                typing
+                    .binding_click_type(name.as_str())?
+                    .interface_type()?
+                    .to_kernel_type()
+                    .pointee_type()?,
+            )),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),

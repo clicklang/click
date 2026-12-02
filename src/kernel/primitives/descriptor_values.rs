@@ -551,7 +551,7 @@ enum StoredCondition {
 fn is_literal_or_variable(term: &OldMachineTerm) -> bool {
     matches!(
         term,
-        OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_)
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_)
     )
 }
 
@@ -644,7 +644,7 @@ fn written_arithmetic_operand(
                         *variable,
                     ));
                 }
-                OldMachineTerm::Constant { .. } | OldMachineTerm::SharedLeaf(_) => {
+                OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::SharedLeaf(_) => {
                     operands.push(import.machine(result, term))
                 }
                 _ => return None,
@@ -724,7 +724,7 @@ fn written_machine_comparison(
 fn is_written_scalar_atom(word: &OldMachineTerm) -> bool {
     match word {
         OldMachineTerm::Variable(_) => true,
-        OldMachineTerm::Constant { format, bits } => *bits <= format.format().mask(),
+        OldMachineTerm::RetainedLiteral(_) => true,
         _ => false,
     }
 }
@@ -1435,15 +1435,9 @@ impl StoredConditionTerm {
         left: OldMachineTerm,
         right: OldMachineTerm,
     ) -> Self {
-        if let [
-            OldMachineTerm::Constant { format: a, bits: x },
-            OldMachineTerm::Constant { format: b, bits: y },
-        ] = [&left, &right]
-            && let Some(value) = KernelMachineLiteral::from_term_bits(*a, *x).compare_at(
-                format,
-                relation,
-                &KernelMachineLiteral::from_term_bits(*b, *y),
-            )
+        if let [Some(a), Some(b)] =
+            [&left, &right].map(|word| MachineOperandView::from(word).written_literal())
+            && let Some(value) = a.compare_at(format, relation, &b)
         {
             return Self::constant(value);
         }
@@ -1468,15 +1462,9 @@ impl StoredConditionTerm {
         right: OldMachineTerm,
     ) -> Self {
         // A closed guard needs only its Boolean result in the store.
-        if let [
-            OldMachineTerm::Constant { format: a, bits: x },
-            OldMachineTerm::Constant { format: b, bits: y },
-        ] = [&left, &right]
-            && let Some(value) = KernelMachineLiteral::from_term_bits(*a, *x).overflows(
-                format,
-                op,
-                &KernelMachineLiteral::from_term_bits(*b, *y),
-            )
+        if let [Some(a), Some(b)] =
+            [&left, &right].map(|word| MachineOperandView::from(word).written_literal())
+            && let Some(value) = a.overflows(format, op, &b)
         {
             return Self::constant(value);
         }

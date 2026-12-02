@@ -446,6 +446,13 @@ A chain `b + 1 + 2 + ...` of literal addends on a base with no pointer
 element elaborates to `SurfaceTerm::AddChain`, the base and its addends in
 source order, which lowering builds iteratively as native additions, as the
 Syntax lowering does, so a long chain needs no deep stack.
+A native `match` that an Integer `match` would type elaborates to
+`SurfaceTerm::NativeMatch`: each arm's body a native term elaborated with its
+bindings at its variant's field types, and, per arm, whether its body is
+written as a leaf (a literal, a name or a value). Lowering reads it as the
+Syntax lowering does: a constructor scrutinee selects its arm when some arm
+is no leaf, and otherwise unless every lowered arm is a pure `int32`; this
+selection reads the lowered scrutinee, a rewrite of the kernel term.
 A native `if c { a } else { b }` elaborates to `SurfaceTerm::NativeIf`: the
 condition a clause where the term is, and native branches.
 A negated literal `-n` elaborates to `SurfaceTerm::Negate` over the literal

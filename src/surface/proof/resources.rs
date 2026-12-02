@@ -6,11 +6,9 @@ mod scaling_tests {
 }
 use crate::kernel::ExecutionFactSource;
 use crate::kernel::ResourceInstance;
+use crate::kernel::constant_u32;
 use crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, StoredConditionTerm};
-use crate::kernel::{
-    bits32_constant, constant_u32, int32_constant, int64_constant, uint64_constant,
-};
 use crate::surface::proof::execution_planning::refuse_or_record_open_obligation;
 use crate::surface::proof_diagnostics::render::{
     render_resource_fact_diagnostic, render_resource_facts_diagnostic,
@@ -5331,8 +5329,14 @@ pub(super) fn is_requirement_literal(
 ) -> bool {
     format.format().bits() <= 64
         && matches!(
-            word.written_input_view().literal(),
-            Some(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_))
+            word.written_input_view().written_literal_bits(),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32
+                    | crate::kernel::MachineIntegerType::Int64
+                    | crate::kernel::MachineIntegerType::UInt64,
+                _
+            ))
         )
 }
 
@@ -5537,17 +5541,24 @@ fn materialize_composite_resource_cells_from_state(
         return memory;
     }
     // Only signed constant spans have the bounded cell-materialization rule.
-    let Some((int32_constant!(start), bits32_constant!(end))) = range.int32_bounds() else {
+    let Some((start, end)) = range.int32_bounds() else {
         return memory;
     };
-    if constant_u32(*end) < constant_u32(*start) {
+    let (Some((crate::kernel::MachineIntegerType::Int32, start)), Some(end)) = (
+        start.written_literal_bits(),
+        crate::kernel::MachineOperandView::from(end).written_word32(),
+    ) else {
+        return memory;
+    };
+    let start = constant_u32(start);
+    if end < start {
         return memory;
     }
 
     // Observe complete typed fields. In particular, an eight-byte pointer read
     // cannot reuse two independently named four-byte integer observations.
     if let Some(layout) = crate::surface::lowering::object_segment_layout(parameters, segment)
-        && constant_u32(*start) == 0
+        && start == 0
     {
         for field in layout.fields().values() {
             memory = crate::surface::lowering::visit_struct_field_cells(
@@ -5582,10 +5593,10 @@ fn materialize_composite_resource_cells_from_state(
         crate::surface::lowering::declared_segment_observation_count(segment)
     {
         let width = segment_type.byte_width();
-        let Some(first_byte) = constant_u32(*start).checked_mul(element_width) else {
+        let Some(first_byte) = start.checked_mul(element_width) else {
             return memory;
         };
-        let Some(end_byte) = constant_u32(*end).checked_mul(element_width) else {
+        let Some(end_byte) = end.checked_mul(element_width) else {
             return memory;
         };
         if !first_byte.is_multiple_of(width) {
@@ -5600,7 +5611,7 @@ fn materialize_composite_resource_cells_from_state(
         }
         (width, first, last)
     } else {
-        (element_width, constant_u32(*start), constant_u32(*end))
+        (element_width, start, end)
     };
     // Keep typed reads at their physical stride. A narrower byte/word view
     // does not authorize overlapping whole-pointer observations.
@@ -6872,8 +6883,9 @@ mod fold_quantity_activity_tests {
                 (i32::MIN as u32, (false, false)),
                 (u32::MAX, (false, false)),
             ] {
+                let count = value.into();
                 let (activity, work) = crate::instrumentation::measure_deterministic_work(|| {
-                    fold_resource_quantity_activity(&value.into(), &assumptions)
+                    fold_resource_quantity_activity(&count, &assumptions)
                 });
                 assert_eq!(activity, expected);
                 assert_eq!(

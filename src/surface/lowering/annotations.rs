@@ -655,13 +655,31 @@ fn constructor_arm_environment(
     arms: &[crate::surface::AlgebraicMatchArm],
     environment: &SpecElaborationContext,
 ) -> Option<(usize, SpecElaborationContext)> {
+    constructor_arm_scope(
+        scrutinee,
+        arms.iter()
+            .map(|arm| (arm.variant.as_str(), arm.bindings.as_slice())),
+        environment,
+    )
+}
+
+/// The arm, of arms given by variant and bindings, a constructor scrutinee
+/// selects, and its bindings bound to the constructor's fields.
+fn constructor_arm_scope<'a>(
+    scrutinee: &SpecAlgebraicExpression,
+    mut arms: impl Iterator<Item = (&'a str, &'a [SurfaceBinder])>,
+    environment: &SpecElaborationContext,
+) -> Option<(usize, SpecElaborationContext)> {
     let SpecAlgebraicExpressionNode::Constructor { variant, fields } = &scrutinee.node else {
         return None;
     };
-    let index = arms.iter().position(|arm| arm.variant == *variant)?;
+    let (index, (_, bindings)) = arms
+        .by_ref()
+        .enumerate()
+        .find(|(_, (arm_variant, _))| *arm_variant == variant.as_str())?;
     Some((
         index,
-        constructor_match_scope(environment, &arms[index].bindings, fields),
+        constructor_match_scope(environment, bindings, fields),
     ))
 }
 

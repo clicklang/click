@@ -1,8 +1,8 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant};
 
 /// Only conclusions can contribute order facts; implication guards cannot.
 /// Reject non-arithmetic universals before considering their finite domain.
@@ -1313,7 +1313,7 @@ impl SelectedFacts<'_> {
             )) => incremented
                 .add_const_base(1)
                 .and_then(|base| {
-                    let bits32_constant!(goal_bits) = goal_upper else {
+                    let Some(goal_bits) = &goal_upper.written_word32_bits() else {
                         return None;
                     };
                     self.signed_order_bound_views(MachineOperandView::Old(&base))
@@ -1473,17 +1473,19 @@ impl SelectedFacts<'_> {
                 (MachineIntegerType::Int32, CompareRelation::LessThan, [lower, value])
                 | (MachineIntegerType::Int32, CompareRelation::GreaterThan, [value, lower]),
             ) => match lower {
-                bits32_constant!(lower_bits) => (constant_u32(*lower_bits) as i32)
-                    .checked_add(1)
-                    .and_then(|successor| {
-                        self.exact_direct_order_step(
-                            &OldMachineTerm::constant(successor as u32),
-                            value,
-                            false,
-                        )
-                    })
-                    .map(Box::new)
-                    .map(AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt),
+                literal_word if let Some(lower_bits) = &literal_word.written_word32_bits() => {
+                    (constant_u32(*lower_bits) as i32)
+                        .checked_add(1)
+                        .and_then(|successor| {
+                            self.exact_direct_order_step(
+                                &OldMachineTerm::constant(successor as u32),
+                                value,
+                                false,
+                            )
+                        })
+                        .map(Box::new)
+                        .map(AtomicPropositionDerivationEvidence::Int32SuccessorLeImpliesLt)
+                }
                 _ => None,
             },
             _ => None,
@@ -1491,7 +1493,7 @@ impl SelectedFacts<'_> {
         let constant_lower_bound_weakening_evidence = match written_machine {
             Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [goal_lower, value])) => {
                 match goal_lower {
-                    bits32_constant!(goal_bits) => self
+                    literal_word if let Some(goal_bits) = &literal_word.written_word32_bits() => self
                         .signed_order_bound_views(MachineOperandView::Old(value))
                         .find_map(|(fact_endpoint, candidate, strict, forward)| {
                             let candidate_bits = candidate.written_word32()?;
@@ -1517,15 +1519,19 @@ impl SelectedFacts<'_> {
         let negated_strict_successor_bound_evidence = match written_machine {
             Some((MachineIntegerType::Int32, CompareRelation::GreaterEqual, [value, lower])) => {
                 match lower {
-                    bits32_constant!(lower_bits) => (constant_u32(*lower_bits) as i32)
-                        .checked_add(1)
-                        .and_then(|upper| {
-                            let upper = OldMachineTerm::constant(upper as u32);
-                            let premise = Proposition::condition_is(
-                                StoredConditionTerm::signed_less_than(value.clone(), upper.clone()),
-                                false,
-                            );
-                            self.contains_assumed_exact(&premise).then(|| {
+                    literal_word if let Some(lower_bits) = &literal_word.written_word32_bits() => {
+                        (constant_u32(*lower_bits) as i32)
+                            .checked_add(1)
+                            .and_then(|upper| {
+                                let upper = OldMachineTerm::constant(upper as u32);
+                                let premise = Proposition::condition_is(
+                                    StoredConditionTerm::signed_less_than(
+                                        value.clone(),
+                                        upper.clone(),
+                                    ),
+                                    false,
+                                );
+                                self.contains_assumed_exact(&premise).then(|| {
                             AtomicPropositionDerivationEvidence::Int32NegatedStrictSuccessorBound(
                                 Box::new(SignedOrderDerivationStep::from_views(
                                     MachineOperandView::Old(&upper),
@@ -1535,7 +1541,8 @@ impl SelectedFacts<'_> {
                                 )),
                             )
                         })
-                        }),
+                            })
+                    }
                     _ => None,
                 }
             }
@@ -1994,8 +2001,17 @@ impl SelectedFacts<'_> {
                 return false;
             };
             let premise_upper = step.upper_view().literal();
-            let (Some(int32_constant!(premise_bits)), bits32_constant!(goal_bits)) =
-                (premise_upper.as_ref(), goal_upper)
+            let (
+                Some((crate::kernel::MachineIntegerType::Int32, premise_bits)),
+                Some((
+                    crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                    goal_bits,
+                )),
+            ) = (
+                &(premise_upper.as_ref()).and_then(|word| word.written_literal_bits()),
+                &goal_upper.written_literal_bits(),
+            )
             else {
                 return false;
             };
@@ -2188,7 +2204,7 @@ impl SelectedFacts<'_> {
             else {
                 return false;
             };
-            let bits32_constant!(lower_bits) = lower else {
+            let Some(lower_bits) = &lower.written_word32_bits() else {
                 return false;
             };
             let Some(successor_bits) = (constant_u32(*lower_bits) as i32).checked_add(1) else {
@@ -2212,8 +2228,17 @@ impl SelectedFacts<'_> {
                 return false;
             };
             let premise_lower = step.lower_view().literal();
-            let (int32_constant!(goal_bits), Some(bits32_constant!(premise_bits))) =
-                (goal_lower, premise_lower.as_ref())
+            let (
+                Some((crate::kernel::MachineIntegerType::Int32, goal_bits)),
+                Some((
+                    crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                    premise_bits,
+                )),
+            ) = (
+                &goal_lower.written_literal_bits(),
+                &(premise_lower.as_ref()).and_then(|word| word.written_literal_bits()),
+            )
             else {
                 return false;
             };
@@ -2234,7 +2259,7 @@ impl SelectedFacts<'_> {
             else {
                 return false;
             };
-            let bits32_constant!(lower_bits) = lower else {
+            let Some(lower_bits) = &lower.written_word32_bits() else {
                 return false;
             };
             let Some(upper_bits) = (constant_u32(*lower_bits) as i32).checked_add(1) else {
@@ -3968,12 +3993,18 @@ impl PureFactContext {
         // Check a literal bound before registering a possibly large model
         // getter on the other side. The equality judgments are unchanged;
         // a mismatched bound makes visiting that payload unnecessary.
-        let (first_fact, first_target, second_fact, second_target) =
-            if matches!(fact_right, bits32_constant!(_)) {
-                (fact_right, target_right, fact_left, target_left)
-            } else {
-                (fact_left, target_left, fact_right, target_right)
-            };
+        let (first_fact, first_target, second_fact, second_target) = if matches!(
+            fact_right.written_literal_bits(),
+            Some((
+                crate::kernel::MachineIntegerType::Int32
+                    | crate::kernel::MachineIntegerType::UInt32,
+                _
+            ))
+        ) {
+            (fact_right, target_right, fact_left, target_left)
+        } else {
+            (fact_left, target_left, fact_right, target_right)
+        };
         self.bitvector_terms_equal_for_transport(first_fact, first_target)
             && self.bitvector_terms_equal_for_transport(second_fact, second_target)
     }
@@ -4803,6 +4834,8 @@ impl PureFactContext {
             }
         }
 
+        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
         /// The component label of one key, walking its equality-graph
         /// component on first use. A key with no equality fact becomes its
         /// own singleton, and a component no relevant term touches is never
@@ -4810,62 +4843,63 @@ impl PureFactContext {
         fn key_component(
             key: OldMachineTerm,
             equality_graph: &crate::kernel::equality_graph::EqualityGraph,
-            class_of_key: &mut BTreeMap<OldMachineTerm, usize>,
+            class_of_key: &mut BTreeMap<ScalarStorageKey, usize>,
             next_class: &mut usize,
         ) -> usize {
-            if let Some(class) = class_of_key.get(&key) {
+            let lookup = ScalarStorageKey::native(&key);
+            if let Some(class) = class_of_key.get(&lookup) {
                 return *class;
             }
             let class = *next_class;
             *next_class += 1;
             let members = equality_graph.scalar_evidence_class(&key);
-            for term in std::iter::once(key).chain(members) {
+            crate::instrumentation::record_deterministic_work(1);
+            class_of_key.insert(lookup, class);
+            for term in members {
                 crate::instrumentation::record_deterministic_work(1);
-                class_of_key.insert(term, class);
+                class_of_key.insert(ScalarStorageKey::native(&term), class);
             }
             class
         }
 
         let equality_index = &self.equality_graph;
-        let mut class_of_key = BTreeMap::<OldMachineTerm, usize>::new();
+        let mut class_of_key = BTreeMap::<ScalarStorageKey, usize>::new();
         let mut next_class = 0usize;
         let mut merged = ClassMerge(Vec::new());
-        let mut registered = BTreeMap::<OldMachineTerm, usize>::new();
-        {
-            let order_endpoints = order_facts
-                .iter()
-                .flat_map(|(left, right, _)| [left, right]);
-            let equal_sides = equal_facts.iter().flat_map(|(left, right)| [left, right]);
-            for term in order_endpoints.chain(equal_sides) {
-                if registered.contains_key(term) {
-                    continue;
-                }
-                crate::instrumentation::record_deterministic_work(1);
-                let bucket_key = order_endpoint_key(term);
-                let graph_component = key_component(
-                    equality_graph_term_key(term),
-                    equality_index,
-                    &mut class_of_key,
-                    &mut next_class,
-                );
-                let bucket_component = key_component(
-                    bucket_key,
-                    equality_index,
-                    &mut class_of_key,
-                    &mut next_class,
-                );
-                merged.union(graph_component, bucket_component);
-                registered.insert(term.clone(), bucket_component);
-            }
+        let mut registered = BTreeMap::<ScalarStorageKey, usize>::new();
+        let mut register = |term: &OldMachineTerm| {
+            *registered
+                .entry(ScalarStorageKey::native(term))
+                .or_insert_with(|| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let graph_component = key_component(
+                        equality_graph_term_key(term),
+                        equality_index,
+                        &mut class_of_key,
+                        &mut next_class,
+                    );
+                    let bucket_component = key_component(
+                        order_endpoint_key(term),
+                        equality_index,
+                        &mut class_of_key,
+                        &mut next_class,
+                    );
+                    merged.union(graph_component, bucket_component);
+                    bucket_component
+                })
+        };
+        let mut order_classes: Vec<_> = order_facts
+            .iter()
+            .map(|(left, right, _)| (register(left), register(right)))
+            .collect();
+        for (left, right) in &equal_facts {
+            register(left);
+            register(right);
         }
-        let final_class = registered
-            .iter()
-            .map(|(term, component)| (term.clone(), merged.find(*component)))
-            .collect::<BTreeMap<_, _>>();
-        let order_classes = order_facts
-            .iter()
-            .map(|(left, right, _)| (final_class[left], final_class[right]))
-            .collect::<Vec<_>>();
+        for (left, right) in &mut order_classes {
+            *left = merged.find(*left);
+            *right = merged.find(*right);
+        }
         drop(class_timing);
 
         let order_conflict_timing = crate::instrumentation::OperationTiming::new(
@@ -4930,7 +4964,7 @@ pub(super) fn collect_order_index_add_terms(
                 pending.push(right);
                 pending.push(left);
             }
-            bits32_constant!(value) => {
+            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
                 *constant = constant.wrapping_add(constant_u32(*value));
             }
             term => terms.push(term.clone()),

@@ -23,12 +23,9 @@ fn direct_view_source_index_builds_once_and_queries_without_scanning() {
             DirectViewInputs::new(&requirements)
         });
         assert_eq!(build_work, requirements.len());
+        let queries = [size - 1, size, size + 1].map(segment);
         let (selected, lookup_work) = crate::instrumentation::measure_deterministic_work(|| {
-            [
-                index.lookup(&segment(size - 1)),
-                index.lookup(&segment(size)),
-                index.lookup(&segment(size + 1)),
-            ]
+            queries.each_ref().map(|query| index.lookup(query))
         });
         assert_eq!(selected, [Some(Some(size as usize - 1)), Some(None), None]);
         assert_eq!(lookup_work, 3);

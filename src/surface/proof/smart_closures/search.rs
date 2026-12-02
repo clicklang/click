@@ -1647,7 +1647,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             match term {
                 binary_term!(Int32, Add, base, delta)
                 | binary_term!(Int32, Subtract, base, delta)
-                    if matches!(delta.as_ref(), bits32_constant!(value) if constant_u32(*value) != 0) =>
+                    if matches!(&delta.as_ref().written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32, value)) if constant_u32(*value) != 0) =>
                 {
                     Some(base)
                 }
@@ -1694,8 +1694,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return false;
         };
         let assumptions = search_input.facts().assumptions();
-        let literal =
-            |term: &OldMachineTerm| matches!(term, bits32_constant!(_) | int64_constant!(_));
+        let literal = |term: &OldMachineTerm| {
+            matches!(
+                term.written_literal_bits(),
+                Some((
+                    crate::kernel::MachineIntegerType::Int32
+                        | crate::kernel::MachineIntegerType::UInt32,
+                    _
+                )) | Some((crate::kernel::MachineIntegerType::Int64, _))
+            )
+        };
         // A closed comparison, which lowering retains, is false whatever the
         // facts: like the goal `false`, only a refutation of the context
         // proves it, which the strategies after this one search for.
@@ -9664,13 +9672,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 | ProgramValue::Int64(term)
                 | ProgramValue::UInt64(term)
                 | ProgramValue::Bool(term)
-                if matches!(
-                    term,
-                    bits32_constant!(_)
-                        | int64_constant!(_)
-                        | uint64_constant!(_)
-                )
-        );
+                if crate::kernel::MachineOperandView::from(term).is_written_word_literal());
         let variable = match field {
             ProgramValue::Int32(term)
             | ProgramValue::UInt32(term)
@@ -10472,8 +10474,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 continue;
             }
             if !strict
-                && !matches!(other, bits32_constant!(constant)
-                    if (constant_u32(constant) as i32) < i32::MAX)
+                && !matches!(other.written_literal_bits(), Some((crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32, constant)) if (constant_u32(constant) as i32) < i32::MAX)
             {
                 continue;
             }
@@ -11263,10 +11264,17 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             } else {
                 continue;
             };
-            let bits32_constant!(value) = literal else {
+            let Some(value) = &literal.written_word32_bits() else {
                 continue;
             };
-            if matches!(operand, bits32_constant!(_)) {
+            if matches!(
+                operand.written_literal_bits(),
+                Some((
+                    crate::kernel::MachineIntegerType::Int32
+                        | crate::kernel::MachineIntegerType::UInt32,
+                    _
+                ))
+            ) {
                 continue;
             }
             let surface = SyntaxProposition::Comparison {
@@ -11553,7 +11561,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             CompareRelation::LessEqual => false,
             _ => return None,
         };
-        let bits32_constant!(goal_bits) = goal_bound else {
+        let Some(goal_bits) = &goal_bound.written_word32_bits() else {
             return None;
         };
         let goal_constant = constant_u32(*goal_bits) as i32;
@@ -11581,7 +11589,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 continue;
             }
-            let bits32_constant!(bits) = bound else {
+            let Some(bits) = &bound.written_word32_bits() else {
                 continue;
             };
             let constant = constant_u32(*bits) as i32;
@@ -11939,7 +11947,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             } else {
                 continue;
             };
-            let bits32_constant!(bits) = selected_constant else {
+            let Some(bits) = &selected_constant.written_word32_bits() else {
                 continue;
             };
             if (constant_u32(*bits) as i32) < 0 {
@@ -12799,17 +12807,31 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             for surface in surfaces {
                 for value in candidate_values.iter() {
                     let argument = match value {
-                        bits32_constant!(bits) => {
+                        word if let Some(bits) =
+                            crate::kernel::MachineOperandView::from(word).written_word32() =>
+                        {
                             Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                                ProgramValue::Int32(OldMachineTerm::constant(constant_u32(*bits))),
+                                ProgramValue::Int32(OldMachineTerm::constant(bits)),
                             )))
                         }
-                        uint64_constant!(_) => Some(SyntaxTerm::ProgramExpression(
-                            ProgramExpression::value(ProgramValue::UInt64(value.clone())),
-                        )),
-                        int64_constant!(_) => Some(SyntaxTerm::ProgramExpression(
-                            ProgramExpression::value(ProgramValue::Int64(value.clone())),
-                        )),
+                        word if matches!(
+                            word.written_literal_bits(),
+                            Some((crate::kernel::MachineIntegerType::UInt64, _))
+                        ) =>
+                        {
+                            Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                ProgramValue::UInt64(value.clone()),
+                            )))
+                        }
+                        word if matches!(
+                            word.written_literal_bits(),
+                            Some((crate::kernel::MachineIntegerType::Int64, _))
+                        ) =>
+                        {
+                            Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                                ProgramValue::Int64(value.clone()),
+                            )))
+                        }
                         OldMachineTerm::Variable(variable) => {
                             let Some(goal) = search_input.proposition_obligation() else {
                                 continue;

@@ -3,7 +3,6 @@
 //! matches select occurrences; the existing judgments check every occurrence.
 use super::super::resource_algebra::{insert_resource_index_entry, remove_resource_index_entry};
 use super::*;
-use crate::kernel::{bits32_constant, int64_constant};
 
 type Key = (AddressBase, u64);
 
@@ -93,7 +92,14 @@ fn plain_origin(mut offset: &AddressOffset) -> bool {
                 let value = index.operand_view();
                 return value.variable().is_some()
                     || value.literal().is_some_and(|literal| {
-                        matches!(literal, bits32_constant!(_) | int64_constant!(_))
+                        matches!(
+                            literal.written_literal_bits(),
+                            Some((
+                                crate::kernel::MachineIntegerType::Int32
+                                    | crate::kernel::MachineIntegerType::UInt32,
+                                _
+                            )) | Some((crate::kernel::MachineIntegerType::Int64, _))
+                        )
                     });
             }
             OffsetView::Add(left, right) => {

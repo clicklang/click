@@ -9,10 +9,7 @@ use crate::kernel::{
     CompareRelation, IntegerComparisonOperator, MachineOperandView, OverflowOperation,
 };
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
 #[test]
 fn refuted_disjunction_requires_the_source_and_every_exact_negation() {
@@ -7973,9 +7970,21 @@ fn unsigned_u16_packing_bridges_match_disjoint_fields_and_retain_both_bounds() {
     use num_bigint::BigInt;
     fn word(term: &OldMachineTerm) -> u64 {
         match term {
-            bits32_constant!(value) => u64::from(constant_u32(*value)),
-            uint64_constant!(value) => constant_u64(*value),
-            int64_constant!(value) => constant_i64(*value) as u64,
+            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+                u64::from(constant_u32(*value))
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::UInt64, value)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                constant_u64(*value)
+            }
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int64, value)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                constant_i64(*value) as u64
+            }
             binary_term!(Bits32, BitwiseOr, a, b)
             | OldMachineTerm::Binary {
                 format: MachineIntegerType::UInt64,
@@ -8133,7 +8142,12 @@ fn model_fact_restriction_keeps_only_selected_graph_support() {
 fn uint32_unpacking_rules_retain_bounds_and_recover_all_word_bits() {
     fn evaluate(term: &OldMachineTerm) -> u32 {
         match term {
-            int32_constant!(value) => constant_u32(*value),
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                constant_u32(*value)
+            }
             binary_term!(Int32, BitwiseOr, left, right) => evaluate(left) | evaluate(right),
             binary_term!(Int32, BitwiseAnd, left, right) => evaluate(left) & evaluate(right),
             binary_term!(Int32, ShiftLeft, left, right) => {

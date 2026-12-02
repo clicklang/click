@@ -451,10 +451,7 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
         crate::kernel::StoredConditionTerm::machine_compare(
             M::UInt8,
             crate::kernel::CompareRelation::LessEqual,
-            OldMachineTerm::Constant {
-                format: M::UInt8,
-                bits: 48,
-            },
+            OldMachineTerm::literal_word(M::UInt8, 48),
             OldMachineTerm::ClickFunctionApplication {
                 name: "decimal_digit".into(),
                 arguments: vec![PureFunctionArgument::SharedMachine(index)],

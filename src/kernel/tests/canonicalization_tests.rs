@@ -79,7 +79,7 @@ fn collect_offset_load_variables_from_term(
 ) {
     match term {
         OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
-        OldMachineTerm::Constant { .. } | OldMachineTerm::Variable(_) => {}
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
         OldMachineTerm::MemoryLoad(_, pointer, _) => {
             collect_offset_load_variables_from_offset(&pointer.offset.clone(), load_variables);
         }
@@ -156,7 +156,7 @@ fn assert_scaled_index_free_of_raw_loads(
 ) {
     match term {
         OldMachineTerm::SharedLeaf(_) | OldMachineTerm::PureApplicationCount(_) => {}
-        OldMachineTerm::Constant { .. } => {}
+        OldMachineTerm::RetainedLiteral(_) => {}
         OldMachineTerm::Variable(variable) => {
             if crate::kernel::is_load_variable(variable) {
                 load_variables.insert(*variable);

@@ -20,10 +20,7 @@ use crate::kernel::{
     WrittenPointerEquality,
 };
 use crate::kernel::{MachineCastSpelling, cast_term};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint32_constant, uint64_constant,
-};
+use crate::kernel::{constant_i64, constant_u32, constant_u64};
 use std::borrow::Cow;
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
@@ -2682,12 +2679,7 @@ fn hash_memory_blind_predicate<H: std::hash::Hasher>(condition: &OldConditionTer
 
 fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hasher: &mut H) {
     std::hash::Hash::hash(&std::mem::discriminant(term), hasher);
-    // One variant spells every constant, so its format is hashed as the
-    // constant shapes' discriminants were.
-    if let OldMachineTerm::Constant { format, .. } = term {
-        std::hash::Hash::hash(format, hasher);
-    }
-    // So is a conversion's spelling, as the per-pair variants were.
+    // Keep the distinct per-pair conversion spellings.
     if let OldMachineTerm::Cast { spelling, .. } = term {
         std::hash::Hash::hash(spelling, hasher);
     }
@@ -2711,14 +2703,23 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
             );
         }
 
-        int32_constant!(value) => std::hash::Hash::hash(&constant_u32(*value), hasher),
-        uint32_constant!(value) => {
-            std::hash::Hash::hash("uint32", hasher);
-            std::hash::Hash::hash(&constant_u32(*value), hasher)
+        OldMachineTerm::RetainedLiteral(leaf) => {
+            use crate::kernel::MachineIntegerType as M;
+            use std::hash::Hash;
+            let (format, bits) = leaf.literal_bits();
+            format.hash(hasher);
+            match format {
+                M::Int32 => constant_u32(bits).hash(hasher),
+                M::UInt32 => {
+                    "uint32".hash(hasher);
+                    constant_u32(bits).hash(hasher)
+                }
+                M::Int64 => constant_i64(bits).hash(hasher),
+                M::UInt64 => constant_u64(bits).hash(hasher),
+                _ => term.as_machine_constant().hash(hasher),
+            }
         }
-        int64_constant!(value) => std::hash::Hash::hash(&constant_i64(*value), hasher),
-        uint64_constant!(value) => std::hash::Hash::hash(&constant_u64(*value), hasher),
-        native_constant!(_, _) => std::hash::Hash::hash(&term.as_machine_constant(), hasher),
+
         OldMachineTerm::Variable(variable) => std::hash::Hash::hash(variable, hasher),
         OldMachineTerm::MemoryLoad(_, pointer, kind) => {
             std::hash::Hash::hash(kind, hasher);
@@ -2937,11 +2938,7 @@ fn collect_bitvector_memory_load_keys(
 ) {
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
-        bits32_constant!(_)
-        | OldMachineTerm::Variable(_)
-        | int64_constant!(_)
-        | uint64_constant!(_)
-        | native_constant!(_, _) => {}
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {}
         OldMachineTerm::MemoryLoad(_, pointer, kind) => {
             // Integer reads name fixed versions, just as the former reserved
             // variables did. This legacy load-time transport index is only
@@ -3318,11 +3315,7 @@ fn collect_bitvector_memory_loads_with_width(
             seen_integers,
         ),
 
-        bits32_constant!(_)
-        | OldMachineTerm::Variable(_)
-        | int64_constant!(_)
-        | uint64_constant!(_)
-        | native_constant!(_, _) => Ok(()),
+        OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => Ok(()),
         OldMachineTerm::MemoryLoad(..) => collect_memory_read_descriptor(
             MachineOperandView::Old(term),
             current_memory,
@@ -11386,11 +11379,11 @@ pub(in crate::kernel) fn affine_bitvector_difference_constant(
 fn collect_affine_bitvector_terms(
     term: &OldMachineTerm,
     coefficient: i64,
-    terms: &mut BTreeMap<OldMachineTerm, i64>,
+    terms: &mut BTreeMap<crate::kernel::execution_value::storage_keys::ScalarStorageKey, i64>,
     constant: &mut i64,
 ) -> Option<()> {
     match term {
-        bits32_constant!(value) => {
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
             *constant = constant
                 .checked_add(coefficient.checked_mul(i64::from(constant_u32(*value) as i32))?)?;
         }
@@ -11426,7 +11419,11 @@ fn collect_affine_bitvector_terms(
             // stays assumption-free and check-identical because the
             // canonical form is deterministic.
             let current = terms
-                .entry(crate::kernel::eval::canonical_term(atom))
+                .entry(
+                    crate::kernel::execution_value::storage_keys::ScalarStorageKey::native(
+                        &crate::kernel::eval::canonical_term(atom),
+                    ),
+                )
                 .or_default();
             *current = current.checked_add(coefficient)?;
         }
@@ -15875,6 +15872,18 @@ pub(in crate::kernel) fn index_binary(
     right: MachineOperandView<'_>,
 ) -> SharedMachineIntegerTerm {
     if let (Some(left), Some(right)) = (left.word32_constant(), right.word32_constant()) {
+        let bits = match op {
+            MachineBinaryOp::Add => Some(left.wrapping_add(right)),
+            MachineBinaryOp::Subtract => Some(left.wrapping_sub(right)),
+            _ => None,
+        };
+        if let Some(bits) = bits {
+            return SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::Int32,
+                KernelTerm::int32_literal(bits),
+            )
+            .expect("word index");
+        }
         return SharedMachineIntegerTerm::intern(
             MachineIntegerType::Int32,
             OldMachineTerm::machine_binary(

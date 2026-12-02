@@ -4,7 +4,6 @@ use crate::kernel::CompareRelation;
 use crate::kernel::binary_term;
 use crate::kernel::{MachineIntegerType, MachineOperandView, MachineUnaryOp, OverflowOperation};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, int64_constant, uint64_constant};
 
 pub(in crate::surface::proof) fn explicit_loop_preservation_tactics(
     clause: &StructuralClause,
@@ -770,8 +769,13 @@ pub(in crate::surface) enum StatementPrerequisitePolicy {
 const SOURCE_CAPABILITY_MAX_NODES: usize = 4096;
 
 fn is_one_byte_external_range(bytes: &OldMachineTerm) -> bool {
-    matches!(bytes, bits32_constant!(1))
-        || matches!(bytes, binary_term!(Int32, Subtract, end, start)
+    matches!(
+        bytes.written_literal_bits(),
+        Some((
+            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
+            1
+        ))
+    ) || matches!(bytes, binary_term!(Int32, Subtract, end, start)
             if end.as_ref() == &OldMachineTerm::add(start.as_ref().clone(), OldMachineTerm::constant(1)))
 }
 
@@ -1082,10 +1086,7 @@ pub(in crate::surface) fn source_backed_requirement_is_supported(
                     )) = view.unary()
                     {
                         work.push(Work::Machine(child));
-                    } else if !matches!(
-                        view.literal(),
-                        Some(bits32_constant!(_) | int64_constant!(_) | uint64_constant!(_))
-                    ) {
+                    } else if !view.is_written_word_literal() {
                         return Ok(false);
                     }
                 }

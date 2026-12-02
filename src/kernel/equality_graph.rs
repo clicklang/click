@@ -1806,7 +1806,7 @@ impl EqualityGraph {
         // Arithmetic literals and ordinary binders cannot name a read or an
         // address. Only enqueue children that the pointer walk can register.
         let machine_child = |term: &'a OldMachineTerm| match term {
-            OldMachineTerm::Constant { .. } => None,
+            OldMachineTerm::RetainedLiteral(_) => None,
             OldMachineTerm::Variable(variable) if !crate::kernel::is_load_variable(variable) => {
                 None
             }
@@ -1814,6 +1814,15 @@ impl EqualityGraph {
         };
         let mut pending: Vec<_> = machine
             .into_iter()
+            // Only a variable in the reserved load range can name an address
+            // through a written machine leaf.
+            .filter(|operand| match operand.written_leaf() {
+                Some(crate::kernel::WrittenMachineLeaf::Variable(id)) => {
+                    crate::kernel::is_load_variable(&id)
+                }
+                Some(_) => false,
+                None => true,
+            })
             .map(|operand| match operand {
                 MachineOperandView::Old(term) => Work::Machine(term),
                 MachineOperandView::Shared(term) => Work::SharedMachine(term),

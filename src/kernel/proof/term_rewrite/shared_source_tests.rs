@@ -22,7 +22,7 @@ fn retained_sources_match_native_syntax_without_export() {
         T::UInt64,
     ] {
         let variable = OldMachineTerm::Variable(Variable(992500));
-        let literal = OldMachineTerm::Constant { format, bits: 3 };
+        let literal = OldMachineTerm::literal_word(format, 3);
         let sum = OldMachineTerm::Binary {
             format,
             op: MachineBinaryOp::Add,

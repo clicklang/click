@@ -22,7 +22,7 @@ pub(crate) use completion::{
 use super::prelude::*;
 use super::spec::walk::{SpecNode, Visit, WalkBudget, Walked, walk_spec};
 use crate::kernel::binary_term;
-use crate::kernel::{bits32_constant, constant_u32};
+use crate::kernel::constant_u32;
 use std::sync::Arc;
 
 /// Charges `units` of termination work to the ambient deterministic-work
@@ -3938,9 +3938,13 @@ fn verified_loop_ranking_measures(
     (certified, unranked)
 }
 
-fn ranking_affine_form(term: &OldMachineTerm) -> (BTreeMap<OldMachineTerm, i64>, i64) {
+fn ranking_affine_form(
+    term: &OldMachineTerm,
+) -> (BTreeMap<crate::kernel::StoredMachineTerm, i64>, i64) {
     match term {
-        bits32_constant!(value) => (BTreeMap::new(), i64::from(constant_u32(*value) as i32)),
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
+            (BTreeMap::new(), i64::from(constant_u32(*value) as i32))
+        }
         binary_term!(Int32, Add, left, right) => {
             let (mut terms, constant) = ranking_affine_form(left);
             let (right_terms, right_constant) = ranking_affine_form(right);
@@ -4002,13 +4006,13 @@ fn ranking_affine_form(term: &OldMachineTerm) -> (BTreeMap<OldMachineTerm, i64>,
                 )
             } else {
                 let mut atom = BTreeMap::new();
-                atom.insert(term.clone(), 1);
+                atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
                 (atom, 0)
             }
         }
         _ => {
             let mut atom = BTreeMap::new();
-            atom.insert(term.clone(), 1);
+            atom.insert(crate::kernel::StoredMachineTerm::from(term.clone()), 1);
             (atom, 0)
         }
     }
@@ -4019,6 +4023,7 @@ fn canonical_ranking_term(term: &OldMachineTerm) -> OldMachineTerm {
     let mut result = OldMachineTerm::constant(0);
     for (term, coefficient) in terms {
         let magnitude = coefficient.unsigned_abs();
+        let term = term.old_form().clone();
         let factor = if magnitude == 1 {
             term
         } else {

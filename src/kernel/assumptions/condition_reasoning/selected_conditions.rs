@@ -2,8 +2,8 @@ use super::*;
 use crate::kernel::MachineOperandView as V;
 use crate::kernel::binary_node;
 use crate::kernel::cast_term;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{bits32_constant, constant_u32};
 
 /// Only these operand families are compared up to memory resolution.
 /// Every other condition is matched by its exact fact identity. The index
@@ -130,7 +130,7 @@ impl PureFactContext {
         value: bool,
     ) -> bool {
         let scalar_atom = |term: &OldMachineTerm| match term {
-            bits32_constant!(_) => true,
+            literal_word if literal_word.written_word32_bits().is_some() => true,
             OldMachineTerm::Variable(variable) => {
                 crate::kernel::eval::registered_load_for_variable(variable).is_none()
             }
@@ -753,7 +753,9 @@ impl SelectedFacts<'_> {
                     cast_term!(UInt32From64, wide) => self
                         .wide_constant_from_equalities(wide)
                         .map(|bits| bits as u32),
-                    bits32_constant!(bits) => Some(constant_u32(*bits)),
+                    literal_word if let Some(bits) = &literal_word.written_word32_bits() => {
+                        Some(constant_u32(*bits))
+                    }
                     _ => None,
                 };
                 if let (Some(left), Some(right)) =

@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::borrows::BorrowLedger;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{constant_u32, int32_constant};
 use std::sync::Arc;
 
 #[test]
@@ -134,7 +134,7 @@ fn whole_function_execution_resumes_a_direct_forward_goto_target() {
                     ..
                 },
                 ..
-            } if matches!(value.native().as_ref(), ProgramValue::Int32(int32_constant!(1)))
+            } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 1)))
         ),
         "{:?}",
         theorem.proposition()
@@ -1097,7 +1097,7 @@ fn int32_handler_does_not_run_on_normal_or_return_paths() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::Int32(int32_constant!(9)))
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 9)))
     ));
     let returning = program_try_catch_int32(
         program_return(crate::kernel::program_expression::int32_literal(3)),
@@ -1114,7 +1114,7 @@ fn int32_handler_does_not_run_on_normal_or_return_paths() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::Int32(int32_constant!(3)))
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 3)))
     ));
 }
 
@@ -1136,7 +1136,7 @@ fn throw_from_int32_handler_escapes_instead_of_being_recaught() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::Int32(int32_constant!(7)))
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7)))
     ));
 }
 
@@ -1189,7 +1189,7 @@ fn caught_throw_satisfies_a_nonthrowing_function_signature() {
                 ..
             },
             ..
-        } if matches!(value.native().as_ref(), ProgramValue::Int32(int32_constant!(7)))
+        } if matches!(value.native().as_ref(), ProgramValue::Int32(word) if word.written_literal_bits() == Some((crate::kernel::MachineIntegerType::Int32, 7)))
     ));
 }
 
@@ -1257,8 +1257,13 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
                     ..
                 } => {
                     let native = value.native();
-                    let ProgramValue::Int32(int32_constant!(bits)) = native.as_ref() else {
+                    let ProgramValue::Int32(word) = native.as_ref() else {
                         panic!("constant return");
+                    };
+                    let Some((crate::kernel::MachineIntegerType::Int32, bits)) =
+                        &word.written_literal_bits()
+                    else {
+                        panic!("expected int32 literal")
                     };
                     constant_u32(*bits)
                 }

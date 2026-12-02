@@ -1,8 +1,8 @@
 use super::*;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
 use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm, StoredConditionTerm};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::surface::planning::solve::plan_context_free_closer;
 
 pub(super) fn surface_logical_children(
@@ -250,7 +250,7 @@ pub(super) fn surface_implication_parts(
 }
 
 fn contract_expression_for_instantiation_value(value: &OldMachineTerm) -> Option<SyntaxTerm> {
-    let bits32_constant!(bits) = value else {
+    let Some(bits) = &value.written_word32_bits() else {
         return None;
     };
     Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
@@ -1779,7 +1779,7 @@ pub(super) fn rebased_viewability_restriction_steps(
     let is_zero = |value: &SyntaxTerm| {
         matches!(
             contract_expression_as_program_expression(value),
-            Some(ProgramExpression::Value(value)) if matches!(value.value().written_machine(), Some((MachineIntegerType::Int32 | MachineIntegerType::UInt64, word)) if matches!(word.written_input_view().literal(), Some(OldMachineTerm::Constant {bits:0,..})))
+            Some(ProgramExpression::Value(value)) if matches!(value.value().written_machine(), Some((MachineIntegerType::Int32 | MachineIntegerType::UInt64, word)) if matches!(word.written_input_view().written_literal_bits(), Some((_,0))))
         )
     };
     if !is_zero(zero) {
@@ -2220,7 +2220,15 @@ impl std::fmt::Debug for WrittenOperand<'_> {
 }
 impl<'a> WrittenOperand<'a> {
     fn bits32(self) -> Option<u32> {
-        let bits32_constant!(bits) = self.0.written_input_view().literal()? else {
+        let Some((
+            crate::kernel::MachineIntegerType::Int32 | crate::kernel::MachineIntegerType::UInt32,
+            bits,
+        )) = self
+            .0
+            .written_input_view()
+            .literal()?
+            .written_literal_bits()
+        else {
             return None;
         };
         Some(constant_u32(bits))
@@ -3088,10 +3096,8 @@ pub(super) fn uint64_increment_upper_bound_guard(goal: &Proposition) -> Option<P
     let Some([base, amount]) = left.binary(MachineIntegerType::UInt64, MachineBinaryOp::Add) else {
         return None;
     };
-    if !matches!(
-        amount.0.written_input_view().literal(),
-        Some(crate::kernel::uint64_constant!(1))
-    ) {
+    if !matches!(amount.0.written_input_view().literal(), Some(literal_word) if matches!(literal_word.written_literal_bits(), Some((crate::kernel::MachineIntegerType::UInt64, 1))))
+    {
         return None;
     }
     Some(Proposition::condition_is(
