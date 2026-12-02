@@ -5109,6 +5109,52 @@ fn charon_generic_boxes_verify_once_for_every_type() {
     }
 }
 
+const OWNED_GENERICS_SIDECAR: &str =
+    include_str!("../design/charon-trial/owned-generics/owned.click");
+
+// A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
+// from its caller and the box it returns holds it. At `u32` it is nothing.
+// A contract that also keeps `T(x)` for the caller is refused, and so is a
+// sidecar that bounds `T` by `Copy` in one function and not another.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: Rust owned generics fixture"]
+fn charon_owned_generics_move_what_a_value_owns() {
+    let p = Project::from_fixture("design/charon-trial/owned-generics");
+    let verify = |sidecar: &str| {
+        fs::write(p.root.join("borrow.click"), sidecar).unwrap();
+        let output = p.cli(&["verify"]);
+        (
+            output.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        )
+    };
+    let (verified, output) = verify(OWNED_GENERICS_SIDECAR);
+    assert!(verified, "{output}");
+    let produced = "    produces Box<T>(result);\n";
+    assert!(OWNED_GENERICS_SIDECAR.contains(produced));
+    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(
+        produced,
+        "    produces Box<T>(result);\n    produces T(x);\n",
+        1,
+    ));
+    assert!(
+        !verified && output.contains("owned_generics::boxed"),
+        "a box and its caller cannot both own what `x` owns: {output}"
+    );
+    let (verified, output) = verify(&format!(
+        "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::other<T: Copy>(x: T) -> T {{\n    ensures result == x;\n}}\n"
+    ));
+    assert!(
+        !verified && output.contains("is `Copy` in one function and not in another"),
+        "{output}"
+    );
+}
+
 const BORROWED_BOX_SIDECAR: &str =
     include_str!("../design/charon-trial/borrowed-boxes/borrowed.click");
 

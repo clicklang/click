@@ -1,0 +1,22 @@
+{
+  "units": {
+    "owned_generics": {
+      "language": "rust",
+      "sources": {
+        "owned.rs": {}
+      },
+      "crate": {
+        "name": "owned_generics",
+        "edition": "2021",
+        "features": [],
+        "roots": [
+          "owned_generics::boxed",
+          "owned_generics::boxed_word"
+        ],
+        "files": [
+          "owned.rs"
+        ]
+      }
+    }
+  }
+}
