@@ -2224,19 +2224,20 @@ impl Residues {
             if let Some(key) = self.native_keys.get((), written) {
                 return key.clone();
             }
-            let key = Self::address_key(term)
-                .or_else(|| {
-                    let shared = crate::kernel::SharedMachineIntegerTerm::import_arithmetic(
-                        MachineIntegerType::Int64,
-                        written,
-                    )?;
-                    Some(OperandKey::for_format(
-                        MachineIntegerType::Int64,
-                        shared.operand_view(),
-                    ))
-                })
-                .unwrap_or_else(|| OperandKey::Written(written.clone()));
-            self.native_keys.insert((), written, None, key.clone());
+            let format = MachineIntegerType::Int64;
+            let (key, root) = if let Some(key) = Self::address_key(term) {
+                (key, None)
+            } else if let Some(shared) =
+                crate::kernel::SharedMachineIntegerTerm::import_arithmetic(format, written)
+            {
+                (
+                    OperandKey::for_format(format, shared.operand_view()),
+                    shared.shared_operand().cloned(),
+                )
+            } else {
+                (OperandKey::Written(written.clone()), None)
+            };
+            self.native_keys.insert((), written, root, key.clone());
             key
         } else {
             self.has_shared_sources = true;
