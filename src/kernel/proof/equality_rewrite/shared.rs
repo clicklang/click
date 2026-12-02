@@ -689,6 +689,15 @@ pub(super) fn rewrite<'a>(
     rewrite_leaf: impl Fn(&OldMachineTerm) -> OldMachineTerm,
 ) -> Option<KernelTerm> {
     let (from, to) = (from.into(), to.into());
+    // A read pattern can match the numeric value stored at its selected
+    // point. Use that read descriptor for the same canonical lookup as a
+    // written read; the replacement still names its original producer.
+    let from = match from {
+        MachineOperandView::Shared(root) if let Some(read) = root.machine_read_leaf() => {
+            MachineOperandView::Old(read)
+        }
+        other => other,
+    };
     let from_has_load = crate::kernel::eval::operand_mentions_a_memory_load(from);
     // A load-free compound source cannot be a literal or an ordinary variable.
     // Preserve those siblings without asking the written leaf walker for the pattern.
