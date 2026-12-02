@@ -11309,6 +11309,71 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         None
     }
 
+    /// Re-lower the selected read through its checked alias, so the typed
+    /// memory load can name a value stored at that address. Rewriting only
+    /// the address inside an existing kernel word preserves the old read.
+    fn try_masked_read_alias(proof: &Proof<'a>, alias: &SyntaxProposition) -> Option<Proof<'a>> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_masked_read_alias");
+        fn masked_read(goal: &SyntaxProposition) -> Option<&SyntaxTerm> {
+            let SyntaxProposition::Comparison { left, right, .. } = goal else {
+                return None;
+            };
+            [left, right].into_iter().find_map(|side| {
+                let SyntaxTerm::BitwiseAnd(left, right) = side else {
+                    return None;
+                };
+                [left.as_ref(), right.as_ref()].into_iter().find(|read| {
+                    matches!(
+                        read,
+                        SyntaxTerm::ProgramExpression(
+                            ProgramExpression::TypedLoad { .. } | ProgramExpression::Load(_)
+                        ) | SyntaxTerm::Field { .. }
+                            | SyntaxTerm::MemoryLoad { .. }
+                            | SyntaxTerm::CUnary {
+                                lowered: ProgramExpression::TypedLoad { .. }
+                                    | ProgramExpression::Load(_),
+                                ..
+                            }
+                            | SyntaxTerm::Index(..)
+                    )
+                })
+            })
+        }
+        let target = proof.surface_goal()?;
+        let read = masked_read(target)?;
+        // The proposed address may use today's spelling of an entry argument.
+        // The child rewrite still cites the equality at its original point.
+        let written_alias = match alias {
+            SyntaxProposition::At { proposition, .. } => proposition.as_ref(),
+            alias => alias,
+        };
+        let replacement =
+            crate::surface::lowering::rewrite_term_by_surface_equality(read, written_alias)?;
+        let equality = SyntaxProposition::Comparison {
+            left: read.clone(),
+            operator: ComparisonOperator::Equal,
+            right: replacement,
+        };
+        let check_read =
+            ProofCertificate::from_steps(vec![ProofStep::Rewrite(alias.clone()), ProofStep::Known])
+                .ok()?;
+        proof
+            .driver()
+            .apply_ordinary_transport_steps(
+                target,
+                vec![
+                    ProofStep::Have {
+                        proposition: equality.clone(),
+                        proof: Box::new(check_read),
+                    },
+                    ProofStep::Rewrite(equality),
+                    ProofStep::Known,
+                ],
+            )
+            .ok()
+    }
+
     /// Try one indexed equality and a direct closer. This shortcut never
     /// refines or branches into its own rewrite chain. `Break(None)` stops
     /// when an equivalent scalar goal is refuted or no source candidate can
@@ -11458,6 +11523,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // candidates, including when none can close.
                 if crate::instrumentation::deadline_exceeded() {
                     return Continue(());
+                }
+                if matches!(&equality, Proposition::ConditionIs(field, true)
+                    if field.operand_view().pointer_values().is_some())
+                    && let Some(closed) = Self::try_masked_read_alias(proof, &oriented)
+                {
+                    return Break(Some(closed));
                 }
                 let rewrite = proof.driver().apply_step(ProofStep::Rewrite(oriented));
                 let Ok(rewritten) = rewrite else {

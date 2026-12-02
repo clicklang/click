@@ -1014,3 +1014,5 @@ src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_indexed_store_separation	try_distinct_index_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	try_distinct_index_separation	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_loaded_array_frame	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_masked_read_alias	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	try_masked_read_alias	1
