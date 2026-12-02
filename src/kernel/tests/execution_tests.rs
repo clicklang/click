@@ -1758,12 +1758,15 @@ fn false_guard_can_keep_a_checked_successor_separate_from_break() {
         crate::kernel::program_expression::variable("flag"),
         Vec::new(),
         Vec::new(),
-        ProgramStatement::Break,
+        program_seq(
+            program_assign("flag", crate::kernel::program_expression::int32_literal(0)),
+            ProgramStatement::Break,
+        ),
     );
     let checked_interfaces = std::cell::RefCell::new(Vec::new());
     let (execution, rule) = prove_symbolic_loop_exit_with_proven_phases_using_budget(
-        state,
-        statement,
+        state.clone(),
+        statement.clone(),
         PureFactContext::new(),
         ExecutionEnvironment::new(),
         false,
@@ -1780,14 +1783,23 @@ fn false_guard_can_keep_a_checked_successor_separate_from_break() {
         &mut ExecutionBudget::default(),
     );
     let rule = rule.expect("the checked loop rule keeps both exits");
-    assert_eq!(execution.paths().len(), 2);
     assert_eq!(checked_interfaces.into_inner(), [false, true]);
-    assert_eq!(
-        (0..2)
-            .filter(|&index| rule.loop_guard_finishes(index))
-            .count(),
-        1
+    let reapplied = prove_symbolic_execution_statement_verification_paths_with_environment(
+        state,
+        statement,
+        PureFactContext::new(),
+        ExecutionEnvironment::new().with_verified_loop_rules([rule]),
+        ExecutionSemantics::APPLY_VERIFIED_RULES,
     );
+    for paths in [execution.paths(), reapplied.paths()] {
+        assert_eq!(
+            paths
+                .iter()
+                .map(SymbolicExecutionPath::finishes_loop_guard)
+                .collect::<Vec<_>>(),
+            [true, false]
+        );
+    }
 }
 
 #[test]

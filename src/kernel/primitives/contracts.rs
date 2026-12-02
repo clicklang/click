@@ -4779,12 +4779,6 @@ impl VerifiedLoopRule {
             .unwrap_or_default()
     }
 
-    pub(crate) fn loop_guard_finishes(&self, path_index: usize) -> bool {
-        self.paths[path_index]
-            .loop_invariant_correspondence
-            .finishes_guard_proof
-    }
-
     /// The loop head's pass count the path's facts state over.
     pub(crate) fn loop_iterations(&self, path_index: usize) -> Option<&IntegerTerm> {
         self.paths[path_index]

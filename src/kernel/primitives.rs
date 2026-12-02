@@ -17190,6 +17190,8 @@ impl CheckedFunctionExecution {
 
 #[derive(Clone, Debug)]
 pub struct SymbolicExecutionPath {
+    /// Checked destination of a loop's false-guard successor.
+    pub(super) finishes_loop_guard: bool,
     /// The body outcome checked against a retained Proof trace before the
     /// same producer applies the contract exit rule. Ordinary symbolic paths
     /// have no separate proof-completion origin.
@@ -17212,7 +17214,8 @@ pub struct SymbolicExecutionPath {
 // Avoid comparing its complete persistent indexes just to compare paths.
 impl PartialEq for SymbolicExecutionPath {
     fn eq(&self, other: &Self) -> bool {
-        self.completion_origin == other.completion_origin
+        self.finishes_loop_guard == other.finishes_loop_guard
+            && self.completion_origin == other.completion_origin
             && self.call_result == other.call_result
             && self.assumptions == other.assumptions
             && self.facts == other.facts

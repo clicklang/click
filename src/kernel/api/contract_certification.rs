@@ -2414,6 +2414,7 @@ pub(super) fn prove_symbolic_program_function_verification_paths(
                         &path.obligations,
                     ));
                     SymbolicExecutionPath {
+                        finishes_loop_guard: false,
                         descent_step: None,
                         completion_origin: None,
                         call_result: None,

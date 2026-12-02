@@ -12408,6 +12408,7 @@ impl ExecutionProofCore {
                 candidate.obligations(),
             ));
             let path = crate::kernel::SymbolicExecutionPath {
+                finishes_loop_guard: false,
                 descent_step: None,
                 completion_origin: Some(candidate.outcome().clone()),
                 call_result: None,

@@ -798,9 +798,6 @@ fn certified_transitions_from_execution(
             let loop_invariant_correspondence = loop_rule.as_ref()
                 .map(|rule| rule.loop_invariant_correspondence(path_index).to_vec())
                 .unwrap_or_default();
-            let finishes_loop_guard = loop_rule
-                .as_ref()
-                .is_some_and(|rule| rule.loop_guard_finishes(path_index));
             let loop_iterations = loop_rule
                 .as_ref()
                 .and_then(|rule| rule.loop_iterations(path_index))
@@ -1147,7 +1144,6 @@ fn certified_transitions_from_execution(
                     introduced_facts,
                     loop_invariant_correspondence,
                     loop_iterations: loop_iterations.clone(),
-                    finishes_loop_guard,
                     prerequisite_derivations,
                     planning_premises: Vec::new(),
                     fact_transports: transported_facts,
@@ -1177,7 +1173,6 @@ fn certified_transitions_from_execution(
                 introduced_facts,
                 loop_invariant_correspondence,
                 loop_iterations,
-                finishes_loop_guard,
                 prerequisite_derivations,
                 planning_premises: Vec::new(),
                 fact_transports: Vec::new(),

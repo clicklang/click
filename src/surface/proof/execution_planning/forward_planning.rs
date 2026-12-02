@@ -984,7 +984,7 @@ fn advance_execution_proof_statement(
                     next_opaque_call: context.next_opaque_call,
                     next_kernel_variable: context.next_kernel_variable,
                     finishes_loop_guard: context.finishes_loop_guard
-                        || transition.finishes_loop_guard,
+                        || transition.native_step.finishes_loop_guard(),
                     resume_at_statement: None,
                 }),
                 StatementOutcome::Jump { target, state } => {
