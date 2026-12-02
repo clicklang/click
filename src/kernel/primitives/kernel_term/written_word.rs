@@ -192,6 +192,43 @@ mod tests {
     use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 
     #[test]
+    fn observed_imported_addresses_share_the_numeric_key_without_opening_their_written_slot() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+        for classes in [
+            [CScalarClass::Char, CScalarClass::Int],
+            [CScalarClass::Int, CScalarClass::Char],
+        ] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let addr = Address::symbolic(Variable(998943));
+            let roots = classes.map(|class| {
+                KernelTerm::imported_scalar(
+                    ProgramType::UInt64,
+                    &OldMachineTerm::IntegerAddress(
+                        Box::new(addr.clone()),
+                        AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                    ),
+                )
+            });
+            let numeric = roots.each_ref().map(|root| {
+                let KernelTermNode::ImportedScalar(input) = root.node() else {
+                    panic!("scalar input");
+                };
+                root.observe_imported_scalar(input)
+            });
+            assert_eq!(numeric[0], numeric[1]);
+            for (index, class) in classes.into_iter().enumerate().rev() {
+                let Some(WrittenWordSlot::Address(_, selected, output)) =
+                    roots[index].node().written_word_slot()
+                else {
+                    panic!("written address");
+                };
+                assert!(output.get().is_none());
+                assert_eq!(selected.class(), Some(CAccessClass::Scalar(class)));
+            }
+        }
+    }
+
+    #[test]
     fn unsized_word_keys_keep_the_chosen_address_declaration_and_conversion() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};
         for classes in [

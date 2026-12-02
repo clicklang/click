@@ -312,6 +312,8 @@ impl Hash for KernelApplicationCount {
 pub struct KernelImportedScalar {
     carrier: ProgramType,
     source: ImportedScalarSource,
+    /// Prepared before interning so hashing an observed word never opens its producer.
+    machine_key: Option<crate::kernel::execution_value::storage_keys::ScalarStorageKey>,
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +373,9 @@ impl PartialEq for KernelImportedScalar {
         if self.carrier != other.carrier {
             return false;
         }
+        if let (Some(left), Some(right)) = (&self.machine_key, &other.machine_key) {
+            return left == right;
+        }
         match (&self.source, &other.source) {
             (ImportedScalarSource::Exact(a), ImportedScalarSource::Exact(b)) => Arc::ptr_eq(a, b),
             (
@@ -393,6 +398,10 @@ impl Hash for KernelImportedScalar {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.carrier.hash(state);
         self.is_exact().hash(state);
+        if let Some(key) = &self.machine_key {
+            key.hash(state);
+            return;
+        }
         match &self.source {
             ImportedScalarSource::Exact(value) => Arc::as_ptr(value).hash(state),
             ImportedScalarSource::Call {
@@ -1901,6 +1910,7 @@ impl KernelTerm {
         let node = if let Some((carrier, _)) = KernelImportedScalar::call_input(&slot) {
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier,
+                machine_key: None,
                 source: ImportedScalarSource::Call {
                     argument: slot,
                     observed: false,
@@ -1917,6 +1927,7 @@ impl KernelTerm {
             KernelType::Program(ty),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: ty,
+                machine_key: None,
                 source: ImportedScalarSource::Exact(Arc::new(WrittenWordInput::new(value.clone()))),
             }),
         )
@@ -1938,6 +1949,8 @@ impl KernelTerm {
             self.ty().clone(),
             KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier: input.carrier,
+                machine_key: MachineIntegerType::from_program_type(input.carrier)
+                    .map(|_| self.scalar_storage_key()),
                 source,
             }),
         )
