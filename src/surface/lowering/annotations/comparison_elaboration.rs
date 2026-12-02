@@ -2815,8 +2815,45 @@ impl Elaborator<'_> {
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) if self.declarations.is_aggregate_root(name) => None,
-            base => self.declared_memory_array(base, typing),
+            base => self
+                .declared_memory_array(base, typing)
+                .or_else(|| self.pointer_array(base, typing)),
         }
+    }
+
+    /// A pointer-valued base lowering reads as a pointer at the current
+    /// state, at the element type its pointer's declaration gives it. A
+    /// base lowering reads otherwise (a name, `old`, `at`, a step or a
+    /// call), one projecting a by-value aggregate, and one with no known
+    /// element type stay `Untyped`.
+    fn pointer_array(
+        &self,
+        base: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<(SurfaceArray, ProgramType)> {
+        let projection_root = match base {
+            SyntaxTerm::Binding(_)
+            | SyntaxTerm::Old(_)
+            | SyntaxTerm::At { .. }
+            | SyntaxTerm::Add(..)
+            | SyntaxTerm::Subtract(..)
+            | SyntaxTerm::Call { .. }
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(_),
+            )) => return None,
+            SyntaxTerm::Field { lowered, .. }
+            | SyntaxTerm::ArrayIndex { lowered, .. }
+            | SyntaxTerm::ProgramExpression(lowered) => super::aggregate_projection_root(lowered),
+            _ => None,
+        };
+        if projection_root.is_some() {
+            return None;
+        }
+        let element = self.pointee_element_type(base, typing)?;
+        Some((
+            SurfaceArray::Pointer(Box::new(self.native_surface_term(base.clone(), typing))),
+            element,
+        ))
     }
 
     /// The array `base` names, read from memory as `lower_array_ref_to_spec`

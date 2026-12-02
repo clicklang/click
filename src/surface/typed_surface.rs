@@ -545,6 +545,8 @@ pub(crate) enum SurfaceArray {
         elements: Box<SurfaceTerm>,
         backward: bool,
     },
+    /// A pointer-valued native term, read at the current state.
+    Pointer(Box<SurfaceTerm>),
 }
 
 impl SurfaceTerm {
@@ -1411,6 +1413,48 @@ mod scaling_tests {
 
 /// Whether a stored array reference refines the lowering context's: the
 /// same form and element type, its terms queued on `terms`.
+/// Whether an array read refines its context's, pairing the native terms
+/// it holds.
+fn surface_array_refines<'a>(
+    stored: &'a SurfaceArray,
+    context: &'a SurfaceArray,
+    terms: &mut Vec<(&'a SurfaceTerm, &'a SurfaceTerm)>,
+) -> bool {
+    match (stored, context) {
+        (SurfaceArray::Name(name), SurfaceArray::Name(context)) => name == context,
+        (SurfaceArray::Old(array), SurfaceArray::Old(context)) => {
+            surface_array_refines(array, context, terms)
+        }
+        (
+            SurfaceArray::At { selector, array },
+            SurfaceArray::At {
+                selector: context_selector,
+                array: context_array,
+            },
+        ) => selector == context_selector && surface_array_refines(array, context_array, terms),
+        (
+            SurfaceArray::Step {
+                array,
+                elements,
+                backward,
+            },
+            SurfaceArray::Step {
+                array: context_array,
+                elements: context_elements,
+                backward: context_backward,
+            },
+        ) if backward == context_backward => {
+            terms.push((elements, context_elements));
+            surface_array_refines(array, context_array, terms)
+        }
+        (SurfaceArray::Pointer(pointer), SurfaceArray::Pointer(context)) => {
+            terms.push((pointer, context));
+            true
+        }
+        _ => false,
+    }
+}
+
 /// Whether each of an application's elaborated arguments refines its
 /// context's, pairing the terms they hold.
 fn arguments_refine<'a>(
@@ -1708,7 +1752,12 @@ where
                 index: context_index,
                 element: context_element,
             },
-        ) if array == context_array && element == context_element => pair(index, context_index),
+        ) if element == context_element => {
+            if !surface_array_refines(array, context_array, terms) {
+                return false;
+            }
+            terms.push((index, context_index));
+        }
         (
             T::Cast {
                 operand,
