@@ -329,8 +329,11 @@ fn an_order_of_a_sign_cast_costs_what_the_order_of_its_word_costs() {
         ] {
             let plain_order = order(format, i.clone());
             let cast_order = order(format, cast(source, destination));
-            let (plain, plain_work) = graph_work(|| graph.decide_stored(&plain_order));
-            let (cast, cast_work) = graph_work(|| graph.decide_stored(&cast_order));
+            // Both spellings start with the same retained operand cache.
+            let plain_graph = graph.clone();
+            let cast_graph = graph.clone();
+            let (plain, plain_work) = graph_work(|| plain_graph.decide_stored(&plain_order));
+            let (cast, cast_work) = graph_work(|| cast_graph.decide_stored(&cast_order));
             assert_eq!(plain, Some(true), "{format:?}, {size}");
             assert_eq!(cast, plain, "{format:?}, {size}");
             assert_eq!(cast_work, plain_work, "{format:?}, {size}");
@@ -372,9 +375,12 @@ fn an_order_against_a_uint32_constant_costs_what_its_word_costs() {
             for bits in [8u32, 4_000_000_000] {
                 let word_order = order(format, OldMachineTerm::constant(bits));
                 let formatted_order = order(format, OldMachineTerm::uint32_constant(bits));
-                let (word, word_work) = graph_work(|| graph.decide_stored(&word_order));
+                // Both spellings start with the same retained operand cache.
+                let word_graph = graph.clone();
+                let formatted_graph = graph.clone();
+                let (word, word_work) = graph_work(|| word_graph.decide_stored(&word_order));
                 let (formatted, formatted_work) =
-                    graph_work(|| graph.decide_stored(&formatted_order));
+                    graph_work(|| formatted_graph.decide_stored(&formatted_order));
                 assert_eq!(formatted, word, "{format:?} {bits}, {size}");
                 assert_eq!(formatted_work, word_work, "{format:?} {bits}, {size}");
                 work.push(formatted_work);
