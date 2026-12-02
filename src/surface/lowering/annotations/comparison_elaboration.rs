@@ -2872,6 +2872,18 @@ impl Elaborator<'_> {
         if projection_root.is_some() {
             return None;
         }
+        // A read through a region's result or parameter is lowered from
+        // its recorded storage, not as a pointer here.
+        let mut root = base;
+        while let SyntaxTerm::Field { base, .. } | SyntaxTerm::Index(base, _) = root {
+            root = base;
+        }
+        if matches!(
+            root,
+            SyntaxTerm::RegionResult(_) | SyntaxTerm::RegionParameter { .. }
+        ) {
+            return None;
+        }
         let element = self.pointee_element_type(base, typing)?;
         Some((
             SurfaceArray::Pointer(Box::new(self.native_surface_term(base.clone(), typing))),
