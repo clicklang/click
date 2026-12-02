@@ -8382,6 +8382,14 @@ fn same_recorded_machine_value(
     left: &RetainedProgramValue,
     right: &RetainedProgramValue,
 ) -> Option<bool> {
+    if let (Some(left), Some(right)) = (left.value().float(), right.value().float()) {
+        let left = recorded_float_read(left);
+        let right = recorded_float_read(right);
+        if left.is_some() || right.is_some() {
+            return Some(left == right);
+        }
+        return None;
+    }
     crate::kernel::MachineIntegerType::from_program_type(left.program_type())?;
     if left.program_type() != right.program_type() {
         return Some(false);
@@ -8402,6 +8410,27 @@ fn same_recorded_machine_value(
         left.written_input_view(),
         right.written_input_view(),
     ))
+}
+
+fn recorded_float_read(
+    operand: crate::kernel::FloatOperandView<'_>,
+) -> Option<(
+    crate::kernel::KernelFloatType,
+    crate::kernel::KernelMemoryRead,
+)> {
+    use crate::kernel::{FloatOperandView, KernelMemoryRead, KernelTermNode, OldMachineTerm};
+    let format = operand.format();
+    if let FloatOperandView::Shared(root) = operand
+        && let KernelTermNode::FloatRead(read) = root.node()
+    {
+        return Some((format, read.clone()));
+    }
+    if let OldMachineTerm::MemoryLoad(point, address, kind) = operand.written_input()?
+        && *kind == format.load_kind()
+    {
+        return Some((format, KernelMemoryRead::at(point.point().clone(), address)));
+    }
+    None
 }
 
 fn same_named_machine_operand(
