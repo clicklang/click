@@ -998,22 +998,9 @@ mod tests {
                 Box::new(Address::symbolic(Variable(999934))),
                 format.load_kind(),
             ));
-            let native = match format {
-                crate::kernel::KernelFloatType::Float32 => {
-                    OldMachineTerm::Float32Negate(Box::new(OldMachineTerm::Float32Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Divide,
-                        left,
-                        right,
-                    }))
-                }
-                crate::kernel::KernelFloatType::Float64 => {
-                    OldMachineTerm::Float64Negate(Box::new(OldMachineTerm::Float64Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Divide,
-                        left,
-                        right,
-                    }))
-                }
-            };
+            let native = format.written_negate(
+                &format.written_binary(crate::kernel::FloatBinaryOperator::Divide, [&left, &right]),
+            );
             let argument = PureFunctionArgument::Value(format.value(native));
             let root = KernelTermImport::default().argument(&argument);
             for mode in [
@@ -1047,22 +1034,9 @@ mod tests {
                 Box::new(Address::symbolic(Variable(999934))),
                 format.load_kind(),
             ));
-            let native = match format {
-                crate::kernel::KernelFloatType::Float32 => {
-                    OldMachineTerm::Float32Negate(Box::new(OldMachineTerm::Float32Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Divide,
-                        left,
-                        right,
-                    }))
-                }
-                crate::kernel::KernelFloatType::Float64 => {
-                    OldMachineTerm::Float64Negate(Box::new(OldMachineTerm::Float64Binary {
-                        operator: crate::kernel::FloatBinaryOperator::Divide,
-                        left,
-                        right,
-                    }))
-                }
-            };
+            let native = format.written_negate(
+                &format.written_binary(crate::kernel::FloatBinaryOperator::Divide, [&left, &right]),
+            );
             let (name, target) = match format {
                 crate::kernel::KernelFloatType::Float32 => (
                     "c_float32_to_float64",

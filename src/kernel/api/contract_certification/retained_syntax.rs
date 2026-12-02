@@ -902,9 +902,9 @@ mod tests {
         for argument in [
             A::Value(ProgramValue::Float32(variable.clone())),
             A::Value(ProgramValue::Float64(variable.clone())),
-            A::Value(ProgramValue::Float32(OldMachineTerm::Float32Negate(
-                Box::new(variable),
-            ))),
+            A::Value(ProgramValue::Float32(
+                crate::kernel::KernelFloatType::Float32.written_negate(&variable),
+            )),
         ] {
             let native = OldMachineTerm::ClickFunctionApplication {
                 name: "numeric_boundary".into(),
@@ -933,7 +933,7 @@ mod tests {
         for source in [
             variable.clone(),
             OldMachineTerm::opaque_conversion("c_float64_to_float32", variable.clone()),
-            OldMachineTerm::Float32Negate(Box::new(variable)),
+            crate::kernel::KernelFloatType::Float32.written_negate(&variable),
         ] {
             let native = OldMachineTerm::opaque_conversion("c_float32_to_int32", source);
             let root = crate::kernel::KernelTermImport::default()
@@ -1328,9 +1328,10 @@ mod float_call_tests {
                 1008210,
             )))),
             A::Integer(crate::kernel::IntegerTerm::Variable(Variable(1008211)).into()),
-            A::Value(ProgramValue::Float32(OldMachineTerm::Float32Negate(
-                Box::new(OldMachineTerm::Variable(Variable(1008212))),
-            ))),
+            A::Value(ProgramValue::Float32(
+                crate::kernel::KernelFloatType::Float32
+                    .written_negate(&OldMachineTerm::Variable(Variable(1008212))),
+            )),
         ] {
             let native = OldMachineTerm::opaque_conversion(
                 "c_float32_to_int32",

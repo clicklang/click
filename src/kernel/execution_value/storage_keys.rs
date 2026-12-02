@@ -102,10 +102,15 @@ fn native_machine_rank(value: &OldMachineTerm) -> u8 {
         OldMachineTerm::IntegerAddress(..) => 10,
         OldMachineTerm::IntegerToMachine { .. } => 11,
         OldMachineTerm::Cast { .. } => 12,
-        OldMachineTerm::Float32Negate(_) => FLOAT32_NEGATE_RANK,
-        OldMachineTerm::Float32Binary { .. } => FLOAT32_BINARY_RANK,
-        OldMachineTerm::Float64Negate(_) => FLOAT64_NEGATE_RANK,
-        OldMachineTerm::Float64Binary { .. } => FLOAT64_BINARY_RANK,
+        OldMachineTerm::FloatArithmetic(operation) => {
+            match (operation.format(), operation.operator()) {
+                (crate::kernel::KernelFloatType::Float32, None) => FLOAT32_NEGATE_RANK,
+                (crate::kernel::KernelFloatType::Float64, None) => FLOAT64_NEGATE_RANK,
+                (crate::kernel::KernelFloatType::Float32, Some(_)) => FLOAT32_BINARY_RANK,
+                (crate::kernel::KernelFloatType::Float64, Some(_)) => FLOAT64_BINARY_RANK,
+            }
+        }
+
         OldMachineTerm::BoolCast { .. } => BOOL_CAST_RANK,
         OldMachineTerm::SharedLeaf(_) => 18,
         OldMachineTerm::PureApplicationCount(_) => 19,
@@ -475,7 +480,8 @@ pub(in crate::kernel) use algebraic::AlgebraicStorageKey;
 pub(in crate::kernel) use algebraic::for_root as algebraic_for_root;
 
 mod scalar;
-pub(in crate::kernel) use scalar::{ScalarAtom, ScalarStorageKey};
+pub(in crate::kernel) use scalar::ScalarAtom;
+pub(crate) use scalar::ScalarStorageKey;
 
 thread_local! {
     // Syntax is immutable across state restores, but a fresh verification must

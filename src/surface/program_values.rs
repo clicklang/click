@@ -237,7 +237,7 @@ mod tests {
         let mut states = RecordedStates::new();
         let native = ProgramValue::UInt64(OldMachineTerm::Variable(Variable(996933)));
         states.record_call_result(7, Some(native.clone()));
-        assert_eq!(states.call_result_native(&7), Some(&native));
+        assert_eq!(states.call_results.get(&7), Some(&native.into()));
         let old = crate::kernel::Variable(996934);
         let new = crate::kernel::Variable(996935);
         states.record_loop_iterations(4, &crate::kernel::IntegerTerm::Variable(old));

@@ -581,17 +581,6 @@ fn written_machine_comparison(
     ))
 }
 
-impl FloatCondition {
-    fn has_only_literals_and_variables(&self) -> bool {
-        match self {
-            Self::Comparison { left, right, .. } => {
-                is_literal_or_variable(left) && is_literal_or_variable(right)
-            }
-            Self::Classification { value, .. } => is_literal_or_variable(value),
-        }
-    }
-}
-
 fn is_written_scalar_atom(word: &OldMachineTerm) -> bool {
     match word {
         OldMachineTerm::Variable(_) => true,
@@ -907,16 +896,18 @@ impl PointerEquality<'_> {
 impl<'a> MachineOperandView<'a> {
     /// Compare the operands as written inside machine predicates, preserving
     /// the argument carriers of nested calls.
-    pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
-        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
-        let key = |operand| match operand {
-            Self::Old(word) => ScalarStorageKey::native(word),
+    pub(crate) fn written_scalar_key(self) -> crate::kernel::ScalarStorageKey {
+        match self {
+            Self::Old(word) => crate::kernel::ScalarStorageKey::native(word),
             Self::Shared(root) => root.scalar_storage_key(),
-        };
+        }
+    }
+
+    pub(crate) fn same_predicate_operand(self, other: Self) -> bool {
         match (self, other) {
             (Self::Old(a), Self::Old(b)) => a == b,
             (Self::Shared(a), Self::Shared(b)) if a == b => true,
-            _ => key(self) == key(other),
+            _ => self.written_scalar_key() == other.written_scalar_key(),
         }
     }
 
@@ -2164,7 +2155,8 @@ mod protocol_value_tests {
         assert!(!right.root().unwrap().has_cached_native_argument());
 
         let floats = [0x3f800000, 0x40000000].map(|bits| {
-            OldMachineTerm::Float32Negate(Box::new(OldMachineTerm::uint32_constant(bits)))
+            crate::kernel::KernelFloatType::Float32
+                .written_negate(&OldMachineTerm::uint32_constant(bits))
         });
         let [left, right] = floats.each_ref().map(|term| {
             let root = KernelTermImport::default().float(KernelFloatType::Float32, term);

@@ -32,8 +32,8 @@ pub(crate) use eval::typed_reads::{
     FieldScope as TransportFieldScope, ReadScope as TransportReadScope,
     record_field as record_transport_field,
 };
-pub(crate) use execution_value::RetainedProgramValue;
 pub use execution_value::{ExecutionValue, StoredExecutionValue, StoredMemoryValue};
+pub(crate) use execution_value::{RetainedProgramValue, storage_keys::ScalarStorageKey};
 pub(crate) mod fact_collections;
 pub(crate) mod fact_stability;
 mod fold_read_summary;
@@ -408,6 +408,7 @@ impl VerificationSession {
             // Structural operand identities read no registry or proof state;
             // retain them across function epochs and state restores.
             proof::signed_arithmetic::clear_shared_operand_keys();
+            KernelTerm::clear_float_arithmetic_observations();
             execution_value::storage_keys::clear_session_key_memos();
             proof::clear_selected_atom_cache();
             proof::equality_rewrite::clear_shared_exact_rewrite_cache();

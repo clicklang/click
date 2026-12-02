@@ -110,16 +110,13 @@ fn float_arithmetic_retains_dag_operands_without_exporting_prefixes() {
 }
 
 #[test]
-fn float_arithmetic_native_boundaries_walk_only_explicit_output_size() {
+fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             let mut native = OldMachineTerm::Variable(Variable(999932));
             for _ in 0..size {
-                native = match format {
-                    KernelFloatType::Float32 => OldMachineTerm::Float32Negate(Box::new(native)),
-                    KernelFloatType::Float64 => OldMachineTerm::Float64Negate(Box::new(native)),
-                };
+                native = format.written_negate(&native);
             }
             let (root, import_work) = crate::instrumentation::measure_deterministic_work(|| {
                 KernelTermImport::default().float(format, &native)
@@ -129,15 +126,30 @@ fn float_arithmetic_native_boundaries_walk_only_explicit_output_size() {
                     KernelTermExport::float(&root).unwrap()
                 });
             assert_eq!(exported, format.value(native));
-            assert!(
-                import_work <= 4 * size + 16,
-                "size={size}, work={import_work}"
-            );
-            assert!(
-                export_work <= 4 * size + 16,
-                "size={size}, work={export_work}"
-            );
+            assert!(import_work <= 4, "size={size}, work={import_work}");
+            assert!(export_work <= 4, "size={size}, work={export_work}");
             assert!(root.0.machine_leaf.0.get().is_none());
+        }
+    }
+}
+
+#[test]
+fn evaluated_float_arithmetic_reuses_symbolic_prefixes() {
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut root =
+            KernelTermImport::default().float(format, &OldMachineTerm::Variable(Variable(999958)));
+        for _ in 0..256 {
+            let (next, work) = crate::instrumentation::measure_deterministic_work(|| {
+                let operand = FloatOperandView::Shared(&root);
+                let sum = operand
+                    .evaluated_binary(FloatBinaryOperator::Subtract, operand)
+                    .unwrap();
+                FloatOperandView::Shared(&sum).evaluated_negate()
+            });
+            assert!(work <= 20, "{format:?}: {work}");
+            assert!(next.written_argument().is_none());
+            root = next;
         }
     }
 }
@@ -147,7 +159,7 @@ fn conversion_rebuild_does_not_scan_symbolic_operand_prefixes() {
     for size in [16, 64, 256] {
         let mut operand = OldMachineTerm::Variable(Variable(999951));
         for _ in 0..size {
-            operand = OldMachineTerm::Float32Negate(Box::new(operand));
+            operand = crate::kernel::KernelFloatType::Float32.written_negate(&operand);
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
             OldMachineTerm::rebuild_pure_application("c_float32_to_float64".into(), vec![operand])

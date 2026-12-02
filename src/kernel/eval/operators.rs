@@ -327,19 +327,16 @@ fn apply_program_float_binary(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
 ) -> Vec<ExpressionPath> {
-    let outcome = match (target_type, left, right) {
-        (ProgramType::Float32, ProgramValue::Float32(left), ProgramValue::Float32(right)) => {
-            ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::float32_binary(
-                left, right, operator,
-            )))
-        }
-        (ProgramType::Float64, ProgramValue::Float64(left), ProgramValue::Float64(right)) => {
-            ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::float64_binary(
-                left, right, operator,
-            )))
-        }
-        _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-    };
+    let outcome = crate::kernel::FloatOperandView::from_value(&left)
+        .filter(|left| left.format().program_type() == target_type)
+        .zip(crate::kernel::FloatOperandView::from_value(&right))
+        .and_then(|(left, right)| left.evaluated_binary(operator, right))
+        .map(|root| {
+            ExpressionOutcome::Value(
+                crate::kernel::execution_value::ExecutionValue::from(root).into_native(),
+            )
+        })
+        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch));
     vec![ExpressionPath {
         outcome,
         facts,
@@ -731,15 +728,14 @@ pub(in crate::kernel) fn apply_program_float_negate(
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
 ) -> Vec<ExpressionPath> {
-    let outcome = match value {
-        ProgramValue::Float32(value) => {
-            ExpressionOutcome::Value(ProgramValue::Float32(OldMachineTerm::float32_negate(value)))
-        }
-        ProgramValue::Float64(value) => {
-            ExpressionOutcome::Value(ProgramValue::Float64(OldMachineTerm::float64_negate(value)))
-        }
-        _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
-    };
+    let outcome = crate::kernel::FloatOperandView::from_value(&value)
+        .map(|operand| {
+            ExpressionOutcome::Value(
+                crate::kernel::execution_value::ExecutionValue::from(operand.evaluated_negate())
+                    .into_native(),
+            )
+        })
+        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch));
     vec![ExpressionPath {
         outcome,
         facts,

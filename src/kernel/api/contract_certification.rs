@@ -769,12 +769,8 @@ fn collect_shallow_operand_variables(term: Operand<'_>, variables: &mut BTreeSet
             }
         } else if let Operand::Old(value) = term {
             match value {
-                OldMachineTerm::Float32Binary { left, right, .. }
-                | OldMachineTerm::Float64Binary { left, right, .. } => {
-                    pending.extend([Operand::Old(left), Operand::Old(right)]);
-                }
-                OldMachineTerm::Float32Negate(inner) | OldMachineTerm::Float64Negate(inner) => {
-                    pending.push(Operand::Old(inner));
+                OldMachineTerm::FloatArithmetic(operation) => {
+                    pending.extend(operation.written_operands().map(Operand::Old));
                 }
                 _ => {}
             }
