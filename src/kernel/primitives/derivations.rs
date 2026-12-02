@@ -188,7 +188,7 @@ impl PropositionDerivation {
                 ..
             } => Some((
                 &evidence.quantified,
-                &evidence.argument,
+                evidence.argument.old_form(),
                 &evidence.guard_premises,
             )),
             _ => None,

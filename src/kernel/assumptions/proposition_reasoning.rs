@@ -946,8 +946,11 @@ impl PureFactContext {
                 None => BTreeSet::new(),
             };
             for argument in candidates {
-                let mut conclusion =
-                    substitute_bitvector_variable_in_proposition(body, **var, argument.old_form());
+                let mut conclusion = substitute_bitvector_variable_in_proposition(
+                    body,
+                    **var,
+                    argument.operand_view(),
+                );
                 let mut guards = Vec::new();
                 while let Proposition::Implies(guard, body) = conclusion {
                     conjuncts(&guard, &mut guards);
@@ -976,7 +979,7 @@ impl PureFactContext {
                 if all_guards_proved {
                     return Some(ForallInt32InstantiationEvidence {
                         quantified: quantified.clone(),
-                        argument: argument.old_form().clone(),
+                        argument,
                         guard_premises: guard_premises.into_iter().collect(),
                     });
                 }
@@ -1844,8 +1847,11 @@ impl SelectedFacts<'_> {
                 .fold(PureFactContext::new(), |context, premise| {
                     context.assume_proposition(premise.clone())
                 });
-            let mut conclusion =
-                substitute_bitvector_variable_in_proposition(body, **var, &selected.argument);
+            let mut conclusion = substitute_bitvector_variable_in_proposition(
+                body,
+                **var,
+                selected.argument.operand_view(),
+            );
             while let Proposition::Implies(guard, body) = conclusion {
                 let mut conjuncts = Vec::new();
                 collect_proposition_conjuncts(&guard, &mut conjuncts);
@@ -3272,7 +3278,7 @@ impl PureFactContext {
         Self::guided_forall_condition_candidates(**var, body, condition)
             .into_iter()
             .map(|candidate| {
-                substitute_bitvector_variable_in_proposition(body, **var, candidate.old_form())
+                substitute_bitvector_variable_in_proposition(body, **var, candidate.operand_view())
             })
             .collect()
     }
@@ -5179,14 +5185,28 @@ mod guided_condition_instantiation_tests {
             let body = body();
             let first = target(exact_first);
             let second = target(!exact_first);
+            let quantified = crate::kernel::quantifiers::test_forall(
+                Default::default(),
+                Variable(998_100),
+                Sort::ProgramInt32,
+                body,
+            );
+            let context = PureFactContext::new().assume_proposition(quantified.clone());
             let select = |target: &StoredConditionTerm| {
-                let mut candidates = PureFactContext::guided_forall_condition_candidates(
-                    Variable(998_100),
-                    &body,
-                    target.producer_view(),
+                let goal = Proposition::condition_is(target.clone(), true);
+                let evidence = context
+                    .select_forall_int32_instantiation_evidence(&goal)
+                    .expect("selected witness");
+                assert_eq!(evidence.quantified, quantified);
+                let selected = evidence.argument.clone();
+                let evidence = AtomicPropositionDerivationEvidence::ForallInt32Instantiation(
+                    Box::new(evidence),
                 );
-                assert_eq!(candidates.len(), 1);
-                candidates.pop_first().unwrap()
+                assert!(context.checks_atomic_derivation(&goal, false, 0, &evidence));
+                assert!(
+                    !PureFactContext::new().checks_atomic_derivation(&goal, false, 0, &evidence)
+                );
+                selected
             };
             let first_candidate = select(&first);
             let second_candidate = select(&second);
