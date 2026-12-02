@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 pub(in crate::kernel) enum PredicateWord<'a> {
     Native(&'a OldMachineTerm),
     Arithmetic(&'a WrittenCompound),
+    Root(&'a KernelTerm),
 }
 
 impl<'a> PredicateWord<'a> {
@@ -31,6 +32,7 @@ impl<'a> PredicateWord<'a> {
         match self {
             Self::Arithmetic(compound) => WordTokens::Retained(compound.parts().iter()),
             Self::Native(word) => WordTokens::Native(vec![word]),
+            Self::Root(_) => unreachable!("project the written root before token comparison"),
         }
     }
 }
@@ -110,6 +112,15 @@ impl Ord for PredicateWord<'_> {
         match (*self, *other) {
             (Self::Native(a), Self::Native(b)) => a.cmp(b),
             (Self::Arithmetic(a), Self::Arithmetic(b)) if std::ptr::eq(a, b) => Ordering::Equal,
+            (Self::Root(left), Self::Root(right)) if left == right => Ordering::Equal,
+            (Self::Root(root), right) => {
+                let left = MachineOperandView::Shared(root).written_predicate_operand();
+                PredicateWord::Native(&left).cmp(&right)
+            }
+            (left, Self::Root(root)) => {
+                let right = MachineOperandView::Shared(root).written_predicate_operand();
+                left.cmp(&PredicateWord::Native(&right))
+            }
             (a, b) => {
                 for (left, right) in a.tokens().zip(b.tokens()) {
                     let order = left.cmp(&right);
@@ -136,9 +147,14 @@ impl PartialEq for PredicateWord<'_> {
 
 impl Hash for PredicateWord<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        if let Self::Native(word) = self {
-            word.hash(state);
-            return;
+        match self {
+            Self::Native(word) => return word.hash(state),
+            Self::Root(root) => {
+                return MachineOperandView::Shared(root)
+                    .written_predicate_operand()
+                    .hash(state);
+            }
+            Self::Arithmetic(_) => {}
         }
         for token in self.tokens() {
             match token {
