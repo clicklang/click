@@ -3152,10 +3152,8 @@ fn collect_expression_value_bound_variables(
     value: &ExecutionValue,
     variables: &mut BTreeSet<Variable>,
 ) {
-    if let Some((_, MachineOperandView::Shared(root))) = value.machine()
-        && root.is_shared_machine_operand()
-    {
-        collect_shared_bound_variables(root, variables);
+    if let Some((_, operand)) = value.machine() {
+        collect_machine_bound_variables(operand, variables);
     } else {
         collect_program_value_bound_variables(&value.native(), variables);
     }
@@ -3751,7 +3749,7 @@ fn collect_memory_bound_variables(memory: &SymbolicMemory, variables: &mut BTree
         #[cfg(test)]
         count_memory_bound_cell_visit();
         collect_pointer_bound_variables(pointer, variables);
-        collect_program_value_bound_variables(value.native(), variables);
+        collect_expression_value_bound_variables(value.value(), variables);
     }
     // A run's slots are named uniformly per spelling shape wherever
     // `run_shape_representatives` says so, and then mention the same bound
@@ -3814,7 +3812,7 @@ fn collect_memory_bound_variables_entering(
             #[cfg(test)]
             count_memory_bound_cell_visit();
             collect_pointer_bound_variables(pointer, variables);
-            collect_program_value_bound_variables(value.native(), variables);
+            collect_expression_value_bound_variables(value.value(), variables);
         }
     }
     for (_, after) in base.cells.run_diff(&memory.cells) {
@@ -3899,8 +3897,8 @@ fn collect_resource_bound_variables(resource: &Resource, variables: &mut BTreeSe
             for pointer in iterated.pointers() {
                 collect_pointer_bound_variables(pointer, variables);
             }
-            for term in iterated.terms() {
-                collect_bitvector_bound_variables(term, variables);
+            for operand in iterated.operands() {
+                collect_machine_bound_variables(operand, variables);
             }
         }
         Resource::Composite { arguments, .. } | Resource::Token { arguments, .. } => {
@@ -4295,7 +4293,7 @@ fn collect_condition_view_bound_variables(
         }
         ConditionInput::MachineOperands(operands) => {
             for operand in operands {
-                collect_bitvector_bound_variables(&operand.written_predicate_operand(), variables);
+                collect_machine_bound_variables(operand, variables);
             }
         }
         ConditionInput::PointerEquality(root) => collect_shared_bound_variables(root, variables),
