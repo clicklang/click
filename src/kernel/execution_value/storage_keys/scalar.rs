@@ -230,9 +230,9 @@ impl ArgumentKey {
             (
                 Self::Program(ProgramStorageKey::Scalar(ty, key)),
                 PureFunctionArgument::Value(value),
-            ) if let (crate::kernel::integer_c_value!(word)
+            ) if let crate::kernel::integer_c_value!(word)
             | ProgramValue::Float32(word)
-            | ProgramValue::Float64(word)) = value =>
+            | ProgramValue::Float64(word) = value =>
             {
                 if *ty != value.program_type() {
                     return false;

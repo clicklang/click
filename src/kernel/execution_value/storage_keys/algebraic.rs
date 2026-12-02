@@ -59,7 +59,7 @@ impl AlgebraicStorageKey {
 
     pub(super) fn matches_native_field(&self, value: &AlgebraicValue) -> bool {
         if let AlgebraicValue::Program(program) = value
-            && let (crate::kernel::integer_c_value!(OldMachineTerm::Variable(variable))) = program
+            && let crate::kernel::integer_c_value!(OldMachineTerm::Variable(variable)) = program
             && crate::kernel::registered_load_kind_for_variable(variable).is_none()
         {
             let Node::List(parts) = &self.0.node else {
