@@ -839,7 +839,7 @@ enum MachineIntegerOperand {
     Shared {
         term: KernelTerm,
         native_source: OnceLock<MachineIntegerNativeSource>,
-        structural: OnceLock<OldMachineTerm>,
+        structural: OnceLock<MachineWordSpelling>,
     },
     // The observation key can coincide while the typed producers spell different arguments.
     ExactShared {
@@ -856,11 +856,10 @@ enum MachineIntegerOperand {
         root: OnceLock<KernelTerm>,
         word: OnceLock<OldMachineTerm>,
     },
-    Legacy(OldMachineTerm),
-    // Keep this producer's complete payload even when legacy equality omits
-    // annotations. The retained identity keeps the old native key alive.
-    ExactLegacy {
-        value: OldMachineTerm,
+    Written(Box<WrittenWordSlot>),
+    // Keep this producer's written payload beside its numeric identity.
+    ExactWritten {
+        value: Box<WrittenWordSlot>,
         _identity: SharedMachineIntegerTerm,
     },
 }
@@ -899,8 +898,37 @@ impl WrittenObservation {
 /// The observation may use the exact spelling supplied by its caller. When
 /// there is no such spelling, both native readers borrow the structural value.
 enum MachineIntegerNativeSource {
-    Written(OldMachineTerm),
+    Written(MachineWordSpelling),
     Structural,
+}
+
+enum MachineWordSpelling {
+    Supplied(Box<WrittenWordSlot>),
+    Output(OldMachineTerm),
+}
+
+impl MachineWordSpelling {
+    fn supplied(word: OldMachineTerm) -> Self {
+        Self::Supplied(Box::new(word.into()))
+    }
+
+    fn written(&self) -> &OldMachineTerm {
+        match self {
+            Self::Supplied(slot) => slot.written(),
+            Self::Output(word) => word,
+        }
+    }
+}
+
+fn retain_supplied_machine_word(
+    source: &OnceLock<MachineIntegerNativeSource>,
+    word: OldMachineTerm,
+) {
+    if source.get().is_none() {
+        let _ = source.set(MachineIntegerNativeSource::Written(
+            MachineWordSpelling::supplied(word),
+        ));
+    }
 }
 
 impl Clone for SharedMachineIntegerTerm {
@@ -1003,19 +1031,24 @@ impl SharedMachineIntegerTerm {
             let shared = Self::from_shared(ty, term).expect("admitted index operand");
             if !import.machine_input_requires_export
                 && let MachineIntegerOperand::Shared { structural, .. } = &shared.0.operand
+                && structural.get().is_none()
             {
                 // Retain the explicit input; reconstructing it would export
                 // an operand that the producer already supplied.
-                let _ = structural.set(value.clone());
+                let _ = structural.set(MachineWordSpelling::supplied(value));
             }
             return shared;
         }
         let identity = Self::intern_native_identity(ty, &value);
+        Self::with_exact_word(identity, value)
+    }
+
+    fn with_exact_word(identity: Self, value: OldMachineTerm) -> Self {
         Self(Arc::new(SharedMachineIntegerNode {
             id: identity.id(),
-            ty,
-            operand: MachineIntegerOperand::ExactLegacy {
-                value,
+            ty: identity.ty(),
+            operand: MachineIntegerOperand::ExactWritten {
+                value: Box::new(value.into()),
                 _identity: identity,
             },
             reading: OnceLock::new(),
@@ -1055,6 +1088,10 @@ impl SharedMachineIntegerTerm {
                 let identity = Self::intern_numeric(ty, read.clone());
                 let producer = WrittenMachineRead::from_word(read).expect("matched read");
                 Self::with_written_observation(identity, WrittenObservation::Read(producer))
+            }
+            call @ OldMachineTerm::PureFunctionApplication { .. } => {
+                let identity = Self::intern_numeric(ty, call.clone());
+                Self::with_exact_word(identity, call)
             }
             word => Self::intern_numeric(ty, word),
         }
@@ -1127,7 +1164,7 @@ impl SharedMachineIntegerTerm {
             let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
                 unreachable!("literal observation")
             };
-            let _ = native_source.set(MachineIntegerNativeSource::Written(value));
+            retain_supplied_machine_word(native_source, value);
             return shared;
         }
         // Legacy callers already supply a boxed tree. Reuse its existing
@@ -1184,7 +1221,7 @@ impl SharedMachineIntegerTerm {
             if let MachineIntegerOperand::Shared { native_source, .. } = &found.0.operand
                 && native_source.get().is_none()
             {
-                let _ = native_source.set(MachineIntegerNativeSource::Written(value));
+                retain_supplied_machine_word(native_source, value);
             }
             return found;
         }
@@ -1202,7 +1239,7 @@ impl SharedMachineIntegerTerm {
             let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
                 unreachable!()
             };
-            let _ = native_source.set(MachineIntegerNativeSource::Written(value));
+            retain_supplied_machine_word(native_source, value);
             return shared;
         }
         let view = MachineOperandView::Old(&value);
@@ -1222,13 +1259,13 @@ impl SharedMachineIntegerTerm {
                 );
             }
             if let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand {
-                let _ = native_source.set(MachineIntegerNativeSource::Written(value));
+                retain_supplied_machine_word(native_source, value);
             }
             return shared;
         }
-        Self::intern_key(
+        Self::intern_written(
             key.unwrap_or_else(|| MachineIntegerKey::native(ty, &value)),
-            || MachineIntegerOperand::Legacy(value),
+            || value,
         )
     }
 
@@ -1380,9 +1417,25 @@ impl SharedMachineIntegerTerm {
         if let OldMachineTerm::IntegerAddress(address, class) = value {
             return Self::address_identity(ty, address.shared(), class);
         }
-        Self::intern_key(MachineIntegerKey::native(ty, value), || {
-            MachineIntegerOperand::Legacy(value.clone())
-        })
+        Self::intern_written(MachineIntegerKey::native(ty, value), || value.clone())
+    }
+
+    fn intern_written(key: MachineIntegerKey, word: impl FnOnce() -> OldMachineTerm) -> Self {
+        let fingerprint = key.fingerprint();
+        let interner =
+            MACHINE_INTEGER_INTERNER.get_or_init(|| Mutex::new(MachineIntegerInterner::default()));
+        let existing = interner
+            .lock()
+            .expect("machine Integer interner lock poisoned")
+            .find(&key, fingerprint);
+        if let Some(existing) = existing {
+            return existing;
+        }
+        let operand = Box::new(word().into());
+        interner
+            .lock()
+            .expect("machine Integer interner lock poisoned")
+            .intern(key, fingerprint, || MachineIntegerOperand::Written(operand))
     }
 
     fn intern_key(key: MachineIntegerKey, operand: impl FnOnce() -> MachineIntegerOperand) -> Self {
@@ -1411,12 +1464,12 @@ impl SharedMachineIntegerTerm {
             MachineIntegerOperand::ExactShared { producer, .. } => producer.shared_operand(),
             MachineIntegerOperand::Shared { term, .. } => Some(term),
             MachineIntegerOperand::Application { .. }
-            | MachineIntegerOperand::Legacy(_)
-            | MachineIntegerOperand::ExactLegacy { .. } => None,
+            | MachineIntegerOperand::Written(_)
+            | MachineIntegerOperand::ExactWritten { .. } => None,
         }
     }
-    /// The explicit legacy input, if one was already retained. Unlike
-    /// `value`, this never exports a shared operand or fills its cache.
+    /// Recover a supplied written operand or a compatibility output that
+    /// already exists. A shared root alone does not require an export here.
     pub(crate) fn retained_written_operand(&self) -> Option<&OldMachineTerm> {
         match &self.0.operand {
             MachineIntegerOperand::Selected { word, .. } => word.get(),
@@ -1428,12 +1481,14 @@ impl SharedMachineIntegerTerm {
                 structural,
                 ..
             } => match native_source.get() {
-                Some(MachineIntegerNativeSource::Written(value)) => Some(value),
-                Some(MachineIntegerNativeSource::Structural) | None => structural.get(),
+                Some(MachineIntegerNativeSource::Written(value)) => Some(value.written()),
+                Some(MachineIntegerNativeSource::Structural) | None => {
+                    structural.get().map(MachineWordSpelling::written)
+                }
             },
             MachineIntegerOperand::Application { producer, .. } => Some(producer.native_call()),
-            MachineIntegerOperand::Legacy(value)
-            | MachineIntegerOperand::ExactLegacy { value, .. } => Some(value),
+            MachineIntegerOperand::Written(value)
+            | MachineIntegerOperand::ExactWritten { value, .. } => Some(value.written()),
         }
     }
 
@@ -1460,10 +1515,15 @@ impl SharedMachineIntegerTerm {
             MachineIntegerOperand::Shared {
                 term, structural, ..
             } => structural
-                .get_or_init(|| KernelTermExport::machine(term).expect("shared machine operand")),
+                .get_or_init(|| {
+                    MachineWordSpelling::Output(
+                        KernelTermExport::machine(term).expect("shared machine operand"),
+                    )
+                })
+                .written(),
             MachineIntegerOperand::Application { producer, .. } => producer.native_call(),
-            MachineIntegerOperand::Legacy(value)
-            | MachineIntegerOperand::ExactLegacy { value, .. } => value,
+            MachineIntegerOperand::Written(value)
+            | MachineIntegerOperand::ExactWritten { value, .. } => value.written(),
         }
     }
 
@@ -1480,18 +1540,18 @@ impl SharedMachineIntegerTerm {
                     if structural.get().is_some() {
                         MachineIntegerNativeSource::Structural
                     } else {
-                        MachineIntegerNativeSource::Written(
+                        MachineIntegerNativeSource::Written(MachineWordSpelling::Output(
                             KernelTermExport::machine(term).expect("shared machine operand"),
-                        )
+                        ))
                     }
                 }) {
-                    MachineIntegerNativeSource::Written(value) => value,
+                    MachineIntegerNativeSource::Written(value) => value.written(),
                     MachineIntegerNativeSource::Structural => self.structural_value(),
                 }
             }
             MachineIntegerOperand::Application { producer, .. } => producer.native_call(),
-            MachineIntegerOperand::Legacy(value)
-            | MachineIntegerOperand::ExactLegacy { value, .. } => value,
+            MachineIntegerOperand::Written(value)
+            | MachineIntegerOperand::ExactWritten { value, .. } => value.written(),
         }
     }
 
@@ -3267,6 +3327,45 @@ mod tests {
     }
 
     #[test]
+    fn equal_opaque_indices_keep_their_own_written_declaration() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+        for classes in [
+            [CScalarClass::Int, CScalarClass::Char],
+            [CScalarClass::Char, CScalarClass::Int],
+        ] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let address = Address::symbolic(Variable(997561));
+            let terms = classes.map(|class| {
+                SharedMachineIntegerTerm::index(
+                    MachineIntegerType::UInt64,
+                    OldMachineTerm::IntegerAddress(
+                        Box::new(address.clone()),
+                        AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+                    ),
+                )
+            });
+            assert_eq!(terms[0].id(), terms[1].id());
+            for i in [1, 0] {
+                let MachineIntegerOperand::ExactWritten { value, .. } = &terms[i].0.operand else {
+                    panic!("retained address index");
+                };
+                let WrittenWordSlot::Address(_, _, output) = value.as_ref() else {
+                    panic!("retained address");
+                };
+                assert!(output.get().is_none());
+                let Some(OldMachineTerm::IntegerAddress(selected, declaration)) =
+                    terms[i].retained_written_operand()
+                else {
+                    panic!("written address");
+                };
+                assert_eq!(selected.as_ref(), &address);
+                assert_eq!(declaration.class(), Some(CAccessClass::Scalar(classes[i])));
+            }
+        }
+    }
+
+    #[test]
     fn count_observations_share_lookup_and_keep_the_selected_slice() {
         for first_exact in [false, true] {
             let _session = crate::kernel::VerificationSession::enter();
@@ -4360,6 +4459,49 @@ mod tests {
 #[cfg(test)]
 mod explicit_input_after_lookup_tests {
     use super::*;
+
+    #[test]
+    fn equal_compound_observations_raise_their_own_read_point() {
+        let ty = MachineIntegerType::Int32;
+        for exact_first in [false, true] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let points = [exact_first, !exact_first].map(|exact| {
+                if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                }
+            });
+            let address = Address::symbolic(Variable(993280));
+            let observations = points.each_ref().map(|point| {
+                SharedMachineIntegerTerm::intern(
+                    ty,
+                    OldMachineTerm::PureFunctionApplication {
+                        name: "read_argument_observation".into(),
+                        arguments: vec![OldMachineTerm::read_named(
+                            point.clone(),
+                            address.clone(),
+                            LoadKind::Int32,
+                        )],
+                    },
+                )
+            });
+            assert_eq!(observations[0], observations[1]);
+            for (observation, point) in observations.iter().zip(&points).rev() {
+                let OldMachineTerm::PureFunctionApplication { arguments, .. } = observation.value()
+                else {
+                    panic!("written call");
+                };
+                let (retained, _, _) = MachineOperandView::Old(&arguments[0])
+                    .written_read_point()
+                    .expect("selected argument read");
+                assert!(retained.written_read_key() == point.written_read_key());
+            }
+        }
+    }
 
     #[test]
     fn default_observation_output_borrows_the_existing_structural_value() {
