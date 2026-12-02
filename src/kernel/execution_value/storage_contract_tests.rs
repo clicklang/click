@@ -1135,6 +1135,64 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
 }
 
 #[test]
+fn stored_float_conversions_keep_their_selected_operand_read_point() {
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let source = Address::symbolic(Variable(998_616));
+        let target = Address::symbolic(Variable(998_617));
+        let words = [exact_first, !exact_first].map(|exact| {
+            let point = if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            };
+            ProgramValue::Float64(OldMachineTerm::PureFunctionApplication {
+                name: "c_float32_to_float64".into(),
+                arguments: vec![OldMachineTerm::read_named(
+                    point,
+                    source.clone(),
+                    LoadKind::Float32,
+                )],
+            })
+        });
+        let keys = words.each_ref().map(|word| {
+            let expected = ProgramStorageKey::native(word);
+            let local = StoredExecutionValue::from(word.clone());
+            let root = local.shared().expect("retained conversion");
+            assert!(matches!(root.node(), KernelTermNode::FloatConvert { .. }));
+            assert_eq!(ProgramStorageKey::shared(root), expected);
+            expected
+        });
+        assert_eq!(keys[0], keys[1]);
+        assert_eq!(keys[0].cmp(&keys[1]), std::cmp::Ordering::Equal);
+        assert_eq!(hash(&keys[0]), hash(&keys[1]));
+        let base = SymbolicMemory::new();
+        let [first, second] = words.map(|word| base.clone().store(target.clone(), word));
+        assert_eq!(first, second);
+        for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
+            let point = ProgramPoint::starting_at(branch);
+            let Some(ProgramValue::Float64(OldMachineTerm::PureFunctionApplication {
+                name,
+                arguments,
+            })) = point.memory().indexed_stored_value(&target)
+            else {
+                panic!("stored conversion");
+            };
+            assert_eq!(name, "c_float32_to_float64");
+            let [OldMachineTerm::MemoryLoad(read, cell, LoadKind::Float32)] = arguments.as_slice()
+            else {
+                panic!("stored conversion operand");
+            };
+            assert_eq!(read.is_exact_read(), exact);
+            assert_eq!(cell.address(), &source);
+        }
+    }
+}
+
+#[test]
 fn boolean_connective_keys_keep_native_condition_identity_and_order() {
     let _session = VerificationSession::enter();
     let a = crate::kernel::StoredConditionTerm::variable(Variable(998670));
