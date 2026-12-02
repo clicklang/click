@@ -6,10 +6,7 @@ impl KernelTermImport {
         &mut self,
         condition: &StoredConditionTerm,
     ) -> KernelTerm {
-        match condition.operand_view() {
-            BooleanOperandView::Shared(root) => root.clone(),
-            BooleanOperandView::Native(input) => self.condition(input),
-        }
+        condition.kernel_operand()
     }
 
     /// Logical truth of a C Bool carrier. Only an unsigned byte literal

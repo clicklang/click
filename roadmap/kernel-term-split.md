@@ -310,6 +310,13 @@ written condition and cast width. Legacy readers that require an old
 condition still request it through the stored handle. This merged in
 [PR 4712](https://github.com/clicklang/click/pull/4712).
 
+Proposition fields, machine guards and Boolean arguments now own a typed
+Boolean root. Pointer predicates entering through native code are imported
+with their written operands. Float and algebraic predicates enter through
+their stored constructors. A returned Boolean value keeps the root alive.
+Dropping its last owner releases it, including after a consumer has requested
+the written output.
+
 Step 4a, Boolean call output: the logical call's machine-leaf slot stores only
 the application identity. Its second, boxed old-condition output and the
 `old_boolean_call` accessor are gone. An explicit Boolean argument read
@@ -1062,10 +1069,10 @@ The Boolean side of a typed cast or conditional already has a stored guard.
 | 4a | Retire Boolean calls as the first end-to-end variant. | Delete the `BoolApplication` enum arm. Lower, substitute, check, and raise a Boolean call while retaining its written arguments. Completed on master in [PR 4748](https://github.com/clicklang/click/pull/4748). |
 | 4b | Migrate Boolean constants, variables, conditionals and equality. | Producers build typed Boolean roots. Decision, substitution and rendering of these four forms use those roots. Remove their old-only construction paths. Completed on master at `8741cca467` in [PR 4756](https://github.com/clicklang/click/pull/4756). |
 | 5 | Migrate the six mathematical Integer comparison forms. | One typed operator path handles all six in construction, proof matching and raising. All six legacy variants were deleted in [PR 4797](https://github.com/clicklang/click/pull/4797). Tests cover complement, reversal and reflexivity. |
-| 6 | Migrate machine comparison and overflow conditions. | Checking and replay consume typed operands for both forms. Delete the parallel old predicate constructors and matchers. Preserve written width, signedness and word equality rules. |
+| 6 | Migrate machine comparison and overflow conditions. | Completed in [PR 4997](https://github.com/clicklang/click/pull/4997). Checking and replay consume typed operands for both forms. The old variants, constructors and matchers are gone. The stored predicates preserve written width, signedness and word equality rules. |
 | 7 | Migrate address, address-offset and pointer equality through construction, lookup and replay. | Delete old equality construction on these paths. Exercise two declarations with equal address keys but different names or types in both insertion orders. Each raised premise and certificate must identify its own producer. Completed on master at `fe49115097`. The [premise index](https://github.com/clicklang/click/pull/4917), [binder traversal](https://github.com/clicklang/click/pull/4930) and [certificate replay](https://github.com/clicklang/click/pull/4951) retain the written producer. [Reasoning and memory consumers](https://github.com/clicklang/click/pull/4970) build the three stored equalities directly. The legacy output adapter remains for Step 10. |
 | 8 | Migrate Float32 and Float64 conditions and algebraic equality. | Completed. Construction, substitution, proof search and replay use stored float predicates and algebraic equality operands. All three old variants are deleted. Coverage includes unordered comparisons, both read-site insertion orders, exact cited rewrites and constructor equality. |
-| 9 | Cut over Boolean owners at the kernel and frontend boundaries. | Proposition storage, machine conditionals and Boolean arguments keep root-backed handles. Remove native condition input storage. Surface lowering, raising and diagnostics pass round-trip tests for all 19 forms. |
+| 9 | Cut over Boolean owners at the kernel and frontend boundaries. | Completed. Proposition storage, machine conditionals and Boolean arguments retain typed Boolean roots. The native input storage is gone. Surface lowering, raising and diagnostics round-trip all 19 forms. |
 | 10 | Delete `OldConditionTerm`. | Delete the enum, old Boolean output caches and compatibility accessors. Production and test targets compile without the type. If a machine owner still embeds it, record that dependency under step 9. |
 | 11 | Migrate machine constants, variables and thread handles. | Construction, inspection and rendering use typed roots for these leaves. Delete their old construction paths. Preserve literal bits, format and thread identity. |
 | 12 | Migrate binary and unary arithmetic. | Evaluation, simplification and proof arithmetic read typed operator operands. Delete old recursive operator construction in these paths. Check signed operations, shift counts and deep-tree work. |
