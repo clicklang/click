@@ -165,7 +165,16 @@ fn ordinary_closing_steps_ignore_unrelated_facts_and_closed_source_claims() {
     let path = &execution.paths()[0];
     let specification =
         crate::kernel::CheckedPathSpecification::new(execution.function(), path).unwrap();
-    let core = outcome();
+    let crate::kernel::FunctionOutcome::Return { value, state } =
+        specification.specification().outcome()
+    else {
+        panic!("the fixture returns normally");
+    };
+    let core = OutcomeProofCore {
+        result: value.clone(),
+        state: state.as_ref().clone().into(),
+        ..outcome()
+    };
     let fact_sets = [0, 64, 1024].map(|fact_count| {
         (
             fact_count,
