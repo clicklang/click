@@ -2,31 +2,61 @@ use super::*;
 
 #[test]
 fn compound_read_query_ignores_cached_expression_size() {
-    let mut samples = Vec::new();
-    for size in [16, 64, 256, 1024] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let slot = Address::new("cached-expression".into(), AddressOffset::constant(0));
-        let mut cached = OldMachineTerm::Variable(Variable(989201));
-        for _ in 0..size {
-            cached = sum(M::Int32, cached, number(M::Int32, 1));
+    for retained in [false, true] {
+        let mut samples = Vec::new();
+        for size in [16, 64, 256, 1024] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let slot = Address::new("cached-expression".into(), AddressOffset::constant(0));
+            let variable = OldMachineTerm::Variable(Variable(989201));
+            let value = if retained {
+                let one = crate::kernel::KernelTerm::int32_literal(1);
+                let mut root = KernelTermImport::default().machine(M::Int32, &variable);
+                for _ in 0..size {
+                    root = crate::kernel::KernelTerm::machine_binary_shared(
+                        M::Int32,
+                        Op::Add,
+                        [root, one.clone()],
+                    );
+                }
+                crate::kernel::ExecutionValue::Shared(root)
+            } else {
+                let mut cached = variable;
+                for _ in 0..size {
+                    cached = sum(M::Int32, cached, number(M::Int32, 1));
+                }
+                ProgramValue::Int32(cached).into()
+            };
+            let memory = intern_memory(SymbolicMemory::new().store_retained(slot.clone(), value));
+            crate::kernel::eval::record_load_access_width(memory.memory(), &slot, 4);
+            let read = OldMachineTerm::read_named(
+                ProgramPoint::at(&memory),
+                Box::new(slot),
+                LoadKind::Int32,
+            );
+            let query = sum(M::Int32, read, number(M::Int32, 1));
+            let zero = number(M::Int32, 0);
+            let graph = EqualityGraph::default();
+            crate::kernel::memory_history::reset_atomic_canonicalization_term_visits();
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
+                graph.are_int32_equal(&query, &zero)
+            });
+            assert!(!answer);
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+            assert!(
+                crate::kernel::memory_history::atomic_canonicalization_term_visits() < 16,
+                "read identity traversed the cached expression of size {size}"
+            );
+            samples.push(work);
         }
-        let memory =
-            intern_memory(SymbolicMemory::new().store(slot.clone(), ProgramValue::Int32(cached)));
-        crate::kernel::eval::record_load_access_width(memory.memory(), &slot, 4);
-        let read =
-            OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(slot), LoadKind::Int32);
-        let query = sum(M::Int32, read, number(M::Int32, 1));
-        let graph = EqualityGraph::default();
-        let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            graph.are_int32_equal(&query, &number(M::Int32, 0))
-        });
-        assert!(!answer);
-        samples.push(work);
+        // The first query can also initialize shared operator metadata. Growing
+        // the cached expression must never increase the cold-query work.
+        assert!(
+            samples.iter().all(|work| *work <= samples[0]),
+            "cold query must not substitute cached expressions: {samples:?}"
+        );
     }
-    // The first query can also initialize shared operator metadata. Growing
-    // the cached expression must never increase the cold-query work.
-    assert!(
-        samples.iter().all(|work| *work <= samples[0]),
-        "cold query must not substitute cached expressions: {samples:?}"
-    );
 }

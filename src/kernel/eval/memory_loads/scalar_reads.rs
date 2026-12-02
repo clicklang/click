@@ -77,6 +77,82 @@ impl<'a> ScalarReadDescriptor<'a> {
             std::borrow::Cow::Borrowed,
         )
     }
+
+    fn holds_integer_arithmetic(self) -> bool {
+        use crate::kernel::{KernelTermNode, MachineOperandView};
+        let Some((format, word)) = self
+            .point
+            .memory()
+            .cells
+            .concrete()
+            .get(self.address())
+            .and_then(|cell| cell.value().machine())
+        else {
+            return false;
+        };
+        if format.format().bits() > 64
+            || LoadKind::of_type(format.program_type()) != Some(self.kind)
+        {
+            return false;
+        }
+        match word {
+            MachineOperandView::Old(term) => matches!(
+                term,
+                OldMachineTerm::Binary { .. } | OldMachineTerm::Unary { .. }
+            ),
+            MachineOperandView::Shared(term) => matches!(
+                term.node(),
+                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+            ),
+        }
+    }
+
+    /// Only a read of this same cell, or a variable naming such a read, can
+    /// select another version. Integer arithmetic keeps its operator when
+    /// atomic loads are canonicalized, irrespective of its children.
+    fn comparison_source(self, bits: &OldMachineTerm) -> Option<OldMachineTerm> {
+        let original_pointer = self.address();
+        let original_kind = self.kind;
+        if !self.point.is_entry_read()
+            && self.holds_integer_arithmetic()
+            && (matches!(
+                original_pointer.offset.view(),
+                OffsetView::Constant(_) | OffsetView::Variable(_)
+            ) || crate::kernel::memory_history::canonicalize_pointer_loads(original_pointer)
+                == *original_pointer)
+        {
+            return None;
+        }
+        let canonical = crate::kernel::memory_history::canonicalize_atomic_loads(bits);
+        let same_cell = |candidate: &OldMachineTerm| {
+            crate::kernel::MachineOperandView::Old(candidate)
+                .read_point()
+                .is_some_and(|(_, address, kind)| {
+                    address == original_pointer && kind == original_kind
+                })
+        };
+        if let OldMachineTerm::Variable(variable) = &canonical {
+            registered_load_term_for_variable(variable).filter(&same_cell)
+        } else if same_cell(&canonical) {
+            let (point, address, _) = crate::kernel::MachineOperandView::Old(&canonical)
+                .read_point()
+                .expect("selected scalar read");
+            point
+                .memory()
+                .known_value(address)
+                .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+                .and_then(|value| match value {
+                    OldMachineTerm::Variable(variable) => {
+                        registered_load_term_for_variable(&variable)
+                    }
+                    held => Some(held),
+                })
+                .filter(&same_cell)
+                .or(Some(canonical))
+        } else {
+            None
+        }
+    }
 }
 
 /// A selected read's comparison identity, distinct from the exact descriptor.
@@ -133,31 +209,7 @@ pub(super) fn select_comparison_identity(
     let origin = read.memory();
     let narrow_bytes = read.narrow_bytes();
     let bits = read.written();
-    let canonical = crate::kernel::memory_history::canonicalize_atomic_loads(&bits);
-    let same_cell = |candidate: &OldMachineTerm| {
-        crate::kernel::MachineOperandView::Old(candidate)
-            .read_point()
-            .is_some_and(|(_, address, kind)| address == original_pointer && kind == original_kind)
-    };
-    let selected = if let OldMachineTerm::Variable(variable) = &canonical {
-        registered_load_term_for_variable(variable).filter(&same_cell)
-    } else if same_cell(&canonical) {
-        let (point, address, _) = crate::kernel::MachineOperandView::Old(&canonical)
-            .read_point()
-            .expect("selected scalar read");
-        point
-            .memory()
-            .known_value(address)
-            .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
-            .and_then(|value| match value {
-                OldMachineTerm::Variable(variable) => registered_load_term_for_variable(&variable),
-                held => Some(held),
-            })
-            .filter(&same_cell)
-            .or(Some(canonical))
-    } else {
-        None
-    };
+    let selected = read.comparison_source(&bits);
     let (memory, pointer, kind) =
         crate::kernel::MachineOperandView::Old(selected.as_ref().unwrap_or(&bits))
             .read_point()

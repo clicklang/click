@@ -2319,6 +2319,19 @@ fn hash_held_count(payload: usize, hash: &mut impl std::hash::Hasher) {
     ("application count", payload).hash(hash);
 }
 
+/// The part of an operator's written shape used to select a local-name
+/// bucket. Both native and typed inputs hash this same shallow description.
+#[derive(Hash)]
+enum HeldMachineShape {
+    Binary(MachineIntegerType, MachineBinaryOp),
+    Unary(MachineIntegerType, MachineUnaryOp),
+    Cast(MachineCastSpelling),
+    BoolCast,
+    IntegerToMachine,
+    Call,
+    Conditional,
+}
+
 fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
     use std::hash::Hash;
     if matches!(term, OldMachineTerm::PureApplicationCount(_)) {
@@ -2329,16 +2342,17 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
         leaf.hash(hasher);
         return;
     }
-    std::mem::discriminant(term).hash(hasher);
-    // So is a conversion's spelling: one variant spells every conversion.
-    if let OldMachineTerm::Cast { spelling, .. } = term {
-        spelling.hash(hasher);
-    }
-    match term {
-        OldMachineTerm::Binary { format, op, .. } => (format, op).hash(hasher),
-        OldMachineTerm::Unary { format, op, .. } => (format, op).hash(hasher),
-        _ => {}
-    }
+    let shape = match term {
+        OldMachineTerm::Binary { format, op, .. } => HeldMachineShape::Binary(*format, *op),
+        OldMachineTerm::Unary { format, op, .. } => HeldMachineShape::Unary(*format, *op),
+        OldMachineTerm::Cast { spelling, .. } => HeldMachineShape::Cast(*spelling),
+        OldMachineTerm::BoolCast { .. } => HeldMachineShape::BoolCast,
+        OldMachineTerm::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
+        OldMachineTerm::ClickFunctionApplication { .. } => HeldMachineShape::Call,
+        OldMachineTerm::If { .. } => HeldMachineShape::Conditional,
+        other => return std::mem::discriminant(other).hash(hasher),
+    };
+    shape.hash(hasher);
 }
 
 /// A constant-time fingerprint of a term: its root's variant and, for a
@@ -2362,8 +2376,8 @@ pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
 }
 
 /// The existing local-name index key, read from common roots and their two
-/// immediate binary children. Dummy children supply only a native variant tag;
-/// no expression subtree is exported or walked to select the index bucket.
+/// immediate binary children. Hash their written shapes directly without
+/// constructing operands to obtain a native variant tag.
 fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     use std::hash::{Hash, Hasher};
     if matches!(term.ty(), KernelType::Algebraic(_)) {
@@ -2380,46 +2394,18 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
             leaf.hash(hash);
             return Some(());
         }
-        let zero = || Box::new(OldMachineTerm::constant(0));
         let shape = match term.node() {
             N::MachineBinary {
                 format, operator, ..
-            } => OldMachineTerm::Binary {
-                format: *format,
-                op: *operator,
-                left: zero(),
-                right: zero(),
-            },
+            } => HeldMachineShape::Binary(*format, *operator),
             N::MachineUnary {
                 format, operator, ..
-            } => OldMachineTerm::Unary {
-                format: *format,
-                op: *operator,
-                operand: zero(),
-            },
-            N::MachineCast {
-                encoding,
-                source,
-                destination,
-                ..
-            } => OldMachineTerm::cast_node(*encoding, *source, *destination, *zero()),
-            N::BoolCast { destination, .. } => OldMachineTerm::BoolCast {
-                to: *destination,
-                value: crate::kernel::StoredConditionTerm::constant(false),
-            },
-            N::IntegerToMachine { destination, .. } => OldMachineTerm::IntegerToMachine {
-                destination: *destination,
-                value: IntegerTerm::constant_i64(0).into(),
-            },
-            N::Call { .. } => OldMachineTerm::ClickFunctionApplication {
-                name: String::new(),
-                arguments: Vec::new(),
-            },
-            N::MachineIf { .. } => OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::constant(false),
-                then_term: zero(),
-                else_term: zero(),
-            },
+            } => HeldMachineShape::Unary(*format, *operator),
+            N::MachineCast { encoding, .. } => HeldMachineShape::Cast(*encoding),
+            N::BoolCast { .. } => HeldMachineShape::BoolCast,
+            N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
+            N::Call { .. } => HeldMachineShape::Call,
+            N::MachineIf { .. } => HeldMachineShape::Conditional,
             N::MemoryLoad { .. } => {
                 held_term_atom(term.machine_read_leaf()?, hash);
                 return Some(());
@@ -2444,7 +2430,7 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
             }
             _ => return None,
         };
-        held_term_atom(&shape, hash);
+        shape.hash(hash);
         Some(())
     }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
