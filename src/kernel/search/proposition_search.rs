@@ -2633,7 +2633,7 @@ fn reduce_solve_atomic_premises(
         {
             match (left, right) {
                 (
-                    OldMachineTerm::Binary {
+                    OldMachineTerm::RetainedBinary {
                         format: MachineIntegerType::UInt64,
                         op: MachineBinaryOp::Subtract,
                         left: base,

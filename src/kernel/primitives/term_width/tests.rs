@@ -15,18 +15,18 @@ fn operator_families_imply_their_carrier() {
         term_width(&binary_node!(
             Int32,
             Add,
-            boxed(x.clone()),
-            boxed(OldMachineTerm::constant(1))
+            x.clone(),
+            OldMachineTerm::constant(1)
         )),
         Ok(Some(CarrierWidth::Bits32))
     );
     assert_eq!(
-        term_width(&OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Add,
-            left: boxed(x.clone()),
-            right: boxed(OldMachineTerm::uint64_constant(1))
-        }),
+        term_width(&OldMachineTerm::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Add,
+            x.clone(),
+            OldMachineTerm::uint64_constant(1)
+        )),
         Ok(Some(CarrierWidth::Bits64))
     );
     assert_eq!(
@@ -49,12 +49,12 @@ fn operator_families_imply_their_carrier() {
 
 #[test]
 fn an_operand_of_the_wrong_width_is_reported_where_it_meets_its_operator() {
-    let mixed = OldMachineTerm::Binary {
-        format: MachineIntegerType::Int64,
-        op: MachineBinaryOp::Add,
-        left: boxed(OldMachineTerm::constant(1)),
-        right: boxed(OldMachineTerm::int64_constant(2)),
-    };
+    let mixed = OldMachineTerm::written_binary(
+        MachineIntegerType::Int64,
+        MachineBinaryOp::Add,
+        *(boxed(OldMachineTerm::constant(1))),
+        *(boxed(OldMachineTerm::int64_constant(2))),
+    );
     assert_eq!(
         term_width(&mixed),
         Err(WidthMismatch {
@@ -139,12 +139,12 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
             &OldMachineTerm::var(n),
             &OldMachineTerm::legacy_cast(
                 MachineCastSpelling::UInt32From64,
-                boxed(OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Add,
-                    left: boxed(OldMachineTerm::var(n)),
-                    right: boxed(OldMachineTerm::uint64_constant(1)),
-                }),
+                boxed(OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Add,
+                    *(boxed(OldMachineTerm::var(n))),
+                    *(boxed(OldMachineTerm::uint64_constant(1))),
+                )),
             ),
         ],
     );
@@ -312,12 +312,7 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
         (MachineIntegerType::UInt128, MachineBinaryOp::Add),
     ] {
         let found = CarrierWidth::native(format);
-        let binary = OldMachineTerm::Binary {
-            format,
-            op,
-            left: x.clone(),
-            right: x.clone(),
-        };
+        let binary = OldMachineTerm::written_binary(format, op, *(x.clone()), *(x.clone()));
         assert_eq!(
             term_width(&binary),
             Err(WidthMismatch {
@@ -352,30 +347,30 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
         assert!(condition_variable_widths(&condition).is_err(), "{format:?}");
     }
     for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
-        let binary = OldMachineTerm::Binary {
+        let binary = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::ShiftRight,
-            left: x.clone(),
-            right: boxed(OldMachineTerm::constant(3)),
-        };
+            MachineBinaryOp::ShiftRight,
+            *(x.clone()),
+            *(boxed(OldMachineTerm::constant(3))),
+        );
         assert_eq!(term_width(&binary), Ok(Some(CarrierWidth::Bits64)));
     }
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-        let binary = OldMachineTerm::Binary {
+        let binary = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::ShiftRight,
-            left: x.clone(),
-            right: boxed(OldMachineTerm::constant(3)),
-        };
+            MachineBinaryOp::ShiftRight,
+            *(x.clone()),
+            *(boxed(OldMachineTerm::constant(3))),
+        );
         assert_eq!(term_width(&binary), Ok(Some(CarrierWidth::Bits32)));
     }
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
-        let sum = OldMachineTerm::Binary {
+        let sum = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Add,
-            left: x.clone(),
-            right: x.clone(),
-        };
+            MachineBinaryOp::Add,
+            *(x.clone()),
+            *(x.clone()),
+        );
         assert_eq!(term_width(&sum), Ok(Some(CarrierWidth::Bits32)));
         let complement =
             OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, (*x).clone());

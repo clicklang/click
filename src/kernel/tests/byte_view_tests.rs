@@ -243,8 +243,8 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
             binary_node!(
                 UInt32,
                 ShiftRight,
-                Box::new(value.clone()),
-                Box::new(OldMachineTerm::uint32_constant(16)),
+                value.clone(),
+                OldMachineTerm::uint32_constant(16),
             ),
         )))
     );
@@ -256,12 +256,12 @@ fn byte_loads_of_symbolic_cells_extract_the_shifted_masked_byte() {
         ExpressionOutcome::Value(ProgramValue::UInt8(OldMachineTerm::machine_integer_cast(
             MachineIntegerType::UInt64,
             MachineIntegerType::UInt8,
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::ShiftRight,
-                left: Box::new(wide),
-                right: Box::new(OldMachineTerm::uint64_constant(40))
-            },
+            OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::ShiftRight,
+                wide,
+                OldMachineTerm::uint64_constant(40)
+            ),
         )))
     );
 
@@ -363,13 +363,13 @@ fn byte_stores_into_a_symbolic_uint32_cell_keep_the_other_bytes() {
         Some(ProgramValue::UInt32(binary_node!(
             Int32,
             BitwiseOr,
-            Box::new(binary_node!(
+            binary_node!(
                 Int32,
                 BitwiseAnd,
-                Box::new(value),
-                Box::new(OldMachineTerm::constant(0xFFFF_00FF)),
-            )),
-            Box::new(OldMachineTerm::constant(0x5A00)),
+                value,
+                OldMachineTerm::constant(0xFFFF_00FF),
+            ),
+            OldMachineTerm::constant(0x5A00),
         )))
     );
 }

@@ -3412,13 +3412,8 @@ fn symbolic_loadable_discharges_pointer_access_obligation() {
             point: Default::default(),
             memory: memory.clone(),
             base: base.clone(),
-            bytes: (binary_node!(
-                Int32,
-                Multiply,
-                Box::new(n_bits.clone()),
-                Box::new(OldMachineTerm::constant(4)),
-            ))
-            .into(),
+            bytes: (binary_node!(Int32, Multiply, n_bits.clone(), OldMachineTerm::constant(4),))
+                .into(),
             wide: false,
         })
         .assume_condition_field(
@@ -3509,12 +3504,7 @@ fn nonnegative_bound_rules_out_decrement_overflow() {
 fn interval_arithmetic_uses_lower_bound_for_incremented_values() {
     let i = Variable(73);
     let i_bits = OldMachineTerm::var(i);
-    let incremented = binary_node!(
-        Int32,
-        Add,
-        Box::new(i_bits.clone()),
-        Box::new(OldMachineTerm::constant(1)),
-    );
+    let incremented = binary_node!(Int32, Add, i_bits.clone(), OldMachineTerm::constant(1),);
     // A lower bound alone is not enough: `i + 1` wraps at INT_MAX, so
     // `i >= 1` does not entail `i + 1 >= 1` (false at i = INT_MAX).
     let lower_only = PureFactContext::new().assume_condition_field(
@@ -4375,12 +4365,12 @@ fn reinterpreted_unsigned_arithmetic_keeps_signed_operators_and_definedness() {
     );
     let converted = OldMachineTerm::int64_from_uint64_bits(source.clone());
     assert_eq!(converted, source); // Preserve the symbolic 64-bit expression.
-    let wrapped = OldMachineTerm::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Add,
-        left: Box::new(OldMachineTerm::uint64_constant(u64::MAX)),
-        right: Box::new(OldMachineTerm::uint64_constant(1)),
-    };
+    let wrapped = OldMachineTerm::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Add,
+        OldMachineTerm::uint64_constant(u64::MAX),
+        OldMachineTerm::uint64_constant(1),
+    );
     assert_eq!(wrapped.int64_as_const(), Some(0));
     let high = OldMachineTerm::uint64_constant(1u64 << 63);
     assert_eq!(

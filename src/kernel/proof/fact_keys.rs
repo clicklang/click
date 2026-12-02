@@ -4718,12 +4718,12 @@ mod integer_alpha_scaling_tests {
                 value: IntegerTerm::var(a).into(),
             };
             for _ in 0..3 {
-                written = OldMachineTerm::Binary {
+                written = OldMachineTerm::written_binary(
                     format,
-                    op: crate::kernel::MachineBinaryOp::Add,
-                    left: Box::new(written.clone()),
-                    right: Box::new(written),
-                };
+                    crate::kernel::MachineBinaryOp::Add,
+                    written.clone(),
+                    written,
+                );
             }
             let endpoint = SharedIntegerRangeEndpoint::intern(written);
             let mut native = left.clone();

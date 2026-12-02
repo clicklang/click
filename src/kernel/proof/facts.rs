@@ -2562,16 +2562,11 @@ fn substituted_range_span(
         crate::kernel::reasoning::substitute_bitvector_variable(term, from, to)
     };
     if let [Old(end), Old(start)] = endpoints {
-        let count = binary_node!(
-            Int32,
-            Subtract,
-            Box::new(substitute(end)),
-            Box::new(substitute(start))
-        );
+        let count = binary_node!(Int32, Subtract, substitute(end), substitute(start));
         return Some(
             match width {
                 Some(width) => {
-                    binary_node!(Int32, Multiply, Box::new(count), Box::new(width.literal()?))
+                    binary_node!(Int32, Multiply, count, width.literal()?)
                 }
                 None => count,
             }

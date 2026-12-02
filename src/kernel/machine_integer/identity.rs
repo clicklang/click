@@ -471,12 +471,12 @@ fn shared_operation_bounds_keep_written_overflow_authority_without_export() {
     };
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
-    let written = OldMachineTerm::Binary {
+    let written = OldMachineTerm::written_binary(
         format,
-        op: MachineBinaryOp::Add,
-        left: Box::new(OldMachineTerm::var(Variable(989798))),
-        right: Box::new(OldMachineTerm::var(Variable(989799))),
-    };
+        MachineBinaryOp::Add,
+        OldMachineTerm::var(Variable(989798)),
+        OldMachineTerm::var(Variable(989799)),
+    );
     let operand = SharedMachineIntegerTerm::from_shared(
         format,
         KernelTermImport::default()

@@ -3581,7 +3581,7 @@ fn synthesize_surface_atomic_proposition(
         if unsigned_word_equality
             && matches!(
                 term,
-                OldMachineTerm::Binary {
+                OldMachineTerm::RetainedBinary {
                     format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                     op: MachineBinaryOp::Add
                         | MachineBinaryOp::Subtract
@@ -3636,7 +3636,7 @@ fn synthesize_surface_atomic_proposition(
 fn is_signed_variable_arithmetic32(term: &OldMachineTerm, expression: &SyntaxTerm) -> bool {
     matches!(
         term,
-        OldMachineTerm::Binary {
+        OldMachineTerm::RetainedBinary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Add | MachineBinaryOp::Subtract | MachineBinaryOp::Multiply,
             left,
@@ -7295,7 +7295,7 @@ fn synthesize_surface_bitvector(
                 explicit_qualification: false,
             },
         }),
-        OldMachineTerm::Binary {
+        OldMachineTerm::RetainedBinary {
             op, left, right, ..
         } => {
             let (left, right) = binary(left, right)?;

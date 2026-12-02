@@ -64,7 +64,10 @@ impl ScalarOperandKey {
     pub(in crate::kernel) fn operand_view(&self) -> MachineOperandView<'_> {
         match self {
             Self::Shared(term) => term.operand_view(),
-            Self::Written(term) => MachineOperandView::Old(term.word()),
+            Self::Written(term) => match term.producer.as_ref() {
+                crate::kernel::WrittenWordSlot::Produced(operand) => operand.operand_view(),
+                _ => MachineOperandView::Old(term.word()),
+            },
         }
     }
 

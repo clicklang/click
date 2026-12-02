@@ -17,28 +17,19 @@ pub(super) struct Probe<'a> {
     fingerprint: u64,
 }
 
-#[derive(Eq, PartialEq, Hash)]
-enum Token {
-    Binary(MachineBinaryOp, MachineIntegerType),
-    Unary(MachineUnaryOp, MachineIntegerType),
-    Cast(MachineCastSpelling, MachineIntegerType, MachineIntegerType),
-    Leaf(WrittenMachineLeaf),
-}
-
 impl<'a> Probe<'a> {
     pub(super) fn new(word: &'a OldMachineTerm) -> Option<Self> {
         if !matches!(
             word,
-            OldMachineTerm::Binary { .. }
+            OldMachineTerm::RetainedBinary { .. }
                 | OldMachineTerm::RetainedUnary(_)
                 | OldMachineTerm::Cast { .. }
         ) {
             return None;
         }
+        arithmetic_depth(MachineOperandView::Old(word), true)?;
         let mut hash = crate::id_hash::FingerprintHasher::default();
-        for (token, _) in tokens(MachineOperandView::Old(word)) {
-            token?.hash(&mut hash);
-        }
+        word.hash(&mut hash);
         Some(Self {
             word,
             fingerprint: hash.finish(),
@@ -82,62 +73,94 @@ impl<'a> Probe<'a> {
 }
 
 pub(super) fn matches_native_root(word: &OldMachineTerm, root: &KernelTerm) -> bool {
-    let mut retained = tokens(MachineOperandView::Shared(root));
-    for (token, _) in tokens(MachineOperandView::Old(word)) {
-        let Some(token) = token else {
-            return false;
-        };
-        if retained.next().map(|(token, _)| token) != Some(Some(token)) {
-            return false;
-        }
+    if let (
+        OldMachineTerm::RetainedBinary {
+            format,
+            op,
+            left,
+            right,
+        },
+        KernelTermNode::MachineBinary {
+            format: ty,
+            operator,
+            arguments: [a, b],
+        },
+    ) = (word, root.node())
+        && root.plain_word_depth().is_some()
+        && (format, op, left.root(), right.root()) == (ty, operator, a, b)
+    {
+        return true;
     }
-    retained.next().is_none()
+    arithmetic_depth(MachineOperandView::Old(word), true).is_some()
+        && arithmetic_depth(MachineOperandView::Shared(root), true).is_some()
+        && crate::kernel::ScalarStorageKey::written_arithmetic_child(root).matches_native(word)
 }
 
 pub(super) fn read_free_depth(word: &OldMachineTerm) -> Option<usize> {
     if !matches!(
         word,
-        OldMachineTerm::Binary { .. } | OldMachineTerm::RetainedUnary(_)
+        OldMachineTerm::RetainedBinary { .. } | OldMachineTerm::RetainedUnary(_)
     ) {
         return None;
     }
-    let mut depth = 0;
-    for (token, level) in tokens(MachineOperandView::Old(word)) {
-        match token? {
-            Token::Cast(..) => return None,
-            Token::Leaf(WrittenMachineLeaf::Variable(variable))
-                if crate::kernel::is_load_variable(&variable) =>
-            {
-                return None;
-            }
-            _ => {}
-        }
-        depth = depth.max(level);
-    }
-    Some(depth)
+    arithmetic_depth(MachineOperandView::Old(word), false)
 }
 
-fn tokens(root: MachineOperandView<'_>) -> impl Iterator<Item = (Option<Token>, usize)> + '_ {
-    let mut pending = vec![(root, 1)];
-    std::iter::from_fn(move || {
-        let (node, depth) = pending.pop()?;
-        let token = if let Some((format, operation, [left, right])) = node.binary() {
-            pending.extend([(right, depth + 1), (left, depth + 1)]);
-            Some(Token::Binary(operation, format))
-        } else if let Some((format, operation, operand)) = node.unary() {
-            pending.push((operand, depth + 1));
-            Some(Token::Unary(operation, format))
-        } else if let Some((spelling, from, to, operand)) = node.cast() {
-            pending.push((operand, depth + 1));
-            Some(Token::Cast(spelling, from, to))
-        } else {
-            node.written_leaf()
-                .filter(|leaf| {
-                    !matches!(leaf, WrittenMachineLeaf::Variable(variable)
-                        if crate::kernel::registered_load_kind_for_variable(variable).is_some())
-                })
-                .map(Token::Leaf)
-        };
-        Some((token, depth))
-    })
+/// Count the longest written path. A shared prefix contributes its height at
+/// every incoming edge, while its leaves are inspected only once in this query.
+fn arithmetic_depth(root: MachineOperandView<'_>, allow_casts: bool) -> Option<usize> {
+    enum Task<'a> {
+        Visit(MachineOperandView<'a>),
+        Finish(Option<u64>, usize),
+    }
+    let mut known = HashMap::new();
+    let mut heights = Vec::new();
+    let mut pending = vec![Task::Visit(root)];
+    while let Some(task) = pending.pop() {
+        match task {
+            Task::Visit(view) => {
+                let id = match view {
+                    MachineOperandView::Shared(node) => {
+                        if let Some(height) = node.plain_word_depth() {
+                            heights.push(height);
+                            continue;
+                        }
+                        Some(node.id())
+                    }
+                    MachineOperandView::Old(_) => None,
+                };
+                if let Some(height) = id.and_then(|key| known.get(&key)) {
+                    heights.push(*height);
+                    continue;
+                }
+                if let Some((_, _, [left, right])) = view.binary() {
+                    pending.extend([Task::Finish(id, 2), Task::Visit(right), Task::Visit(left)]);
+                } else if let Some((_, _, child)) = view.unary() {
+                    pending.extend([Task::Finish(id, 1), Task::Visit(child)]);
+                } else if allow_casts && let Some((_, _, _, child)) = view.cast() {
+                    pending.extend([Task::Finish(id, 1), Task::Visit(child)]);
+                } else {
+                    if let WrittenMachineLeaf::Variable(name) = view.written_leaf()?
+                        && (crate::kernel::registered_load_kind_for_variable(&name).is_some()
+                            || (!allow_casts && crate::kernel::is_load_variable(&name)))
+                    {
+                        return None;
+                    }
+                    heights.push(1);
+                    if let Some(key) = id {
+                        known.insert(key, 1);
+                    }
+                }
+            }
+            Task::Finish(id, arity) => {
+                let children = heights.len() - arity;
+                let height = 1 + heights.drain(children..).max()?;
+                if let Some(key) = id {
+                    known.insert(key, height);
+                }
+                heights.push(height);
+            }
+        }
+    }
+    heights.pop()
 }

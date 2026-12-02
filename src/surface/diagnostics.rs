@@ -2991,7 +2991,7 @@ fn range_end_is_next_element(start: &OldMachineTerm, end: &OldMachineTerm) -> bo
         |term: &OldMachineTerm| term.as_const() == Some(1) || term.uint64_as_const() == Some(1);
     match end {
         binary_term!(Int32, Add, left, right)
-        | OldMachineTerm::Binary {
+        | OldMachineTerm::RetainedBinary {
             format: MachineIntegerType::Int64 | MachineIntegerType::UInt64,
             op: MachineBinaryOp::Add,
             left,

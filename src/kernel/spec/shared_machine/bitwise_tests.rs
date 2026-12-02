@@ -44,12 +44,12 @@ fn bitwise_all_promotions_match_native_terms_without_exports() {
                 if f.format().bits() >= 32 {
                     let one =
                         crate::kernel::machine_integer::range::constant_word(f, &1.into()).unwrap();
-                    v.push(OldMachineTerm::Binary {
-                        format: f,
-                        op: MachineBinaryOp::Add,
-                        left: Box::new(one.clone()),
-                        right: Box::new(one),
-                    });
+                    v.push(OldMachineTerm::written_binary(
+                        f,
+                        MachineBinaryOp::Add,
+                        one.clone(),
+                        one,
+                    ));
                 }
                 for n in [lo, hi, 0.into(), 1.into()] {
                     v.push(crate::kernel::machine_integer::range::constant_word(f, &n).unwrap());
@@ -374,7 +374,6 @@ fn retained_pointer_masks_admit_alignment_with_bounded_exports() {
             crate::kernel::proof::arithmetic_special::checked_pointer_alignment(&disequality)
                 .is_none()
         );
-
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     let condition = crate::kernel::machine_integer::comparison::condition_for_operand_views(

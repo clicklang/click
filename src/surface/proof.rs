@@ -225,14 +225,14 @@ mod certificate_tests {
         assert!(bitvector_term_is_load_free(&binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::var(Variable(1))),
-            Box::new(OldMachineTerm::constant(1)),
+            OldMachineTerm::var(Variable(1)),
+            OldMachineTerm::constant(1),
         )));
         assert!(!bitvector_term_is_load_free(&binary_node!(
             Int32,
             Add,
-            Box::new(load),
-            Box::new(OldMachineTerm::constant(1)),
+            load,
+            OldMachineTerm::constant(1),
         )));
     }
 
@@ -240,12 +240,7 @@ mod certificate_tests {
     fn surface_synthesis_rejects_too_deep_terms_with_a_bounded_reason() {
         let mut term = OldMachineTerm::var(Variable(1));
         for _ in 0..=SURFACE_SYNTHESIS_DEPTH_LIMIT {
-            term = binary_node!(
-                Int32,
-                Add,
-                Box::new(term),
-                Box::new(OldMachineTerm::constant(1))
-            );
+            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
         }
         let proposition = Proposition::condition_is(
             raw_machine_comparison(

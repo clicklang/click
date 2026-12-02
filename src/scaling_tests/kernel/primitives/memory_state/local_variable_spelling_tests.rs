@@ -65,12 +65,7 @@ fn local_variable_spelling_does_not_traverse_unrelated_symbolic_values_or_heap_r
     let variable = Variable(971_012);
     for depth in [4usize, 16, 64, 256, 1024] {
         let nested = (0..depth).fold(OldMachineTerm::var(variable), |term, _| {
-            binary_node!(
-                Int32,
-                Add,
-                Box::new(OldMachineTerm::constant(0)),
-                Box::new(term)
-            )
+            binary_node!(Int32, Add, OldMachineTerm::constant(0), term)
         });
         let state = scalar(ExecutionState::new(), "noise", ProgramValue::Int32(nested));
         let base = Address::new("unrelated-heap".into(), AddressOffset::constant(0));

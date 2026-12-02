@@ -3976,12 +3976,7 @@ mod tests {
         for depth in [0, 16, 64, 256] {
             let mut term = OldMachineTerm::var(Variable(999));
             for _ in 0..depth {
-                term = binary_node!(
-                    Int32,
-                    Add,
-                    Box::new(term),
-                    Box::new(OldMachineTerm::constant(1))
-                );
+                term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
             }
             let fact = equality(term);
             assert!(render(&fact, &mut labels).is_none());
@@ -4157,16 +4152,16 @@ mod tests {
                 (MachineBinaryOp::Subtract, "-"),
                 (MachineBinaryOp::Multiply, "*"),
             ] {
-                let arithmetic = OldMachineTerm::Binary {
-                    format: if format == MachineIntegerType::UInt32 {
+                let arithmetic = OldMachineTerm::written_binary(
+                    if format == MachineIntegerType::UInt32 {
                         MachineIntegerType::Int32
                     } else {
                         format
                     },
                     op,
-                    left: Box::new(OldMachineTerm::var(Variable(7))),
-                    right: Box::new(OldMachineTerm::var(Variable(8))),
-                };
+                    OldMachineTerm::var(Variable(7)),
+                    OldMachineTerm::var(Variable(8)),
+                );
                 let fact = Proposition::condition_is(
                     StoredConditionTerm::written_machine_comparison(
                         format,
@@ -4189,13 +4184,13 @@ mod tests {
         let mut labels = MemoryStateLabels::default();
         labels.source_name(Variable(7), "a".into());
         labels.source_name(Variable(8), "b".into());
-        let a = || Box::new(OldMachineTerm::var(Variable(7)));
-        let b = || Box::new(OldMachineTerm::var(Variable(8)));
+        let a = || OldMachineTerm::var(Variable(7));
+        let b = || OldMachineTerm::var(Variable(8));
         let product = binary_node!(
             Int32,
             Multiply,
-            Box::new(binary_node!(Int32, Add, a(), b())),
-            Box::new(binary_node!(Int32, Subtract, a(), b())),
+            binary_node!(Int32, Add, a(), b()),
+            binary_node!(Int32, Subtract, a(), b()),
         );
         let less = Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(

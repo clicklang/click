@@ -28,7 +28,7 @@ impl crate::kernel::machine_integer::comparison::NativeComparisonView<'_> {
         &self,
     ) -> Option<Vec<super::StoredConditionTerm>> {
         use crate::kernel::MachineOperandView as V;
-        use crate::kernel::machine_integer::{Relation, comparison::condition_for_operand_views};
+        use crate::kernel::machine_integer::Relation;
         if self.format != MachineIntegerType::Int32 || self.relation != Relation::LessEqual {
             return None;
         }
@@ -59,9 +59,7 @@ impl crate::kernel::machine_integer::comparison::NativeComparisonView<'_> {
             cast_operands = operands.map(|operand| signed_division_guard_operand(operand));
             cast_operands.each_ref().map(DivisionGuardOperand::view)
         };
-        let compare = |relation, a, b| {
-            condition_for_operand_views(MachineIntegerType::Int32, relation, [a, b])
-        };
+        let compare = StoredConditionTerm::signed_word32_comparison_views;
         let zero = B::constant(0);
         let mut guards = vec![
             compare(CompareRelation::LessEqual, V::Old(&zero), n),
@@ -144,7 +142,7 @@ impl B {
         &self,
     ) -> Option<(Vec<super::StoredConditionTerm>, Self)> {
         match self {
-            B::Binary {
+            B::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Remainder,
                 left: _,
@@ -152,7 +150,7 @@ impl B {
             } if d.uint64_as_const() == Some(1) => Some((Vec::new(), B::uint64_constant(0))),
             // `n - n % d` is a multiple of `d`: the difference does not wrap,
             // since a remainder is at most its dividend.
-            B::Binary {
+            B::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Remainder,
                 left: n,
@@ -160,10 +158,10 @@ impl B {
             } if d.uint64_as_const().is_some_and(|d| d != 0)
                 && matches!(
                     n.as_ref(),
-                    B::Binary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Subtract, left: original, right: tail }
+                    B::RetainedBinary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Subtract, left: original, right: tail }
                         if matches!(
                             tail.as_ref(),
-                            B::Binary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Remainder, left: tail_original, right: tail_d }
+                            B::RetainedBinary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Remainder, left: tail_original, right: tail_d }
                                 if tail_original == original && tail_d == d
                         )
                 ) =>
@@ -172,15 +170,15 @@ impl B {
             }
             // `(n - d) % d` is `n % d` when `d <= n`, where the difference
             // does not wrap.
-            B::Binary {
+            B::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Remainder,
                 left: n,
                 right: d,
             } if d.uint64_as_const().is_some_and(|d| d != 0)
-                && matches!(n.as_ref(), B::Binary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Subtract, left: _, right: step } if step == d) =>
+                && matches!(n.as_ref(), B::RetainedBinary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Subtract, left: _, right: step } if step == d) =>
             {
-                let B::Binary {
+                let B::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Subtract,
                     left: original,
@@ -197,7 +195,7 @@ impl B {
                     B::uint64_remainder(original.as_ref().clone(), d.as_ref().clone()),
                 ))
             }
-            B::Binary {
+            B::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Remainder,
                 left: n,
@@ -229,13 +227,13 @@ impl B {
                     n => n,
                 };
                 if let cast_term!(UInt32From64, wide) = low
-                    && let B::Binary {
+                    && let B::RetainedBinary {
                         format: MachineIntegerType::UInt64,
                         op: MachineBinaryOp::Subtract,
                         left: original,
                         right: tail,
                     } = wide.as_ref()
-                    && let B::Binary {
+                    && let B::RetainedBinary {
                         format: MachineIntegerType::UInt64,
                         op: MachineBinaryOp::Remainder,
                         left: other_original,
@@ -303,12 +301,7 @@ mod tests {
         for n in [n, narrow, B::constant(5)] {
             for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
                 for op in [MachineBinaryOp::Divide, MachineBinaryOp::Remainder] {
-                    let result = B::Binary {
-                        format,
-                        op,
-                        left: Box::new(n.clone()),
-                        right: Box::new(d.clone()),
-                    };
+                    let result = B::written_binary(format, op, n.clone(), d.clone());
                     let mut results = vec![result.clone()];
                     if format == MachineIntegerType::UInt32 {
                         results.push(B::sign_cast32(format, MachineIntegerType::Int32, result));
@@ -377,10 +370,10 @@ mod tests {
         let n = B::var(Variable(100));
         let d = B::var(Variable(101));
         for result in [
-            binary_node!(Int32, Divide, Box::new(n.clone()), Box::new(d.clone())),
-            binary_node!(UInt32, Divide, Box::new(n.clone()), Box::new(d.clone())),
-            binary_node!(Int32, Remainder, Box::new(n.clone()), Box::new(d.clone())),
-            binary_node!(UInt32, Remainder, Box::new(n.clone()), Box::new(d.clone())),
+            binary_node!(Int32, Divide, n.clone(), d.clone()),
+            binary_node!(UInt32, Divide, n.clone(), d.clone()),
+            binary_node!(Int32, Remainder, n.clone(), d.clone()),
+            binary_node!(UInt32, Remainder, n.clone(), d.clone()),
         ] {
             for goal in [
                 StoredConditionTerm::signed_less_equal(B::constant(0), result.clone()),

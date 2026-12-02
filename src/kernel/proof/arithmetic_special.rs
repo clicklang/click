@@ -142,7 +142,7 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             OldMachineTerm::FloatArithmetic(operation) => {
                 pending.extend(operation.written_operands())
             }
-            OldMachineTerm::Binary {
+            OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Add,
                 left,
@@ -151,7 +151,7 @@ fn bitvector_payload(root: &OldMachineTerm) -> Option<usize> {
             | binary_term!(Int32, BitwiseXor, left, right)
             | binary_term!(Int32, Add, left, right)
             | binary_term!(Int32, Subtract, left, right)
-            | OldMachineTerm::Binary {
+            | OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op:
                     MachineBinaryOp::Add
@@ -1905,12 +1905,12 @@ fn pointer_index_hash(view: crate::kernel::MachineOperandView<'_>) -> Option<u64
         return None;
     }
     // Called only after the occurrence/depth-bounded pointer payload check.
-    let header = OldMachineTerm::Binary {
+    let header = OldMachineTerm::written_binary(
         format,
         op,
-        left: Box::new(OldMachineTerm::constant(0)),
-        right: Box::new(OldMachineTerm::constant(0)),
-    };
+        OldMachineTerm::constant(0),
+        OldMachineTerm::constant(0),
+    );
     let mut hash = DefaultHasher::new();
     std::mem::discriminant(&header).hash(&mut hash);
     (format, op).hash(&mut hash);
@@ -2025,7 +2025,7 @@ fn bounded_term_hashes(roots: &[&OldMachineTerm]) -> Option<HashMap<usize, u64>>
             std::mem::discriminant(term).hash(&mut hasher);
             // One variant spells every format-carrying operator, so its
             // format and operator are part of the identity.
-            if let OldMachineTerm::Binary { format, op, .. } = term {
+            if let OldMachineTerm::RetainedBinary { format, op, .. } = term {
                 (format, op).hash(&mut hasher);
             }
             // So is a constant's format: one variant spells every constant.
@@ -2059,7 +2059,7 @@ fn bounded_term_hashes(roots: &[&OldMachineTerm]) -> Option<HashMap<usize, u64>>
                 }
                 binary_term!(Int32, Add, left, right)
                 | binary_term!(Int32, Subtract, left, right)
-                | OldMachineTerm::Binary {
+                | OldMachineTerm::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op:
                         MachineBinaryOp::Add
@@ -2086,7 +2086,7 @@ fn bounded_term_hashes(roots: &[&OldMachineTerm]) -> Option<HashMap<usize, u64>>
             match term {
                 binary_term!(Int32, Add, left, right)
                 | binary_term!(Int32, Subtract, left, right)
-                | OldMachineTerm::Binary {
+                | OldMachineTerm::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op:
                         MachineBinaryOp::Add
@@ -3178,6 +3178,15 @@ fn with_shifted_one_count<R>(
         {
             continue;
         }
+        // A bound generated from a written machine comparison must keep
+        // that comparison's spelling for exact premise replay.
+        let count = match shift {
+            crate::kernel::MachineOperandView::Old(OldMachineTerm::RetainedBinary {
+                right,
+                ..
+            }) => crate::kernel::MachineOperandView::Old(right.written()),
+            _ => count,
+        };
         return inspect(format, count);
     }
     None
@@ -5117,11 +5126,13 @@ mod tests {
         let x = OldMachineTerm::var(Variable(895021));
         let y = OldMachineTerm::var(Variable(895022));
         let number = |value: i32| OldMachineTerm::constant(value as u32);
-        let add = |left, right| OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(left),
-            right: Box::new(right),
+        let add = |left, right| {
+            OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                left,
+                right,
+            )
         };
         let le = |left, right| {
             Proposition::condition_is(StoredConditionTerm::signed_less_equal(left, right), true)
@@ -5254,12 +5265,12 @@ mod tests {
                 MachineBinaryOp::Add,
                 [root.clone(), root],
             );
-            native = OldMachineTerm::Binary {
-                format: MachineIntegerType::Int32,
-                op: MachineBinaryOp::Add,
-                left: Box::new(native.clone()),
-                right: Box::new(native),
-            };
+            native = OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                native.clone(),
+                native,
+            );
         }
     }
 
@@ -5578,14 +5589,12 @@ mod tests {
         let variable = OldMachineTerm::var(crate::kernel::Variable(394));
         let mut tagged = address;
         for index in 0..tag_depth {
-            tagged = OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: Box::new(tagged),
-                right: Box::new(OldMachineTerm::var(crate::kernel::Variable(
-                    (400 + index) as u64,
-                ))),
-            };
+            tagged = OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                tagged,
+                OldMachineTerm::var(crate::kernel::Variable((400 + index) as u64)),
+            );
         }
         let alignments = AlignmentIndex::new(&[]).expect("empty alignment index");
         let (form, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -5604,12 +5613,12 @@ mod tests {
 
     #[test]
     fn pointer_scalar_bounds_do_not_admit_native_width_operations() {
-        let wide = OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(crate::kernel::Variable(1))),
-            right: Box::new(OldMachineTerm::uint64_constant(1)),
-        };
+        let wide = OldMachineTerm::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(crate::kernel::Variable(1)),
+            OldMachineTerm::uint64_constant(1),
+        );
         let bound = Proposition::condition_is(
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
@@ -5706,12 +5715,12 @@ mod tests {
             let variable = OldMachineTerm::var(crate::kernel::Variable(294));
             let mut tagged = address;
             for index in 0..depth {
-                tagged = OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(tagged),
-                    right: Box::new(OldMachineTerm::var(crate::kernel::Variable(300 + index))),
-                };
+                tagged = OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::Add,
+                    tagged,
+                    OldMachineTerm::var(crate::kernel::Variable(300 + index)),
+                );
             }
             let form = tagged_form(
                 (&variable).into(),

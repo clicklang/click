@@ -591,12 +591,9 @@ fn bounded_comparison_operand(
     } else {
         (format, left, right)
     };
-    Some(OldMachineTerm::Binary {
-        format,
-        op: operator,
-        left: Box::new(left),
-        right: Box::new(right),
-    })
+    Some(OldMachineTerm::written_binary(
+        format, operator, left, right,
+    ))
 }
 
 /// Read a fixed-size native conditional, including an immediate conditional
@@ -2015,15 +2012,12 @@ mod borrowed_comparison_tests {
     #[test]
     fn shared_wide_equality_keeps_constant_arithmetic_over_null_addresses() {
         use crate::kernel::{Address, AddressObjectClass, KernelTermImport, MachineBinaryOp};
-        let sum = OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::IntegerAddress(
-                Box::new(Address::null()),
-                AddressObjectClass::NONE,
-            )),
-            right: Box::new(OldMachineTerm::uint64_constant(u64::MAX)),
-        };
+        let sum = OldMachineTerm::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Add,
+            OldMachineTerm::IntegerAddress(Box::new(Address::null()), AddressObjectClass::NONE),
+            OldMachineTerm::uint64_constant(u64::MAX),
+        );
         let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
             R::Equal,

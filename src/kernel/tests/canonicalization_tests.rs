@@ -357,12 +357,12 @@ fn unresolved_canonicalization_test_load() -> OldMachineTerm {
 fn canonical_term_is_idempotent_for_every_term_shape() {
     macro_rules! machine_binary {
         ($format:ident, $op:ident, $left:expr, $right:expr) => {
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::$format,
-                op: MachineBinaryOp::$op,
-                left: Box::new($left),
-                right: Box::new($right),
-            }
+            OldMachineTerm::written_binary(
+                MachineIntegerType::$format,
+                MachineBinaryOp::$op,
+                $left,
+                $right,
+            )
         };
     }
     macro_rules! machine_unary {
@@ -470,7 +470,7 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
             term = binary_node!(
                 Int32,
                 Add,
-                Box::new(OldMachineTerm::If {
+                OldMachineTerm::If {
                     condition: crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::Equal,
@@ -478,8 +478,8 @@ fn canonical_term_is_idempotent_at_multiple_term_depths() {
                     ),
                     then_term: Box::new(unresolved_canonicalization_test_load()),
                     else_term: Box::new(OldMachineTerm::constant(depth as u32 + 1)),
-                }),
-                Box::new(OldMachineTerm::constant(depth as u32 + 2)),
+                },
+                OldMachineTerm::constant(depth as u32 + 2),
             );
         }
 
@@ -656,18 +656,8 @@ fn representational_load_equality_holds_beyond_the_former_depth_preflight() {
         crate::kernel::LoadKind::Int32,
     );
     for value in 0..128 {
-        left = binary_node!(
-            Int32,
-            Add,
-            Box::new(left),
-            Box::new(OldMachineTerm::constant(value))
-        );
-        right = binary_node!(
-            Int32,
-            Add,
-            Box::new(right),
-            Box::new(OldMachineTerm::constant(value))
-        );
+        left = binary_node!(Int32, Add, left, OldMachineTerm::constant(value));
+        right = binary_node!(Int32, Add, right, OldMachineTerm::constant(value));
     }
 
     assert_eq!(
@@ -1288,8 +1278,8 @@ fn a_scaled_index_sum_is_one_atom_and_a_constant_index_is_a_shift() {
     let wrapping = scaled(binary_node!(
         Int32,
         Add,
-        Box::new(u.clone()),
-        Box::new(OldMachineTerm::constant(0x8000_0000)),
+        u.clone(),
+        OldMachineTerm::constant(0x8000_0000),
     ));
     let offset = AddressOffset::raw_add(wrapping.clone(), AddressOffset::constant(8));
     assert_eq!(
@@ -1346,8 +1336,8 @@ fn a_store_through_a_wrapping_index_sum_is_placed_by_the_word_itself() {
     let wrapping = binary_node!(
         Int32,
         Add,
-        Box::new(OldMachineTerm::var(Variable(7_960_101))),
-        Box::new(OldMachineTerm::constant(0x8000_0000)),
+        OldMachineTerm::var(Variable(7_960_101)),
+        OldMachineTerm::constant(0x8000_0000),
     );
     let (kept, _) = crate::kernel::reasoning::run_slots_kept_by_store(
         &run,
@@ -1364,8 +1354,8 @@ fn a_store_through_a_wrapping_index_sum_is_placed_by_the_word_itself() {
     let neighbour = binary_node!(
         Int32,
         Add,
-        Box::new(OldMachineTerm::var(Variable(7_960_102))),
-        Box::new(OldMachineTerm::constant(1)),
+        OldMachineTerm::var(Variable(7_960_102)),
+        OldMachineTerm::constant(1),
     );
     let (kept, _) = crate::kernel::reasoning::run_slots_kept_by_store(
         &run,

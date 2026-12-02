@@ -33,8 +33,8 @@ fn model_start_membership_ignores_unrelated_order_bounds() {
         let index = binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::var(Variable(9_941_002))),
-            Box::new(OldMachineTerm::var(Variable(9_941_004))),
+            OldMachineTerm::var(Variable(9_941_002)),
+            OldMachineTerm::var(Variable(9_941_004)),
         );
         let access = data.offset_by_elements(index, 4);
         PureFactContext::reset_exact_order_evidence_visits();

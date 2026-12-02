@@ -55,6 +55,16 @@ pub(in crate::kernel::primitives) fn normalize(root: &KernelTerm) -> KernelTerm 
             {
                 let value = machine_payload(&term).expect("retained machine leaf");
                 let view = MachineOperandView::Old(value);
+                if let OldMachineTerm::MemoryLoad(point, address, kind) = value
+                    && let Some(read) = KernelTerm::scalar_read_descriptor(format, point, address, *kind)
+                {
+                    // A written arithmetic slot and a directly selected cell have
+                    // the same numeric endpoint. Keep the exact slot on the producer.
+                    expanded.insert(term.id(), read.clone());
+                    pending.push((term, true));
+                    pending.push((read, false));
+                    continue;
+                }
                 if view.binary().is_some()
                     || view.unary().is_some()
                     || view.cast().is_some()

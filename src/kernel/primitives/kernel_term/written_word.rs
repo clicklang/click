@@ -155,10 +155,17 @@ impl From<OldMachineTerm> for WrittenWordSlot {
             OldMachineTerm::FloatArithmetic(operation) => {
                 Self::FloatArithmetic(operation, OnceLock::new())
             }
-            word @ OldMachineTerm::Binary { .. } => match WrittenLeafBinary::from_word(&word) {
-                Some(operation) => Self::Binary(operation, OnceLock::new()),
-                None => Self::Compound(WrittenCompound::new(word)),
-            },
+            word @ OldMachineTerm::RetainedBinary { format, .. } => {
+                match WrittenLeafBinary::from_word(&word) {
+                    Some(operation) => Self::Binary(operation, OnceLock::new()),
+                    None => Self::Produced(
+                        StoredMachineTerm::from_root(KernelTerm::owned_written_machine_operand(
+                            format, word,
+                        ))
+                        .expect("binary word"),
+                    ),
+                }
+            }
             OldMachineTerm::RetainedUnary(unary) => Self::Produced(
                 StoredMachineTerm::from_root(unary.root()).expect("typed unary word"),
             ),
@@ -220,6 +227,15 @@ impl WrittenWordSlot {
         match self {
             Self::Variable(..) | Self::SharedLeaf(..) | Self::Binary(..) => false,
             Self::Compound(word) => word.has_written_source(),
+            Self::Produced(producer)
+                if let MachineOperandView::Shared(root) = producer.operand_view()
+                    && matches!(
+                        root.node(),
+                        KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+                    ) =>
+            {
+                root.retains_written_arithmetic_source()
+            }
             _ => true,
         }
     }
@@ -577,14 +593,13 @@ mod tests {
             } else {
                 MachineIntegerType::Int32
             };
-            let arguments = [first, second].map(|format| OldMachineTerm::Binary {
-                op: MachineBinaryOp::Subtract,
-                format,
-                left: Box::new(OldMachineTerm::var(Variable(997552))),
-                right: Box::new(OldMachineTerm::literal_word(
-                    MachineIntegerType::UInt8,
-                    0x101,
-                )),
+            let arguments = [first, second].map(|format| {
+                OldMachineTerm::written_binary(
+                    format,
+                    MachineBinaryOp::Subtract,
+                    OldMachineTerm::var(Variable(997552)),
+                    OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0x101),
+                )
             });
             let word = OldMachineTerm::PureFunctionApplication {
                 name: "subtract_slots".into(),

@@ -1283,12 +1283,12 @@ mod condition_output_tests {
         assert_eq!(argument.root(), Some(&root));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
-        let native = ProgramValue::Int32(OldMachineTerm::Binary {
+        let native = ProgramValue::Int32(OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(10993746))),
-            right: Box::new(OldMachineTerm::var(Variable(10993746))),
-        });
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(10993746)),
+            OldMachineTerm::var(Variable(10993746)),
+        ));
         let mut expected = path.proposition.clone();
         let Proposition::Predicate { arguments, .. } = &mut expected else {
             unreachable!()

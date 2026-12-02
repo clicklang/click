@@ -768,18 +768,14 @@ fn checked_fold_collectors_bound_mixed_carrier_payloads_and_opaque_states() {
             mixed_c_payload = binary_node!(
                 Int32,
                 Add,
-                Box::new(mixed_c_payload),
-                Box::new(OldMachineTerm::IntegerToMachine {
+                mixed_c_payload,
+                OldMachineTerm::IntegerToMachine {
                     value: SharedIntegerTerm::from(IntegerTerm::var(integer_capture)),
                     destination: crate::kernel::MachineIntegerType::Int32,
-                }),
+                },
             );
-            mixed_c_payload = binary_node!(
-                Int32,
-                Add,
-                Box::new(mixed_c_payload),
-                Box::new(OldMachineTerm::var(c_capture)),
-            );
+            mixed_c_payload =
+                binary_node!(Int32, Add, mixed_c_payload, OldMachineTerm::var(c_capture),);
         }
         let integer_to_c_replacement =
             IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
@@ -875,17 +871,17 @@ fn checked_fold_collectors_bound_mixed_carrier_payloads_and_opaque_states() {
             c_replacement = binary_node!(
                 Int32,
                 Add,
-                Box::new(c_replacement),
-                Box::new(OldMachineTerm::IntegerToMachine {
+                c_replacement,
+                OldMachineTerm::IntegerToMachine {
                     value: SharedIntegerTerm::from(IntegerTerm::var(math_capture)),
                     destination: crate::kernel::MachineIntegerType::Int32,
-                }),
+                },
             );
             c_replacement = binary_node!(
                 Int32,
                 Add,
-                Box::new(c_replacement),
-                Box::new(OldMachineTerm::var(c_item_capture)),
+                c_replacement,
+                OldMachineTerm::var(c_item_capture),
             );
         }
         let (result, work) = crate::instrumentation::measure_deterministic_work(|| {

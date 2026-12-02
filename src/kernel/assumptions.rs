@@ -378,7 +378,12 @@ fn operand_load_leaf(operand: crate::kernel::MachineOperandView<'_>) -> Option<O
         return Some(OldMachineTerm::var(*variable));
     }
     match operand {
-        V::Shared(term) => term.machine_read_leaf().cloned(),
+        V::Shared(term) => term.machine_read_leaf().cloned().or_else(|| {
+            let read @ OldMachineTerm::MemoryLoad(..) = term.retained_machine_input()? else {
+                return None;
+            };
+            Some(read.clone())
+        }),
         V::Old(term @ OldMachineTerm::MemoryLoad(..)) => Some(term.clone()),
         _ => None,
     }
@@ -2279,11 +2284,13 @@ mod exact_materialization_tests {
         use crate::kernel::{KernelTermExport, MachineBinaryOp};
         let _session = crate::kernel::VerificationSession::enter();
         let chain = load_chain(8, 17);
-        let add = |value| OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(value),
-            right: Box::new(OldMachineTerm::var(Variable(994551))),
+        let add = |value| {
+            OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                value,
+                OldMachineTerm::var(Variable(994551)),
+            )
         };
         let pointer = Address::new("exact-kind-control".into(), AddressOffset::constant(0));
         let unsigned = crate::kernel::OldMachineTerm::read_named(
@@ -2808,7 +2815,7 @@ fn hash_memory_blind_bitvector<H: std::hash::Hasher>(term: &OldMachineTerm, hash
             std::hash::Hash::hash(&op, hasher);
             hash_memory_blind_bitvector(unary.written_child(), hasher)
         }
-        OldMachineTerm::Binary {
+        OldMachineTerm::RetainedBinary {
             format,
             op,
             left,
@@ -13204,12 +13211,8 @@ mod integer_observation_tests {
     #[test]
     fn observation_order_conflicts_keep_additive_rearrangement() {
         let ty = MachineIntegerType::Int32;
-        let add = |a, b| OldMachineTerm::Binary {
-            format: ty,
-            op: crate::kernel::MachineBinaryOp::Add,
-            left: Box::new(a),
-            right: Box::new(b),
-        };
+        let add =
+            |a, b| OldMachineTerm::written_binary(ty, crate::kernel::MachineBinaryOp::Add, a, b);
         let left = add(add(word(1860), word(1861)), word(1862));
         let rearranged = add(word(1861), add(word(1862), word(1860)));
         let source = Proposition::condition_is(
@@ -13602,8 +13605,8 @@ mod integer_observation_tests {
             binary_node!(
                 Int32,
                 Add,
-                Box::new(OldMachineTerm::var(Variable(812))),
-                Box::new(OldMachineTerm::constant(1)),
+                OldMachineTerm::var(Variable(812)),
+                OldMachineTerm::constant(1),
             ),
         )
         .unwrap();
@@ -15268,12 +15271,12 @@ mod shared_load_atom_comparison_tests {
                     !PureFactContext::new()
                         .stored_conditions_equal_modulo_proven_states(&left, &right)
                 );
-                let mixed = OldMachineTerm::Binary {
-                    format: ty,
-                    op: MachineBinaryOp::Multiply,
-                    left: Box::new(right_load.clone()),
-                    right: Box::new(OldMachineTerm::var(Variable(990001))),
-                };
+                let mixed = OldMachineTerm::written_binary(
+                    ty,
+                    MachineBinaryOp::Multiply,
+                    right_load.clone(),
+                    OldMachineTerm::var(Variable(990001)),
+                );
                 let mixed = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     ty,
                     CompareRelation::LessEqual,
@@ -15398,12 +15401,12 @@ mod shared_load_atom_comparison_tests {
             Operation, comparison::native_comparison_view, definedness::OverflowQueryView,
         };
         let loaded_variable = before;
-        let left = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::var(loaded_variable)),
-            right: Box::new(OldMachineTerm::var(Variable(990002))),
-        };
+        let left = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Multiply,
+            OldMachineTerm::var(loaded_variable),
+            OldMachineTerm::var(Variable(990002)),
+        );
         let factor = OldMachineTerm::var(Variable(991010));
         let source = Proposition::condition_is(
             StoredConditionTerm::written_overflow(
@@ -15573,12 +15576,12 @@ mod shared_load_atom_comparison_tests {
                 (Operation::Multiply, OverflowOperation::Multiply),
             ] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let native = OldMachineTerm::Binary {
-                    format: ty,
-                    op: MachineBinaryOp::Multiply,
-                    left: Box::new(OldMachineTerm::var(Variable(991001))),
-                    right: Box::new(OldMachineTerm::var(Variable(991002))),
-                };
+                let native = OldMachineTerm::written_binary(
+                    ty,
+                    MachineBinaryOp::Multiply,
+                    OldMachineTerm::var(Variable(991001)),
+                    OldMachineTerm::var(Variable(991002)),
+                );
                 let source = |op, truth| {
                     Proposition::condition_is(
                         StoredConditionTerm::written_overflow(
@@ -15725,12 +15728,12 @@ mod shared_read_memory_collection_tests {
             to: MachineIntegerType::Int32,
             value: Box::new(raw.clone()),
         };
-        let wide = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Add,
-            left: Box::new(raw.clone()),
-            right: Box::new(raw.clone()),
-        };
+        let wide = OldMachineTerm::written_binary(
+            MachineIntegerType::Int64,
+            MachineBinaryOp::Add,
+            raw.clone(),
+            raw.clone(),
+        );
         let specialized = OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Int64From32,
             from: MachineIntegerType::Int32,
@@ -15764,12 +15767,12 @@ mod shared_read_memory_collection_tests {
             MachineIntegerType::Int128,
             MachineIntegerType::UInt128,
         ] {
-            cases.push(OldMachineTerm::Binary {
+            cases.push(OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: Box::new(raw.clone()),
-                right: Box::new(raw.clone()),
-            });
+                MachineBinaryOp::Add,
+                raw.clone(),
+                raw.clone(),
+            ));
         }
         for native in cases {
             let root = KernelTermImport::default().machine(MachineIntegerType::Int64, &native);
@@ -15937,17 +15940,16 @@ mod pointer_index_walk_tests {
             let mut fingerprints = Vec::new();
             let mut previous = None;
             for retained_state in [old, intern_memory(changed.clone())] {
-                let native = OldMachineTerm::Binary {
-                    format: ty,
-                    op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::var(Variable(1007210)).into(),
-                    right: OldMachineTerm::read_named(
+                let native = OldMachineTerm::written_binary(
+                    ty,
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(1007210)),
+                    OldMachineTerm::read_named(
                         ProgramPoint::at(&retained_state),
                         address.clone(),
                         LoadKind::Int32,
-                    )
-                    .into(),
-                };
+                    ),
+                );
                 let root = KernelTermImport::default()
                     .machine_arithmetic(ty, &native)
                     .unwrap();

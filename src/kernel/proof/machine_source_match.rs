@@ -179,6 +179,21 @@ impl<'a> MachineSourceMatcher<'a> {
                     let value = term
                         .machine_conversion_leaf()
                         .expect("retained native machine leaf");
+                    if let OldMachineTerm::If { .. } = value {
+                        // A written word may retain a conditional as an exact field
+                        // while the selected goal stores its guard and arms directly.
+                        let KernelType::Program(ty) = term.ty() else {
+                            return None;
+                        };
+                        let format = MachineIntegerType::from_program_type(*ty)?;
+                        let selected = KernelTerm::retained_machine_operand(
+                            format,
+                            MachineOperandView::Old(value),
+                        );
+                        let key = self.key(&selected)?;
+                        self.nodes.insert(term.id(), key);
+                        continue;
+                    }
                     if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
                         Shape::Application(SharedPureApplication::identity_for(name, arguments))
                     } else {

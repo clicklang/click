@@ -2561,7 +2561,7 @@ impl PureFactContext {
                 .structural_value()
                 .clone()
             }
-            OldMachineTerm::Binary { format, .. } => {
+            OldMachineTerm::RetainedBinary { format, .. } => {
                 let root =
                     crate::kernel::KernelTerm::retained_machine_operand(*format, term.into());
                 self.simplify_machine_operand_under_assumptions(
@@ -3033,12 +3033,12 @@ fn stored_comparison_reuses_written_operands_on_a_warm_decision() {
     let operands = [991126, 991127]
         .map(|id| KernelTerm::variable(KernelType::Program(format.program_type()), Variable(id)));
     let value = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, operands);
-    let word = OldMachineTerm::Binary {
+    let word = OldMachineTerm::written_binary(
         format,
-        op: MachineBinaryOp::Add,
-        left: Box::new(OldMachineTerm::var(Variable(991126))),
-        right: Box::new(OldMachineTerm::var(Variable(991127))),
-    };
+        MachineBinaryOp::Add,
+        OldMachineTerm::var(Variable(991126)),
+        OldMachineTerm::var(Variable(991127)),
+    );
     let context = PureFactContext::new();
     for (relation, expected, written_first) in [
         (CompareRelation::LessEqual, true, false),
@@ -4216,12 +4216,12 @@ mod shared_singleton_bound_evidence_tests {
             .assume_proposition(lower.clone())
             .assume_proposition(upper.clone())
             .assume_proposition(pin.clone());
-        let native_product = OldMachineTerm::Binary {
+        let native_product = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Multiply,
-            left: Box::new(OldMachineTerm::var(Variable(994001))),
-            right: Box::new(OldMachineTerm::var(Variable(994002))),
-        };
+            MachineBinaryOp::Multiply,
+            OldMachineTerm::var(Variable(994001)),
+            OldMachineTerm::var(Variable(994002)),
+        );
         for (source, native_left, native_right) in
             [(&lower, &native_product, &x), (&upper, &x, &native_product)]
         {

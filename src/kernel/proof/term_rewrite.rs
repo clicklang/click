@@ -48,8 +48,7 @@ mod spec_rewrite;
 thread_local! {
     // Completed arithmetic comparisons depend only on immutable terms and
     // their registered read identities. Reset with the load-origin session.
-    static ARITHMETIC_COMPARISONS: std::cell::RefCell<HashMap<Proposition, Option<Proposition>>> =
-        std::cell::RefCell::new(HashMap::new());
+    static ARITHMETIC_COMPARISONS: std::cell::RefCell<crate::kernel::eval::ComparisonMemo> = Default::default();
 }
 
 pub(crate) fn clear_arithmetic_comparison_cache() {
@@ -974,11 +973,6 @@ fn collect_written_compound_carriers(
         return;
     }
     let children = match part {
-        Part::Binary(..) => 2,
-        Part::Unary(unary) => {
-            collect_numeric_program_carriers(unary.parts().2, variables);
-            return;
-        }
         Part::Cast(..) => 1,
         Part::Choice(condition) => {
             collect_stored_condition_carriers(condition, variables);
@@ -1510,6 +1504,43 @@ fn collect_machine_variable_carriers(variable: Variable, variables: &mut Carrier
     collect_registered_load_carriers(variable, variables);
 }
 
+/// A written arithmetic node already owns its selected children. Reserve the
+/// syntax for this rewrite once, including a registered variable's address.
+fn collect_written_arithmetic_carriers<'a>(
+    roots: impl IntoIterator<Item = &'a KernelTerm>,
+    variables: &mut CarrierVariables,
+) {
+    let mut pending: Vec<_> = roots.into_iter().collect();
+    while let Some(root) = pending.pop() {
+        if variables.exhausted() {
+            return;
+        }
+        match root.node() {
+            KernelTermNode::Variable(id) => {
+                if variables.visit() {
+                    collect_machine_variable_carriers(*id, variables);
+                }
+            }
+            KernelTermNode::MachineLiteral(_) | KernelTermNode::ThreadHandle(_) => {
+                variables.visit();
+            }
+            KernelTermNode::MachineBinary {
+                arguments: [a, b], ..
+            } => {
+                if variables.shared_machine_operands.insert(root.id()) && variables.visit() {
+                    pending.extend([b, a]);
+                }
+            }
+            KernelTermNode::MachineUnary { operand, .. } => {
+                if variables.shared_machine_operands.insert(root.id()) && variables.visit() {
+                    pending.push(operand);
+                }
+            }
+            _ => collect_machine_operand_carriers(MachineOperandView::Shared(root), variables),
+        }
+    }
+}
+
 fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVariables) {
     if !variables.visit() {
         return;
@@ -1521,18 +1552,13 @@ fn collect_bitvector_carriers(term: &OldMachineTerm, variables: &mut CarrierVari
             let variable = variable.variable();
             collect_machine_variable_carriers(*variable, variables)
         }
-        crate::kernel::binary_machine_term!(left, right) => {
-            collect_bitvector_carriers(left, variables);
-            if variables.exhausted() {
-                return;
-            }
-            collect_bitvector_carriers(right, variables);
+        OldMachineTerm::RetainedBinary { left, right, .. } => {
+            collect_written_arithmetic_carriers([right.root(), left.root()], variables);
         }
-        term @ (crate::kernel::OldMachineTerm::Cast { .. }
-        | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-            let (_, value) = term.as_unary().expect("unary word operand");
-            collect_bitvector_carriers(value, variables)
+        OldMachineTerm::RetainedUnary(unary) => {
+            collect_written_arithmetic_carriers([unary.parts().2], variables);
         }
+        OldMachineTerm::Cast { value, .. } => collect_bitvector_carriers(value, variables),
         OldMachineTerm::BoolCast { value, .. } => {
             collect_stored_condition_carriers(value, variables)
         }
@@ -2574,11 +2600,7 @@ impl<'a> TermRewrite<'a> {
         }
         let result = (result != *proposition).then_some(result);
         ARITHMETIC_COMPARISONS.with(|cache| {
-            let mut cache = cache.borrow_mut();
-            if cache.len() >= 4096 {
-                cache.clear();
-            }
-            cache.insert(proposition.clone(), result.clone());
+            cache.borrow_mut().insert(proposition, result.clone());
         });
         result
     }
@@ -7827,19 +7849,20 @@ impl<'a> TermRewrite<'a> {
                     operator,
                     arguments,
                 } => {
-                    let Some((
-                        actual_format,
-                        actual_operator,
-                        [MachineOperandView::Old(a), MachineOperandView::Old(b)],
-                    )) = view.binary()
+                    let OldMachineTerm::RetainedBinary {
+                        format: ty,
+                        op,
+                        left,
+                        right,
+                    } = native
                     else {
                         return false;
                     };
-                    if *format != actual_format || *operator != actual_operator {
+                    if format != ty || operator != op {
                         return false;
                     }
-                    pending.push((b, &arguments[1]));
-                    pending.push((a, &arguments[0]));
+                    pending.push((right.written(), &arguments[1]));
+                    pending.push((left.written(), &arguments[0]));
                 }
                 KernelTermNode::MachineUnary {
                     format,
@@ -8588,12 +8611,12 @@ mod tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let mut cases = vec![OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Add,
-                left: source.clone().into(),
-                right: source.clone().into(),
-            }];
+            let mut cases = vec![OldMachineTerm::written_binary(
+                ty,
+                MachineBinaryOp::Add,
+                source.clone(),
+                source.clone(),
+            )];
             if ty == MachineIntegerType::Int64 {
                 let widened = OldMachineTerm::int64_from_32(OldMachineTerm::add(
                     source.clone(),
@@ -9536,8 +9559,8 @@ mod tests {
         arms[1].bindings[1] = AlgebraicValue::Program(ProgramValue::Int32(binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::var(bound_c)),
-            Box::new(OldMachineTerm::constant(1)),
+            OldMachineTerm::var(bound_c),
+            OldMachineTerm::constant(1),
         )));
         let mut malformed_binding_rewrite = TermRewrite::for_typed_variables(
             &program_replacements,
@@ -10410,12 +10433,7 @@ mod tests {
         let source = Variable(880);
         let mut payload = OldMachineTerm::var(source);
         for _ in 0..128 {
-            payload = binary_node!(
-                Int32,
-                Add,
-                Box::new(payload),
-                Box::new(OldMachineTerm::constant(1))
-            );
+            payload = binary_node!(Int32, Add, payload, OldMachineTerm::constant(1));
         }
         let input = Term::Integer(
             IntegerTerm::Machine(crate::kernel::SharedMachineIntegerTerm::intern(
@@ -10470,12 +10488,7 @@ mod tests {
         let source = OldMachineTerm::var(Variable(3_025_000));
         let mut replacement = OldMachineTerm::var(Variable(3_025_001));
         for _ in 0..128 {
-            replacement = binary_node!(
-                Int32,
-                Add,
-                Box::new(replacement),
-                Box::new(OldMachineTerm::constant(1)),
-            );
+            replacement = binary_node!(Int32, Add, replacement, OldMachineTerm::constant(1),);
         }
         let (output, visits, exhausted) = with_checked_simple_budget(4, || {
             let mut rewrite = TermRewrite::for_bits_checked(&source, &replacement);
@@ -10678,16 +10691,17 @@ mod tests {
             } else {
                 MachineIntegerType::Int32
             };
-            let sum = |value: OldMachineTerm| OldMachineTerm::Binary {
-                format,
-                op: MachineBinaryOp::Add,
-                left: value.into(),
-                right: if unsigned {
-                    OldMachineTerm::uint64_constant(1)
-                } else {
-                    OldMachineTerm::constant(1)
-                }
-                .into(),
+            let sum = |value: OldMachineTerm| {
+                OldMachineTerm::written_binary(
+                    format,
+                    MachineBinaryOp::Add,
+                    value,
+                    if unsigned {
+                        OldMachineTerm::uint64_constant(1)
+                    } else {
+                        OldMachineTerm::constant(1)
+                    },
+                )
             };
             let root = KernelTermImport::default()
                 .machine_arithmetic(MachineIntegerType::Int32, &sum(source_term.clone()))
@@ -11386,8 +11400,8 @@ mod tests {
         let source = binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::var(source_variable)),
-            Box::new(OldMachineTerm::constant(1)),
+            OldMachineTerm::var(source_variable),
+            OldMachineTerm::constant(1),
         );
         let replacement = OldMachineTerm::var(Variable(3_104_001));
         let fold = IntegerTerm::range_fold(
@@ -11415,8 +11429,8 @@ mod tests {
         let source = binary_node!(
             Int32,
             Add,
-            Box::new(OldMachineTerm::var(source_variable)),
-            Box::new(OldMachineTerm::constant(1)),
+            OldMachineTerm::var(source_variable),
+            OldMachineTerm::constant(1),
         );
         let replacement = OldMachineTerm::var(Variable(3_103_001));
         let fold = IntegerTerm::range_fold(

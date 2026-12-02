@@ -4887,12 +4887,8 @@ pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalW
         };
         return Rewrite(Some(CanonicalWordKey::SelectedAtom(atom, source)));
     }
-    if let Some(depth) = SharedMachineIntegerTerm::read_free_arithmetic_depth(term) {
-        return if depth <= MAX_RECURSIVE_KEY_DEPTH {
-            Unchanged
-        } else {
-            Rewrite(None)
-        };
+    if SharedMachineIntegerTerm::read_free_arithmetic_depth(term).is_some() {
+        return Unchanged;
     }
     let mut sources = Vec::new();
     if !shallow_canonical_sources(term, &mut sources) {
@@ -4958,9 +4954,12 @@ fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalS
                     ));
                     pending.push(Node::Offset(&pointer.offset, depth + 1));
                 }
-                crate::kernel::binary_machine_term!(left, right) => {
-                    pending.push(Node::Term(right, depth + 1));
-                    pending.push(Node::Term(left, depth + 1));
+                OldMachineTerm::RetainedBinary { left, right, .. } => {
+                    sources.push(CanonicalSource::Root(left.root().clone()));
+                    sources.push(CanonicalSource::Root(right.root().clone()));
+                }
+                OldMachineTerm::RetainedUnary(unary) => {
+                    sources.push(CanonicalSource::Root(unary.root()));
                 }
                 OldMachineTerm::FloatArithmetic(operation) => pending.extend(
                     operation
@@ -4968,9 +4967,7 @@ fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalS
                         .rev()
                         .map(|operand| Node::Term(operand, depth + 1)),
                 ),
-                term @ (crate::kernel::OldMachineTerm::Cast { .. }
-                | crate::kernel::OldMachineTerm::RetainedUnary(_)) => {
-                    let (_, value) = term.as_unary().expect("unary word operand");
+                OldMachineTerm::Cast { value, .. } => {
                     pending.push(Node::Term(value, depth + 1));
                 }
                 OldMachineTerm::BoolCast { value, .. } => {
@@ -7052,16 +7049,15 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
     term: &OldMachineTerm,
     assumptions: &PureFactContext,
 ) -> OldMachineTerm {
-    #[allow(clippy::boxed_local)]
     fn push_binary(
         tasks: &mut Vec<ExactLoadNormalizationTask>,
         operator: BitvectorBinaryOp,
-        left: Box<OldMachineTerm>,
-        right: Box<OldMachineTerm>,
+        left: OldMachineTerm,
+        right: OldMachineTerm,
     ) {
         tasks.push(ExactLoadNormalizationTask::RebuildBinary(operator));
-        tasks.push(ExactLoadNormalizationTask::Visit(*right));
-        tasks.push(ExactLoadNormalizationTask::Visit(*left));
+        tasks.push(ExactLoadNormalizationTask::Visit(right));
+        tasks.push(ExactLoadNormalizationTask::Visit(left));
     }
 
     #[allow(clippy::boxed_local)]
@@ -7105,7 +7101,7 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                     OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
                         results.push(term)
                     }
-                    OldMachineTerm::Binary {
+                    OldMachineTerm::RetainedBinary {
                         format,
                         op,
                         left,
@@ -7113,17 +7109,12 @@ fn normalize_exact_memory_loads_in_bitvector_iterative(
                     } => push_binary(
                         &mut tasks,
                         BitvectorBinaryOp::Machine(format, op),
-                        left,
-                        right,
+                        left.written().clone(),
+                        right.written().clone(),
                     ),
                     OldMachineTerm::FloatArithmetic(operation) => {
                         if let Some((op, left, right)) = operation.binary_spelling() {
-                            push_binary(
-                                &mut tasks,
-                                op,
-                                Box::new(left.clone()),
-                                Box::new(right.clone()),
-                            )
+                            push_binary(&mut tasks, op, left.clone(), right.clone())
                         } else {
                             let (op, value) = operation.unary_spelling().expect("float negation");
                             push_unary(&mut tasks, op, Box::new(value.clone()))
@@ -7292,12 +7283,7 @@ mod exact_load_normalization_tests {
 
     fn nested_add(length: usize, tail: OldMachineTerm) -> OldMachineTerm {
         (0..length).fold(tail, |term, _| {
-            binary_node!(
-                Int32,
-                Add,
-                Box::new(OldMachineTerm::constant(0)),
-                Box::new(term)
-            )
+            binary_node!(Int32, Add, OldMachineTerm::constant(0), term)
         })
     }
 

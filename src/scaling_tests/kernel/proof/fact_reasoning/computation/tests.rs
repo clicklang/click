@@ -658,11 +658,13 @@ fn computation_refusal_is_independent_of_memory_history() {
         );
         let read_equality =
             Proposition::condition_is(StoredConditionTerm::int32_equal(left.clone(), right), true);
-        let add = |left, right| OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(left),
-            right: Box::new(right),
+        let add = |left, right| {
+            OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                left,
+                right,
+            )
         };
         let rearranged = Proposition::condition_is(
             StoredConditionTerm::int32_equal(

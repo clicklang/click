@@ -335,6 +335,25 @@ impl ScalarStorageKey {
         }
     }
 
+    pub(in crate::kernel) fn hash_word_operand(&self, state: &mut impl Hasher) {
+        if let Some(atom) = self.atom() {
+            atom.hash(state);
+        } else {
+            self.hash(state);
+        }
+    }
+
+    /// A variable written inside an arithmetic operator exports its declaration,
+    /// even when the source root also has a logical Boolean interpretation.
+    pub(in crate::kernel) fn written_arithmetic_child(root: &KernelTerm) -> Self {
+        if root.ty() == &KernelType::Bool
+            && let KernelTermNode::Variable(name) = root.node()
+        {
+            return Self::from_atom(ScalarAtom::Variable(*name));
+        }
+        root.scalar_storage_key()
+    }
+
     pub(in crate::kernel) fn word_unary(
         format: MachineIntegerType,
         op: MachineUnaryOp,
@@ -343,7 +362,7 @@ impl ScalarStorageKey {
         Self::new(ScalarShape::WordUnary(
             format,
             op,
-            child.scalar_storage_key(),
+            Self::written_arithmetic_child(child),
         ))
     }
     pub(in crate::kernel) fn float_arithmetic(
@@ -374,15 +393,6 @@ impl ScalarStorageKey {
         let mut keys = Vec::new();
         for part in parts.iter().rev() {
             let key = match part {
-                Part::Binary(op, format) => Self::new(ScalarShape::WordBinary(
-                    *op,
-                    *format,
-                    [
-                        keys.pop().expect("left operand"),
-                        keys.pop().expect("right operand"),
-                    ],
-                )),
-                Part::Unary(unary) => unary.storage_key().clone(),
                 Part::Cast(spelling, from, to) => Self::new(ScalarShape::Cast(
                     *spelling,
                     keys.pop().expect("cast operand"),
@@ -528,17 +538,16 @@ impl ScalarStorageKey {
                 }
                 (
                     ScalarShape::WordBinary(op, format, children),
-                    OldMachineTerm::Binary {
+                    OldMachineTerm::RetainedBinary {
                         op: written_op,
                         format: written_format,
                         left,
                         right,
                     },
                 ) if op == written_op && format == written_format => {
-                    pending.extend([
-                        (&children[1], right.as_ref()),
-                        (&children[0], left.as_ref()),
-                    ]);
+                    if &children[0] != left.key() || &children[1] != right.key() {
+                        return false;
+                    }
                 }
                 (ScalarShape::WordUnary(..), OldMachineTerm::RetainedUnary(unary)) => {
                     if key != unary.storage_key() {
@@ -654,7 +663,6 @@ impl ScalarStorageKey {
             Application(&'a str, usize),
             Call(&'a str, usize),
             ScalarArgument(ProgramType),
-            WordBinary(MachineBinaryOp, MachineIntegerType),
             If(&'a crate::kernel::StoredConditionTerm),
             Fold(Variable, Variable),
             Match(&'a AlgebraicTerm, &'a [AlgebraicBitvectorMatchArm]),
@@ -665,17 +673,17 @@ impl ScalarStorageKey {
         let mut arguments = Vec::new();
         while let Some(task) = pending.pop() {
             match task {
-                Task::Term(OldMachineTerm::Binary {
+                Task::Term(OldMachineTerm::RetainedBinary {
                     op,
                     format,
                     left,
                     right,
                 }) => {
-                    pending.extend([
-                        Task::WordBinary(*op, *format),
-                        Task::Term(right),
-                        Task::Term(left),
-                    ]);
+                    values.push(Self::new(ScalarShape::WordBinary(
+                        *op,
+                        *format,
+                        [left.key().clone(), right.key().clone()],
+                    )));
                 }
                 Task::Term(OldMachineTerm::RetainedUnary(unary)) => {
                     values.push(unary.storage_key().clone());
@@ -774,11 +782,6 @@ impl ScalarStorageKey {
                     let value = values.pop().unwrap();
                     arguments.push(ArgumentKey::Program(ProgramStorageKey::Scalar(ty, value)));
                 }
-                Task::WordBinary(op, format) => {
-                    let b = values.pop().unwrap();
-                    let a = values.pop().unwrap();
-                    values.push(Self::new(ScalarShape::WordBinary(op, format, [a, b])));
-                }
                 Task::If(guard) => {
                     let no = values.pop().unwrap();
                     let yes = values.pop().unwrap();
@@ -859,13 +862,15 @@ impl ScalarStorageKey {
             } => ScalarShape::WordBinary(
                 *operator,
                 *format,
-                arguments.each_ref().map(KernelTerm::scalar_storage_key),
+                arguments.each_ref().map(Self::written_arithmetic_child),
             ),
             KernelTermNode::MachineUnary {
                 format,
                 operator,
                 operand,
-            } => ScalarShape::WordUnary(*format, *operator, operand.scalar_storage_key()),
+            } => {
+                ScalarShape::WordUnary(*format, *operator, Self::written_arithmetic_child(operand))
+            }
             KernelTermNode::MachineIf {
                 arguments: [guard, yes, no],
             } => ScalarShape::If(

@@ -227,11 +227,8 @@ mod tests {
             let literal = |v: i64| {
                 crate::kernel::machine_integer::range::constant_word(format, &v.into()).unwrap()
             };
-            let binary = |op, a: OldMachineTerm, b: OldMachineTerm| OldMachineTerm::Binary {
-                format,
-                op,
-                left: a.into(),
-                right: b.into(),
+            let binary = |op, a: OldMachineTerm, b: OldMachineTerm| {
+                OldMachineTerm::written_binary(format, op, a, b)
             };
             let zero = literal(0);
             let one = literal(1);

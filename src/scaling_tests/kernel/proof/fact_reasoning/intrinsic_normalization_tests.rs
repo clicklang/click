@@ -11,12 +11,12 @@ fn intrinsic_integer_normalization_reads_only_selected_bounds() {
     let sum: SharedIntegerTerm = IntegerTerm::Add(a.clone(), one).into();
     let actual: SharedIntegerTerm = IntegerTerm::from_machine(
         ty,
-        OldMachineTerm::Binary {
-            format: ty,
-            op: MachineBinaryOp::Add,
-            left: Box::new(word),
-            right: Box::new(OldMachineTerm::uint64_constant(1)),
-        },
+        OldMachineTerm::written_binary(
+            ty,
+            MachineBinaryOp::Add,
+            word,
+            OldMachineTerm::uint64_constant(1),
+        ),
     )
     .unwrap()
     .into();

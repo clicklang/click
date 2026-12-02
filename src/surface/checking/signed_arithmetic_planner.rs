@@ -5,7 +5,6 @@
 //! finite local derivation, and leaves all semantic validation to the kernel
 //! certificate checker.
 
-use crate::kernel::MachineIntegerType;
 use crate::kernel::OverflowOperation;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
@@ -16,6 +15,7 @@ use crate::kernel::proof::signed_arithmetic::{
     SignedArithmeticComparison, SignedArithmeticInterval, SignedArithmeticNode,
     SignedArithmeticPlan, SignedArithmeticRelation, add_claim,
 };
+use crate::kernel::{MachineBinaryOp as Op, MachineIntegerType, MachineOperandView as Word};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{OldMachineTerm, Proposition, StoredConditionTerm};
 use num_bigint::BigInt;
@@ -398,67 +398,64 @@ fn decomposed_affine_difference(
 ) -> Option<(BTreeMap<SignedArithmeticAtom, BigInt>, BigInt)> {
     let mut terms: BTreeMap<SignedArithmeticAtom, BigInt> = BTreeMap::new();
     let mut constant = BigInt::zero();
-    let mut pending = vec![(left, BigInt::one()), (right, -BigInt::one())];
+    let mut pending = vec![
+        (Word::from(left), BigInt::one()),
+        (Word::from(right), -BigInt::one()),
+    ];
     while let Some((term, coefficient)) = pending.pop() {
         charge_work(coefficient.bits() as usize + 1)?;
-        match term {
-            literal_word if let Some(value) = &literal_word.written_word32_bits() => {
-                let value = BigInt::from(constant_u32(*value) as i32);
-                charge_bigint_binary_work(&coefficient, &value)?;
-                let product = &coefficient * &value;
-                charge_bigint_binary_work(&constant, &product)?;
-                constant += product;
-            }
-            binary_term!(Int32, Add, left, right) => {
-                pending.push((right, coefficient.clone()));
-                pending.push((left, coefficient));
-            }
-            binary_term!(Int32, Subtract, left, right) => {
-                pending.push((right, -coefficient.clone()));
-                pending.push((left, coefficient));
-            }
-            // The kernel decomposes a conversion only through interval
-            // evidence that its operand is inside the destination range.
-            term if let Some((value, _, _)) =
-                crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(term) =>
-            {
-                pending.push((value, coefficient));
-            }
-            binary_term!(Int32, Multiply, left, right) => {
-                if let Some(value) = left.as_const() {
-                    let value = BigInt::from(value as i32);
-                    let scaled = coefficient.clone() * &value;
-                    charge_bigint_binary_work(&coefficient, &value)?;
-                    pending.push((right, scaled));
-                } else if let Some(value) = right.as_const() {
-                    let value = BigInt::from(value as i32);
-                    let scaled = coefficient.clone() * &value;
-                    charge_bigint_binary_work(&coefficient, &value)?;
-                    pending.push((left, scaled));
+        if let Some(bits) = term.written_word32() {
+            let value = BigInt::from(bits as i32);
+            charge_bigint_binary_work(&coefficient, &value)?;
+            let product = &coefficient * &value;
+            charge_bigint_binary_work(&constant, &product)?;
+            constant += product;
+            continue;
+        }
+        let mut nonlinear_product = false;
+        match term.binary() {
+            Some((MachineIntegerType::Int32, op @ (Op::Add | Op::Subtract), [a, b])) => {
+                let right_coefficient = if op == Op::Add {
+                    coefficient.clone()
                 } else {
-                    let atom = SignedArithmeticAtom::from_term(term)?;
-                    charge_map_update_work(terms.len(), &atom, &coefficient)?;
-                    let previous = terms.get(&atom).cloned().unwrap_or_default();
-                    let updated = previous + coefficient;
-                    if updated.is_zero() {
-                        terms.remove(&atom);
-                    } else {
-                        terms.insert(atom, updated);
-                    }
-                }
+                    -coefficient.clone()
+                };
+                pending.push((b, right_coefficient));
+                pending.push((a, coefficient));
+                continue;
             }
-            _ => {
-                let atom = SignedArithmeticAtom::from_term(term)?;
-                charge_map_update_work(terms.len(), &atom, &coefficient)?;
-                let previous = terms.get(&atom).cloned().unwrap_or_default();
-                charge_bigint_binary_work(&previous, &coefficient)?;
-                let updated = previous + coefficient;
-                if updated.is_zero() {
-                    terms.remove(&atom);
-                } else {
-                    terms.insert(atom, updated);
+            Some((MachineIntegerType::Int32, Op::Multiply, [a, b])) => {
+                let factor = a
+                    .word32_constant()
+                    .map(|n| (n, b))
+                    .or_else(|| b.word32_constant().map(|n| (n, a)));
+                if let Some((n, operand)) = factor {
+                    let value = BigInt::from(n as i32);
+                    charge_bigint_binary_work(&coefficient, &value)?;
+                    pending.push((operand, coefficient * value));
+                    continue;
                 }
+                nonlinear_product = true;
             }
+            _ => {}
+        }
+        if let Some((operand, _, _)) =
+            crate::kernel::proof::signed_arithmetic::widened_narrowed_operand(term)
+        {
+            pending.push((operand, coefficient));
+            continue;
+        }
+        let atom = SignedArithmeticAtom::from_operand(term)?;
+        charge_map_update_work(terms.len(), &atom, &coefficient)?;
+        let previous = terms.get(&atom).cloned().unwrap_or_default();
+        if !nonlinear_product {
+            charge_bigint_binary_work(&previous, &coefficient)?;
+        }
+        let updated = previous + coefficient;
+        if updated.is_zero() {
+            terms.remove(&atom);
+        } else {
+            terms.insert(atom, updated);
         }
     }
     Some((terms, constant))
@@ -658,10 +655,12 @@ fn affine_operation_terms(
     let (left, right, _) = comparison_terms(proposition)?;
     let is_affine_operation = |term: &OldMachineTerm| {
         matches!(
-            term,
-            binary_term!(Int32, Add, _, _)
-                | binary_term!(Int32, Subtract, _, _)
-                | binary_term!(Int32, Multiply, _, _)
+            Word::from(term).binary(),
+            Some((
+                MachineIntegerType::Int32,
+                Op::Add | Op::Subtract | Op::Multiply,
+                _
+            ))
         ) || is_narrowed_word_cast(term)
     };
     let left_operation = is_affine_operation(left).then_some(left);
@@ -677,32 +676,20 @@ fn is_affine_planning_atom(term: &OldMachineTerm) -> bool {
 }
 
 fn contains_machine_operation(root: &OldMachineTerm) -> bool {
-    let mut pending = vec![root];
+    let mut pending = vec![Word::from(root)];
     while let Some(term) = pending.pop() {
-        match term {
-            binary_term!(Int32, Add, _, _)
-            | binary_term!(Int32, Subtract, _, _)
-            | binary_term!(Int32, Multiply, _, _)
-            | binary_term!(Int32, Divide, _, _)
-            | binary_term!(Int32, Remainder, _, _)
-            | binary_term!(Int32, ShiftLeft, _, _)
-            | binary_term!(Int32, ShiftRight, _, _)
-            | binary_term!(UInt32, ShiftRight, _, _)
-            | binary_term!(Int32, BitwiseAnd, _, _)
-            | binary_term!(Int32, BitwiseOr, _, _)
-            | binary_term!(Int32, BitwiseXor, _, _) => {
-                return true;
-            }
-            crate::kernel::OldMachineTerm::RetainedUnary(unary)
-                if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
-            {
-                return true;
-            }
-            term if is_narrowed_word_cast(term) => return true,
-            OldMachineTerm::PureFunctionApplication { arguments, .. } => {
-                pending.extend(arguments.iter());
-            }
-            _ => {}
+        if matches!(
+            term.binary(),
+            Some(
+                (MachineIntegerType::Int32, _, _) | (MachineIntegerType::UInt32, Op::ShiftRight, _)
+            )
+        ) || matches!(term.unary(), Some((MachineIntegerType::Int32, _, _)))
+            || crate::kernel::proof::signed_arithmetic::widened_narrowed_operand(term).is_some()
+        {
+            return true;
+        }
+        if let Some((_, args)) = term.word_call() {
+            pending.extend(args.iter());
         }
     }
     false
@@ -915,17 +902,19 @@ fn equality_direction(source: &SignedArithmeticClaim, reverse: bool) -> SignedAr
 
 type DefinednessIndex = HashMap<OverflowOperation, HashMap<[SignedArithmeticAtom; 2], usize>>;
 
-fn defined_operation(
-    term: &OldMachineTerm,
-) -> Option<(OverflowOperation, &OldMachineTerm, &OldMachineTerm)> {
-    Some(match term {
-        binary_term!(Int32, Add, left, right) => (OverflowOperation::Add, left, right),
-        binary_term!(Int32, Subtract, left, right) => (OverflowOperation::Subtract, left, right),
-        binary_term!(Int32, Multiply, left, right) => (OverflowOperation::Multiply, left, right),
-        binary_term!(Int32, ShiftLeft, left, right) => (OverflowOperation::ShiftLeft, left, right),
-        binary_term!(Int32, Remainder, left, right) => (OverflowOperation::Divide, left, right),
+fn defined_operation(term: &OldMachineTerm) -> Option<(OverflowOperation, [Word<'_>; 2])> {
+    let (MachineIntegerType::Int32, op, args) = Word::from(term).binary()? else {
+        return None;
+    };
+    let operation = match op {
+        Op::Add => OverflowOperation::Add,
+        Op::Subtract => OverflowOperation::Subtract,
+        Op::Multiply => OverflowOperation::Multiply,
+        Op::ShiftLeft => OverflowOperation::ShiftLeft,
+        Op::Remainder => OverflowOperation::Divide,
         _ => return None,
-    })
+    };
+    Some((operation, args))
 }
 
 fn defined_premise(
@@ -1605,12 +1594,12 @@ impl<'a> Planner<'a> {
     }
 
     fn defined(&mut self, term: &OldMachineTerm) -> Option<usize> {
-        let (operation, left, right) = defined_operation(term)?;
+        let (operation, [left, right]) = defined_operation(term)?;
         self.ensure_definedness_index()?;
         let candidates = self.definedness_index.as_ref()?.get(&operation)?;
         let operands = [
-            SignedArithmeticAtom::from_term(left)?,
-            SignedArithmeticAtom::from_term(right)?,
+            SignedArithmeticAtom::from_operand(left)?,
+            SignedArithmeticAtom::from_operand(right)?,
         ];
         let index = *candidates.get(&operands)?;
         self.push(SignedArithmeticNode::DefinedPremise {
@@ -2344,8 +2333,8 @@ impl<'a> Planner<'a> {
                     let original = binary_node!(
                         Int32,
                         Remainder,
-                        base.clone(),
-                        Box::new(OldMachineTerm::constant(divisor as u32)),
+                        base.written().clone(),
+                        OldMachineTerm::constant(divisor as u32),
                     );
                     if let Some(remainder) = self.interval_atom(&original)
                         && let Some(op) = self.interval_at(operand)
@@ -2733,7 +2722,7 @@ mod tests {
     }
 
     fn plus(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
-        binary_node!(Int32, Add, Box::new(left), Box::new(right))
+        binary_node!(Int32, Add, left, right)
     }
 
     fn checked_plan(goal: &Proposition, premises: &[Proposition]) {
@@ -2751,10 +2740,7 @@ mod tests {
             le(var(2), constant(500)),
         ];
         checked_plan(
-            &equal(
-                binary_node!(Int32, Subtract, Box::new(var(1)), Box::new(constant(1))),
-                var(2),
-            ),
+            &equal(binary_node!(Int32, Subtract, var(1), constant(1)), var(2)),
             &premises,
         );
     }
@@ -2771,10 +2757,7 @@ mod tests {
         ];
         checked_plan(&equal(var(3), plus(var(2), constant(2))), &premises);
         checked_plan(
-            &equal(
-                binary_node!(Int32, Subtract, Box::new(var(3)), Box::new(constant(2))),
-                var(2),
-            ),
+            &equal(binary_node!(Int32, Subtract, var(3), constant(2)), var(2)),
             &premises,
         );
         assert!(
@@ -2915,7 +2898,7 @@ mod tests {
     #[test]
     fn an_unsigned_order_goal_reads_its_operands_signed_intervals() {
         let (i, n) = (var(10), var(11));
-        let next = binary_node!(Int32, Add, Box::new(i.clone()), Box::new(constant(1)));
+        let next = binary_node!(Int32, Add, i.clone(), constant(1));
         let bound = |limit: i32| {
             proposition(
                 StoredConditionTerm::unsigned_less_equal(next.clone(), constant(limit)),
@@ -2944,7 +2927,7 @@ mod tests {
     fn predecessor_is_less_than_nonnegative_operand() {
         let n = var(90);
         let goal = lt(
-            binary_node!(Int32, Subtract, Box::new(n.clone()), Box::new(constant(1))),
+            binary_node!(Int32, Subtract, n.clone(), constant(1)),
             n.clone(),
         );
         let plan = check_plan(&goal, &[le(constant(0), n)]);
@@ -2964,10 +2947,7 @@ mod tests {
     fn contradictory_bounds_plan_no_interval() {
         let x = var(91);
         let y = var(92);
-        let goal = lt(
-            y.clone(),
-            binary_node!(Int32, Subtract, Box::new(y), Box::new(x.clone())),
-        );
+        let goal = lt(y.clone(), binary_node!(Int32, Subtract, y, x.clone()));
         let premises = vec![lt(x.clone(), constant(0)), ge(x, constant(0))];
         assert!(
             plan_signed_arithmetic(&goal, &premises).is_none(),
@@ -3012,7 +2992,7 @@ mod tests {
             )
         };
         let stored = guard(&a, &b);
-        let term = binary_node!(Int32, Subtract, Box::new(a.clone()), Box::new(b.clone()));
+        let term = binary_node!(Int32, Subtract, a.clone(), b.clone());
         let premises = [
             proposition(stored.clone(), true),
             proposition(guard(&b, &a), false),
@@ -3038,7 +3018,7 @@ mod tests {
         let lower_b = le(constant(0), b.clone());
         let upper_b = le(b.clone(), constant(20));
         let defined = defined_add(a.clone(), b.clone());
-        let sum = binary_node!(Int32, Add, Box::new(a), Box::new(b));
+        let sum = binary_node!(Int32, Add, a, b);
         let goal = le(sum, constant(30));
         let premises = vec![lower_a, upper_a, lower_b, upper_b, defined];
         let plan = check_plan(&goal, &premises);
@@ -3070,7 +3050,7 @@ mod tests {
         let lower = le(constant(0), x.clone());
         let upper = le(x.clone(), constant(10));
 
-        let remainder = binary_node!(Int32, Remainder, Box::new(x.clone()), Box::new(constant(7)));
+        let remainder = binary_node!(Int32, Remainder, x.clone(), constant(7));
         let remainder_goal = le(remainder.clone(), constant(6));
         let remainder_defined = proposition(
             StoredConditionTerm::written_overflow(
@@ -3091,7 +3071,7 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalRemainder { .. }))
         );
 
-        let shift = binary_node!(Int32, ShiftLeft, Box::new(x.clone()), Box::new(constant(2)));
+        let shift = binary_node!(Int32, ShiftLeft, x.clone(), constant(2));
         let shift_goal = le(shift.clone(), constant(40));
         let shift_defined = proposition(
             StoredConditionTerm::written_overflow(
@@ -3109,12 +3089,7 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalShiftLeft { .. }))
         );
 
-        let mask = binary_node!(
-            Int32,
-            BitwiseAnd,
-            Box::new(x.clone()),
-            Box::new(constant(255))
-        );
+        let mask = binary_node!(Int32, BitwiseAnd, x.clone(), constant(255));
         let mask_goal = le(mask, constant(255));
         let mask_plan = check_plan(&mask_goal, &[]);
         assert!(
@@ -3124,7 +3099,7 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::IntervalBitwiseAnd { .. }))
         );
 
-        let product = binary_node!(Int32, Multiply, Box::new(x.clone()), Box::new(x.clone()));
+        let product = binary_node!(Int32, Multiply, x.clone(), x.clone());
         let product_goal = le(product.clone(), constant(100));
         let product_defined = proposition(
             StoredConditionTerm::written_overflow(
@@ -3153,7 +3128,7 @@ mod tests {
         let upper = le(x.clone(), constant(1));
         let mut term = x.clone();
         for _ in 0..127 {
-            term = binary_node!(Int32, Add, Box::new(term), Box::new(x.clone()));
+            term = binary_node!(Int32, Add, term, x.clone());
         }
         let goal = le(term, constant(128));
         let plan = check_plan(&goal, &[lower, upper]);
@@ -3172,14 +3147,8 @@ mod tests {
                 .any(|node| matches!(node, SignedArithmeticNode::AffineConclusion { .. }))
         );
 
-        let overflowing_inner =
-            binary_node!(Int32, Add, Box::new(x.clone()), Box::new(constant(1)));
-        let final_in_range = binary_node!(
-            Int32,
-            Subtract,
-            Box::new(overflowing_inner),
-            Box::new(constant(1))
-        );
+        let overflowing_inner = binary_node!(Int32, Add, x.clone(), constant(1));
+        let final_in_range = binary_node!(Int32, Subtract, overflowing_inner, constant(1));
         let final_goal = le(final_in_range, constant(i32::MAX));
         let bounds = [le(constant(0), x.clone()), le(x, constant(i32::MAX))];
         assert!(plan_signed_arithmetic(&final_goal, &bounds).is_none());
@@ -3192,7 +3161,7 @@ mod tests {
             let x = var(72);
             let mut term = x.clone();
             for _ in 0..depth {
-                term = binary_node!(Int32, Add, Box::new(term), Box::new(x.clone()));
+                term = binary_node!(Int32, Add, term, x.clone());
             }
             let goal = le(term, constant(depth as i32 + 1));
             let mut premises = vec![le(constant(0), x.clone()), le(x, constant(1))];
@@ -3240,7 +3209,7 @@ mod tests {
     #[test]
     fn a_greater_equal_goal_over_a_subtraction_is_planned() {
         let n = var(43);
-        let predecessor = binary_node!(Int32, Subtract, Box::new(n.clone()), Box::new(constant(1)));
+        let predecessor = binary_node!(Int32, Subtract, n.clone(), constant(1));
         let goal = ge(predecessor, constant(0));
         let premises = [ge(n, constant(1))];
         check_plan(&goal, &premises);

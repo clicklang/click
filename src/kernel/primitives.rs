@@ -1271,11 +1271,11 @@ pub enum OldMachineTerm {
     /// audit (`term_width`) refuses any other format. `op` precedes `format`
     /// so that the derived order of the 32-bit nodes is the order their
     /// per-operator variants had (`design/machine-integers.md`, "Stage 3").
-    Binary {
+    RetainedBinary {
         op: MachineBinaryOp,
         format: MachineIntegerType,
-        left: Box<OldMachineTerm>,
-        right: Box<OldMachineTerm>,
+        left: kernel_term::StoredBinaryOperand,
+        right: kernel_term::StoredBinaryOperand,
     },
     /// The typed unary producer held by a native word field.
     RetainedUnary(kernel_term::StoredMachineUnary),
@@ -1399,7 +1399,7 @@ impl std::fmt::Debug for OldMachineTerm {
             Self::RetainedVariable(leaf) => {
                 f.debug_tuple("Variable").field(leaf.variable()).finish()
             }
-            Self::Binary {
+            Self::RetainedBinary {
                 op,
                 format,
                 left,
@@ -1494,7 +1494,7 @@ impl std::fmt::Debug for OldMachineTerm {
     }
 }
 
-/// The operator of a machine binary term ([`OldMachineTerm::Binary`]).
+/// The operator of a machine binary term ([`OldMachineTerm::RetainedBinary`]).
 /// Signedness comes from the term's format: `Divide`, `Remainder` and
 /// `ShiftRight` are signed (arithmetic) at a signed format and unsigned
 /// (logical) at an unsigned one.
@@ -1892,7 +1892,7 @@ impl StoredConditionTerm {
 /// Matches the machine operation `$left op $right` at one format, as
 /// `binary_term!(Int32, Add, left, right)`, or with `..` in place of the
 /// operands. The 32-bit sign-free operators are at `Int32`; see
-/// [`OldMachineTerm::Binary`].
+/// [`OldMachineTerm::RetainedBinary`].
 ///
 /// `Bits32` in place of the format matches the operation at either 32-bit
 /// format, for a rule that reads only the operation's bits; `Bits32 @ f`
@@ -1902,7 +1902,7 @@ impl StoredConditionTerm {
 /// format.
 macro_rules! binary_term {
     (Bits32, $op:ident, ..) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             op: $crate::kernel::MachineBinaryOp::$op,
             format: $crate::kernel::MachineIntegerType::Int32
                 | $crate::kernel::MachineIntegerType::UInt32,
@@ -1910,7 +1910,7 @@ macro_rules! binary_term {
         }
     };
     (Bits32, $op:ident, $left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             op: $crate::kernel::MachineBinaryOp::$op,
             format: $crate::kernel::MachineIntegerType::Int32
                 | $crate::kernel::MachineIntegerType::UInt32,
@@ -1919,7 +1919,7 @@ macro_rules! binary_term {
         }
     };
     (Bits32 @ $bound:ident, $op:ident, $left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             op: $crate::kernel::MachineBinaryOp::$op,
             format:
                 $bound @ ($crate::kernel::MachineIntegerType::Int32
@@ -1929,14 +1929,14 @@ macro_rules! binary_term {
         }
     };
     ($format:ident, $op:ident, ..) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             op: $crate::kernel::MachineBinaryOp::$op,
             format: $crate::kernel::MachineIntegerType::$format,
             ..
         }
     };
     ($format:ident, $op:ident, $left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             op: $crate::kernel::MachineBinaryOp::$op,
             format: $crate::kernel::MachineIntegerType::$format,
             left: $left,
@@ -1947,25 +1947,15 @@ macro_rules! binary_term {
 pub(crate) use binary_term;
 
 /// Builds the bare machine node `$left op $right` at one format, unfolded,
-/// from boxed operands: `binary_node!(Int32, Add, left, right)`, or at a
+/// from owned operands: `binary_node!(Int32, Add, left, right)`, or at a
 /// format value, `binary_node!(@ format, Add, left, right)`. The folding
 /// constructors (`OldMachineTerm::add`, `machine_binary`, ...) simplify.
 macro_rules! binary_node {
     (@ $format:expr, $op:ident, $left:expr, $right:expr $(,)?) => {
-        $crate::kernel::OldMachineTerm::Binary {
-            op: $crate::kernel::MachineBinaryOp::$op,
-            format: $format,
-            left: $left,
-            right: $right,
-        }
+        $crate::kernel::OldMachineTerm::written_binary($format, $crate::kernel::MachineBinaryOp::$op, $left, $right)
     };
     ($format:ident, $op:ident, $left:expr, $right:expr $(,)?) => {
-        $crate::kernel::OldMachineTerm::Binary {
-            op: $crate::kernel::MachineBinaryOp::$op,
-            format: $crate::kernel::MachineIntegerType::$format,
-            left: $left,
-            right: $right,
-        }
+        $crate::kernel::binary_node!(@ $crate::kernel::MachineIntegerType::$format, $op, $left, $right)
     };
 }
 pub(crate) use binary_node;
@@ -1989,7 +1979,7 @@ pub(crate) const fn constant_u64(bits: u128) -> u64 {
 /// and `$right`.
 macro_rules! binary_bitvector32_term {
     ($left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             format: $crate::kernel::MachineIntegerType::Int32
                 | $crate::kernel::MachineIntegerType::UInt32,
             left: $left,
@@ -2002,11 +1992,11 @@ pub(crate) use binary_bitvector32_term;
 
 /// Matches every two-operand [`OldMachineTerm`] operation that is not at a 32-bit format, binding
 /// the operands to `$left` and `$right`. Only the 64-bit formats, signed or unsigned, are built
-/// there (see [`OldMachineTerm::Binary`]); the others are listed so that this and
+/// there (see [`OldMachineTerm::RetainedBinary`]); the others are listed so that this and
 /// [`binary_bitvector32_term`] together match every `Binary` node.
 macro_rules! binary_wide_term {
     (..) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             format: $crate::kernel::MachineIntegerType::Int64
                 | $crate::kernel::MachineIntegerType::UInt64
                 | $crate::kernel::MachineIntegerType::Int8
@@ -2019,7 +2009,7 @@ macro_rules! binary_wide_term {
         }
     };
     ($left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             format: $crate::kernel::MachineIntegerType::Int64
                 | $crate::kernel::MachineIntegerType::UInt64
                 | $crate::kernel::MachineIntegerType::Int8
@@ -2040,10 +2030,10 @@ pub(crate) use binary_wide_term;
 /// `$left` and `$right`.
 macro_rules! binary_machine_term {
     (..) => {
-        $crate::kernel::OldMachineTerm::Binary { .. }
+        $crate::kernel::OldMachineTerm::RetainedBinary { .. }
     };
     ($left:pat, $right:pat) => {
-        $crate::kernel::OldMachineTerm::Binary {
+        $crate::kernel::OldMachineTerm::RetainedBinary {
             left: $left,
             right: $right,
             ..

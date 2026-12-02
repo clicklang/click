@@ -979,6 +979,21 @@ fn collect_comparison_variables(
                 continue;
             }
         };
+        if root.plain_word_depth().is_some()
+            && matches!(
+                root.node(),
+                KernelTermNode::MachineBinary { .. } | KernelTermNode::MachineUnary { .. }
+            )
+        {
+            let names = root.cached_machine_syntax_variables().or_else(|| {
+                crate::kernel::shared_machine_syntax_variables(root, || {
+                    !checked_collection_checkpoint()
+                })
+            });
+            let Some(names) = names else { return };
+            variables.extend(names.iter().copied());
+            continue;
+        }
         match root.node() {
             KernelTermNode::Variable(var) => collect_machine_variable(var, variables),
             KernelTermNode::MachineLiteral(_) => {}
@@ -7948,12 +7963,12 @@ mod shared_read_walker_tests {
             [leaf.clone(), leaf],
         )
         .unwrap();
-        let native = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(raw.clone()),
-            right: Box::new(raw),
-        };
+        let native = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            raw.clone(),
+            raw,
+        );
         crate::kernel::eval::clear_load_variable_registry();
         let mut expected = BTreeSet::new();
         collect_bitvector_variables(&native, &mut expected);

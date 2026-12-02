@@ -91,12 +91,12 @@ pub(crate) fn operation_word(
     } else {
         (left, right)
     };
-    Some(OldMachineTerm::Binary {
-        op: machine_binary_op_of(operation),
+    Some(OldMachineTerm::written_binary(
         format,
-        left,
-        right,
-    })
+        machine_binary_op_of(operation),
+        *(left),
+        *(right),
+    ))
 }
 
 /// Construct an observation while retaining arithmetic operands already stored
@@ -175,11 +175,11 @@ pub(crate) fn word_operation(
     value: &OldMachineTerm,
 ) -> Option<(Operation, &OldMachineTerm, &OldMachineTerm)> {
     use crate::kernel::MachineOperandView as View;
-    let (operation, [View::Old(left), View::Old(right)]) = view_operation(ty, View::Old(value))?
-    else {
-        unreachable!("boxed view has boxed children")
+    let OldMachineTerm::RetainedBinary { left, right, .. } = value else {
+        return None;
     };
-    Some((operation, left, right))
+    let (operation, _) = view_operation(ty, View::Old(value))?;
+    Some((operation, left.written(), right.written()))
 }
 
 /// The same root operation map for boxed and shared operands.
@@ -348,16 +348,11 @@ pub(crate) fn word_division(
     ty: MachineIntegerType,
     value: &OldMachineTerm,
 ) -> Option<(Division, &OldMachineTerm, &OldMachineTerm)> {
-    let (division, [left, right]) =
-        view_division(ty, crate::kernel::MachineOperandView::Old(value))?;
-    let (
-        crate::kernel::MachineOperandView::Old(left),
-        crate::kernel::MachineOperandView::Old(right),
-    ) = (left, right)
-    else {
-        unreachable!()
+    let OldMachineTerm::RetainedBinary { left, right, .. } = value else {
+        return None;
     };
-    Some((division, left, right))
+    let (division, _) = view_division(ty, crate::kernel::MachineOperandView::Old(value))?;
+    Some((division, left.written(), right.written()))
 }
 
 pub(crate) fn view_division(
@@ -491,12 +486,12 @@ mod mixed_observation_tests {
             assert!(legacy.shared_operand().is_none());
             for source in [
                 OldMachineTerm::literal_word(ty, 3),
-                OldMachineTerm::Binary {
-                    format: ty,
-                    op: MachineBinaryOp::Add,
-                    left: OldMachineTerm::var(Variable(1007003)).into(),
-                    right: OldMachineTerm::var(Variable(1007004)).into(),
-                },
+                OldMachineTerm::written_binary(
+                    ty,
+                    MachineBinaryOp::Add,
+                    OldMachineTerm::var(Variable(1007003)),
+                    OldMachineTerm::var(Variable(1007004)),
+                ),
             ] {
                 let shared = SharedMachineIntegerTerm::from_shared(
                     ty,

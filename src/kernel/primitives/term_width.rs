@@ -216,7 +216,7 @@ fn operands(site: &'static str, width: CarrierWidth, terms: &[&OldMachineTerm]) 
     Ok(Some(width))
 }
 
-/// The width of a format-carrying operator ([`OldMachineTerm::Binary`],
+/// The width of a format-carrying operator ([`OldMachineTerm::RetainedBinary`],
 /// [`OldMachineTerm::RetainedUnary`]) other than a 32-bit one: the 64-bit formats,
 /// and the 8- and 16-bit formats' native sign-free operators
 /// (`+ - * & | ^ <<` and `~`, [`is_native_narrow_operator`]). A node at any
@@ -365,7 +365,7 @@ pub(crate) fn term_width(term: &OldMachineTerm) -> WidthResult {
             Ok(Some(Bits32))
         }
         cast_term!(UInt64FromInt64, value) => operands("64-bit conversion", Bits64, &[value]),
-        T::Binary {
+        T::RetainedBinary {
             format,
             op,
             left,
@@ -462,7 +462,7 @@ pub(crate) fn root_width(term: &OldMachineTerm) -> Option<CarrierWidth> {
         | cast_term!(UInt64FromInt32, _)
         | cast_term!(UInt64FromInt64, _) => Bits64,
         cast_term!(UInt32From64, _) => Bits32,
-        T::Binary { format, .. } => CarrierWidth::native(*format),
+        T::RetainedBinary { format, .. } => CarrierWidth::native(*format),
         T::RetainedUnary(unary) => CarrierWidth::native(unary.parts().0),
         T::FloatArithmetic(operation) => match operation.format() {
             crate::kernel::KernelFloatType::Float32 => Bits32,

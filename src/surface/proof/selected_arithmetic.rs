@@ -943,7 +943,7 @@ theorem black_color_is_black(color: Color) {
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
                 &capacity,
-                &binary_node!(Int32, Add, Box::new(used), Box::new(slots)),
+                &binary_node!(Int32, Add, used, slots),
             ),
             true,
         );

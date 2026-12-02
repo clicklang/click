@@ -18,6 +18,9 @@ impl KernelTerm {
         carrier: MachineIntegerType,
         word: &OldMachineTerm,
     ) -> Option<Self> {
+        if let OldMachineTerm::RetainedVariable(variable) = word {
+            return Some(variable.root().with_machine_observation_type(carrier));
+        }
         let operand = MachineOperandView::from(word);
         if let MachineOperandView::Shared(root) = operand {
             return Some(root.with_machine_observation_type(carrier));
@@ -1115,24 +1118,30 @@ impl KernelTermImport {
                     operand,
                 }
             }
-            Old::Binary {
-                op,
+            Old::RetainedBinary {
                 format,
+                op,
                 left,
                 right,
-            } => KernelTermNode::MachineBinary {
-                format: *format,
-                operator: *op,
-                arguments: [
-                    self.machine_arithmetic(*format, left)?,
-                    self.machine_arithmetic(
-                        MachineOperandView::from(right.as_ref()).binary_right_format(*op, *format),
-                        right,
-                    )?,
-                ],
-            },
+            } => {
+                let root = KernelTerm::machine_binary_shared_as(
+                    result,
+                    *format,
+                    *op,
+                    [left.root().clone(), right.root().clone()],
+                );
+                return self.import_written_operator(
+                    &root,
+                    result,
+                    written_unary::WrittenOperatorImport::Arithmetic,
+                );
+            }
             Old::RetainedUnary(unary) => {
-                return self.import_written_operator(&unary.root(), result, true);
+                return self.import_written_operator(
+                    &unary.root(),
+                    result,
+                    written_unary::WrittenOperatorImport::Arithmetic,
+                );
             }
             value
                 if value
@@ -1288,25 +1297,33 @@ impl KernelTermImport {
                 destination: *destination,
                 operand: self.integer(value),
             },
-            Old::Binary {
-                op,
+            Old::RetainedBinary {
                 format,
+                op,
                 left,
                 right,
-            } => Node::MachineBinary {
-                format: *format,
-                operator: *op,
-                arguments: [
-                    self.machine(*format, left),
-                    self.machine(
-                        MachineOperandView::from(right.as_ref()).binary_right_format(*op, *format),
-                        right,
-                    ),
-                ],
-            },
+            } => {
+                let root = KernelTerm::machine_binary_shared_as(
+                    result,
+                    *format,
+                    *op,
+                    [left.root().clone(), right.root().clone()],
+                );
+                return self
+                    .import_written_operator(
+                        &root,
+                        result,
+                        written_unary::WrittenOperatorImport::Machine,
+                    )
+                    .expect("written binary operator");
+            }
             Old::RetainedUnary(unary) => {
                 return self
-                    .import_written_operator(&unary.root(), result, false)
+                    .import_written_operator(
+                        &unary.root(),
+                        result,
+                        written_unary::WrittenOperatorImport::Machine,
+                    )
                     .expect("written machine operator");
             }
             // A legacy spelling's formats are fixed: the low word reads its
@@ -1486,18 +1503,9 @@ impl KernelTermExport {
                 value: Self::default().integer(operand)?,
                 destination: *destination,
             },
-            Node::MachineBinary {
-                format,
-                operator,
-                arguments,
-            } => Old::Binary {
-                format: *format,
-                op: *operator,
-                left: Box::new(Self::machine(&arguments[0])?),
-                right: Box::new(Self::machine(&arguments[1])?),
-            },
-            Node::MachineUnary { .. } => {
-                Old::RetainedUnary(StoredMachineUnary::checked_output(term)?)
+            Node::MachineBinary { .. } | Node::MachineUnary { .. } => {
+                Self::check_written_operator(term)?;
+                term.written_operator().expect("machine operator")
             }
             Node::MachineCast {
                 encoding,
@@ -1612,12 +1620,12 @@ mod tests {
                 MachineBinaryOp::BitwiseOr,
                 MachineBinaryOp::BitwiseXor,
             ] {
-                let bits = OldMachineTerm::Binary {
+                let bits = OldMachineTerm::written_binary(
                     format,
-                    op: operator,
-                    left: Box::new(OldMachineTerm::var(Variable(991100))),
-                    right: Box::new(constant.clone()),
-                };
+                    operator,
+                    OldMachineTerm::var(Variable(991100)),
+                    constant.clone(),
+                );
                 let source = PureFunctionArgument::Value(wrap_exact(format, bits));
                 let common = KernelTermImport::default().argument(&source);
                 assert_eq!(common.ty(), &KernelType::Program(format.program_type()));
@@ -1631,12 +1639,13 @@ mod tests {
         }
         // The result's unsigned type does not retag a sign-free word node,
         // or change the exact constant representation used by its operand.
-        let source = PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::constant(1)),
-            right: Box::new(OldMachineTerm::uint32_constant(1)),
-        }));
+        let source =
+            PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                OldMachineTerm::constant(1),
+                OldMachineTerm::uint32_constant(1),
+            )));
         let term = KernelTermImport::default().argument(&source);
         assert_ne!(term.children()[0], term.children()[1]);
         assert_eq!(KernelTermExport::default().argument(&term).unwrap(), source);

@@ -282,11 +282,11 @@ fn bitwise_conditional_arms_read_only_fixed_roots() {
                 for (left, right, left_miss, right_miss) in &cases {
                     assert!(
                         matches!(conditional_atom(left), Some(OldMachineTerm::If { then_term, .. })
-                        if matches!(then_term.as_ref(), OldMachineTerm::Binary { .. }))
+                        if matches!(then_term.as_ref(), OldMachineTerm::RetainedBinary { .. }))
                     );
                     assert!(
                         matches!(conditional_atom(right), Some(OldMachineTerm::If { else_term, .. })
-                        if matches!(else_term.as_ref(), OldMachineTerm::Binary { .. }))
+                        if matches!(else_term.as_ref(), OldMachineTerm::RetainedBinary { .. }))
                     );
                     assert!(conditional_atom(left_miss).is_none());
                     assert!(conditional_atom(right_miss).is_none());

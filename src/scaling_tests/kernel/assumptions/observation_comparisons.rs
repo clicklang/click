@@ -9,11 +9,13 @@ fn native_order_sources_do_not_add_native_query_work() {
         let mut index = ObservationComparisons::default();
         let mut context = PureFactContext::new();
         let bound = OldMachineTerm::constant(1000);
-        let operand_at = |id: u64| OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: crate::kernel::MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(989_200 + id))),
-            right: Box::new(OldMachineTerm::constant(1)),
+        let operand_at = |id: u64| {
+            OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                crate::kernel::MachineBinaryOp::Add,
+                OldMachineTerm::var(Variable(989_200 + id)),
+                OldMachineTerm::constant(1),
+            )
         };
         for id in 0..size {
             context = context.assume_condition_field(
@@ -233,12 +235,12 @@ fn cancelled_compound_lookup_ignores_unrelated_facts_without_exports() {
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
     use crate::kernel::{KernelTermExport, MachineBinaryOp};
     let fact = |id: u64, shared: bool| {
-        let sum = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: OldMachineTerm::var(Variable(992_000 + id)).into(),
-            right: OldMachineTerm::constant(1).into(),
-        };
+        let sum = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(992_000 + id)),
+            OldMachineTerm::constant(1),
+        );
         let leaf = |bound| {
             let native =
                 StoredConditionTerm::int32_equal(sum.clone(), OldMachineTerm::constant(bound));
@@ -289,12 +291,12 @@ fn compound_native_sum_cancellation_reads_selected_operands_once() {
         let _session = crate::kernel::VerificationSession::enter();
         let sum = |id| {
             (0..size).fold(OldMachineTerm::var(Variable(id)), |left, _| {
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int32,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(left),
-                    right: Box::new(OldMachineTerm::constant(1)),
-                }
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
+                    MachineBinaryOp::Add,
+                    left,
+                    OldMachineTerm::constant(1),
+                )
             })
         };
         let source = Proposition::condition_is(

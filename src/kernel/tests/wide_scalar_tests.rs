@@ -173,8 +173,8 @@ fn wide_scalar_rejects_legacy_carriers_and_unsupported_arithmetic() {
             binary_node!(
                 Int32,
                 Add,
-                Box::new(OldMachineTerm::var(Variable(148_002))),
-                Box::new(OldMachineTerm::constant(1)),
+                OldMachineTerm::var(Variable(148_002)),
+                OldMachineTerm::constant(1),
             ),
         ] {
             assert!(IntegerTerm::from_machine(ty, term.clone()).is_none());
