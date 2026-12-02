@@ -9,7 +9,7 @@ use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::{
     AddressBase, AddressOffset, AlgebraicValue, CompositeResourceDefinition, ExecutionState,
     OldMachineTerm, ProgramValue, PureFactContext, Resource, ResourceDescription, ResourceFact,
-    ResourceReference, Variable,
+    ResourceReference, StoredMachineTerm, Variable,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -130,7 +130,7 @@ struct Root {
 #[derive(Clone)]
 struct SymbolicBatch {
     owner: Holder,
-    quantity: OldMachineTerm,
+    quantity: StoredMachineTerm,
 }
 
 #[derive(Clone)]
@@ -2063,7 +2063,7 @@ impl CreationEvents {
             .map_err(CreationRefusal::from)?;
         let base = OldMachineTerm::constant(base);
         Ok(match self.0.symbolic_batches.get(&population) {
-            Some(batch) => OldMachineTerm::add(base, batch.quantity.clone()),
+            Some(batch) => OldMachineTerm::add(base, batch.quantity.old_form().clone()),
             None => base,
         })
     }
@@ -2072,7 +2072,7 @@ impl CreationEvents {
         &self,
         block: &AddressBase,
         family: &str,
-    ) -> Option<(u32, OldMachineTerm)> {
+    ) -> Option<(u32, &StoredMachineTerm)> {
         let anchor = *self.0.anchors.get(block)?;
         let population = self.0.authority.population_at(anchor, family)?;
         let base = self
@@ -2081,7 +2081,7 @@ impl CreationEvents {
             .observe(self.0.invocation, population)
             .ok()?;
         let batch = self.0.symbolic_batches.get(&population)?;
-        Some((base, batch.quantity.clone()))
+        Some((base, &batch.quantity))
     }
 
     /// Exchange a checked quantity of one resource family. Symbolic batches are
@@ -2293,7 +2293,7 @@ impl CreationEvents {
                     population,
                     SymbolicBatch {
                         owner: self.0.invocation,
-                        quantity: quantity.clone(),
+                        quantity: quantity.clone().into(),
                     },
                 );
                 let held = holders.get(&self.0.invocation).copied().unwrap_or(0);
@@ -2307,7 +2307,7 @@ impl CreationEvents {
                     .get(&population)
                     .ok_or(CreationRefusal::MissingMembers)?;
                 if batch.owner != self.0.invocation
-                    || !same_quantity(&batch.quantity, quantity, assumptions)
+                    || !same_quantity(batch.quantity.old_form(), quantity, assumptions)
                 {
                     return Err(CreationRefusal::MissingMembers);
                 }
@@ -3135,7 +3135,7 @@ impl CreationEvents {
         if !authority_fact
             && let Some(batch) = self.0.symbolic_batches.get(&population)
             && (batch.owner != from.0.invocation
-                || !same_quantity(&batch.quantity, quantity, assumptions))
+                || !same_quantity(batch.quantity.old_form(), quantity, assumptions))
         {
             return Err(CreationRefusal::MissingMembers);
         }
