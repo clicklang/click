@@ -53,16 +53,13 @@ pub(in crate::kernel) enum ScalarAtom {
 pub(in crate::kernel) enum ScalarLookupKey {
     Atom(ScalarAtom),
     Arithmetic(ArithmeticObservationKey),
-    Compound(ScalarStorageKey),
 }
 
 impl ScalarLookupKey {
-    pub(in crate::kernel) fn native(word: &OldMachineTerm) -> Self {
+    pub(in crate::kernel) fn native(word: &OldMachineTerm) -> Option<Self> {
         match ScalarAtom::native(word) {
-            Some(atom) => Self::Atom(atom),
-            None => ArithmeticObservationKey::new(word)
-                .map(Self::Arithmetic)
-                .unwrap_or_else(|| Self::Compound(ScalarStorageKey::native(word))),
+            Some(atom) => Some(Self::Atom(atom)),
+            None => ArithmeticObservationKey::new(word).map(Self::Arithmetic),
         }
     }
 }

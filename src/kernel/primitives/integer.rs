@@ -1439,6 +1439,10 @@ enum MachineIntegerSourceKey {
         arena: u32,
         value: ScalarLookupKey,
     },
+    Compound {
+        arena: u32,
+        value: OldMachineTerm,
+    },
     Application {
         arena: u32,
         application: Arc<PureApplicationIdentity>,
@@ -1457,13 +1461,17 @@ impl MachineIntegerKey {
         if let OldMachineTerm::ClickFunctionApplication { name, arguments } = value {
             return Self::application(ty, SharedPureApplication::identity_for(name, arguments));
         }
-        Self {
-            ty,
-            source: MachineIntegerSourceKey::Scalar {
-                arena: super::memory_arena_token(),
-                value: ScalarLookupKey::native(value),
+        let arena = super::memory_arena_token();
+        let source = match ScalarLookupKey::native(value) {
+            Some(value) => MachineIntegerSourceKey::Scalar { arena, value },
+            // A scoped match probe cannot build fresh keys for all its arms.
+            // Use the written key until compound inputs have a prepared key.
+            None => MachineIntegerSourceKey::Compound {
+                arena,
+                value: value.clone(),
             },
-        }
+        };
+        Self { ty, source }
     }
 
     fn application(ty: MachineIntegerType, application: Arc<PureApplicationIdentity>) -> Self {

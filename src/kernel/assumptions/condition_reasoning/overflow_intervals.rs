@@ -1007,9 +1007,9 @@ impl PureFactContext {
             (
                 id,
                 match term {
-                    MachineOperandView::Old(term) => SignedIntervalOperandKey::Written(
-                        crate::kernel::execution_value::storage_keys::ScalarLookupKey::native(term),
-                    ),
+                    MachineOperandView::Old(term) => {
+                        SignedIntervalOperandKey::Written(term.clone())
+                    }
                     MachineOperandView::Shared(term) => {
                         SignedIntervalOperandKey::Shared(term.clone())
                     }

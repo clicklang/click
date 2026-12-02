@@ -2874,10 +2874,7 @@ impl PureFactContext {
         // The walk re-resolves the same subterms across goals and claims;
         // memoize by fact-set content identity exactly like `decide`.
         let _scope = PureFactContextIdScope::enter(self);
-        let key = (
-            _scope.id,
-            crate::kernel::execution_value::storage_keys::ScalarLookupKey::native(term),
-        );
+        let key = (_scope.id, term.clone());
         if let Some(hit) = CONSTANT_NORMALIZATION_MEMO.with(|memo| memo.borrow().get(&key).copied())
         {
             return hit;
