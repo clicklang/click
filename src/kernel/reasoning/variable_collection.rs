@@ -930,6 +930,7 @@ fn collect_comparison_variables(
                 point,
                 address,
                 kind,
+                ..
             } => {
                 if seen.insert(root.id()) {
                     collect_machine_read_variables(
