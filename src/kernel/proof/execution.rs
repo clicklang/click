@@ -6522,6 +6522,47 @@ pub(super) fn checked_interface_pointer_equality(
         && super::fact_reasoning::normalize_using_conditions(goal, &[], facts).is_ok()
 }
 
+/// Compare a named wide read with the value held at a directly aliased
+/// address in that read's own memory. The checked arm supplies a single
+/// indexed alias, which names the exact cell.
+pub(super) fn checked_interface_wide_read_equality(
+    facts: &PureFactStore,
+    goal: &Proposition,
+) -> bool {
+    use crate::kernel::{CompareRelation, LoadKind, MachineIntegerType, MachineOperandView};
+
+    let Proposition::ConditionIs(condition, true) = goal else {
+        return false;
+    };
+    let Some((
+        format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64),
+        CompareRelation::Equal,
+        [left, right],
+    )) = condition.producer_view().comparison()
+    else {
+        return false;
+    };
+    let graph = &facts.assumptions().equality_graph;
+    let aliased_value = |read: MachineOperandView<'_>| {
+        let (point, address, kind) = read.written_read_parts()?;
+        if Some(kind) != LoadKind::of_type(format.program_type()) {
+            return None;
+        }
+        crate::instrumentation::record_deterministic_work(1);
+        let alias = graph.unique_exact_pointer_alias(address)?;
+        let cell = point.memory().indexed_scalar_value(alias)?;
+        kind.read_cell(cell)
+            .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+    };
+    [(left, right), (right, left)]
+        .into_iter()
+        .any(|(read, expected)| {
+            aliased_value(read).is_some_and(|value| {
+                graph.are_uint64_equal(MachineOperandView::Old(&value), expected)
+            })
+        })
+}
+
 fn split_checked_evidence_statement(
     statement: ProgramStatement,
 ) -> (ProgramStatement, Option<ProgramStatement>) {
