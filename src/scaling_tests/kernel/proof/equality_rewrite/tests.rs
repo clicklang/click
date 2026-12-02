@@ -183,7 +183,7 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         let Some(([actual, rhs], true)) = rewritten.proposition().written_address_equality() else {
             panic!("full pointer equality retained");
         };
-        assert_eq!(rhs.as_ref(), &leaf);
+        assert_eq!(rhs, &leaf);
         assert_eq!(actual.offset, AddressOffset::constant(0));
         let expected = read(&memory, &alias_address);
         assert!(context.pointers_known_equal(actual, &expected));
@@ -209,8 +209,8 @@ fn pointer_read_rewrite_preserves_value_state_and_scales() {
         else {
             panic!("the comparison keeps the typed read from the store's state");
         };
-        assert_eq!(actual.as_ref(), &later_read);
-        assert_eq!(rhs.as_ref(), &replacement);
+        assert_eq!(actual, &later_read);
+        assert_eq!(rhs, &replacement);
         // Scaling an ordinary integer forms an offset without naming a read.
         let index = OldMachineTerm::var(Variable(211_005));
         assert!(Address::loaded(&index).is_none());

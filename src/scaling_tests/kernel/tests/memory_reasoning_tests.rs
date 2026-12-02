@@ -894,7 +894,7 @@ fn stated_pointer_separation_lookup_visits_only_its_anchor_index() {
             };
             let ((result, _work), work) = crate::persistent::measure_persistent_work(|| {
                 crate::instrumentation::measure_deterministic_work(|| {
-                    context.decide_pointer_disequality(comparison.old_form())
+                    context.decide_pointer_disequality(&comparison)
                 })
             });
             assert_eq!(result, Some(false));
