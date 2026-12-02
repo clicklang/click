@@ -8,6 +8,79 @@ use crate::kernel::proof::quantified_equivalence_index_key;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{IntegerRangeFoldIndex, IntegerTerm, LoweringIntroduction, SharedIntegerTerm};
 
+#[test]
+fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
+    use crate::kernel::{
+        Address, ExecutionValue, KernelFloatType, KernelTerm, KernelTermExport, KernelType,
+        LoadKind, VerificationSession,
+    };
+    let _session = VerificationSession::enter();
+    let address = Address::new(
+        crate::kernel::AddressBase::ExternalArgument,
+        crate::kernel::AddressOffset::constant(0),
+    );
+    let points = [(); 2].map(|()| {
+        ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .entry_integer_version(&address, LoadKind::Int32)
+            .unwrap()
+    });
+    assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+    let exports = KernelTermExport::float_export_count();
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        for point in &points {
+            let root = KernelTerm::float_read(format, point.clone(), address.shared().clone());
+            let value = ExecutionValue::Shared(root.clone());
+            let Some(DiagnosticSourceValue::Read((actual, kind))) =
+                DiagnosticSourceValue::of(&value)
+            else {
+                panic!("recorded floating read")
+            };
+            assert_eq!(actual.parts().0.read_version_id(), point.read_version_id());
+            assert_eq!(actual.parts().1, address.shared());
+            assert_eq!(kind, format.load_kind());
+            let written = format.value(OldMachineTerm::read_named(
+                point.clone(),
+                Box::new(address.clone()),
+                kind,
+            ));
+            assert_eq!(
+                crate::surface::diagnostics::describe_execution_value(
+                    &value,
+                    ParameterBinding::default()
+                ),
+                crate::surface::diagnostics::describe_program_value(
+                    &written,
+                    ParameterBinding::default()
+                ),
+            );
+            assert_eq!(diagnostic_result_variable(&value), None);
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!root.has_cached_native_argument());
+        }
+        let variable = Variable(985218);
+        let root = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+        let value = ExecutionValue::Shared(root.clone());
+        assert!(
+            matches!(DiagnosticSourceValue::of(&value), Some(DiagnosticSourceValue::Variable(v, ty)) if v == variable && ty == format.program_type())
+        );
+        assert_eq!(diagnostic_result_variable(&value), Some(variable));
+        assert!(!root.has_cached_native_argument());
+    }
+    // A supplied word can carry a different load kind than its program envelope.
+    let supplied = ExecutionValue::Native(ProgramValue::Float64(OldMachineTerm::read_named(
+        points[0].clone(),
+        Box::new(address),
+        LoadKind::Int32,
+    )));
+    assert!(matches!(
+        DiagnosticSourceValue::of(&supplied),
+        Some(DiagnosticSourceValue::Read((_, LoadKind::Int32)))
+    ));
+    assert_eq!(KernelTermExport::float_export_count(), exports);
+}
+
 // These tests measure local proof updates rather than fixture setup.
 // A 64-fold fact increase still rejects linear copies through the existing
 // allocation ceilings or exact index-sharing assertions.

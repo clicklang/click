@@ -794,16 +794,25 @@ impl<'a> MachineOperandView<'a> {
 
     /// Match the producer of a named read or address, including its written declaration.
     pub(crate) fn same_written_cell(self, other: Self) -> bool {
-        if let (Some((a, p, k)), Some((b, q, l))) =
-            (self.written_read_parts(), other.written_read_parts())
-        {
-            return a.read_key() == b.read_key()
-                && a.written_read_key() == b.written_read_key()
-                && k == l
-                && p.shared().same_written_producer(q.shared());
+        if let Some((point, address, kind)) = self.written_read_parts() {
+            return other.reads_written_cell(point, address.shared(), kind);
         }
         matches!((self.integer_address_parts(), other.integer_address_parts()),
             (Some((a, c)), Some((b, d))) if a.same_written_producer(b) && c == d)
+    }
+
+    pub(crate) fn reads_written_cell(
+        self,
+        point: &ProgramPoint,
+        address: &SharedAddress,
+        kind: LoadKind,
+    ) -> bool {
+        self.written_read_parts().is_some_and(|(at, cell, load)| {
+            at.read_key() == point.read_key()
+                && at.written_read_key() == point.written_read_key()
+                && load == kind
+                && cell.shared().same_written_producer(address)
+        })
     }
 
     /// An unsigned address masked by one less than a power-of-two alignment.
