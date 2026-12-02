@@ -7582,13 +7582,17 @@ impl PureFactContext {
         }
         let graph = graph();
         graph
-            .decide_written_comparison(format, relation, operands)
+            .decide_comparison_operands(format, relation, operands.map(MachineOperandView::Old))
             .or_else(|| {
                 let canonical = operands.map(crate::kernel::eval::canonical_term);
                 if canonical.each_ref() == operands {
                     return None;
                 }
-                graph.decide_written_comparison(format, relation, canonical.each_ref())
+                graph.decide_comparison_operands(
+                    format,
+                    relation,
+                    canonical.each_ref().map(MachineOperandView::Old),
+                )
             })
     }
 

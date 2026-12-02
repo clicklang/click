@@ -2185,6 +2185,26 @@ fn retained_equalities_exclusions_and_aliases_follow_context_updates() {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
         let y = OldMachineTerm::Variable(Variable(993232));
+        // An already bounded variable has the same node when the next
+        // equality names it by a shared root. Only its fresh alias can move.
+        let source =
+            KernelTerm::variable(KernelType::Program(format.program_type()), Variable(993233));
+        let mut bounded = DifferenceGraph::new();
+        let bound = condition_for_operand_views(
+            format,
+            CompareRelation::Equal,
+            [V::Shared(&source), V::Old(&seven)],
+        );
+        bounded.assume_stored_condition(&bound, true);
+        assert!(bounded.alias_equality_views(format, V::Shared(&source), V::Old(&y)));
+        assert_eq!(
+            bounded.decide_comparison_operands(
+                format,
+                CompareRelation::Equal,
+                [V::Old(&y), V::Old(&seven)]
+            ),
+            Some(true)
+        );
         let alias = condition_for_operand_views(
             format,
             CompareRelation::Equal,
