@@ -33,6 +33,8 @@ enum ScalarShape {
     Application(String, Vec<ScalarStorageKey>),
     Call(String, Vec<ArgumentKey>),
 }
+const WORD_BINARY_RANK: u8 = 2;
+
 /// The discriminants also preserve the native atom hash used in memory content
 /// identity. Reads and counts own their lookup identity alone.
 #[repr(isize)]
@@ -43,6 +45,34 @@ pub(in crate::kernel) enum ScalarAtom {
     Read(Load, LoadKind) = 9,
     ThreadHandle(ThreadHandleId) = 18,
     ApplicationCount(Arc<PureApplicationIdentity>) = 19,
+}
+
+impl KernelTerm {
+    /// Hash the native discriminant, operator, format and children in declaration
+    /// order when both operands are written leaves. Resource quantity addition
+    /// produces this shape before the fact enters the content index.
+    pub(in crate::kernel) fn hash_leaf_binary_as_word(&self, state: &mut impl Hasher) -> bool {
+        let KernelTermNode::MachineBinary {
+            format,
+            operator,
+            arguments,
+        } = self.node()
+        else {
+            return false;
+        };
+        let [Some(left), Some(right)] = arguments
+            .each_ref()
+            .map(|child| crate::kernel::MachineOperandView::Shared(child).written_leaf())
+        else {
+            return false;
+        };
+        isize::from(WORD_BINARY_RANK).hash(state);
+        operator.hash(state);
+        format.hash(state);
+        ScalarAtom::written(left).hash(state);
+        ScalarAtom::written(right).hash(state);
+        true
+    }
 }
 
 impl ScalarAtom {
@@ -290,18 +320,7 @@ impl ScalarStorageKey {
                     ))));
                 }
                 Task::Term(OldMachineTerm::SharedLeaf(leaf)) => {
-                    let atom = match leaf.written() {
-                        crate::kernel::WrittenMachineLeaf::Literal(format, bits) => {
-                            ScalarAtom::Constant(format, bits)
-                        }
-                        crate::kernel::WrittenMachineLeaf::Variable(var) => {
-                            ScalarAtom::Variable(var)
-                        }
-                        crate::kernel::WrittenMachineLeaf::ThreadHandle(id) => {
-                            ScalarAtom::ThreadHandle(id)
-                        }
-                    };
-                    values.push(Self::new(ScalarShape::Atom(atom)));
+                    values.push(Self::written_leaf(leaf.written()));
                 }
                 Task::Term(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
                     values.push(Self::new(ScalarShape::Atom(ScalarAtom::Read(
@@ -563,7 +582,7 @@ impl ScalarStorageKey {
 impl ScalarShape {
     fn rank(&self) -> u8 {
         match self {
-            Self::WordBinary(..) => 2,
+            Self::WordBinary(..) => WORD_BINARY_RANK,
             Self::WordUnary(..) => 3,
             Self::If(..) => 4,
             Self::Fold(..) => 5,

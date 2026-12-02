@@ -919,6 +919,12 @@ fn collect_machine_term_variables(
     ceiling_only: bool,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some(leaf) = operand.written_leaf() {
+        if let crate::kernel::WrittenMachineLeaf::Variable(variable) = leaf {
+            collect_machine_variable(&variable, variables);
+        }
+        return;
+    }
     let root = match operand {
         MachineOperandView::Old(word) => {
             return collect_written_bitvector_variables(word, variables);
@@ -3743,6 +3749,32 @@ fn collect_machine_read_variables(
     }
 }
 
+fn collect_machine_variable(variable: &Variable, variables: &mut BTreeSet<Variable>) {
+    let newly_seen = variables.insert(*variable);
+    if collecting_connection_variables() && !newly_seen {
+        return;
+    }
+    // A load variable denotes its load, so the variables
+    // of that load's address (a bound index, a loop counter) are
+    // free in the term: a case split or substitution keyed on the
+    // term's variables must see them.
+    if crate::kernel::is_load_variable(variable)
+        && let Some((memory, pointer)) = crate::kernel::eval::registered_load_for_variable(variable)
+    {
+        collect_shared_memory_bitvector_variables(&memory, variables);
+        collect_pointer_bitvector_variables(&pointer, variables);
+        collect_stored_load_connection_variables(&memory, &pointer, variables);
+        if COLLECTING_HAVOC_RANGES.with(std::cell::Cell::get)
+            && let Some((origin, _)) =
+                crate::kernel::eval::registered_load_origin_point_for_variable(variable)
+        {
+            // The canonical state may be a jumped placeholder.
+            // Frame dependencies belong to the live origin DAG.
+            collect_shared_memory_bitvector_variables(origin.shared_memory(), variables);
+        }
+    }
+}
+
 pub(crate) fn collect_bitvector_variables<'a>(
     operand: impl Into<MachineOperandView<'a>>,
     variables: &mut BTreeSet<Variable>,
@@ -3754,32 +3786,7 @@ fn collect_written_bitvector_variables(term: &OldMachineTerm, variables: &mut BT
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } => {}
-        OldMachineTerm::Variable(variable) => {
-            let newly_seen = variables.insert(*variable);
-            if collecting_connection_variables() && !newly_seen {
-                return;
-            }
-            // A load variable denotes its load, so the variables
-            // of that load's address (a bound index, a loop counter) are
-            // free in the term: a case split or substitution keyed on the
-            // term's variables must see them.
-            if crate::kernel::is_load_variable(variable)
-                && let Some((memory, pointer)) =
-                    crate::kernel::eval::registered_load_for_variable(variable)
-            {
-                collect_shared_memory_bitvector_variables(&memory, variables);
-                collect_pointer_bitvector_variables(&pointer, variables);
-                collect_stored_load_connection_variables(&memory, &pointer, variables);
-                if COLLECTING_HAVOC_RANGES.with(std::cell::Cell::get)
-                    && let Some((origin, _)) =
-                        crate::kernel::eval::registered_load_origin_point_for_variable(variable)
-                {
-                    // The canonical state may be a jumped placeholder.
-                    // Frame dependencies belong to the live origin DAG.
-                    collect_shared_memory_bitvector_variables(origin.shared_memory(), variables);
-                }
-            }
-        }
+        OldMachineTerm::Variable(variable) => collect_machine_variable(variable, variables),
         OldMachineTerm::FloatArithmetic(operation) => {
             for operand in operation.written_operands() {
                 collect_written_bitvector_variables(operand, variables);
