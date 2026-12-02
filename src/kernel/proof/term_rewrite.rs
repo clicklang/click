@@ -7602,52 +7602,61 @@ impl<'a> TermRewrite<'a> {
             left: &OldMachineTerm,
             right: &OldMachineTerm,
         ) -> bool {
-            fn native(view: MachineOperandView<'_>) -> &OldMachineTerm {
-                let MachineOperandView::Old(term) = view else {
-                    unreachable!("native syntax child")
-                };
-                term
-            }
-            let mut pending = vec![(left, right)];
-            while let Some((left, right)) = pending.pop() {
+            let mut pending = vec![(
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+            )];
+            let mut seen = std::collections::HashSet::new();
+            while let Some((a, b)) = pending.pop() {
                 // This is matching work inside one existing rewrite visit,
                 // not another visit of the rewritten source expression.
                 rewrite.charge_rewrite_work(1);
                 if rewrite.checked_work_exhausted() {
                     return false;
                 }
-                if std::ptr::eq(left, right) {
+                if let (MachineOperandView::Shared(left), MachineOperandView::Shared(right)) =
+                    (a, b)
+                    && (left == right || !seen.insert((left.id(), right.id())))
+                {
                     continue;
                 }
-                // The only new equality here is a call's typed argument
-                // carrier choice. Keep every surrounding native syntax tag,
-                // operation format, cast spelling and binder identity exact.
-                if std::mem::discriminant(left) != std::mem::discriminant(right) {
-                    return false;
+                if let (Some(left), Some(right)) = (a.written_leaf(), b.written_leaf()) {
+                    if left != right {
+                        return false;
+                    }
+                    continue;
                 }
-                let a = MachineOperandView::Old(left);
-                let b = MachineOperandView::Old(right);
                 if let (Some((af, ao, av)), Some((bf, bo, bv))) = (a.binary(), b.binary()) {
                     if (af, ao) != (bf, bo) {
                         return false;
                     }
-                    pending.extend(av.into_iter().zip(bv).map(|(a, b)| (native(a), native(b))));
+                    pending.extend(av.into_iter().zip(bv));
                     continue;
                 }
                 if let (Some((af, ao, av)), Some((bf, bo, bv))) = (a.unary(), b.unary()) {
                     if (af, ao) != (bf, bo) {
                         return false;
                     }
-                    pending.push((native(av), native(bv)));
+                    pending.push((av, bv));
                     continue;
                 }
                 if let (Some((ae, af, at, av)), Some((be, bf, bt, bv))) = (a.cast(), b.cast()) {
                     if (ae, af, at) != (be, bf, bt) {
                         return false;
                     }
-                    pending.push((native(av), native(bv)));
+                    pending.push((av, bv));
                     continue;
                 }
+                let native = |operand| match operand {
+                    MachineOperandView::Old(word) => Some(word),
+                    MachineOperandView::Shared(root) => root.machine_conversion_leaf(),
+                };
+                let (Some(left), Some(right)) = (native(a), native(b)) else {
+                    if !a.same_predicate_operand(b) {
+                        return false;
+                    }
+                    continue;
+                };
                 match (left, right) {
                     (
                         OldMachineTerm::ClickFunctionApplication {
@@ -7677,8 +7686,8 @@ impl<'a> TermRewrite<'a> {
                             else_term: bf,
                         },
                     ) if a == b => {
-                        pending.push((at, bt));
-                        pending.push((af, bf));
+                        pending.push((MachineOperandView::Old(at), MachineOperandView::Old(bt)));
+                        pending.push((MachineOperandView::Old(af), MachineOperandView::Old(bf)));
                     }
                     _ if left == right => {}
                     _ => return false,
@@ -7837,15 +7846,14 @@ impl<'a> TermRewrite<'a> {
                     operator,
                     operand,
                 } => {
-                    let Some((actual_format, actual_operator, MachineOperandView::Old(value))) =
-                        view.unary()
-                    else {
+                    let OldMachineTerm::RetainedUnary(unary) = native else {
                         return false;
                     };
-                    if *format != actual_format || *operator != actual_operator {
+                    let (ty, op, _) = unary.parts();
+                    if *format != ty || *operator != op {
                         return false;
                     }
-                    pending.push((value, operand));
+                    pending.push((unary.written_child(), operand));
                 }
                 KernelTermNode::MachineCast {
                     encoding,
