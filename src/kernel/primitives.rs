@@ -8451,7 +8451,7 @@ pub const RETURN_TYPE_MISMATCH: &str = "returned a value that does not match its
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct WideRangeNoWrap {
     pub range: ResourceFact,
-    pub count: OldMachineTerm,
+    pub count: StoredMachineTerm,
     pub factor: u64,
 }
 

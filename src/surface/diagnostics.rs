@@ -6050,10 +6050,7 @@ fn describe_wide_range_no_wrap(
         .map_or(0, crate::kernel::MemoryRange::element_width);
     let product = format!(
         "{} * {}",
-        describe_program_value(
-            &ProgramValue::UInt64(no_wrap.count.clone()),
-            parameter_binding
-        ),
+        describe_execution_value(no_wrap.count.value(), parameter_binding),
         no_wrap.factor
     );
     let elements = if width == 1 {
