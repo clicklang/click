@@ -45,9 +45,9 @@ fn syntax_atoms(root: &KernelTerm) -> Option<PersistentSet<BitvectorEqualityAtom
             let atoms = match term.node() {
                 KernelTermNode::Variable(variable) => PersistentSet::default()
                     .with_value(BitvectorEqualityAtomKey::Variable(*variable)),
-                KernelTermNode::MachineLiteral(literal) => {
+                KernelTermNode::MachineLiteral(_) => {
                     let mut atoms = PersistentSet::default();
-                    if let Some(atom) = bitvector_equality_atom_key(&literal.old_term()) {
+                    if let Some(atom) = root_atom(MachineOperandView::Shared(term)) {
                         atoms = atoms.with_value(atom);
                     }
                     atoms
@@ -219,9 +219,9 @@ pub(super) fn root_atom(operand: MachineOperandView<'_>) -> Option<BitvectorEqua
             KernelTermNode::Variable(variable) => {
                 Some(BitvectorEqualityAtomKey::Variable(*variable))
             }
-            KernelTermNode::MachineLiteral(literal) => {
-                bitvector_equality_atom_key(&literal.old_term())
-            }
+            KernelTermNode::MachineLiteral(_) => operand
+                .written_word32()
+                .map(BitvectorEqualityAtomKey::Constant),
             KernelTermNode::MemoryLoad { .. } => {
                 bitvector_equality_atom_key(root.machine_read_leaf().expect("read leaf"))
             }

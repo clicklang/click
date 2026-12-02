@@ -4,10 +4,10 @@ use crate::kernel::MachineIntegerType;
 use crate::kernel::StoredConditionTerm;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
+use crate::kernel::constant_u32;
 use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{PureFactContext, Variable};
-use crate::kernel::{constant_u32, int32_constant};
 
 thread_local! {
     pub(super) static GRAPH_WORK: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -197,10 +197,17 @@ fn decisions_hold_in_every_model_and_are_complete() {
     pool.extend([-2, 0, 3].map(constant));
     let value = |term: &OldMachineTerm, model: &[i128]| -> i128 {
         match term {
-            int32_constant!(value) => i128::from(constant_u32(*value) as i32),
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                i128::from(constant_u32(*value) as i32)
+            }
             binary_term!(Int32, Add, base, offset) => {
                 let base = variables.iter().position(|v| v == base.as_ref()).unwrap();
-                let int32_constant!(offset) = offset.as_ref() else {
+                let Some((crate::kernel::MachineIntegerType::Int32, offset)) =
+                    &offset.as_ref().written_literal_bits()
+                else {
                     unreachable!()
                 };
                 model[base] + i128::from(constant_u32(*offset) as i32)
@@ -368,7 +375,12 @@ fn arithmetic_decisions_hold_in_every_model_over_every_case() {
 fn check_arithmetic_decisions_in_every_model(cases: usize) {
     fn value(term: &OldMachineTerm, variables: &[OldMachineTerm], model: &[i32]) -> i32 {
         match term {
-            int32_constant!(value) => constant_u32(*value) as i32,
+            literal_word
+                if let Some((crate::kernel::MachineIntegerType::Int32, value)) =
+                    &literal_word.written_literal_bits() =>
+            {
+                constant_u32(*value) as i32
+            }
             binary_term!(Int32, Add, a, b) => {
                 value(a, variables, model).wrapping_add(value(b, variables, model))
             }

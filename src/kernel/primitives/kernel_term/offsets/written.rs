@@ -337,8 +337,10 @@ impl AddressOffset {
             } = &value
             {
                 for (index, stride) in [(left, right), (right, left)] {
-                    if let (cast_term!(Int64From32, index), int64_constant!(stride)) =
-                        (index.as_ref(), stride.as_ref())
+                    if let (
+                        cast_term!(Int64From32, index),
+                        Some((crate::kernel::MachineIntegerType::Int64, stride)),
+                    ) = (index.as_ref(), &stride.as_ref().written_literal_bits())
                         && let Ok(stride) = u32::try_from(constant_i64(*stride))
                         && let Some(width) = i64::from(stride).checked_mul(byte_width)
                         && u32::try_from(width).is_ok()

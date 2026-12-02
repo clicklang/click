@@ -36,17 +36,28 @@ impl SharedMachineLeaf {
         &self.0
     }
 
+    /// A retained literal's written tag and bits, independently of its observation type.
+    pub(crate) fn literal_bits(&self) -> (MachineIntegerType, u128) {
+        let KernelTermNode::MachineLiteral(literal) = self.root().node() else {
+            unreachable!("retained literal")
+        };
+        literal.written_bits()
+    }
+
+    /// A native call argument carries its written literal format independently
+    /// of the producer's observation carrier.
+    pub(crate) fn word_argument(&self) -> (Option<MachineIntegerType>, MachineOperandView<'_>) {
+        let view = MachineOperandView::Shared(self.root());
+        match self.written() {
+            WrittenMachineLeaf::Literal(format, _) => (Some(format), view),
+            _ => view.word_argument(),
+        }
+    }
+
     pub(crate) fn written(&self) -> WrittenMachineLeaf {
         MachineOperandView::Shared(self.root())
             .written_leaf()
             .expect("machine leaf")
-    }
-
-    fn thread_id(&self) -> ThreadHandleId {
-        let KernelTermNode::ThreadHandle(id) = self.0.node() else {
-            unreachable!("shared machine leaf constructor")
-        };
-        *id
     }
 }
 
@@ -68,14 +79,54 @@ impl Ord for SharedMachineLeaf {
 }
 impl Hash for SharedMachineLeaf {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.thread_id().hash(state);
+        match self.written() {
+            WrittenMachineLeaf::Literal(format, bits) => {
+                format.hash(state);
+                bits.hash(state);
+            }
+            WrittenMachineLeaf::Variable(variable) => variable.hash(state),
+            WrittenMachineLeaf::ThreadHandle(id) => id.hash(state),
+        }
     }
 }
 impl std::fmt::Debug for SharedMachineLeaf {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("ThreadHandle")
-            .field(&self.thread_id())
-            .finish()
+        use MachineIntegerType as M;
+        match self.written() {
+            WrittenMachineLeaf::ThreadHandle(id) => {
+                f.debug_tuple("ThreadHandle").field(&id).finish()
+            }
+            WrittenMachineLeaf::Variable(variable) => {
+                f.debug_tuple("Variable").field(&variable).finish()
+            }
+            WrittenMachineLeaf::Literal(format, bits) if bits > format.format().mask() => f
+                .debug_struct("Constant")
+                .field("format", &format)
+                .field("bits", &bits)
+                .finish(),
+            WrittenMachineLeaf::Literal(M::Int32, bits) => {
+                f.debug_tuple("Constant").field(&(bits as u32)).finish()
+            }
+            WrittenMachineLeaf::Literal(M::UInt32, bits) => f
+                .debug_tuple("UInt32Constant")
+                .field(&(bits as u32))
+                .finish(),
+            WrittenMachineLeaf::Literal(M::Int64, bits) => f
+                .debug_tuple("Int64Constant")
+                .field(&(bits as i64))
+                .finish(),
+            WrittenMachineLeaf::Literal(M::UInt64, bits) => f
+                .debug_tuple("UInt64Constant")
+                .field(&(bits as u64))
+                .finish(),
+            WrittenMachineLeaf::Literal(format, bits) => f
+                .debug_tuple("MachineIntegerConstant")
+                .field(&MachineIntegerConstant::from_term_bits(
+                    format.format(),
+                    bits,
+                ))
+                .finish(),
+        }
     }
 }
 
@@ -1141,25 +1192,9 @@ impl Ord for AddressObjectClass {
 #[derive(Clone, Eq, PartialEq, Hash, Ord, PartialOrd)]
 #[repr(isize)]
 pub enum OldMachineTerm {
-    /// A constant of `format`, its two's-complement bits in the low
-    /// `format` bits of `bits` (`bits <= format`'s mask; every builder masks
-    /// or checks). One node for every format (decision G9,
-    /// `design/machine-integers.md`): `int32` is the format of every
-    /// kernel-internal constant (indices, counts, masks), and a C, C++ or
-    /// Rust value keeps its own. A `uint32` constant's word is the `int32`
-    /// constant of the same bits inside a 32-bit operator or comparison
-    /// ([`OldMachineTerm::into_word32`]). Build it with
-    /// [`OldMachineTerm::constant`], [`OldMachineTerm::uint32_constant`],
-    /// [`OldMachineTerm::int64_constant`],
-    /// [`OldMachineTerm::uint64_constant`] or
-    /// [`OldMachineTerm::machine_constant`]; match it with
-    /// `int32_constant!`, `uint32_constant!`, `bits32_constant!`,
-    /// `int64_constant!`, `uint64_constant!` or `constant_node!`. The derived
-    /// order sorts constants by format, then bits.
-    Constant {
-        format: MachineIntegerType,
-        bits: u128,
-    },
+    /// A typed literal producer held in a native word slot. Its position
+    /// preserves the written scalar order and hash used by stored facts.
+    RetainedLiteral(SharedMachineLeaf),
     Variable(Variable),
     /// `left op right`, both operands read at `format`. Signed and unsigned
     /// division, remainder and right shift are told apart by the format, not
@@ -1296,33 +1331,10 @@ pub enum OldMachineTerm {
 impl std::fmt::Debug for OldMachineTerm {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::SharedLeaf(leaf) => leaf.fmt(f),
+            Self::RetainedLiteral(leaf) | Self::SharedLeaf(leaf) => leaf.fmt(f),
             Self::PureApplicationCount(application) => f
                 .debug_tuple("PureApplicationCount")
                 .field(application)
-                .finish(),
-            int32_constant!(bits) => f
-                .debug_tuple("Constant")
-                .field(&constant_u32(*bits))
-                .finish(),
-            uint32_constant!(bits) => f
-                .debug_tuple("UInt32Constant")
-                .field(&constant_u32(*bits))
-                .finish(),
-            int64_constant!(bits) => f
-                .debug_tuple("Int64Constant")
-                .field(&constant_i64(*bits))
-                .finish(),
-            uint64_constant!(bits) => f
-                .debug_tuple("UInt64Constant")
-                .field(&constant_u64(*bits))
-                .finish(),
-            Self::Constant { format, bits } => f
-                .debug_tuple("MachineIntegerConstant")
-                .field(&MachineIntegerConstant::from_term_bits(
-                    format.format(),
-                    *bits,
-                ))
                 .finish(),
             Self::Variable(variable) => f.debug_tuple("Variable").field(variable).finish(),
             Self::Binary {
@@ -2004,119 +2016,20 @@ macro_rules! unary_node {
 }
 pub(crate) use unary_node;
 
-/// The bits a 32-bit constant pattern (`int32_constant!`,
-/// `uint32_constant!`, `bits32_constant!`) bound, as the 32-bit word.
+/// The low 32 bits of a written word.
 pub(crate) const fn constant_u32(bits: u128) -> u32 {
     bits as u32
 }
 
-/// The bits an `int64_constant!` pattern bound, as the `int64` value.
+/// The low 64 bits interpreted as a signed word.
 pub(crate) const fn constant_i64(bits: u128) -> i64 {
     bits as u64 as i64
 }
 
-/// The bits a `uint64_constant!` pattern bound, as the `uint64` value.
+/// The low 64 bits interpreted as an unsigned word.
 pub(crate) const fn constant_u64(bits: u128) -> u64 {
     bits as u64
 }
-
-/// Matches the `int32` constant whose bits match `$bits` (a `u128`
-/// pattern), as `int32_constant!(0)` or `int32_constant!(bits)`; see
-/// [`OldMachineTerm::Constant`].
-macro_rules! int32_constant {
-    ($bits:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Constant {
-            format: $crate::kernel::MachineIntegerType::Int32,
-            bits: $bits,
-        }
-    };
-}
-pub(crate) use int32_constant;
-
-/// Matches the `uint32` constant whose bits match `$bits`.
-macro_rules! uint32_constant {
-    ($bits:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Constant {
-            format: $crate::kernel::MachineIntegerType::UInt32,
-            bits: $bits,
-        }
-    };
-}
-pub(crate) use uint32_constant;
-
-/// Matches a 32-bit constant of either format whose bits match `$bits`;
-/// `bits32_constant!(f @ bits)` also binds the format to `f`.
-macro_rules! bits32_constant {
-    ($format:ident @ $bits:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Constant {
-            format:
-                $format @ ($crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32),
-            bits: $bits,
-        }
-    };
-    ($bits:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Constant {
-            format: $crate::kernel::MachineIntegerType::Int32
-                | $crate::kernel::MachineIntegerType::UInt32,
-            bits: $bits,
-        }
-    };
-}
-pub(crate) use bits32_constant;
-
-/// Matches the `int64` constant whose bits match `$bits`. The bits are the
-/// value's two's complement in 64 bits; read the value with `as u64 as i64`.
-macro_rules! int64_constant {
-    ($bits:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Constant {
-            format: $crate::kernel::MachineIntegerType::Int64,
-            bits: $bits,
-        }
-    };
-}
-pub(crate) use int64_constant;
-
-/// Matches the `uint64` constant whose bits match `$bits`.
-macro_rules! uint64_constant {
-    ($bits:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Constant {
-            format: $crate::kernel::MachineIntegerType::UInt64,
-            bits: $bits,
-        }
-    };
-}
-pub(crate) use uint64_constant;
-
-/// Matches a constant of the 8-, 16- or 128-bit formats, the constants that
-/// are not words (a native narrow value or a 128-bit value), binding its
-/// format and bits.
-macro_rules! native_constant {
-    (_, $bits:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Constant {
-            format: $crate::kernel::MachineIntegerType::Int8
-                | $crate::kernel::MachineIntegerType::UInt8
-                | $crate::kernel::MachineIntegerType::Int16
-                | $crate::kernel::MachineIntegerType::UInt16
-                | $crate::kernel::MachineIntegerType::Int128
-                | $crate::kernel::MachineIntegerType::UInt128,
-            bits: $bits,
-        }
-    };
-    ($format:ident, $bits:pat $(,)?) => {
-        $crate::kernel::OldMachineTerm::Constant {
-            format:
-                $format @ ($crate::kernel::MachineIntegerType::Int8
-                | $crate::kernel::MachineIntegerType::UInt8
-                | $crate::kernel::MachineIntegerType::Int16
-                | $crate::kernel::MachineIntegerType::UInt16
-                | $crate::kernel::MachineIntegerType::Int128
-                | $crate::kernel::MachineIntegerType::UInt128),
-            bits: $bits,
-        }
-    };
-}
-pub(crate) use native_constant;
 
 /// Matches every two-operand 32-bit [`OldMachineTerm`] operation, binding the operands to `$left`
 /// and `$right`.
@@ -5272,8 +5185,12 @@ pub(crate) fn rewrite_condition_through_bits(
         {
             condition
         }
-        bits32_constant!(1) => StoredConditionTerm::constant(true),
-        bits32_constant!(0) => StoredConditionTerm::constant(false),
+        literal_word if let Some(1) = literal_word.written_word32_bits() => {
+            StoredConditionTerm::constant(true)
+        }
+        literal_word if let Some(0) = literal_word.written_word32_bits() => {
+            StoredConditionTerm::constant(false)
+        }
         _ => condition.clone(),
     }
 }

@@ -496,9 +496,12 @@ impl TermClasses {
                     width,
                 ),
                 N::Variable(variable) => self.intern_typed_machine(&T::Variable(*variable), width),
-                N::MachineLiteral(value) => {
+                N::MachineLiteral(_) => {
                     crate::instrumentation::record_deterministic_work(1);
-                    self.intern_typed_machine(&value.old_term(), width)
+                    self.intern_typed_machine(
+                        &term.retained_machine_leaf().expect("literal"),
+                        width,
+                    )
                 }
                 _ => unreachable!("cached shared native fragment"),
             };

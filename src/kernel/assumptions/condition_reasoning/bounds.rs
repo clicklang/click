@@ -1,10 +1,10 @@
 use super::*;
+use crate::kernel::constant_u32;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{ComparisonOperand, NativeComparisonView},
 };
 use crate::kernel::{MachineOperandView as V, SharedMachineIntegerTerm};
-use crate::kernel::{constant_u32, int32_constant};
 
 /// One collected order fact: `left (<|<=) right` with its strictness.
 pub(in crate::kernel) type OrderFact = (OrderOperand, OrderOperand, bool);
@@ -811,8 +811,19 @@ impl PureFactContext {
             return false;
         }
         let (term_base, addend) = match (a.literal(), b.literal()) {
-            (_, Some(int32_constant!(n))) => (a, constant_u32(n)),
-            (Some(int32_constant!(n)), _) if !subtract => (b, constant_u32(n)),
+            (_, Some(literal_word))
+                if let Some((crate::kernel::MachineIntegerType::Int32, n)) =
+                    literal_word.written_literal_bits() =>
+            {
+                (a, constant_u32(n))
+            }
+            (Some(literal_word), _)
+                if let Some((crate::kernel::MachineIntegerType::Int32, n)) =
+                    literal_word.written_literal_bits()
+                    && !subtract =>
+            {
+                (b, constant_u32(n))
+            }
             _ => return false,
         };
         if nonnegative_int32_value(addend).is_none_or(|n| n < i64::from(strict))

@@ -56,17 +56,11 @@ impl TermRewrite<'_> {
                     MachineIntegerType::Int32 | MachineIntegerType::UInt32
                 ) {
                     for operand in &mut arguments {
-                        if let Some(value) = MachineOperandView::Shared(operand).literal()
-                            && matches!(
-                                value,
-                                OldMachineTerm::Constant {
-                                    format: MachineIntegerType::UInt32,
-                                    ..
-                                }
-                            )
+                        if let Some((MachineIntegerType::UInt32, bits)) =
+                            MachineOperandView::Shared(operand).written_literal_bits()
                         {
-                            *operand = KernelTermImport::for_exact_field_inputs()
-                                .machine(*format, &value.into_word32());
+                            *operand = KernelTerm::int32_literal(bits as u32)
+                                .with_machine_observation_type(*format);
                         }
                     }
                 }

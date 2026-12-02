@@ -136,8 +136,8 @@ reference inside its `ProgramExpression::Value`. A descriptor that must lend
 a `&ProgramValue` caches the wrapper on the descriptor, since caching a
 reference to the producer on the producer itself would form a cycle.
 Storage keys and recorded names compare `written_leaf()` independently of
-the result carrier. The strong-reference adapter currently admits thread
-handles only.
+the result carrier. That first deletion admitted only thread handles to the
+strong-reference adapter.
 
 **Shared machine results (Steps 11, 19 and 20).** The handoff for any machine
 family is `StoredMachineTerm::from_root(root) -> Option<StoredMachineTerm>`.
@@ -235,6 +235,18 @@ selection and explicit native output. Use
 `KernelTerm::written_machine_literal(format, bits)` for an exact written
 input, including high bits outside its format. Use
 `KernelTerm::machine_word(format, bits)` for a computed arithmetic result.
+
+[PR 5017](https://github.com/clicklang/click/pull/5017) merged at
+`75848bf271`. Surface proposition arithmetic reads both written 32-bit
+spellings without changing the divisor's high bits or the shift count's
+format.
+
+Native word fields now hold a reference to the typed literal producer. Use
+`KernelTerm::written_machine_literal(format, bits)` for an input and
+`MachineOperandView::written_literal_bits()` to inspect its exact spelling.
+`written_word32_bits()` selects either 32-bit spelling and returns the whole
+payload. `written_word32()` reads the low word. A produced call argument
+keeps its result carrier. An unsized written argument keeps its literal tag.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the

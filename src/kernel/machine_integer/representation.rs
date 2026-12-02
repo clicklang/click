@@ -489,10 +489,7 @@ mod mixed_observation_tests {
             let legacy = SharedMachineIntegerTerm::intern(ty, native.clone());
             assert!(legacy.shared_operand().is_none());
             for source in [
-                OldMachineTerm::Constant {
-                    format: ty,
-                    bits: 3,
-                },
+                OldMachineTerm::literal_word(ty, 3),
                 OldMachineTerm::Binary {
                     format: ty,
                     op: MachineBinaryOp::Add,

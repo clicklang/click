@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::binary_term;
-use crate::kernel::{bits32_constant, constant_u32};
+use crate::kernel::constant_u32;
 
 #[cfg(test)]
 pub(in crate::kernel) fn condition_as_order_fact<'a>(
@@ -783,7 +783,7 @@ pub(in crate::kernel) fn collect_bitvector_add_terms(
             collect_bitvector_add_terms(format, left, terms, constant);
             collect_bitvector_add_terms(format, right, terms, constant);
         }
-        bits32_constant!(value) => {
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
             *constant = constant.wrapping_add(constant_u32(*value));
         }
         term => terms.push(term.clone()),
@@ -1385,7 +1385,7 @@ fn collect_bitvector_affine_atoms(
             collect_bitvector_affine_atoms(left, positive, atoms, constant);
             collect_bitvector_affine_atoms(right, !positive, atoms, constant);
         }
-        bits32_constant!(value) => {
+        literal_word if let Some(value) = &literal_word.written_word32_bits() => {
             *constant = if positive {
                 constant.wrapping_add(constant_u32(*value))
             } else {

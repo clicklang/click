@@ -1,7 +1,7 @@
 use super::*;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineCastSpelling;
-use crate::kernel::bits32_constant;
+
 use crate::kernel::effective_type::CAccessClass;
 use crate::kernel::primitives::float_conversion::{
     float32_to_integer_value, float64_to_integer_value, integer_to_float32_bits,
@@ -1253,7 +1253,10 @@ pub(in crate::kernel) fn coerce_program_null_pointer_constant(
         });
     }
     match (target_type, value) {
-        (target_type, ProgramValue::Int32(bits32_constant!(0))) if target_type.is_pointer() => {
+        (target_type, ProgramValue::Int32(literal_word))
+            if let Some(0) = literal_word.written_word32_bits()
+                && target_type.is_pointer() =>
+        {
             Some(ProgramValue::typed_pointer(Address::null(), target_type))
         }
         _ => None,

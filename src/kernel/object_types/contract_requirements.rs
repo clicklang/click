@@ -1,7 +1,6 @@
 //! Declaration-only nominal requirements. This never examines a C body or proof.
 use super::*;
 use crate::kernel::spec::walk::{SpecNode, Visit, WalkBudget, walk_spec};
-use crate::kernel::uint64_constant;
 
 type Origins = Option<Arc<Origin>>;
 enum Origin {
@@ -315,7 +314,10 @@ fn zero(value: &SpecExpression) -> bool {
                         word.written_input_view().written_word32() == Some(0)
                     }
                     MachineIntegerType::UInt64 => {
-                        matches!(word.literal(), Some(uint64_constant!(0)))
+                        matches!(
+                            word.written_literal_bits(),
+                            Some((crate::kernel::MachineIntegerType::UInt64, 0))
+                        )
                     }
                     _ => false,
                 })
