@@ -1053,12 +1053,7 @@ mod tests {
                 then_term: x.clone().into(),
                 else_term: OldMachineTerm::var(Variable(1006402)).into(),
             };
-            let sum = OldMachineTerm::Binary {
-                format: ty,
-                op: O::Add,
-                left: x.clone().into(),
-                right: x.clone().into(),
-            };
+            let sum = OldMachineTerm::written_binary(ty, O::Add, x.clone(), x.clone());
             for native in [sum.clone(), opaque.clone()] {
                 let root = retained(ty, &native);
                 for from in [
@@ -1093,12 +1088,7 @@ mod tests {
         };
         for (x, to) in [(x.clone(), to.clone()), (to, x)] {
             for ty in [T::Int32, T::UInt64] {
-                let native = OldMachineTerm::Binary {
-                    format: ty,
-                    op: O::Add,
-                    left: x.clone().into(),
-                    right: x.clone().into(),
-                };
+                let native = OldMachineTerm::written_binary(ty, O::Add, x.clone(), x.clone());
                 let start = SharedIntegerRangeEndpoint::intern(x.clone())
                     .with_shared_operand(
                         retained(ty, &native).with_machine_observation_type(T::Int32),
@@ -1213,27 +1203,28 @@ mod tests {
             pointer.clone(),
             ProgramValue::Int32(OldMachineTerm::var(Variable(1006433))),
         ));
-        let sum = |memory: SharedMemory, literal| OldMachineTerm::Binary {
-            format: T::Int32,
-            op: O::Add,
-            left: OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::variable(Variable(1006430)),
-                then_term: OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    pointer.clone(),
-                    LoadKind::Int32,
-                )
-                .into(),
-                else_term: OldMachineTerm::var(Variable(1006431)).into(),
-            }
-            .into(),
-            right: literal,
+        let sum = |memory: SharedMemory, literal| {
+            OldMachineTerm::written_binary(
+                T::Int32,
+                O::Add,
+                OldMachineTerm::If {
+                    condition: crate::kernel::StoredConditionTerm::variable(Variable(1006430)),
+                    then_term: OldMachineTerm::read_named(
+                        ProgramPoint::at(&memory),
+                        pointer.clone(),
+                        LoadKind::Int32,
+                    )
+                    .into(),
+                    else_term: OldMachineTerm::var(Variable(1006431)).into(),
+                },
+                literal,
+            )
         };
-        let native = sum(memory.clone(), OldMachineTerm::constant(1).into());
+        let native = sum(memory.clone(), OldMachineTerm::constant(1));
         let root = retained(T::Int32, &native);
         let to = OldMachineTerm::var(Variable(1006432));
         for (retained_state, hit) in [(memory, true), (later, false)] {
-            let source = sum(retained_state, OldMachineTerm::uint32_constant(1).into());
+            let source = sum(retained_state, OldMachineTerm::uint32_constant(1));
             assert_ne!(native, source);
             let expected = super::super::rewrite_term(&native, &source, &to);
             assert_eq!(expected, if hit { to.clone() } else { native.clone() });
@@ -1270,12 +1261,8 @@ mod tests {
                 crate::kernel::effective_type::CStructClass::opaque("source-node"),
             )),
         );
-        let mask = |left, right| OldMachineTerm::Binary {
-            format: T::UInt64,
-            op: O::BitwiseAnd,
-            left: Box::new(left),
-            right: Box::new(right),
-        };
+        let mask =
+            |left, right| OldMachineTerm::written_binary(T::UInt64, O::BitwiseAnd, left, right);
         let from = mask(plain, OldMachineTerm::uint64_constant(7));
         let to = OldMachineTerm::var(Variable(1006441));
         for native in [
@@ -1299,12 +1286,7 @@ mod tests {
         let x = OldMachineTerm::var(Variable(1006000));
         let y = OldMachineTerm::var(Variable(1006001));
         let c = |bits| KernelTermExport::machine(&constant(format, bits)).unwrap();
-        let raw = |op, a, b| OldMachineTerm::Binary {
-            format,
-            op,
-            left: Box::new(a),
-            right: Box::new(b),
-        };
+        let raw = |op, a, b| OldMachineTerm::written_binary(format, op, a, b);
         let pairs = [
             (x.clone(), y.clone()),
             (x.clone(), c(0)),
@@ -1459,12 +1441,7 @@ mod tests {
                 zero.clone(),
             ));
             for operand in [
-                OldMachineTerm::Binary {
-                    format: source,
-                    op: O::Add,
-                    left: Box::new(x.clone()),
-                    right: Box::new(zero.clone()),
-                },
+                OldMachineTerm::written_binary(source, O::Add, x.clone(), zero.clone()),
                 OldMachineTerm::Cast {
                     spelling: MachineCastSpelling::Generic,
                     from: T::Int32,
@@ -1576,11 +1553,13 @@ mod tests {
         );
         let named = crate::kernel::eval::canonical_term(&raw);
         assert!(matches!(named, OldMachineTerm::MemoryLoad(..)));
-        let add = |value| OldMachineTerm::Binary {
-            format: T::Int32,
-            op: O::Add,
-            left: Box::new(value),
-            right: Box::new(OldMachineTerm::uint32_constant(1)),
+        let add = |value| {
+            OldMachineTerm::written_binary(
+                T::Int32,
+                O::Add,
+                value,
+                OldMachineTerm::uint32_constant(1),
+            )
         };
         let native = add(named);
         let from = add(raw);

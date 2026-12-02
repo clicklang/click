@@ -1347,20 +1347,20 @@ fn expand_load_variables_shallow(bits: &OldMachineTerm) -> OldMachineTerm {
         binary_term!(Bits32 @ format32, Add, left, right) => binary_node!(
                 @ *format32,
                 Add,
-            Box::new(expand_load_variables_shallow(left)),
-            Box::new(expand_load_variables_shallow(right)),
+            expand_load_variables_shallow(left),
+            expand_load_variables_shallow(right),
         ),
         binary_term!(Bits32 @ format32, Subtract, left, right) => binary_node!(
                 @ *format32,
                 Subtract,
-            Box::new(expand_load_variables_shallow(left)),
-            Box::new(expand_load_variables_shallow(right)),
+            expand_load_variables_shallow(left),
+            expand_load_variables_shallow(right),
         ),
         binary_term!(Bits32 @ format32, Multiply, left, right) => binary_node!(
                 @ *format32,
                 Multiply,
-            Box::new(expand_load_variables_shallow(left)),
-            Box::new(expand_load_variables_shallow(right)),
+            expand_load_variables_shallow(left),
+            expand_load_variables_shallow(right),
         ),
         _ => bits.clone(),
     }
@@ -4737,12 +4737,12 @@ mod uint64_loop_tests {
         let length = OldMachineTerm::var(Variable(981_011));
         let removed = OldMachineTerm::var(Variable(981_012));
         let upper = OldMachineTerm::var(Variable(981_013));
-        let difference = OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Subtract,
-            left: Box::new(length.clone()),
-            right: Box::new(removed.clone()),
-        };
+        let difference = OldMachineTerm::written_binary(
+            MachineIntegerType::UInt64,
+            MachineBinaryOp::Subtract,
+            length.clone(),
+            removed.clone(),
+        );
         let condition = StoredConditionTerm::uint64_less_equal(difference, upper.clone());
         let goal = Proposition::condition_is(condition.clone(), true);
         let premises = [

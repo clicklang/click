@@ -42,7 +42,8 @@ use operand_views::{
 
 /// Keep the operand spelling used to admit difference facts. The narrow and
 /// word-order readers use retained operands. Wide comparisons and unsigned
-/// word equalities register their written operands, including pointer tags.
+/// word equalities with reads or pointer tags register their written operands.
+/// Plain word equalities share the retained path for both signednesses.
 fn stored_graph_comparison(
     field: &crate::kernel::StoredConditionTerm,
     value: bool,
@@ -51,12 +52,16 @@ fn stored_graph_comparison(
         ComparisonOperand, comparison_field_view, machine_comparison_view, native_comparison_view,
     };
     let producer = field.producer_view();
-    let Some((format, relation, _)) = producer.comparison() else {
+    let Some((format, relation, operands)) = producer.comparison() else {
         return native_comparison_view(producer, value);
     };
     if format.format().bits() < 32
         || format == MachineIntegerType::Int32
-        || (format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal)
+        || (format == MachineIntegerType::UInt32
+            && (relation != CompareRelation::Equal
+                || operands.iter().all(|operand| {
+                    matches!(operand, V::Shared(root) if root.plain_word_depth().is_some())
+                })))
     {
         return comparison_field_view(producer, value);
     }
@@ -1370,7 +1375,7 @@ impl DifferenceGraph {
             (Domain::Int32, binary_term!(Bits32, Add, a, b))
             | (
                 Domain::Int64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::Int64,
                     op: MachineBinaryOp::Add,
                     left: a,
@@ -1379,7 +1384,7 @@ impl DifferenceGraph {
             )
             | (
                 Domain::UInt64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Add,
                     left: a,
@@ -1393,15 +1398,15 @@ impl DifferenceGraph {
             // `x - x % k` rounds an unsigned `x` down to a multiple of `k`.
             (
                 Domain::UInt64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Subtract,
                     left: a,
                     right: b,
                 },
-            ) if matches!(b.as_ref(), T::Binary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Remainder, left: x, right: _ } if x == a) =>
+            ) if matches!(b.as_ref(), T::RetainedBinary { format: MachineIntegerType::UInt64, op: MachineBinaryOp::Remainder, left: x, right: _ } if x == a) =>
             {
-                let T::Binary {
+                let T::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Remainder,
                     left: _,
@@ -1425,7 +1430,7 @@ impl DifferenceGraph {
             (Domain::Int32, binary_term!(Bits32, Subtract, a, b))
             | (
                 Domain::Int64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::Int64,
                     op: MachineBinaryOp::Subtract,
                     left: a,
@@ -1434,7 +1439,7 @@ impl DifferenceGraph {
             )
             | (
                 Domain::UInt64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Subtract,
                     left: a,
@@ -1444,7 +1449,7 @@ impl DifferenceGraph {
             (Domain::Int32, binary_term!(Bits32, Multiply, a, b))
             | (
                 Domain::Int64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::Int64,
                     op: MachineBinaryOp::Multiply,
                     left: a,
@@ -1469,7 +1474,7 @@ impl DifferenceGraph {
             (Domain::Int32, binary_term!(Int32, Remainder, a, b))
             | (
                 Domain::Int64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::Int64,
                     op: MachineBinaryOp::Remainder,
                     left: a,
@@ -1498,7 +1503,7 @@ impl DifferenceGraph {
             (Domain::Int32, binary_term!(Int32, Divide, a, b))
             | (
                 Domain::Int64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::Int64,
                     op: MachineBinaryOp::Divide,
                     left: a,
@@ -1523,7 +1528,7 @@ impl DifferenceGraph {
             }
             (
                 Domain::UInt64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Remainder,
                     left: a,
@@ -1587,7 +1592,7 @@ impl DifferenceGraph {
             (Domain::Int32, binary_term!(Bits32, BitwiseXor, ..))
             | (
                 Domain::Int64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::Int64,
                     op: MachineBinaryOp::BitwiseXor,
                     ..
@@ -1628,7 +1633,7 @@ impl DifferenceGraph {
             // Unsigned division by a divisor known to be positive.
             (
                 Domain::UInt64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Divide,
                     left: a,
@@ -1646,7 +1651,7 @@ impl DifferenceGraph {
             // exact for an exactly known value.
             (
                 Domain::UInt64,
-                T::Binary {
+                T::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::BitwiseAnd,
                     left: a,
@@ -1915,7 +1920,7 @@ fn sign_flip_base(domain: Domain, term: &OldMachineTerm) -> Option<&OldMachineTe
         (Domain::Int32, binary_term!(Bits32, BitwiseXor, a, b))
         | (
             Domain::Int64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::BitwiseXor,
                 left: a,
@@ -1971,7 +1976,7 @@ fn word_domain(term: &OldMachineTerm) -> Domain {
         {
             Domain::UInt64
         }
-        T::Binary {
+        T::RetainedBinary {
             format: MachineIntegerType::UInt64,
             op:
                 MachineBinaryOp::Add
@@ -2569,7 +2574,7 @@ fn modular_parts(domain: Domain, term: &OldMachineTerm) -> Option<(&OldMachineTe
         (Domain::Int32, binary_term!(Bits32, Add, a, b))
         | (
             Domain::Int64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Add,
                 left: a,
@@ -2578,7 +2583,7 @@ fn modular_parts(domain: Domain, term: &OldMachineTerm) -> Option<(&OldMachineTe
         )
         | (
             Domain::UInt64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Add,
                 left: a,
@@ -2592,7 +2597,7 @@ fn modular_parts(domain: Domain, term: &OldMachineTerm) -> Option<(&OldMachineTe
         (Domain::Int32, binary_term!(Bits32, Subtract, a, b))
         | (
             Domain::Int64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Subtract,
                 left: a,
@@ -2601,7 +2606,7 @@ fn modular_parts(domain: Domain, term: &OldMachineTerm) -> Option<(&OldMachineTe
         )
         | (
             Domain::UInt64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Subtract,
                 left: a,
@@ -2705,7 +2710,7 @@ fn link_parts(
         (Domain::Int32, binary_term!(Bits32, Add, left, right))
         | (
             Domain::Int64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Add,
                 left,
@@ -2714,7 +2719,7 @@ fn link_parts(
         )
         | (
             Domain::UInt64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Add,
                 left,
@@ -2730,7 +2735,7 @@ fn link_parts(
         (Domain::Int32, binary_term!(Bits32, Subtract, left, right))
         | (
             Domain::Int64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Subtract,
                 left,
@@ -2739,7 +2744,7 @@ fn link_parts(
         )
         | (
             Domain::UInt64,
-            T::Binary {
+            T::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Subtract,
                 left,

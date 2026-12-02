@@ -3474,7 +3474,7 @@ fn canonical_subtract(left: OldMachineTerm, right: OldMachineTerm) -> OldMachine
         ) if left_base == right_base => {
             canonical_subtract(left_addend.as_ref().clone(), right_addend.as_ref().clone())
         }
-        _ => binary_node!(Int32, Subtract, Box::new(left), Box::new(right)),
+        _ => binary_node!(Int32, Subtract, left, right),
     }
 }
 
@@ -3502,7 +3502,7 @@ fn canonical_multiply(left: OldMachineTerm, right: OldMachineTerm) -> OldMachine
         {
             OldMachineTerm::constant(0)
         }
-        _ => binary_node!(Int32, Multiply, Box::new(left), Box::new(right)),
+        _ => binary_node!(Int32, Multiply, left, right),
     }
 }
 
@@ -3736,7 +3736,7 @@ fn collect_stated_loadable_span_guards(
                 return;
             }
             let (elements, width) = match bytes.old_form() {
-                OldMachineTerm::Binary {
+                OldMachineTerm::RetainedBinary {
                     format: MachineIntegerType::UInt64,
                     op: MachineBinaryOp::Multiply,
                     left: elements,
@@ -3914,12 +3914,12 @@ pub(crate) fn wide_loadable_byte_count(elements: OldMachineTerm, width: u32) -> 
     if width == 1 {
         return elements;
     }
-    OldMachineTerm::Binary {
-        format: MachineIntegerType::UInt64,
-        op: MachineBinaryOp::Multiply,
-        left: Box::new(elements),
-        right: Box::new(OldMachineTerm::uint64_constant(u64::from(width))),
-    }
+    OldMachineTerm::written_binary(
+        MachineIntegerType::UInt64,
+        MachineBinaryOp::Multiply,
+        elements,
+        OldMachineTerm::uint64_constant(u64::from(width)),
+    )
 }
 
 /// The element count of a wide liveness fact's byte count, for elements of
@@ -3932,7 +3932,7 @@ pub(crate) fn wide_loadable_element_count(
         return Some(bytes);
     }
     match bytes {
-        OldMachineTerm::Binary {
+        OldMachineTerm::RetainedBinary {
             format: MachineIntegerType::UInt64,
             op: MachineBinaryOp::Multiply,
             left: elements,
@@ -4899,12 +4899,12 @@ mod guarded_quantified_cell_tests {
                 CompareRelation::LessThan,
                 [
                     &variable(index()),
-                    &OldMachineTerm::Binary {
-                        format: MachineIntegerType::UInt64,
-                        op: MachineBinaryOp::Add,
-                        left: variable(index()),
-                        right: length.clone(),
-                    },
+                    &OldMachineTerm::written_binary(
+                        MachineIntegerType::UInt64,
+                        MachineBinaryOp::Add,
+                        *(variable(index())),
+                        *(length.clone()),
+                    ),
                 ],
             ),
         );
@@ -4958,12 +4958,7 @@ mod retained_loadable_count_tests {
                 }
             };
             let x = OldMachineTerm::var(Variable(10993700));
-            let add = |a, b| OldMachineTerm::Binary {
-                format,
-                op: MachineBinaryOp::Add,
-                left: Box::new(a),
-                right: Box::new(b),
-            };
+            let add = |a, b| OldMachineTerm::written_binary(format, MachineBinaryOp::Add, a, b);
             let inputs = [
                 constant(0),
                 constant(1),

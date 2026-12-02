@@ -117,6 +117,62 @@ fn bool_cast_bound_lowering_keeps_constant_work_and_written_operands() {
 }
 
 #[test]
+fn signed_word_bounds_keep_the_written_arithmetic_and_comparison_order() {
+    let format = MachineIntegerType::Int32;
+    let mut baselines = [[None; 2]; 2];
+    for unrelated in [0, 128, 512] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let _ambient = (0..unrelated)
+            .map(|i| KernelTerm::variable(KernelType::Integer, Variable(10995000 + i)))
+            .collect::<Vec<_>>();
+        let variable =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(10993746));
+        let one = KernelTerm::machine_word(format, 1);
+        let zero = KernelTerm::machine_word(format, 0);
+        for (index, operator) in [MachineBinaryOp::Add, MachineBinaryOp::Subtract]
+            .into_iter()
+            .enumerate()
+        {
+            let arithmetic = KernelTerm::machine_binary_shared(
+                format,
+                operator,
+                [variable.clone(), one.clone()],
+            );
+            for (order, operands) in [
+                [arithmetic.clone(), zero.clone()],
+                [zero.clone(), arithmetic.clone()],
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let expected = KernelTerm::boolean_comparison_raw(
+                    format,
+                    CompareRelation::LessEqual,
+                    operands.clone(),
+                );
+                let [left, right] = operands.map(SpecValue::Shared);
+                let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    left.comparison(ComparisonOperator::LessEqual, &right)
+                        .unwrap()
+                        .unwrap()
+                });
+                let Proposition::ConditionIs(condition, true) = result else {
+                    panic!("a positive word bound");
+                };
+                assert_eq!(condition.root(), Some(&expected));
+                assert_eq!(
+                    work,
+                    *baselines[index][order].get_or_insert(work),
+                    "unrelated={unrelated}"
+                );
+                assert!(!arithmetic.has_cached_machine_leaf());
+                assert!(!expected.has_cached_native_argument());
+            }
+        }
+    }
+}
+
+#[test]
 fn float_comparisons_and_ternary_guards_read_shared_dags_in_linear_work() {
     for size in [4, 16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();

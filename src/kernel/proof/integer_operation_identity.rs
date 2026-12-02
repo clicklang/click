@@ -257,11 +257,9 @@ mod tests {
         let (unsigned, _, _) = inputs(Ty::UInt32, false, 0.into(), Ty::UInt32.format().bounds().1);
         assert!(check_rule(vec![0, 1], &goal, &unsigned).is_err());
         // A multiplication is not an addition.
-        let product = IntegerTerm::from_machine(
-            Ty::Int32,
-            binary_node!(Int32, Multiply, Box::new(left), Box::new(right)),
-        )
-        .unwrap();
+        let product =
+            IntegerTerm::from_machine(Ty::Int32, binary_node!(Int32, Multiply, left, right))
+                .unwrap();
         let forged = equal(product, value);
         assert!(check_rule(vec![0, 1], &forged, &premises).is_err());
         let Proposition::ConditionIs(condition, true) = goal.clone() else {

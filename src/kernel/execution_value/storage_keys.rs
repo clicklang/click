@@ -263,6 +263,12 @@ impl ProgramStorageKey {
                 if matches!(root.node(), KernelTermNode::Call { .. })
                     && MachineIntegerType::from_program_type(value.program_type()).is_some()
                 {
+                    if let Some(application) = root.captured_machine_application() {
+                        return Self::Scalar(
+                            value.program_type(),
+                            ScalarStorageKey::captured_call(application),
+                        );
+                    }
                     let word = root.machine_conversion_leaf().expect("machine result call");
                     return Self::Scalar(value.program_type(), ScalarStorageKey::native(word));
                 }

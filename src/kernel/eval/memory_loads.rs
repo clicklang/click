@@ -3392,9 +3392,44 @@ fn stored_pointer_address(address: &Address) -> Option<Address> {
     )))
 }
 
+/// A comparison rewrite belongs to its input producer. Its root already
+/// identifies the full written arithmetic DAG, including its selected reads.
+#[derive(Default)]
+pub(in crate::kernel) struct ComparisonMemo {
+    conditions: std::collections::HashMap<(KernelTerm, bool), Option<Proposition>>,
+    others: std::collections::HashMap<Proposition, Option<Proposition>>,
+}
+impl ComparisonMemo {
+    pub(in crate::kernel) fn get(&self, input: &Proposition) -> Option<&Option<Proposition>> {
+        match input {
+            Proposition::ConditionIs(field, truth) => {
+                self.conditions.get(&(field.kernel_operand(), *truth))
+            }
+            _ => self.others.get(input),
+        }
+    }
+    pub(in crate::kernel) fn insert(&mut self, input: &Proposition, result: Option<Proposition>) {
+        if self.conditions.len() + self.others.len() >= 4096 {
+            self.clear();
+        }
+        match input {
+            Proposition::ConditionIs(field, truth) => {
+                self.conditions
+                    .insert((field.kernel_operand(), *truth), result);
+            }
+            _ => {
+                self.others.insert(input.clone(), result);
+            }
+        }
+    }
+    pub(in crate::kernel) fn clear(&mut self) {
+        self.conditions.clear();
+        self.others.clear();
+    }
+}
+
 thread_local! {
-    static COMPARISON_FORMS: std::cell::RefCell<std::collections::HashMap<Proposition, Option<Proposition>>> =
-        std::cell::RefCell::new(std::collections::HashMap::new());
+    static COMPARISON_FORMS: std::cell::RefCell<ComparisonMemo> = Default::default();
 }
 
 /// The comparison form of `proposition`: each read of a stored cell
@@ -3444,11 +3479,7 @@ pub(crate) fn comparison_form(proposition: &Proposition) -> Option<Proposition> 
         result = Some(decided);
     }
     COMPARISON_FORMS.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if cache.len() >= 4096 {
-            cache.clear();
-        }
-        cache.insert(proposition.clone(), result.clone());
+        cache.borrow_mut().insert(proposition, result.clone());
     });
     result
 }
@@ -5297,6 +5328,9 @@ fn select_scalar_reads_impl(
     retain_selected: bool,
     may_have_pointer: &mut bool,
 ) -> OldMachineTerm {
+    if SharedMachineIntegerTerm::read_free_arithmetic_depth(term).is_some() {
+        return term.clone();
+    }
     enum Task<'a> {
         VisitTerm(&'a OldMachineTerm),
         VisitCondition(&'a crate::kernel::StoredConditionTerm),
@@ -5332,7 +5366,7 @@ fn select_scalar_reads_impl(
                 // when this entire expression consists of ordinary machine arithmetic.
                 if !*may_have_pointer {
                     *may_have_pointer = match term {
-                        OldMachineTerm::Binary { .. }
+                        OldMachineTerm::RetainedBinary { .. }
                         | OldMachineTerm::RetainedUnary(_)
                         | OldMachineTerm::RetainedLiteral(_) => false,
                         OldMachineTerm::RetainedVariable(variable) => {
@@ -5728,6 +5762,14 @@ pub(in crate::kernel) fn term_mentions_a_memory_load(term: &OldMachineTerm) -> b
     match term {
         OldMachineTerm::SharedLeaf(_) => false,
         OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => false,
+        OldMachineTerm::RetainedBinary { left, right, .. } => {
+            [left.root(), right.root()].into_iter().any(|child| {
+                operand_mentions_a_memory_load(crate::kernel::MachineOperandView::Shared(child))
+            })
+        }
+        OldMachineTerm::RetainedUnary(unary) => operand_mentions_a_memory_load(
+            crate::kernel::MachineOperandView::Shared(unary.parts().2),
+        ),
         OldMachineTerm::MemoryLoad(_, _, _) => true,
         OldMachineTerm::IntegerAddress(pointer, _) => pointer
             .offset
@@ -9860,12 +9902,12 @@ mod tests {
         for kind in [PointerIntegerKind::Exact, PointerIntegerKind::Tagged] {
             let bits = OldMachineTerm::integer_address(target.clone());
             let bits = if kind == PointerIntegerKind::Tagged {
-                OldMachineTerm::Binary {
-                    format: MachineIntegerType::UInt64,
-                    op: MachineBinaryOp::BitwiseOr,
-                    left: Box::new(bits),
-                    right: Box::new(OldMachineTerm::uint64_constant(1)),
-                }
+                OldMachineTerm::written_binary(
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::BitwiseOr,
+                    bits,
+                    OldMachineTerm::uint64_constant(1),
+                )
             } else {
                 bits
             };
@@ -11455,7 +11497,7 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
     );
     assert!(matches!(
         written,
-        OldMachineTerm::Binary {
+        OldMachineTerm::RetainedBinary {
             op: MachineBinaryOp::Add,
             ..
         }

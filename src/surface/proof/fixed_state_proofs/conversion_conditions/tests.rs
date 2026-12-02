@@ -133,8 +133,8 @@ fn a_program_expression_form_lists_the_premises_it_consulted() {
             bytes: (binary_node!(
                 Int32,
                 Multiply,
-                Box::new(OldMachineTerm::var(Variable(1))),
-                Box::new(OldMachineTerm::constant(4)),
+                OldMachineTerm::var(Variable(1)),
+                OldMachineTerm::constant(4),
             ))
             .into(),
             wide: false,

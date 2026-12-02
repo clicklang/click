@@ -2163,12 +2163,7 @@ fn canonical_form_resolves_loads_at_any_depth() {
     for depth in [64, 128, 256, 512] {
         let mut term = load.clone();
         for _ in 0..depth {
-            term = binary_node!(
-                Int32,
-                Add,
-                Box::new(term),
-                Box::new(OldMachineTerm::constant(1))
-            );
+            term = binary_node!(Int32, Add, term, OldMachineTerm::constant(1));
         }
         crate::kernel::memory_history::clear_canonical_form_caches();
         crate::kernel::memory_history::reset_atomic_canonicalization_term_visits();
@@ -4078,12 +4073,12 @@ fn owned_byte_separation_survives_an_unknown_numeric_displacement() {
     let address = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::uint64_equal(
             OldMachineTerm::integer_address(q.clone()),
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::integer_address(p.clone())),
-                right: Box::new(OldMachineTerm::var(Variable(970_143))),
-            },
+            OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Add,
+                OldMachineTerm::integer_address(p.clone()),
+                OldMachineTerm::var(Variable(970_143)),
+            ),
         ),
         true,
     );

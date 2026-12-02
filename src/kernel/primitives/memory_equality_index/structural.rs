@@ -210,12 +210,12 @@ fn retained_plain_origin_requires_an_exact_allowed_atom() {
         (T::UInt64, OldMachineTerm::uint64_constant(3), false),
         (
             T::Int32,
-            OldMachineTerm::Binary {
-                format: T::Int32,
-                op: MachineBinaryOp::Add,
-                left: Box::new(OldMachineTerm::constant(1)),
-                right: Box::new(OldMachineTerm::constant(2)),
-            },
+            OldMachineTerm::written_binary(
+                T::Int32,
+                MachineBinaryOp::Add,
+                OldMachineTerm::constant(1),
+                OldMachineTerm::constant(2),
+            ),
             false,
         ),
     ] {

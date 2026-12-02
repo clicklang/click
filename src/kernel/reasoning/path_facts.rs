@@ -3277,12 +3277,12 @@ mod native_observation_guard_tests {
             MachineIntegerType::UInt64,
         ] {
             let variable = |id| OldMachineTerm::var(Variable(id));
-            let expression = OldMachineTerm::Binary {
+            let expression = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: Box::new(variable(850_010)),
-                right: Box::new(variable(850_011)),
-            };
+                MachineBinaryOp::Add,
+                variable(850_010),
+                variable(850_011),
+            );
             let shared = KernelTermImport::default()
                 .machine_arithmetic(format, &expression)
                 .unwrap();

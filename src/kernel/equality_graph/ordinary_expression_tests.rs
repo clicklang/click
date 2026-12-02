@@ -409,13 +409,8 @@ fn a_uint32_constant_is_one_class_with_its_word() {
         let x = OldMachineTerm::var(Variable(961_001));
         assert!(
             graph.are_int32_equal(
-                &binary_node!(
-                    Int32,
-                    BitwiseXor,
-                    Box::new(x.clone()),
-                    Box::new(word.clone())
-                ),
-                &binary_node!(Int32, BitwiseXor, Box::new(x), Box::new(formatted.clone())),
+                &binary_node!(Int32, BitwiseXor, x.clone(), word.clone()),
+                &binary_node!(Int32, BitwiseXor, x, formatted.clone()),
             ),
             "{bits} as an operand"
         );

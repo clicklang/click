@@ -5502,8 +5502,8 @@ mod order_endpoint_key_format_tests {
     use super::*;
     use crate::kernel::{Variable, binary_node};
 
-    fn var(id: u64) -> Box<OldMachineTerm> {
-        Box::new(OldMachineTerm::var(Variable(id)))
+    fn var(id: u64) -> OldMachineTerm {
+        OldMachineTerm::var(Variable(id))
     }
 
     /// A sum keys at its own format: two `uint32` sums that differ only in
@@ -5514,18 +5514,18 @@ mod order_endpoint_key_format_tests {
     fn a_sum_keys_by_its_addends_and_constants_at_its_own_format() {
         let (x, y) = (|| var(187_001), || var(187_002));
         let constant = |format: crate::kernel::MachineIntegerType, value: u32| {
-            Box::new(OldMachineTerm::constant_at32(format, value))
+            OldMachineTerm::constant_at32(format, value)
         };
         let mut keys = Vec::new();
         for format in [
             crate::kernel::MachineIntegerType::Int32,
             crate::kernel::MachineIntegerType::UInt32,
         ] {
-            let sum = |left, right| Box::new(binary_node!(@ format, Add, left, right));
+            let sum = |left, right| binary_node!(@ format, Add, left, right);
             let forms = [
-                *sum(sum(x(), constant(format, 3)), y()),
-                *sum(y(), sum(constant(format, 3), x())),
-                *sum(sum(x(), constant(format, 1)), sum(y(), constant(format, 2))),
+                sum(sum(x(), constant(format, 3)), y()),
+                sum(y(), sum(constant(format, 3), x())),
+                sum(sum(x(), constant(format, 1)), sum(y(), constant(format, 2))),
             ];
             let key = order_endpoint_key(&forms[0]);
             for form in &forms[1..] {

@@ -23,12 +23,12 @@ fn retained_sources_match_native_syntax_without_export() {
     ] {
         let variable = OldMachineTerm::var(Variable(992500));
         let literal = OldMachineTerm::literal_word(format, 3);
-        let sum = OldMachineTerm::Binary {
+        let sum = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Add,
-            left: variable.clone().into(),
-            right: literal.clone().into(),
-        };
+            MachineBinaryOp::Add,
+            variable.clone(),
+            literal.clone(),
+        );
         let cast = OldMachineTerm::Cast {
             spelling: MachineCastSpelling::Generic,
             from: format,
@@ -45,12 +45,12 @@ fn retained_sources_match_native_syntax_without_export() {
             let retained_replacement = imported(format, &replacement);
             for goal in [
                 source.clone(),
-                OldMachineTerm::Binary {
+                OldMachineTerm::written_binary(
                     format,
-                    op: MachineBinaryOp::Add,
-                    left: source.clone().into(),
-                    right: source.clone().into(),
-                },
+                    MachineBinaryOp::Add,
+                    source.clone(),
+                    source.clone(),
+                ),
                 OldMachineTerm::var(Variable(992503)),
             ] {
                 let mut baseline = TermRewrite::for_bits_checked(&source, &replacement);
@@ -154,12 +154,8 @@ fn opaque_sources_and_replacements_keep_observations_and_fold_endpoints() {
             else_term: OldMachineTerm::var(Variable(992522)).into(),
         };
         for (x, replacement) in [(x.clone(), replacement.clone()), (replacement, x)] {
-            let sum = OldMachineTerm::Binary {
-                format,
-                op: MachineBinaryOp::Add,
-                left: x.clone().into(),
-                right: x.clone().into(),
-            };
+            let sum =
+                OldMachineTerm::written_binary(format, MachineBinaryOp::Add, x.clone(), x.clone());
             // Include a whole-subexpression replacement and a missing source.
             for source in [
                 x.clone(),

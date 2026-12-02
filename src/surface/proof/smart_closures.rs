@@ -87,7 +87,7 @@ fn incompatible_machine_offsets(
                 let format = machine.ty();
                 let mut base = machine.value();
                 let mut delta = BigInt::zero();
-                while let OldMachineTerm::Binary {
+                while let OldMachineTerm::RetainedBinary {
                     format: operation_format,
                     op,
                     left,

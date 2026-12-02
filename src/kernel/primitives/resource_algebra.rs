@@ -13595,9 +13595,12 @@ pub(in crate::kernel) fn shared_wide_range_bounds(
     range: &MemoryRange,
     assumptions: &PureFactContext,
 ) -> Option<(SharedMachineIntegerTerm, SharedMachineIntegerTerm)> {
-    let retain = |value: &OldMachineTerm| {
-        let view = MachineOperandView::Old(value);
-        if view.written_literal_bits().is_some() || view.variable().is_some() {
+    let (start, end) = range.retained_bounds();
+    let retain = |operand: &StoredMachineTerm| {
+        let view = operand.operand_view();
+        if let MachineOperandView::Old(value) = view
+            && (view.written_literal_bits().is_some() || view.variable().is_some())
+        {
             let root =
                 KernelTerm::retained_native_machine_operand(MachineIntegerType::UInt64, value);
             MachineOperandView::Shared(&root).retain(MachineIntegerType::UInt64)
@@ -13605,17 +13608,11 @@ pub(in crate::kernel) fn shared_wide_range_bounds(
             view.retain(MachineIntegerType::UInt64)
         }
     };
-    match range.wide_bounds() {
-        Some((start, end)) => Some((retain(start), retain(end))),
-        None => Some((
-            checked_shared_native_range_endpoint(
-                MachineOperandView::Old(range.start()),
-                assumptions,
-            )?,
-            checked_shared_native_range_endpoint(
-                MachineOperandView::Old(range.end()),
-                assumptions,
-            )?,
+    match range.kind() {
+        RangeIndexKind::UInt64 => Some((retain(start), retain(end))),
+        RangeIndexKind::Int32 => Some((
+            checked_shared_native_range_endpoint(start.operand_view(), assumptions)?,
+            checked_shared_native_range_endpoint(end.operand_view(), assumptions)?,
         )),
     }
 }
@@ -15041,12 +15038,7 @@ mod support_removal_tests {
         );
         let mut nested = load;
         for _ in 0..(MAX_MEMORY_LOAD_FOOTPRINT_DEPTH + 8) {
-            nested = binary_node!(
-                Int32,
-                Add,
-                Box::new(nested),
-                Box::new(OldMachineTerm::constant(0))
-            );
+            nested = binary_node!(Int32, Add, nested, OldMachineTerm::constant(0));
         }
         let fact = ResourceFact::view_memory(MemoryRange::new(
             Address::new("deep-result".into(), AddressOffset::constant(0)),

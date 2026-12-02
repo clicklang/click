@@ -569,7 +569,7 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                         assert_eq!(paths.len(), 1);
                         let actual = &paths[0].proposition;
                         assert!(
-                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { then_term, .. } if matches!(then_term.as_ref(), OldMachineTerm::Binary { .. })))))
+                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { then_term, .. } if matches!(then_term.as_ref(), OldMachineTerm::RetainedBinary { .. })))))
                         );
                         assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                         assert_eq!(KernelTermExport::machine_export_count(), exports);

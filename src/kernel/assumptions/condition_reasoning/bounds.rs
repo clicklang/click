@@ -1307,12 +1307,12 @@ mod shared_offset_bound_consumers {
     fn shared_shifted_bounds_require_domains_and_keep_strictness() {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let written = OldMachineTerm::Binary {
+        let written = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Add,
-            left: OldMachineTerm::var(Variable(998701)).into(),
-            right: OldMachineTerm::var(Variable(998702)).into(),
-        };
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(998701)),
+            OldMachineTerm::var(Variable(998702)),
+        );
         let root = KernelTermImport::default()
             .machine_arithmetic(format, &written)
             .unwrap();

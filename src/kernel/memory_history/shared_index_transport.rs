@@ -564,12 +564,7 @@ mod tests {
             ] {
                 for a in std::iter::once(&x).chain(constants.iter()) {
                     for b in std::iter::once(&x).chain(constants.iter()) {
-                        let term = OldMachineTerm::Binary {
-                            format: ty,
-                            op,
-                            left: Box::new(a.clone()),
-                            right: Box::new(b.clone()),
-                        };
+                        let term = OldMachineTerm::written_binary(ty, op, a.clone(), b.clone());
                         parity(ty, &term, &after, None);
                     }
                 }
@@ -606,12 +601,12 @@ mod tests {
                 parity(destination, &term, &after, None);
                 parity(
                     destination,
-                    &OldMachineTerm::Binary {
-                        format: destination,
-                        op: MachineBinaryOp::Multiply,
-                        left: Box::new(term),
-                        right: Box::new(OldMachineTerm::int64_constant(4)),
-                    },
+                    &OldMachineTerm::written_binary(
+                        destination,
+                        MachineBinaryOp::Multiply,
+                        term,
+                        OldMachineTerm::int64_constant(4),
+                    ),
                     &after,
                     None,
                 );
@@ -748,12 +743,8 @@ mod tests {
                 &after,
                 None,
             );
-            let compound = OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Add,
-                left: Box::new(x.clone()),
-                right: Box::new(x.clone()),
-            };
+            let compound =
+                OldMachineTerm::written_binary(ty, MachineBinaryOp::Add, x.clone(), x.clone());
             for op in [
                 MachineBinaryOp::Add,
                 MachineBinaryOp::Subtract,
@@ -764,23 +755,13 @@ mod tests {
                 for other in [zero.clone(), one.clone(), compound.clone()] {
                     parity(
                         ty,
-                        &OldMachineTerm::Binary {
-                            format: ty,
-                            op,
-                            left: Box::new(null.clone()),
-                            right: Box::new(other.clone()),
-                        },
+                        &OldMachineTerm::written_binary(ty, op, null.clone(), other.clone()),
                         &after,
                         None,
                     );
                     parity(
                         ty,
-                        &OldMachineTerm::Binary {
-                            format: ty,
-                            op,
-                            left: Box::new(other),
-                            right: Box::new(null.clone()),
-                        },
+                        &OldMachineTerm::written_binary(ty, op, other, null.clone()),
                         &after,
                         None,
                     );
@@ -809,35 +790,27 @@ mod tests {
             };
             let x = OldMachineTerm::var(Variable(1018960));
             let y = OldMachineTerm::var(Variable(1018961));
-            let compound = OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Add,
-                left: x.clone().into(),
-                right: y.clone().into(),
-            };
+            let compound =
+                OldMachineTerm::written_binary(ty, MachineBinaryOp::Add, x.clone(), y.clone());
             let opaque = OldMachineTerm::If {
                 condition: crate::kernel::StoredConditionTerm::variable(Variable(1018962)),
                 then_term: x.clone().into(),
                 else_term: y.clone().into(),
             };
-            let xor = OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::BitwiseXor,
-                left: compound.clone().into(),
-                right: opaque.clone().into(),
-            };
-            let difference = OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Subtract,
-                left: compound.clone().into(),
-                right: x.clone().into(),
-            };
-            let negative = OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Subtract,
-                left: c(0).into(),
-                right: x.clone().into(),
-            };
+            let xor = OldMachineTerm::written_binary(
+                ty,
+                MachineBinaryOp::BitwiseXor,
+                compound.clone(),
+                opaque.clone(),
+            );
+            let difference = OldMachineTerm::written_binary(
+                ty,
+                MachineBinaryOp::Subtract,
+                compound.clone(),
+                x.clone(),
+            );
+            let negative =
+                OldMachineTerm::written_binary(ty, MachineBinaryOp::Subtract, c(0), x.clone());
             let cast = OldMachineTerm::Cast {
                 spelling: MachineCastSpelling::Generic,
                 from: MachineIntegerType::Int32,
@@ -880,12 +853,7 @@ mod tests {
                     for b in &operands {
                         normalization_parity(
                             ty,
-                            &OldMachineTerm::Binary {
-                                format: ty,
-                                op,
-                                left: a.clone().into(),
-                                right: b.clone().into(),
-                            },
+                            &OldMachineTerm::written_binary(ty, op, a.clone(), b.clone()),
                             &facts,
                         );
                     }

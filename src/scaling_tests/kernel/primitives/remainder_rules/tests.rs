@@ -63,7 +63,7 @@ fn division_bound_lookup_ignores_unrelated_conditions() {
     let n = B::var(Variable(100));
     let d = B::var(Variable(101));
     let goal = StoredConditionTerm::signed_less_equal(
-        binary_node!(UInt32, Divide, Box::new(n), Box::new(d)),
+        binary_node!(UInt32, Divide, n, d),
         B::constant(65535),
     );
     let mut measured = Vec::new();
@@ -99,15 +99,10 @@ fn division_bound_work_scales_with_its_selected_expression() {
     for count in [16, 32, 64, 128] {
         let mut n = B::var(Variable(100));
         for i in 0..count {
-            n = binary_node!(
-                Int32,
-                Add,
-                Box::new(n),
-                Box::new(B::var(Variable(1000 + i)))
-            );
+            n = binary_node!(Int32, Add, n, B::var(Variable(1000 + i)));
         }
         let goal = StoredConditionTerm::signed_less_equal(
-            binary_node!(UInt32, Divide, Box::new(n), Box::new(B::var(Variable(101)))),
+            binary_node!(UInt32, Divide, n, B::var(Variable(101))),
             B::constant(65535),
         );
         let facts: HashMap<_, _> = goal

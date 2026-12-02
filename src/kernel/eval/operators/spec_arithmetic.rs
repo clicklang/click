@@ -487,12 +487,12 @@ mod tests {
             .unwrap();
             assert_eq!(
                 path.outcome,
-                ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::Binary {
-                    format: MachineIntegerType::Int32,
+                ExpressionOutcome::Value(ProgramValue::Int32(OldMachineTerm::written_binary(
+                    MachineIntegerType::Int32,
                     op,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                }))
+                    left,
+                    right
+                )))
             );
         }
     }
@@ -556,12 +556,12 @@ mod tests {
                 // No value is chosen: the quotient stays an operation node.
                 assert_eq!(
                     total.outcome,
-                    ExpressionOutcome::Value(wrap(OldMachineTerm::Binary {
+                    ExpressionOutcome::Value(wrap(OldMachineTerm::written_binary(
                         format,
                         op,
-                        left: Box::new(left.clone()),
-                        right: Box::new(right.clone()),
-                    }))
+                        left.clone(),
+                        right.clone()
+                    )))
                 );
                 assert!(total.obligations.is_empty());
                 let defined = apply_spec_machine_arithmetic(

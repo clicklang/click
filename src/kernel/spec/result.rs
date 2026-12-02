@@ -322,10 +322,44 @@ impl SpecValue {
                             Some((MachineIntegerType::Int32, _))
                         )
                 };
+            let signed_word_bound =
+                |operand: MachineOperandView<'_>, bound: MachineOperandView<'_>| {
+                    use crate::kernel::WrittenMachineLeaf;
+                    let is_signed_literal = |word: MachineOperandView<'_>| {
+                        matches!(
+                            word.written_leaf(),
+                            Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, _))
+                        )
+                    };
+                    if !is_signed_literal(bound) {
+                        return false;
+                    }
+                    let MachineOperandView::Shared(root) = operand else {
+                        return false;
+                    };
+                    let KernelTermNode::MachineBinary {
+                        format: MachineIntegerType::Int32,
+                        operator: MachineBinaryOp::Add | MachineBinaryOp::Subtract,
+                        arguments,
+                    } = root.node()
+                    else {
+                        return false;
+                    };
+                    let [first, second] = arguments.each_ref().map(MachineOperandView::Shared);
+                    let is_written_variable = |word: MachineOperandView<'_>| {
+                        matches!(word.written_leaf(), Some(WrittenMachineLeaf::Variable(_)))
+                    };
+                    (is_written_variable(first) && is_signed_literal(second))
+                        || (is_written_variable(second) && is_signed_literal(first))
+                };
             if !conditional_guard
                 && (comparison::retains_int32_match(format, [left, right])
                     || (format == MachineIntegerType::Int32
-                        && (boolean_word_bound(left, right) || boolean_word_bound(right, left))))
+                        && (boolean_word_bound(left, right)
+                            || boolean_word_bound(right, left)
+                            || (relation != CompareRelation::Equal
+                                && (signed_word_bound(left, right)
+                                    || signed_word_bound(right, left))))))
             {
                 let root = KernelTerm::boolean_comparison_raw(
                     format,
@@ -1283,12 +1317,12 @@ mod condition_output_tests {
         assert_eq!(argument.root(), Some(&root));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!root.has_cached_native_argument());
-        let native = ProgramValue::Int32(OldMachineTerm::Binary {
+        let native = ProgramValue::Int32(OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(Variable(10993746))),
-            right: Box::new(OldMachineTerm::var(Variable(10993746))),
-        });
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(Variable(10993746)),
+            OldMachineTerm::var(Variable(10993746)),
+        ));
         let mut expected = path.proposition.clone();
         let Proposition::Predicate { arguments, .. } = &mut expected else {
             unreachable!()
