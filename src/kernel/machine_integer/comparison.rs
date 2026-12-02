@@ -1818,11 +1818,11 @@ pub(crate) fn integer_observations_of_native_comparison(
         let (Some(left), Some(right)) = (left.observe(ty), right.observe(ty)) else {
             continue;
         };
-        let (left, right): (SharedIntegerTerm, SharedIntegerTerm) = (left.into(), right.into());
         // All five candidate spellings use the same two native carriers.
-        // Convert the observations once at their actual format, which may
-        // be narrower than the requested reading.
-        let Some(view) = comparison_view_at_format_from_handles(Relation::LessEqual, &left, &right)
+        // Use the observations just read at their actual format and retain
+        // the Integer operands only after the converse check succeeds.
+        let Some(view) =
+            comparison_view_at_format_from_operands(Relation::LessEqual, &left, &right)
         else {
             continue;
         };
@@ -1856,7 +1856,7 @@ pub(crate) fn integer_observations_of_native_comparison(
                         })
                         .contains(&Proposition::condition_is(native, native_truth))
             }) {
-                let candidate = operator.written(first.clone(), second.clone());
+                let candidate = operator.written(first.clone().into(), second.clone().into());
                 lifted.push(Proposition::condition_is(candidate, truth));
                 break;
             }

@@ -1252,18 +1252,22 @@ fn integer_readings_of_native_fact(premise: &Proposition) -> Vec<Proposition> {
     readings
 }
 
-/// `premises` followed by the Integer readings of each native fact among
-/// them (`integer_readings_of_native_fact`), each once.
-fn with_native_comparisons_as_integer(premises: &[Proposition]) -> Vec<Proposition> {
+/// Append each distinct Integer reading and retain the native premise that
+/// supplied it, so spelling the certificate can cite that premise directly.
+fn with_native_comparisons_as_integer(
+    premises: &[Proposition],
+) -> (Vec<Proposition>, BTreeMap<Proposition, Proposition>) {
     let mut extended = premises.to_vec();
+    let mut sources = BTreeMap::new();
     for premise in premises {
         for lifted in integer_readings_of_native_fact(premise) {
             if !extended.contains(&lifted) {
+                sources.insert(lifted.clone(), premise.clone());
                 extended.push(lifted);
             }
         }
     }
-    extended
+    (extended, sources)
 }
 
 /// An observed machine `+`, `-` or `*`, integral cast or Integer-to-machine
@@ -2659,6 +2663,7 @@ impl<'a> Proof<'a> {
         certificate: &IntegerArithmeticPlan,
         premises: &[Proposition],
         candidates: &[Proposition],
+        lifted_sources: &BTreeMap<Proposition, Proposition>,
         spelled: &[(Proposition, SyntaxProposition)],
         surface_goal: &SyntaxProposition,
         spellings: &SpellingCache,
@@ -2691,11 +2696,7 @@ impl<'a> Proof<'a> {
                 // emitter states its observed and ordered forms with explicit
                 // normalization; a synthesized reversed reading is not itself
                 // an exact available premise.
-                let source = candidates
-                    .iter()
-                    .find(|candidate| integer_readings_of_native_fact(candidate).contains(premise))
-                    .and_then(resolve);
-                pairs.push(source);
+                pairs.push(lifted_sources.get(premise).and_then(resolve));
                 continue;
             }
             if let Some(pair) = spelled.iter().find(|(fact, _)| fact == premise) {
@@ -2727,17 +2728,11 @@ impl<'a> Proof<'a> {
         // A native comparison read as an Integer one is also spelled by the
         // native fact's own written operands: `old(*pool) >= 1` spells
         // `to_integer(old(*pool))`.
-        for premise in premises
-            .iter()
-            .filter(|premise| !candidates.contains(premise))
-        {
-            let Some(source) = candidates
-                .iter()
-                .find(|candidate| integer_readings_of_native_fact(candidate).contains(premise))
-            else {
+        for (premise, pair) in premises.iter().zip(&pairs) {
+            if candidates.contains(premise) {
                 continue;
-            };
-            let Some((_, source)) = resolve(source) else {
+            }
+            let Some((_, source)) = pair.clone() else {
                 continue;
             };
             // `defined(a + b)` spells by its operation's operands, and a
