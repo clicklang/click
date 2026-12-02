@@ -1067,6 +1067,11 @@ A pending thread creation keeps its selected status word through memory deltas
 and substitution. Its zero and nonzero outcomes select the existing success
 and failure states. [Substitution interface](https://github.com/clicklang/click/pull/4981#issuecomment-7331176601)
 
+The [retained status and citation indexes](https://github.com/clicklang/click/pull/4966)
+are on master. A word-only call with an unsized argument also stores the
+written literal bits, thread leaf or counted application in its selected slot.
+Looking up the call identity leaves those slots’ compatibility outputs cold.
+
 Step 21 remains open for stored compound values, observation inputs and the
 remaining machine-keyed maps.
 
