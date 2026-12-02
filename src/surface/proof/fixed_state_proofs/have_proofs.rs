@@ -631,7 +631,7 @@ pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel(
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: &std::collections::BTreeSet<String>,
 ) -> Result<ProgramValue, String> {
-    evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+    evaluate_fixed_state_program_value(
         expression,
         assumptions,
         contract_environment,
@@ -640,10 +640,10 @@ pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel(
         spec_definitions,
         opaque_click_functions,
     )
+    .map(crate::kernel::ExecutionValue::into_native)
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel_with_algebraic_values(
+pub(in crate::surface) fn evaluate_fixed_state_program_value(
     expression: &SyntaxTerm,
     assumptions: &PureFactContext,
     contract_environment: ContractEnvironment<'_>,
@@ -651,8 +651,8 @@ pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel_with_al
     fixed_state: FixedStateFrame<'_>,
     spec_definitions: SpecDefinitions<'_>,
     opaque_click_functions: &std::collections::BTreeSet<String>,
-) -> Result<ProgramValue, String> {
-    evaluate_fixed_state_expression_through_kernel_with_algebraic_and_integer_values(
+) -> Result<crate::kernel::ExecutionValue, String> {
+    capture_fixed_state_retained_expression_with_guards(
         expression,
         assumptions,
         contract_environment,
@@ -662,30 +662,7 @@ pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel_with_al
         spec_definitions,
         opaque_click_functions,
     )
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface) fn evaluate_fixed_state_expression_through_kernel_with_algebraic_and_integer_values(
-    expression: &SyntaxTerm,
-    assumptions: &PureFactContext,
-    contract_environment: ContractEnvironment<'_>,
-    algebraic_values: BTreeMap<String, SpecAlgebraicExpression>,
-    integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    fixed_state: FixedStateFrame<'_>,
-    spec_definitions: SpecDefinitions<'_>,
-    opaque_click_functions: &std::collections::BTreeSet<String>,
-) -> Result<ProgramValue, String> {
-    capture_fixed_state_retained_expression_with_guards(
-        expression,
-        assumptions,
-        contract_environment,
-        algebraic_values,
-        integer_values,
-        fixed_state,
-        spec_definitions,
-        opaque_click_functions,
-    )
-    .map(|(value, _)| crate::kernel::ExecutionValue::Shared(value).into_native())
+    .map(|(root, _)| crate::kernel::ExecutionValue::Shared(root))
 }
 
 // Argument selection retains exactly the mandatory domains checked by the
@@ -1258,11 +1235,12 @@ pub(in crate::surface) fn evaluate_fixed_state_array_ref_through_kernel(
     ))
     | SyntaxTerm::ProgramBinding(name) = expression
         && let Some(array_ref) = contract_environment.array_refs.get(name)
-        && let Some(ProgramValue::Pointer(value)) = contract_environment.values.get(name)
+        && let Some(value) = contract_environment.values.get_retained(name)
+        && let Some(pointer) = value.value().pointer()
     {
-        return Ok((array_ref.clone(), value.clone()));
+        return Ok((array_ref.clone(), pointer.clone()));
     }
-    let value = evaluate_fixed_state_expression_through_kernel_with_algebraic_and_integer_values(
+    let (root, _) = capture_fixed_state_retained_expression_with_guards(
         expression,
         assumptions,
         contract_environment,
@@ -1272,10 +1250,11 @@ pub(in crate::surface) fn evaluate_fixed_state_array_ref_through_kernel(
         spec_definitions,
         &std::collections::BTreeSet::new(),
     )?;
-    let ProgramValue::Pointer(pointer) = value else {
+    let value = crate::kernel::ExecutionValue::Shared(root);
+    let Some(pointer) = value.pointer() else {
         return Err(format!(
             "array reference expression did not evaluate to a pointer: `{}`",
-            crate::surface::diagnostics::describe_program_value(
+            crate::surface::diagnostics::describe_execution_value(
                 &value,
                 ParameterBinding::default()
             )
@@ -1298,7 +1277,7 @@ pub(in crate::surface) fn evaluate_fixed_state_array_ref_through_kernel(
             pointer: pointer.address().clone(),
             element_type,
         },
-        pointer,
+        pointer.clone(),
     ))
 }
 
@@ -1933,6 +1912,37 @@ mod retained_capture_tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(ExecutionValue::Shared(root).into_native(), value);
         }
+    }
+
+    #[test]
+    fn a_narrow_scalar_refused_as_an_array_keeps_its_written_spelling() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = crate::kernel::MachineIntegerType::UInt16;
+        let root = crate::kernel::KernelTermImport::for_exact_field_inputs()
+            .machine(format, &OldMachineTerm::Constant { format, bits: 7 });
+        let mut values = ProgramValueBindings::new();
+        values.insert_retained("count".into(), ExecutionValue::Shared(root.clone()));
+        let state = ExecutionState::new();
+        let exports = KernelTermExport::machine_export_count();
+        let error = evaluate_fixed_state_array_ref_through_kernel(
+            &SyntaxTerm::Binding("count".into()),
+            &PureFactContext::new(),
+            ContractEnvironment::new(&values, &ClickArrayRefs::new()),
+            BTreeMap::new(),
+            &PersistentBinderMap::default(),
+            FixedStateFrame::new(&state, &state, None, &RecordedStates::default()),
+            SpecDefinitions::new(
+                &PredicateEnvironment::new(&[]),
+                &ClickFunctionEnvironment::new(&[]),
+            ),
+        )
+        .unwrap_err();
+        assert_eq!(
+            error,
+            "array reference expression did not evaluate to a pointer: `7u16`"
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
     }
 
     mod scaling_tests {

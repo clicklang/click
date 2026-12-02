@@ -10490,6 +10490,40 @@ fn an_abstract_local_read_raises_at_its_defining_point() {
 }
 
 #[test]
+fn predicate_arguments_raise_the_selected_word_and_refuse_it_as_an_array_pointer() {
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new();
+    let operand = KernelTerm::checked_call(
+        KernelType::Program(ProgramType::UInt32),
+        "selected_arg".into(),
+        vec![],
+    );
+    let argument = Term::ProgramValue(ExecutionValue::Shared(operand.clone()).into());
+    let predicate = |arguments| Proposition::Predicate {
+        name: "accepts".into(),
+        arguments,
+    };
+    let exports = KernelTermExport::machine_export_count();
+    let surface = synthesize_surface_proposition(
+        &predicate(vec![argument.clone()]),
+        ParameterBinding::default(),
+        &state,
+    )
+    .unwrap();
+    assert_eq!(
+        crate::surface::printing::source_click_proposition(&surface),
+        "accepts((selected_arg() as uint32))"
+    );
+    let malformed = predicate(vec![Term::ArrayReadPoint(state.program_point()), argument]);
+    assert!(
+        synthesize_surface_proposition(&malformed, ParameterBinding::default(), &state).is_none()
+    );
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!operand.has_cached_native_argument());
+}
+
+#[test]
 fn declared_predicate_array_raises_and_lowers_its_entry_point() {
     let _session = crate::kernel::VerificationSession::enter();
     let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));

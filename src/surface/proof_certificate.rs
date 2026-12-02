@@ -1385,12 +1385,12 @@ pub(super) fn validate_certificate_tactics(
                     }
                     _ => unreachable!("tactic class and variant must agree"),
                 },
-                tactic_class @ (TacticClass::Smart(_) | TacticClass::Sorry) => {
-                    Err(CertificateError {
-                        tactic_class,
-                        path: path.clone(),
-                    })
-                }
+                tactic_class @ (TacticClass::Smart(_)
+                | TacticClass::Sorry
+                | TacticClass::Control(ControlTactic::Finish)) => Err(CertificateError {
+                    tactic_class,
+                    path: path.clone(),
+                }),
                 TacticClass::Control(ControlTactic::Have) => {
                     let ProofTactic::Have(proof_have) = tactic else {
                         unreachable!("tactic class and variant must agree")

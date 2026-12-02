@@ -145,9 +145,8 @@ pub(crate) use contracts::{
     MemoryRangeSpan, admitted_memory_range_span_facts, is_unnamed_footprint_base,
     memory_range_byte_count, memory_range_byte_count_span, memory_range_element_count,
     memory_range_element_count_guards, memory_range_element_count_limit,
-    memory_range_span_guard_spellings, memory_range_span_guards, narrow_range_constant,
-    scaled_span_element_width, stated_loadable_span_guard_spellings, stated_loadable_span_guards,
-    wide_loadable_element_count, wide_range_bounds,
+    memory_range_span_guard_spellings, memory_range_span_guards, scaled_span_element_width,
+    stated_loadable_span_guard_spellings, stated_loadable_span_guards, wide_loadable_element_count,
 };
 mod integer;
 pub(crate) use integer::clear_machine_observation_memo;
@@ -7716,7 +7715,7 @@ pub struct ExecutionEnvironment {
     /// gives, each with the parameter it names. A parameter the map leaves
     /// out is taken from the one held instance its clause selects.
     pub(crate) selected_call_value_arguments:
-        Option<std::sync::Arc<(String, Vec<(String, ProgramValue)>)>>,
+        Option<std::sync::Arc<(String, Vec<(String, StoredProgramValue)>)>>,
     pub(super) functions: std::sync::Arc<BTreeMap<String, ProgramFunction>>,
     pub(super) function_contracts: std::sync::Arc<BTreeMap<String, FunctionContract>>,
     pub(super) reference_binding_rules:
@@ -8698,7 +8697,7 @@ impl From<crate::kernel::BorrowRefusalDiagnostic> for RuntimeError {
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub struct ResourceBodyFactSource {
     pub spelling: String,
-    pub bindings: Vec<(String, ProgramValue)>,
+    pub bindings: Vec<(String, StoredProgramValue)>,
 }
 
 /// The most earlier conjuncts a conjunction's right side may be read under

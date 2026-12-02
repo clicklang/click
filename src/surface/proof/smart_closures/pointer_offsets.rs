@@ -82,8 +82,8 @@ fn chain(expression: &E) -> Option<Chain> {
         indices,
     })
 }
-fn scalar_pointer(value: &ProgramValue) -> bool {
-    let ProgramValue::Pointer(p) = value else {
+fn scalar_pointer(value: &StoredProgramValue) -> bool {
+    let Some(p) = value.pointer() else {
         return false;
     };
     matches!(
@@ -106,8 +106,8 @@ fn scalar_pointer(value: &ProgramValue) -> bool {
     })
 }
 
-fn pointee_name(value: &ProgramValue) -> Option<&'static str> {
-    let ProgramValue::Pointer(p) = value else {
+fn pointee_name(value: &StoredProgramValue) -> Option<&'static str> {
+    let Some(p) = value.pointer() else {
         return None;
     };
     Some(match p.program_type() {
@@ -221,14 +221,15 @@ impl<'a> Emitter<'a> {
     fn normalize(&mut self, chain: &Chain, kind: Index) -> Result<E, ClickError> {
         let mut indices = Vec::new();
         for index in &chain.indices {
-            let value = self.proof.capture_native_argument(index)?;
-            let index = match (kind, value) {
-                (Index::Signed, ProgramValue::Int32(_))
-                | (Index::Unsigned, ProgramValue::UInt64(_)) => index.clone(),
-                (Index::Unsigned, ProgramValue::Int32(value))
-                    if value.as_const().is_some_and(|n| (n as i32) >= 0) =>
+            let value = self.proof.capture_program_argument(index)?;
+            let index = match (kind, value.value().written_machine()) {
+                (Index::Signed, Some((MachineIntegerType::Int32, _)))
+                | (Index::Unsigned, Some((MachineIntegerType::UInt64, _))) => index.clone(),
+                (Index::Unsigned, Some((MachineIntegerType::Int32, word)))
+                    if let Some(n) = word.written_input_view().word32_constant()
+                        && (n as i32) >= 0 =>
                 {
-                    kind.literal(i64::from(value.as_const().unwrap()))
+                    kind.literal(i64::from(n))
                 }
                 _ => {
                     return Err(self
@@ -343,8 +344,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let (Ok(left_value), Ok(right_value)) = (
-            input.capture_native_argument(left),
-            input.capture_native_argument(right),
+            input.capture_program_argument(left),
+            input.capture_program_argument(right),
         ) else {
             return Ok(None);
         };
@@ -360,10 +361,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             right.indices.as_slice(),
         ) && crate::kernel::proof::fact_reasoning::pointer_projection_source(condition).is_some()
             && let Some(index) = [a, b].into_iter().find(|index| {
-                matches!(
-                    input.capture_native_argument(index),
-                    Ok(ProgramValue::UInt64(_))
-                )
+                input
+                    .capture_program_argument(index)
+                    .is_ok_and(|value| value.machine_word(MachineIntegerType::UInt64).is_some())
             })
         {
             let bound = SyntaxProposition::Comparison {
@@ -396,8 +396,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 right,
             } = source
                 && let (Ok(a), Ok(b)) = (
-                    input.capture_native_argument(left),
-                    input.capture_native_argument(right),
+                    input.capture_program_argument(left),
+                    input.capture_program_argument(right),
                 )
                 && scalar_pointer(&a)
                 && scalar_pointer(&b)
@@ -412,10 +412,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .chain(relations.iter().flat_map(|(a, b)| [a, b]))
         {
             for index in &c.indices {
-                let next = match input.capture_native_argument(index)? {
-                    ProgramValue::Int32(v) if v.as_const().is_some() => None,
-                    ProgramValue::Int32(_) => Some(Index::Signed),
-                    ProgramValue::UInt64(_) => Some(Index::Unsigned),
+                let value = input.capture_program_argument(index)?;
+                let next = match value.value().written_machine() {
+                    Some((MachineIntegerType::Int32, word))
+                        if word.written_input_view().word32_constant().is_some() =>
+                    {
+                        None
+                    }
+                    Some((MachineIntegerType::Int32, _)) => Some(Index::Signed),
+                    Some((MachineIntegerType::UInt64, _)) => Some(Index::Unsigned),
                     _ => return Ok(None),
                 };
                 if let Some(next) = next {
@@ -444,14 +449,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             let normalized_left = add(left.base.clone(), c.clone());
             let normalized_right = add(right.base.clone(), d.clone());
-            if emitter.proof.capture_native_argument(&normalized_left)?
-                == emitter.proof.capture_native_argument(&normalized_right)?
+            if emitter.proof.capture_program_argument(&normalized_left)?
+                == emitter.proof.capture_program_argument(&normalized_right)?
             {
                 emitter.apply(ProofStep::Known)?;
                 return Ok(Some(emitter.proof.clone()));
             }
-            if emitter.proof.capture_native_argument(&left.base)?
-                == emitter.proof.capture_native_argument(&right.base)?
+            if emitter.proof.capture_program_argument(&left.base)?
+                == emitter.proof.capture_program_argument(&right.base)?
             {
                 relations.push((
                     Chain {
@@ -468,10 +473,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             for (a, b) in relations {
                 for (a, b) in [(a.clone(), b.clone()), (b, a)] {
-                    if emitter.proof.capture_native_argument(&a.base)?
-                        != emitter.proof.capture_native_argument(&left.base)?
-                        || emitter.proof.capture_native_argument(&b.base)?
-                            != emitter.proof.capture_native_argument(&right.base)?
+                    if emitter.proof.capture_program_argument(&a.base)?
+                        != emitter.proof.capture_program_argument(&left.base)?
+                        || emitter.proof.capture_program_argument(&b.base)?
+                            != emitter.proof.capture_program_argument(&right.base)?
                     {
                         continue;
                     }

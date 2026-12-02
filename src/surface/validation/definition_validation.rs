@@ -3243,6 +3243,31 @@ fn evaluated_segment_covers_resource_fact_read(
     segment_contains_pointer(&segment, &read_pointer, assumptions)
 }
 
+/// Segment bounds accept C integer operands through 64 bits, including a Bool
+/// promoted for comparison. Retain each proof-time value until both orders are checked.
+fn captured_segment_bound(
+    expression: &ProgramExpression,
+    environment: ContractEnvironment<'_>,
+    state: &ExecutionState,
+    definitions: SpecDefinitions<'_>,
+) -> Option<crate::kernel::ExecutionValue> {
+    let bound = crate::surface::proof::evaluate_fixed_state_program_value(
+        &SyntaxTerm::ProgramExpression(expression.clone()),
+        &PureFactContext::new(),
+        environment,
+        BTreeMap::new(),
+        FixedStateFrame::new(state, state, None, &RecordedStates::new()),
+        definitions,
+        &BTreeSet::new(),
+    )
+    .ok()?;
+    let ty = bound.program_type();
+    (ty == ProgramType::Bool
+        || crate::kernel::MachineIntegerType::from_program_type(ty)
+            .is_some_and(|format| format.format().bits() <= 64))
+    .then_some(bound)
+}
+
 fn symbolic_segment_covers_range(
     available_start: &ProgramExpression,
     available_end: &ProgramExpression,
@@ -3254,37 +3279,32 @@ fn symbolic_segment_covers_range(
     spec_definitions: SpecDefinitions<'_>,
 ) -> bool {
     let state = ExecutionState::at_point(at);
-    let evaluate = |expression: &ProgramExpression| {
-        crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
-            &SyntaxTerm::ProgramExpression(expression.clone()),
-            &PureFactContext::new(),
-            contract_environment,
-            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-            spec_definitions,
-            &BTreeSet::new(),
-        )
+    let evaluate = |expression| {
+        captured_segment_bound(expression, contract_environment, &state, spec_definitions)
     };
-    let Ok(available_start) = evaluate(available_start) else {
+    let Some(available_start) = evaluate(available_start) else {
         return false;
     };
-    let Ok(available_end) = evaluate(available_end) else {
+    let Some(available_end) = evaluate(available_end) else {
         return false;
     };
-    let Ok(required_start) = evaluate(required_start) else {
+    let Some(required_start) = evaluate(required_start) else {
         return false;
     };
-    let Ok(required_end) = evaluate(required_end) else {
+    let Some(required_end) = evaluate(required_end) else {
         return false;
     };
-    let Ok(lower_bound) = comparison_proposition(
-        available_start,
-        ComparisonOperator::LessEqual,
-        required_start,
-    ) else {
+    let Some(lower_bound) = available_start
+        .comparison(KernelComparisonOperator::LessEqual, &required_start)
+        .ok()
+        .flatten()
+    else {
         return false;
     };
-    let Ok(upper_bound) =
-        comparison_proposition(required_end, ComparisonOperator::LessEqual, available_end)
+    let Some(upper_bound) = required_end
+        .comparison(KernelComparisonOperator::LessEqual, &available_end)
+        .ok()
+        .flatten()
     else {
         return false;
     };
@@ -3302,31 +3322,30 @@ fn symbolic_segment_covers_index(
     spec_definitions: SpecDefinitions<'_>,
 ) -> bool {
     let state = ExecutionState::at_point(at);
-    let evaluate = |expression: &ProgramExpression| {
-        crate::surface::proof::evaluate_fixed_state_expression_through_kernel(
-            &SyntaxTerm::ProgramExpression(expression.clone()),
-            &PureFactContext::new(),
-            contract_environment,
-            FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
-            spec_definitions,
-            &BTreeSet::new(),
-        )
+    let evaluate = |expression| {
+        captured_segment_bound(expression, contract_environment, &state, spec_definitions)
     };
-    let Ok(start) = evaluate(start) else {
+    let Some(start) = evaluate(start) else {
         return false;
     };
-    let Ok(end) = evaluate(end) else {
+    let Some(end) = evaluate(end) else {
         return false;
     };
-    let Ok(index) = evaluate(index) else {
+    let Some(index) = evaluate(index) else {
         return false;
     };
-    let Ok(lower_bound) =
-        comparison_proposition(start, ComparisonOperator::LessEqual, index.clone())
+    let Some(lower_bound) = start
+        .comparison(KernelComparisonOperator::LessEqual, &index)
+        .ok()
+        .flatten()
     else {
         return false;
     };
-    let Ok(upper_bound) = comparison_proposition(index, ComparisonOperator::LessThan, end) else {
+    let Some(upper_bound) = index
+        .comparison(KernelComparisonOperator::LessThan, &end)
+        .ok()
+        .flatten()
+    else {
         return false;
     };
     crate::kernel::search::ProofSearch::proves(assumptions, &lower_bound)
@@ -3531,6 +3550,34 @@ mod read_authority_tests {
                 &ClickFunctionEnvironment::new(&[]),
             ),
         )
+    }
+
+    #[test]
+    fn segment_bound_validation_retains_the_checked_word_and_refuses_128_bits() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let capture = |ty| {
+            let root =
+                KernelTerm::checked_call(KernelType::Program(ty), "segment_end".into(), vec![]);
+            let expression = ProgramExpression::value(ExecutionValue::Shared(root.clone()));
+            let exports = KernelTermExport::machine_export_count();
+            let bound = captured_segment_bound(
+                &expression,
+                ContractEnvironment::new(&ProgramValueBindings::new(), &BTreeMap::new()),
+                &state,
+                SpecDefinitions::new(
+                    &PredicateEnvironment::new(&[]),
+                    &ClickFunctionEnvironment::new(&[]),
+                ),
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_native_argument());
+            (bound, root)
+        };
+        let (bound, root) = capture(ProgramType::UInt64);
+        assert_eq!(bound.unwrap().shared(), Some(&root));
+        assert!(capture(ProgramType::UInt128).0.is_none());
     }
 
     #[test]

@@ -10232,7 +10232,7 @@ impl ExecutionProofCore {
             )
         })?
         .map_err(|error| format!("release_view could not evaluate its operand: {error}"))?;
-        let view = ResourceFact::view_memory(segment.into_range());
+        let view = ResourceFact::view_memory(segment);
         let after_state = before_state.release_produced_view(&view, assumptions)?;
         let release = CheckedViewRelease {
             before_state,
