@@ -1649,6 +1649,62 @@ expected refusal.
 Upstream `ec8d99a92f` reproduced seven differences in 748 lowerings of that
 fixture and the same 12 raise/lower failures in 32 checks.
 
+The Step 25 preparation run pinned upstream
+`2d6faa140deed069adced32eed570ee7184e0023`. From the repository root,
+`scripts/audit.sh fact-stability` and `scripts/audit.sh raise-lower` each
+selected 6,536 regular proof containers. Both reached the final `step()` in
+`pipeline` in `mdtests/authority_pool_control_two_members.md`.
+The regular fact-stability command exited 0 and recorded 83 failing of
+1,431,075 checked, with 81 unexpected outcomes. The regular raise/lower
+command exited 0 and recorded 11,964 failing of 171,349 checked, with 81
+unexpected outcomes. The regular streams emitted 83 fact-stability differences
+in 8 files and 19,493 fact-free refusals. The raise/lower stream contained
+11,964 distinct failing facts in 171,349 checked, including 4,643 unraised.
+[Pipeline reproduction and sampled calls][step25-pool]
+
+A separate worktree at the same pin held out just that fixture.
+The 6,535-container fact-stability run exited 0 with 83 differences in
+1,425,319 checked lowerings, 19,481 fact-free refusals and 80 unexpected
+verification outcomes. All differences occur at `checked proof proposition`.
+Fifteen records in two files retain different observation identities for
+equal underlying words. The other 68 in six files depend on the historical
+packed word recovered through a pointer alias. The numeric mask, explicit
+pointer cast and call-result observation each have separate reproductions.
+[Numeric read and checked alias rewrite][step25-mask] ·
+[Explicit cast][step25-pointer] · [Observation identity][step25-word]
+
+On upstream `64afa99389`, the numeric mask reproduction recorded zero
+differences in 19 lowerings. The explicit pointer cast recorded zero in
+eight lowerings and matched all eight round trips. The call-result
+observation still differed in its single lowering. All four audit commands
+exited 0 and reported zero unexpected outcomes. The augmented flip-chain
+proof now transports the parent-word read through its checked alias in all
+four branches. The complete sidecar verified and recorded zero differences
+in 6,756 lowerings. Across all eight original files, only the two observation
+fixtures still emitted differences, seven and eight respectively. Four other
+fixtures refused verification before finishing their proofs. The recorded-word
+rewrite also verified on this revision.
+[Explicit pointer cast](https://github.com/clicklang/click/pull/5189) ·
+[Flip-chain proof](https://github.com/clicklang/click/pull/5194) ·
+[Exact rewrite](https://github.com/clicklang/click/pull/5191)
+
+The 6,535-container raise/lower run also exited 0. It recorded 11,963 distinct
+failing facts of 170,475 checked, with 6,537 differing round trips,
+4,639 unraised, 571 unlowered and 228 polarity-equivalent. Another 159,496
+facts had a matching round trip. A fact can appear in more than one outcome
+across steps. No fact appeared only without a fixed state. Both audits listed
+the same 80 unexpected containers.
+
+Of the 80 unexpected outcomes, 74 were proof refusals. The other six were
+expected refusals with a checked-only Markdown fence. Direct checked-only
+verification reproduced each refusal. The lowering audit ran those proofs
+with search enabled. [Audit-mode regression](https://github.com/clicklang/click/pull/5180)
+
+[step25-pool]: https://github.com/clicklang/click/pull/5162#issuecomment-7359980105
+[step25-mask]: https://github.com/clicklang/click/pull/5176
+[step25-pointer]: https://github.com/clicklang/click/pull/5161#issuecomment-7359863062
+[step25-word]: https://github.com/clicklang/click/pull/5158#issuecomment-7359152332
+
 ## Validation for closure
 
 The `selected_both_sides` claim in [the bound-guards fixture][bound-guards]
