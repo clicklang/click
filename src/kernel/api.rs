@@ -8699,14 +8699,13 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
             binary_node!(
                 UInt32,
                 BitwiseOr,
-                low.clone().into(),
+                low.clone(),
                 binary_node!(
                     UInt32,
                     ShiftLeft,
-                    high.clone().into(),
-                    OldMachineTerm::uint32_constant(16).into(),
-                )
-                .into(),
+                    high.clone(),
+                    OldMachineTerm::uint32_constant(16),
+                ),
             ),
             StoredConditionTerm::unsigned_less_equal(low.clone(), OldMachineTerm::constant(65535)),
             StoredConditionTerm::unsigned_less_equal(high.clone(), OldMachineTerm::constant(65535)),
@@ -8735,11 +8734,10 @@ fn prove_unsigned_pack_u16_in_order_to_integer(
                 binary_node!(
                     UInt32,
                     ShiftLeft,
-                    high.clone().into(),
-                    OldMachineTerm::uint32_constant(16).into(),
-                )
-                .into(),
-                low.clone().into(),
+                    high.clone(),
+                    OldMachineTerm::uint32_constant(16),
+                ),
+                low.clone(),
             ),
             MachineIntegerType::UInt64 => OldMachineTerm::uint64_bitwise_or(
                 OldMachineTerm::uint64_shift_left(high.clone(), OldMachineTerm::int64_constant(16)),
@@ -8797,18 +8795,17 @@ fn prove_uint32_unpack_uint16_word(
         binary_node!(
             UInt32,
             ShiftLeft,
-            high.clone().into(),
-            OldMachineTerm::uint32_constant(16).into()
-        )
-        .into(),
-        low.clone().into(),
+            high.clone(),
+            OldMachineTerm::uint32_constant(16)
+        ),
+        low.clone(),
     );
     let selected = if high_word {
         binary_node!(
             UInt32,
             ShiftRight,
-            packed.into(),
-            OldMachineTerm::uint32_constant(16).into()
+            packed,
+            OldMachineTerm::uint32_constant(16)
         )
     } else {
         packed
@@ -8816,8 +8813,8 @@ fn prove_uint32_unpack_uint16_word(
     let extracted = binary_node!(
         UInt32,
         BitwiseAnd,
-        selected.into(),
-        OldMachineTerm::uint32_constant(65535).into()
+        selected,
+        OldMachineTerm::uint32_constant(65535)
     );
     let exact = if high_word { high.clone() } else { low.clone() };
     implication(
@@ -8916,22 +8913,22 @@ pub fn prove_uint64_integer_bridge(
     );
     let (machine, exact) = if name == "click::integer::uint64_divide_to_integer" {
         (
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Divide,
-                left: left.into(),
-                right: right.into(),
-            },
+            OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Divide,
+                left,
+                right,
+            ),
             IntegerTerm::TruncatingQuotient(a.into(), b.into()),
         )
     } else {
         (
-            OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Remainder,
-                left: left.into(),
-                right: right.into(),
-            },
+            OldMachineTerm::written_binary(
+                MachineIntegerType::UInt64,
+                MachineBinaryOp::Remainder,
+                left,
+                right,
+            ),
             IntegerTerm::TruncatingRemainder(a.into(), b.into()),
         )
     };
@@ -8959,7 +8956,7 @@ pub fn prove_int32_remainder_to_integer(left: OldMachineTerm, right: OldMachineT
         true,
     );
     let exact = IntegerTerm::truncating_remainder(observe(left.clone()), observe(right.clone()));
-    let machine = binary_node!(Int32, Remainder, left.into(), right.into());
+    let machine = binary_node!(Int32, Remainder, left, right);
     implication(
         [native_defined, integer_nonzero],
         Proposition::condition_is(
@@ -9071,12 +9068,7 @@ mod retained_fold_law_tests {
                 }
             };
             let x = OldMachineTerm::var(Variable(1005000));
-            let raw = |op, a, b| OldMachineTerm::Binary {
-                format,
-                op,
-                left: Box::new(a),
-                right: Box::new(b),
-            };
+            let raw = |op, a, b| OldMachineTerm::written_binary(format, op, a, b);
             let mut cases = vec![
                 x.clone(),
                 constant(0),

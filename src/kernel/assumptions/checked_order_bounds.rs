@@ -497,12 +497,12 @@ mod tests {
                     OldMachineTerm::constant(n as u32)
                 }
             };
-            let bound = OldMachineTerm::Binary {
+            let bound = OldMachineTerm::written_binary(
                 format,
-                op: MachineBinaryOp::Add,
-                left: Box::new(literal(1)),
-                right: Box::new(literal(2)),
-            };
+                MachineBinaryOp::Add,
+                literal(1),
+                literal(2),
+            );
             let observe = |word: &OldMachineTerm| {
                 SharedMachineIntegerTerm::from_shared(
                     format,

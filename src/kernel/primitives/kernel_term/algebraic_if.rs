@@ -61,12 +61,12 @@ mod tests {
         assert_eq!(call.boolean_call_application().unwrap(), application);
         let word = OldMachineTerm::var(Variable(999724));
         let limit = OldMachineTerm::uint32_constant(0x8000_0000);
-        let shifted = OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt32,
-            op: MachineBinaryOp::ShiftRight,
-            left: Box::new(limit.clone()),
-            right: Box::new(word.clone()),
-        };
+        let shifted = OldMachineTerm::written_binary(
+            MachineIntegerType::UInt32,
+            MachineBinaryOp::ShiftRight,
+            limit.clone(),
+            word.clone(),
+        );
         let inverted = OldMachineTerm::written_unary(
             MachineIntegerType::UInt32,
             MachineUnaryOp::BitwiseNot,

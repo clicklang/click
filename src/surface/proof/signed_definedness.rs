@@ -156,8 +156,8 @@ fn substitute_constant_summands(
                 binary_node!(
                     Int32,
                     Add,
-                    Box::new(new_left.unwrap_or_else(|| left.as_ref().clone())),
-                    Box::new(new_right.unwrap_or_else(|| right.as_ref().clone())),
+                    new_left.unwrap_or_else(|| left.as_ref().clone()),
+                    new_right.unwrap_or_else(|| right.as_ref().clone()),
                 )
             })
         }
@@ -172,8 +172,8 @@ fn substitute_constant_summands(
             Some(binary_node!(
                 Int32,
                 Subtract,
-                Box::new(new_left),
-                right.clone()
+                new_left,
+                right.written().clone()
             ))
         }
         _ => None,
@@ -198,7 +198,7 @@ fn outermost_overflow_conjuncts(goal: &Proposition) -> Vec<SignedDefinedOperatio
     let mut conjuncts = Vec::new();
     collect(goal, &mut conjuncts);
     let operation = |left: &OldMachineTerm, right: &OldMachineTerm, subtract: bool| {
-        let (left, right) = (Box::new(left.clone()), Box::new(right.clone()));
+        let (left, right) = (left.clone(), right.clone());
         if subtract {
             binary_node!(Int32, Subtract, left, right)
         } else {

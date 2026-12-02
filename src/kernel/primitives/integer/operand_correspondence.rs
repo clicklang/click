@@ -102,6 +102,33 @@ fn shared_operand_leaf_pairs_with_policy(
                 pairs.insert(key, (left_guard == right_guard).then(Pairs::default));
                 continue;
             }
+            if (a.variable().is_some() || a.read().is_some())
+                && (b.variable().is_some() || b.read().is_some())
+            {
+                let result = if let P::MemoryState(frame) = policy {
+                    let a_source = a.read_source().expect("selected atom");
+                    let b_source = b.read_source().expect("selected atom");
+                    if a_source == b_source {
+                        Some(Pairs::default())
+                    } else if frame && a.read().is_some() && b.read().is_some() {
+                        Some(
+                            Pairs::default().with_inserted(
+                                (left.id(), right.id()),
+                                (left.clone(), right.clone()),
+                            ),
+                        )
+                    } else {
+                        None
+                    }
+                } else {
+                    Some(
+                        Pairs::default()
+                            .with_inserted((left.id(), right.id()), (left.clone(), right.clone())),
+                    )
+                };
+                pairs.insert(key, result);
+                continue;
+            }
             // Exact retained inputs can have different producer identities
             // to preserve metadata. Numeric syntax equality relates their
             // values without replacing either payload or consulting facts.
@@ -168,33 +195,6 @@ fn shared_operand_leaf_pairs_with_policy(
                         .is_eq()
                         .then(Pairs::default),
                 );
-                continue;
-            }
-            if (a.variable().is_some() || a.read().is_some())
-                && (b.variable().is_some() || b.read().is_some())
-            {
-                let result = if let P::MemoryState(frame) = policy {
-                    let a_source = a.read_source().expect("selected atom");
-                    let b_source = b.read_source().expect("selected atom");
-                    if a_source == b_source {
-                        Some(Pairs::default())
-                    } else if frame && a.read().is_some() && b.read().is_some() {
-                        Some(
-                            Pairs::default().with_inserted(
-                                (left.id(), right.id()),
-                                (left.clone(), right.clone()),
-                            ),
-                        )
-                    } else {
-                        None
-                    }
-                } else {
-                    Some(
-                        Pairs::default()
-                            .with_inserted((left.id(), right.id()), (left.clone(), right.clone())),
-                    )
-                };
-                pairs.insert(key, result);
                 continue;
             }
             if let (Some(a), Some(b)) = (a.literal(), b.literal()) {

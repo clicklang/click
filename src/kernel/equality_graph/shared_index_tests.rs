@@ -95,11 +95,13 @@ fn scaled_offset_keys_and_congruence_retain_shared_operands() {
                 AddressOffset::int64_scaled(value, stride, ty == MachineIntegerType::UInt64)
             }
         };
-        let expression = |variable| OldMachineTerm::Binary {
-            format: ty,
-            op: crate::kernel::MachineBinaryOp::Add,
-            left: OldMachineTerm::var(Variable(variable)).into(),
-            right: OldMachineTerm::var(Variable(variable)).into(),
+        let expression = |variable| {
+            OldMachineTerm::written_binary(
+                ty,
+                crate::kernel::MachineBinaryOp::Add,
+                OldMachineTerm::var(Variable(variable)),
+                OldMachineTerm::var(Variable(variable)),
+            )
         };
         let left = offset(expression(991420), 4);
         let right = offset(expression(991421), 4);

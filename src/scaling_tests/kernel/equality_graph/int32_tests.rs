@@ -383,14 +383,7 @@ fn scalar_support_tracking_does_not_compare_unrelated_state_contents_across_aren
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn offset_premise_shallow_decision_and_forks_scale() {
-    let add = |v| {
-        binary_node!(
-            Int32,
-            Add,
-            Box::new(v),
-            Box::new(OldMachineTerm::constant(1))
-        )
-    };
+    let add = |v| binary_node!(Int32, Add, v, OldMachineTerm::constant(1));
     for size in [16u64, 64, 256, 512] {
         let _session = VerificationSession::enter();
         let mut parent = PureFactContext::new();

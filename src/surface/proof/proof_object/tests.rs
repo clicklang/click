@@ -6588,8 +6588,8 @@ fn pure_equality_refinement_solve_applies_one_rewrite_with_logarithmic_local_upd
         right: expression(binary_node!(
             Int32,
             Subtract,
-            Box::new(value),
-            Box::new(OldMachineTerm::constant(2)),
+            value,
+            OldMachineTerm::constant(2),
         )),
     };
     let lower = |surface: &SyntaxProposition| {
@@ -6684,8 +6684,8 @@ fn goal_term_equality_rewrite_ignores_unrelated_equality_buckets() {
             &binary_node!(
                 Int32,
                 Subtract,
-                Box::new(selected_term.clone()),
-                Box::new(OldMachineTerm::constant(1)),
+                selected_term.clone(),
+                OldMachineTerm::constant(1),
             ),
             &OldMachineTerm::constant(1),
         ),
@@ -6803,7 +6803,7 @@ fn goal_term_equality_rewrite_chain_shrinks_independently_of_unrelated_buckets()
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &binary_node!(Int32, Add, Box::new(left.clone()), Box::new(right.clone()),),
+            &binary_node!(Int32, Add, left.clone(), right.clone(),),
             &zero,
         ),
         true,
@@ -6938,8 +6938,8 @@ fn check_fixed_state_predecessor_solve(sizes: &[u32]) {
         left: expression(binary_node!(
             Int32,
             Subtract,
-            Box::new(value),
-            Box::new(OldMachineTerm::constant(1)),
+            value,
+            OldMachineTerm::constant(1),
         )),
         operator: ComparisonOperator::LessEqual,
         right: expression(upper),
@@ -7150,7 +7150,7 @@ fn fixed_state_arithmetic_rewrite_paths_ignore_unrelated_facts() {
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
-            &binary_node!(Int32, Add, Box::new(left), Box::new(right)),
+            &binary_node!(Int32, Add, left, right),
             &OldMachineTerm::constant(2),
         ),
         true,

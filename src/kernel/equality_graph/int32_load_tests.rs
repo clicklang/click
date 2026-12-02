@@ -154,8 +154,8 @@ fn widening_chains_are_related_with_constant_work_per_widening() {
         let mut widened = widen(read(0));
         let mut words = word(read(0));
         for index in 1..size {
-            widened = binary_node!(Int32, Add, Box::new(widened), Box::new(widen(read(index))));
-            words = binary_node!(UInt32, Add, Box::new(words), Box::new(word(read(index))));
+            widened = binary_node!(Int32, Add, widened, widen(read(index)));
+            words = binary_node!(UInt32, Add, words, word(read(index)));
         }
         let words = OldMachineTerm::sign_cast32(
             MachineIntegerType::UInt32,

@@ -182,18 +182,15 @@ mod tests {
             let remainder = machine(
                 ty,
                 match ty {
-                    MachineIntegerType::Int32 => binary_node!(
-                        Int32,
-                        Remainder,
-                        Box::new(word.clone()),
-                        Box::new(divisor.clone()),
+                    MachineIntegerType::Int32 => {
+                        binary_node!(Int32, Remainder, word.clone(), divisor.clone(),)
+                    }
+                    _ => OldMachineTerm::written_binary(
+                        MachineIntegerType::Int64,
+                        MachineBinaryOp::Remainder,
+                        word.clone(),
+                        divisor.clone(),
                     ),
-                    _ => OldMachineTerm::Binary {
-                        format: MachineIntegerType::Int64,
-                        op: MachineBinaryOp::Remainder,
-                        left: Box::new(word.clone()),
-                        right: Box::new(divisor.clone()),
-                    },
                 },
             );
             let observed = IntegerTerm::Machine(remainder.clone());
@@ -209,18 +206,15 @@ mod tests {
             let shifted = machine(
                 ty,
                 match ty {
-                    MachineIntegerType::Int32 => binary_node!(
-                        Int32,
-                        ShiftRight,
-                        Box::new(word.clone()),
-                        Box::new(OldMachineTerm::constant(3)),
+                    MachineIntegerType::Int32 => {
+                        binary_node!(Int32, ShiftRight, word.clone(), OldMachineTerm::constant(3),)
+                    }
+                    _ => OldMachineTerm::written_binary(
+                        MachineIntegerType::Int64,
+                        MachineBinaryOp::ShiftRight,
+                        word.clone(),
+                        OldMachineTerm::constant(3),
                     ),
-                    _ => OldMachineTerm::Binary {
-                        format: MachineIntegerType::Int64,
-                        op: MachineBinaryOp::ShiftRight,
-                        left: Box::new(word.clone()),
-                        right: Box::new(OldMachineTerm::constant(3)),
-                    },
                 },
             );
             assert_eq!(
@@ -241,14 +235,14 @@ mod tests {
     ) -> OldMachineTerm {
         match ty {
             MachineIntegerType::Int32 => {
-                binary_node!(Int32, Divide, Box::new(word), Box::new(divisor))
+                binary_node!(Int32, Divide, word, divisor)
             }
-            _ => OldMachineTerm::Binary {
-                format: MachineIntegerType::Int64,
-                op: MachineBinaryOp::Divide,
-                left: Box::new(word),
-                right: Box::new(divisor),
-            },
+            _ => OldMachineTerm::written_binary(
+                MachineIntegerType::Int64,
+                MachineBinaryOp::Divide,
+                word,
+                divisor,
+            ),
         }
     }
 
@@ -256,14 +250,14 @@ mod tests {
     fn a_signed_divisor_is_read_at_its_format() {
         // The word `0xfffffff8` is `-8` in `int32`, which bounds nothing,
         // though its unsigned reading is a large positive number.
-        let x = Box::new(OldMachineTerm::var(Variable(173_002)));
+        let x = OldMachineTerm::var(Variable(173_002));
         for divisor in [
             OldMachineTerm::constant(-8i32 as u32),
             OldMachineTerm::constant(0),
         ] {
             for word in [
-                binary_node!(Int32, Divide, x.clone(), Box::new(divisor.clone())),
-                binary_node!(Int32, Remainder, x.clone(), Box::new(divisor.clone())),
+                binary_node!(Int32, Divide, x.clone(), divisor.clone()),
+                binary_node!(Int32, Remainder, x.clone(), divisor.clone()),
             ] {
                 let value = machine(MachineIntegerType::Int32, word);
                 assert_eq!(operation_bound(&value, false), None);
@@ -278,7 +272,7 @@ mod tests {
                     Int32,
                     ShiftRight,
                     x.clone(),
-                    Box::new(OldMachineTerm::constant(amount)),
+                    OldMachineTerm::constant(amount),
                 ),
             );
             assert_eq!(operation_bound(&value, true), None);

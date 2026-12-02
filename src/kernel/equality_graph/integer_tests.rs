@@ -378,11 +378,13 @@ fn cited_mathematical_guards_share_native_and_retained_call_observations() {
             PureFunctionArgument::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)))
         }],
     };
-    let difference = |shared| OldMachineTerm::Binary {
-        format: M::UInt64,
-        op: crate::kernel::MachineBinaryOp::Subtract,
-        left: Box::new(call(shared, "guard_padded_length")),
-        right: Box::new(call(shared, "guard_decimal_length")),
+    let difference = |shared| {
+        OldMachineTerm::written_binary(
+            M::UInt64,
+            crate::kernel::MachineBinaryOp::Subtract,
+            call(shared, "guard_padded_length"),
+            call(shared, "guard_decimal_length"),
+        )
     };
     // The second shape exercises the shared graph's opaque If atom, whose
     // exact producer differs only in the pure-call argument representation.
@@ -429,11 +431,13 @@ fn narrow_call_bounds_preserve_retained_argument_observation_identity() {
             OldMachineTerm::var(Variable(982811)),
         ))],
     };
-    let subtract = |left, right| OldMachineTerm::Binary {
-        format: M::UInt64,
-        op: crate::kernel::MachineBinaryOp::Subtract,
-        left: Box::new(left),
-        right: Box::new(right),
+    let subtract = |left, right| {
+        OldMachineTerm::written_binary(
+            M::UInt64,
+            crate::kernel::MachineBinaryOp::Subtract,
+            left,
+            right,
+        )
     };
     let index = subtract(
         OldMachineTerm::var(Variable(982812)),

@@ -466,12 +466,7 @@ mod tests {
         OldMachineTerm::var(Variable(n))
     }
     fn sum(format: Ty) -> OldMachineTerm {
-        OldMachineTerm::Binary {
-            format,
-            op: Op::Add,
-            left: Box::new(variable(189201)),
-            right: Box::new(variable(189202)),
-        }
+        OldMachineTerm::written_binary(format, Op::Add, variable(189201), variable(189202))
     }
     fn shape(condition: StoredConditionTerm) -> (Ty, Relation, [OldMachineTerm; 2]) {
         let view = comparison(condition.producer_view()).unwrap();

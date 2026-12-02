@@ -36,7 +36,6 @@ impl WrittenArithmetic {
                     | WrittenWordSlot::SharedLeaf(..)
                     | WrittenWordSlot::Binary(..),
                 ) => Self::Leaves,
-                Some(WrittenWordSlot::Compound(word)) if word.is_leaf_arithmetic() => Self::Leaves,
                 Some(WrittenWordSlot::Compound(word)) if !word.has_written_source() => Self::Cast,
                 _ => Self::Source,
             },
@@ -71,38 +70,6 @@ impl StoredMachineUnary {
             written_child: OnceLock::new(),
             storage_key: OnceLock::new(),
         }))
-    }
-
-    pub(super) fn checked_output(root: &KernelTerm) -> Result<Self, &'static str> {
-        if root.0.key.0.known_machine_output {
-            return Ok(Self::from_root(root));
-        }
-        let mut pending = vec![root];
-        let mut visited = std::collections::HashSet::new();
-        while let Some(node) = pending.pop() {
-            if node.0.key.0.known_machine_output || !visited.insert(node.id()) {
-                continue;
-            }
-            match node.node() {
-                KernelTermNode::MachineBinary { arguments, .. } => {
-                    pending.extend(arguments.iter().rev())
-                }
-                KernelTermNode::MachineUnary { operand, .. }
-                | KernelTermNode::MachineCast { operand, .. } => pending.push(operand),
-                _ => {
-                    KernelTermExport::machine(node)?;
-                }
-            }
-        }
-        Ok(Self::from_root(root))
-    }
-
-    pub(super) fn written_syntax(&self) -> (bool, bool) {
-        let syntax = self.0.key.0.written_arithmetic;
-        (
-            syntax == WrittenArithmetic::Leaves,
-            syntax == WrittenArithmetic::Source,
-        )
     }
 
     pub(in crate::kernel) fn storage_key(&self) -> &ScalarStorageKey {
@@ -167,6 +134,39 @@ impl std::hash::Hash for StoredMachineUnary {
     }
 }
 
+impl KernelTermExport {
+    pub(super) fn check_written_operator(root: &KernelTerm) -> Result<(), &'static str> {
+        if root.0.key.0.known_machine_output {
+            return Ok(());
+        }
+        let mut pending = vec![root];
+        let mut visited = std::collections::HashSet::new();
+        while let Some(node) = pending.pop() {
+            if node.0.key.0.known_machine_output || !visited.insert(node.id()) {
+                continue;
+            }
+            match node.node() {
+                KernelTermNode::MachineBinary { arguments, .. } => {
+                    pending.extend(arguments.iter().rev())
+                }
+                KernelTermNode::MachineUnary { operand, .. }
+                | KernelTermNode::MachineCast { operand, .. } => pending.push(operand),
+                _ => {
+                    KernelTermExport::machine(node)?;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum WrittenOperatorImport {
+    Machine,
+    Arithmetic,
+    Retained,
+}
+
 impl KernelTermImport {
     /// Reinterpret a retained written operator for a numeric or partial arithmetic import.
     /// An old variable's declaration may resolve to a selected load only in this import.
@@ -174,7 +174,7 @@ impl KernelTermImport {
         &mut self,
         root: &KernelTerm,
         result: MachineIntegerType,
-        arithmetic_only: bool,
+        mode: WrittenOperatorImport,
     ) -> Option<KernelTerm> {
         use std::collections::HashMap;
         type Key = (u64, MachineIntegerType);
@@ -186,6 +186,9 @@ impl KernelTermImport {
                 continue;
             }
             let projected = match node.node() {
+                KernelTermNode::MachineUnary { .. } if mode == WrittenOperatorImport::Retained => {
+                    node.with_machine_observation_type(result)
+                }
                 KernelTermNode::MachineUnary {
                     format,
                     operator,
@@ -238,74 +241,35 @@ impl KernelTermImport {
                 }
                 _ => {
                     let output;
-                    let word = if let Some(input) = node.retained_machine_input() {
+                    let word = if let Some(input) = node
+                        .retained_machine_input()
+                        .or_else(|| node.written_machine_input())
+                        .or_else(|| node.machine_read_leaf())
+                    {
                         input
                     } else {
-                        output = KernelTermExport::machine(node).ok()?;
+                        output = match node.written_machine_atom() {
+                            Some(atom) => atom,
+                            None => KernelTermExport::machine(node).ok()?,
+                        };
                         &output
                     };
-                    if arithmetic_only {
-                        self.machine_arithmetic(result, word)?
-                    } else {
-                        self.machine(result, word)
+                    match mode {
+                        WrittenOperatorImport::Arithmetic => {
+                            self.machine_arithmetic(result, word)?
+                        }
+                        WrittenOperatorImport::Machine => self.machine(result, word),
+                        WrittenOperatorImport::Retained => KernelTerm::retained_machine_operand_in(
+                            self,
+                            result,
+                            MachineOperandView::Old(word),
+                        ),
                     }
                 }
             };
             memo.insert(key, projected);
         }
         memo.remove(&(root.id(), result))
-    }
-}
-
-impl KernelTerm {
-    /// Move the written binary and unary operands into typed nodes. Other families retain
-    /// their exact written field, including any selected read or unsized argument slot.
-    pub(in crate::kernel) fn written_operator_operand(
-        result: MachineIntegerType,
-        word: OldMachineTerm,
-    ) -> Self {
-        enum Frame {
-            Visit(MachineIntegerType, OldMachineTerm),
-            Build(MachineIntegerType, MachineIntegerType, MachineBinaryOp),
-        }
-        let mut pending = vec![Frame::Visit(result, word)];
-        let mut values = Vec::new();
-        while let Some(frame) = pending.pop() {
-            match frame {
-                Frame::Visit(
-                    result,
-                    OldMachineTerm::Binary {
-                        format,
-                        op,
-                        left,
-                        right,
-                    },
-                ) => {
-                    let right_format =
-                        MachineOperandView::from(right.as_ref()).binary_right_format(op, format);
-                    pending.push(Frame::Build(result, format, op));
-                    pending.push(Frame::Visit(right_format, *right));
-                    pending.push(Frame::Visit(format, *left));
-                }
-                Frame::Visit(result, OldMachineTerm::RetainedUnary(unary)) => {
-                    values.push(unary.root().with_machine_observation_type(result));
-                }
-                Frame::Visit(result, leaf) => {
-                    values.push(Self::owned_written_machine_operand(result, leaf))
-                }
-                Frame::Build(result, format, op) => {
-                    let right = values.pop().expect("right binary operand");
-                    let left = values.pop().expect("left binary operand");
-                    values.push(Self::machine_binary_shared_as(
-                        result,
-                        format,
-                        op,
-                        [left, right],
-                    ));
-                }
-            }
-        }
-        values.pop().expect("written operand")
     }
 }
 

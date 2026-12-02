@@ -3685,8 +3685,8 @@ mod tests {
                     &binary_node!(
                         Int32,
                         Add,
-                        Box::new(OldMachineTerm::var(Variable(988001))),
-                        Box::new(OldMachineTerm::constant(1)),
+                        OldMachineTerm::var(Variable(988001)),
+                        OldMachineTerm::constant(1),
                     ),
                 ]
                 .map(MachineOperandView::Old),
@@ -4079,12 +4079,7 @@ mod tests {
     fn deep_bitvector_tree_is_bounded() {
         let mut value = OldMachineTerm::constant(1);
         for _ in 0..128 {
-            value = binary_node!(
-                Int32,
-                Add,
-                Box::new(value),
-                Box::new(OldMachineTerm::constant(1))
-            );
+            value = binary_node!(Int32, Add, value, OldMachineTerm::constant(1));
         }
         let rendered = render_proposition(&Proposition::Equal(
             Term::Bitvector32(value.into()),

@@ -16,12 +16,12 @@ fn loaded_fact_of_format(
 ) -> Proposition {
     crate::kernel::reasoning::prepare_memory_variable_index(memory.as_ref());
     let left = OldMachineTerm::var(binder);
-    let right = OldMachineTerm::Binary {
+    let right = OldMachineTerm::written_binary(
         format,
-        op: MachineBinaryOp::Subtract,
-        left: Box::new(OldMachineTerm::var(Variable(910_001))),
-        right: Box::new(OldMachineTerm::var(Variable(910_002))),
-    };
+        MachineBinaryOp::Subtract,
+        OldMachineTerm::var(Variable(910_001)),
+        OldMachineTerm::var(Variable(910_002)),
+    );
     let guard = if shared {
         crate::kernel::IntegerComparisonOperator::LessThan.written(
             IntegerTerm::from_machine(format, left).unwrap().into(),

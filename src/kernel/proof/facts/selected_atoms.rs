@@ -373,12 +373,12 @@ mod tests {
             ))],
         };
         let call_atom = bitvector_equality_atom_key(&call).expect("opaque call atom");
-        let native = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(call),
-            right: Box::new(OldMachineTerm::constant(1)),
-        };
+        let native = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            call,
+            OldMachineTerm::constant(1),
+        );
         let machine = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, native);
         assert!(machine.shared_operand().is_some());
         let mut atoms = BTreeSet::new();
@@ -411,17 +411,17 @@ mod tests {
             ))
             .into(),
         };
-        let native = OldMachineTerm::Binary {
-            format: MachineIntegerType::Int32,
-            op: MachineBinaryOp::Add,
-            left: Box::new(OldMachineTerm::var(load)),
-            right: Box::new(OldMachineTerm::Binary {
-                format: MachineIntegerType::Int32,
-                op: MachineBinaryOp::Multiply,
-                left: Box::new(conversion),
-                right: Box::new(OldMachineTerm::uint32_constant(7)),
-            }),
-        };
+        let native = OldMachineTerm::written_binary(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Add,
+            OldMachineTerm::var(load),
+            OldMachineTerm::written_binary(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Multiply,
+                conversion,
+                OldMachineTerm::uint32_constant(7),
+            ),
+        );
         let machine = SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, native.clone());
         assert!(machine.shared_operand().is_some());
         let mut expected = BTreeSet::new();

@@ -945,12 +945,8 @@ mod tests {
         for ty in [MachineIntegerType::Int32, MachineIntegerType::Int64] {
             let x = OldMachineTerm::var(Variable(995701));
             let y = OldMachineTerm::var(Variable(995702));
-            let quotient = OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Divide,
-                left: x.clone().into(),
-                right: y.clone().into(),
-            };
+            let quotient =
+                OldMachineTerm::written_binary(ty, MachineBinaryOp::Divide, x.clone(), y.clone());
             let observed = IntegerTerm::from_machine(ty, quotient).unwrap();
             let dividend = IntegerTerm::from_machine(ty, x.clone()).unwrap();
             let divisor = IntegerTerm::from_machine(ty, y.clone()).unwrap();
@@ -1239,12 +1235,12 @@ mod tests {
     fn native_binary(ty: MachineIntegerType, op: MachineBinaryOp, count: i32) -> IntegerTerm {
         IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
             ty,
-            OldMachineTerm::Binary {
-                format: ty,
+            OldMachineTerm::written_binary(
+                ty,
                 op,
-                left: Box::new(OldMachineTerm::var(Variable(995710))),
-                right: Box::new(OldMachineTerm::constant(count as u32)),
-            },
+                OldMachineTerm::var(Variable(995710)),
+                OldMachineTerm::constant(count as u32),
+            ),
         ))
     }
     #[test]

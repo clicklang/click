@@ -2972,12 +2972,12 @@ fn branch_interface_comparisons_retain_exact_shared_source_authority() {
     ] {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = |id| OldMachineTerm::var(Variable(id));
-        let expression = OldMachineTerm::Binary {
+        let expression = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Add,
-            left: Box::new(variable(919001)),
-            right: Box::new(variable(919002)),
-        };
+            MachineBinaryOp::Add,
+            variable(919001),
+            variable(919002),
+        );
         let root = KernelTermImport::default()
             .machine_arithmetic(format, &expression)
             .unwrap();

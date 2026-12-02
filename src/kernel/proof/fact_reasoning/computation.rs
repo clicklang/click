@@ -1296,7 +1296,7 @@ fn collect_machine_affine_atoms(
     match (term, wide) {
         (binary_term!(Int32, Add, left, right), false)
         | (
-            OldMachineTerm::Binary {
+            OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Add,
                 left,
@@ -1305,7 +1305,7 @@ fn collect_machine_affine_atoms(
             true,
         )
         | (
-            OldMachineTerm::Binary {
+            OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Add,
                 left,
@@ -1318,7 +1318,7 @@ fn collect_machine_affine_atoms(
         }
         (binary_term!(Int32, Subtract, left, right), false)
         | (
-            OldMachineTerm::Binary {
+            OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Subtract,
                 left,
@@ -1327,7 +1327,7 @@ fn collect_machine_affine_atoms(
             true,
         )
         | (
-            OldMachineTerm::Binary {
+            OldMachineTerm::RetainedBinary {
                 format: MachineIntegerType::UInt64,
                 op: MachineBinaryOp::Subtract,
                 left,

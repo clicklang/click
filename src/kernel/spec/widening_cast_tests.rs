@@ -29,12 +29,7 @@ fn retained_widening_casts_match_native_terms_at_every_supported_width() {
             let mut operands = vec![
                 variable.clone(),
                 OldMachineTerm::opaque_conversion("widen_boundary", variable.clone()),
-                OldMachineTerm::Binary {
-                    format: source,
-                    op: MachineBinaryOp::Add,
-                    left: Box::new(variable.clone()),
-                    right: Box::new(one),
-                },
+                OldMachineTerm::written_binary(source, MachineBinaryOp::Add, variable.clone(), one),
             ];
             for value in [
                 0.into(),

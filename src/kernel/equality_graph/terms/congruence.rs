@@ -101,24 +101,22 @@ pub(in crate::kernel::equality_graph) enum ConditionKind {
 /// Shared classification for registration and the opaque-atom lookup fast path.
 /// An expression with indexed operands must never be queried as an opaque atom.
 pub(in crate::kernel::equality_graph) fn has_machine_operands(term: &T) -> bool {
-    term.as_binary().is_some_and(|(op, _, _)| !op.is_float())
-        || term
-            .as_unary()
-            .is_some_and(|(op, _)| !matches!(op, U::Float32Negate | U::Float64Negate))
-        || matches!(
-            term,
-            T::ClickFunctionApplication { .. }
-                | T::PureApplicationCount(_)
-                | T::IntegerToMachine { .. }
-                | T::MemoryLoad(..)
-        )
-        || matches!(term, T::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable()))
+    matches!(
+        term,
+        T::RetainedBinary { .. }
+            | T::RetainedUnary(_)
+            | T::Cast { .. }
+            | T::ClickFunctionApplication { .. }
+            | T::PureApplicationCount(_)
+            | T::IntegerToMachine { .. }
+            | T::MemoryLoad(..)
+    ) || matches!(term, T::RetainedVariable(variable) if crate::kernel::is_load_variable(variable.variable()))
 }
 
 /// A local wrapping identity used only by the comparison graph. Literal
 /// matching examines two operation roots and leaves their source terms intact.
 fn add_sub_cancel_operand(term: &T) -> Option<&T> {
-    let T::Binary {
+    let T::RetainedBinary {
         format,
         op,
         left,
@@ -130,32 +128,28 @@ fn add_sub_cancel_operand(term: &T) -> Option<&T> {
     if !matches!(format.format().bits(), 32 | 64) {
         return None;
     }
-    let T::Binary {
-        format: inner_format,
-        op: inner_op,
-        left: base,
-        right: added,
-    } = left.as_ref()
-    else {
-        return None;
-    };
-    (format == inner_format
-        && matches!(
+    let view = crate::kernel::MachineOperandView::Shared(left.root());
+    let (inner_format, inner_op, [_, added]) = view.binary()?;
+    if *format != inner_format
+        || !matches!(
             (op, inner_op),
             (MachineBinaryOp::Add, MachineBinaryOp::Subtract)
                 | (MachineBinaryOp::Subtract, MachineBinaryOp::Add)
         )
-        && matches!(
-            added.as_ref().written_literal_bits(),
-            Some((
-                crate::kernel::MachineIntegerType::Int32
-                    | crate::kernel::MachineIntegerType::UInt32,
-                _
-            )) | Some((crate::kernel::MachineIntegerType::Int64, _))
-                | Some((crate::kernel::MachineIntegerType::UInt64, _))
-        )
-        && added == right)
-        .then_some(base.as_ref())
+    {
+        return None;
+    }
+    let literal = added.written_literal_bits()?;
+    if !matches!(literal.0.format().bits(), 32 | 64)
+        || crate::kernel::MachineOperandView::Shared(right.root()).written_literal_bits()
+            != Some(literal)
+    {
+        return None;
+    }
+    let T::RetainedBinary { left: base, .. } = left.written() else {
+        return None;
+    };
+    Some(base.written())
 }
 
 impl TermClasses {
@@ -964,7 +958,7 @@ impl TermClasses {
                     // Structural arithmetic stays intact in logical terms.
                     // Register its total word identities only for comparison.
                     if wide
-                        && let T::Binary {
+                        && let T::RetainedBinary {
                             format,
                             op,
                             left,

@@ -855,12 +855,12 @@ fn strict_literal_remainder_bound_known_work_ignores_context_growth() {
                 true,
             )
         };
-        let remainder = OldMachineTerm::Binary {
+        let remainder = OldMachineTerm::written_binary(
             format,
-            op: MachineBinaryOp::Remainder,
-            left: Box::new(dividend.clone()),
-            right: Box::new(OldMachineTerm::uint64_constant(1000)),
-        };
+            MachineBinaryOp::Remainder,
+            dividend.clone(),
+            OldMachineTerm::uint64_constant(1000),
+        );
         let facts = (0..size)
             .flat_map(|index| {
                 [
@@ -919,12 +919,12 @@ fn unsigned_remainder_dividend_bound_known_work_ignores_context_growth() {
         };
         let goal = relation(
             CompareRelation::LessEqual,
-            OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Remainder,
-                left: Box::new(dividend.clone()),
-                right: Box::new(divisor.clone()),
-            },
+            OldMachineTerm::written_binary(
+                ty,
+                MachineBinaryOp::Remainder,
+                dividend.clone(),
+                divisor.clone(),
+            ),
             dividend,
         );
         let facts = (0..size)
@@ -986,12 +986,7 @@ fn signed_quotient_sign_known_work_ignores_context_growth() {
         let goal = relation(
             CompareRelation::LessEqual,
             zero.clone(),
-            OldMachineTerm::Binary {
-                format: ty,
-                op: MachineBinaryOp::Divide,
-                left: Box::new(n.clone()),
-                right: Box::new(d.clone()),
-            },
+            OldMachineTerm::written_binary(ty, MachineBinaryOp::Divide, n.clone(), d.clone()),
             true,
         );
         let mut facts = vec![
@@ -1457,12 +1452,12 @@ fn known_compound_comparison_work_is_linear_in_selected_clauses() {
         let clause = |id: u64, shared| {
             let leaf = |bound| {
                 let native = StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Binary {
-                        format: crate::kernel::MachineIntegerType::Int32,
-                        op: crate::kernel::MachineBinaryOp::Add,
-                        left: Box::new(OldMachineTerm::var(Variable(989_000 + id))),
-                        right: Box::new(OldMachineTerm::constant(1)),
-                    },
+                    OldMachineTerm::written_binary(
+                        crate::kernel::MachineIntegerType::Int32,
+                        crate::kernel::MachineBinaryOp::Add,
+                        OldMachineTerm::var(Variable(989_000 + id)),
+                        OldMachineTerm::constant(1),
+                    ),
                     OldMachineTerm::constant(bound),
                 );
                 Proposition::condition_is(

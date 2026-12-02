@@ -880,25 +880,27 @@ impl KernelTerm {
             _ => root.written_machine_atom(),
         };
         match self.node() {
-            KernelTermNode::MachineUnary {
-                format,
-                operator,
-                operand,
-            } => Some(OldMachineTerm::written_unary(
-                *format,
-                *operator,
-                atom(operand)?,
-            )),
+            KernelTermNode::MachineUnary { operand, .. }
+                if self.0.key.0.known_machine_output || atom(operand).is_some() =>
+            {
+                Some(OldMachineTerm::RetainedUnary(
+                    StoredMachineUnary::from_root(self),
+                ))
+            }
             KernelTermNode::MachineBinary {
                 format,
                 operator,
                 arguments: [left, right],
-            } => Some(OldMachineTerm::Binary {
-                format: *format,
-                op: *operator,
-                left: Box::new(atom(left)?),
-                right: Box::new(atom(right)?),
-            }),
+            } if self.0.key.0.known_machine_output
+                || (atom(left).is_some() && atom(right).is_some()) =>
+            {
+                Some(OldMachineTerm::RetainedBinary {
+                    format: *format,
+                    op: *operator,
+                    left: StoredBinaryOperand::new(left.clone()),
+                    right: StoredBinaryOperand::new(right.clone()),
+                })
+            }
             _ => atom(self),
         }
     }

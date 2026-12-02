@@ -8298,7 +8298,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 ),
                 (false, MachineIntegerType::Int64 | MachineIntegerType::UInt64) => (
                     [left, right].into_iter().find_map(|term| {
-                        let OldMachineTerm::Binary {
+                        let OldMachineTerm::RetainedBinary {
                             op: crate::kernel::MachineBinaryOp::BitwiseAnd,
                             left,
                             right,
