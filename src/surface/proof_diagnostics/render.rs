@@ -19,7 +19,7 @@ use crate::kernel::{
     BitvectorComparisonOp, BooleanOperandView, MachineCastSpelling, MachineOperandView,
     StoredConditionTerm, WrittenMachineLeaf,
 };
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::{CompareRelation, KernelMemoryRead, LoadKind, MachineIntegerType};
 use crate::kernel::{OffsetTree as _, OffsetView};
 use crate::surface::ParameterBinding;
 use std::collections::{BTreeMap, HashMap};
@@ -72,7 +72,7 @@ pub(crate) struct MemoryStateLabels {
     recorded_states: Option<crate::surface::RecordedStates>,
     source_names: HashMap<Variable, String>,
     /// Exact structural reads held by source locals or recorded states.
-    source_read_names: HashMap<OldMachineTerm, String>,
+    source_read_names: HashMap<(KernelMemoryRead, LoadKind), String>,
     source_types: HashMap<Variable, crate::kernel::ProgramType>,
     anonymous_names: HashMap<Variable, String>,
     /// How many placeholders (`<unnamed A>`, `<pointer A>`, `<state A>`)
@@ -233,7 +233,7 @@ impl MemoryStateLabels {
             let crate::kernel::ProgramExpression::Value(value) = argument else {
                 continue;
             };
-            if let crate::kernel::ProgramValue::Pointer(pointer) = value {
+            if let Some(pointer) = value.value().pointer() {
                 let name =
                     crate::surface::surface_parameter_binding(parameter.binding_name()).to_string();
                 // A Rust slice parameter is one slice: its data pointer is
@@ -251,37 +251,30 @@ impl MemoryStateLabels {
                     labels.immutable_pointer_name(pointer.address(), &name);
                 }
             }
-            let term = match value.numeric_value() {
-                crate::kernel::ProgramValue::Bool(term)
-                | crate::kernel::ProgramValue::Int8(term)
-                | crate::kernel::ProgramValue::Int16(term)
-                | crate::kernel::ProgramValue::Int32(term)
-                | crate::kernel::ProgramValue::UInt8(term)
-                | crate::kernel::ProgramValue::UInt16(term)
-                | crate::kernel::ProgramValue::UInt32(term)
-                | crate::kernel::ProgramValue::Int64(term)
-                | crate::kernel::ProgramValue::UInt64(term)
-                | crate::kernel::ProgramValue::Float32(term)
-                | crate::kernel::ProgramValue::Float64(term) => term,
-                _ => continue,
+            let numeric = value.retained().numeric_value();
+            let word = match numeric.value().written_machine() {
+                Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
+                Some(_) => continue,
+                None => match numeric.old_form() {
+                    crate::kernel::ProgramValue::Bool(term)
+                    | crate::kernel::ProgramValue::Float32(term)
+                    | crate::kernel::ProgramValue::Float64(term) => MachineOperandView::Old(term),
+                    _ => continue,
+                },
             };
-            if matches!(widened_word(term), OldMachineTerm::MemoryLoad(..)) {
-                labels
-                    .source_read_names
-                    .entry(widened_word(term).clone())
-                    .or_insert_with(|| {
-                        crate::surface::diagnostics::rust_variable_spelling(parameter.name())
-                            .unwrap_or_else(|| parameter.name().to_string())
-                    });
+            let word = word
+                .narrow_widening32_operand()
+                .map_or(word, |(_, child)| child);
+            let name = || {
+                crate::surface::diagnostics::rust_variable_spelling(parameter.name())
+                    .unwrap_or_else(|| parameter.name().to_string())
+            };
+            if let Some(cell) = word.written_cell() {
+                labels.source_read_names.entry(cell).or_insert_with(name);
             }
-            if let Some(variable) = diagnostic_machine_binder(widened_word(term).into()) {
-                let variable = &variable;
-                labels.source_name(
-                    *variable,
-                    crate::surface::diagnostics::rust_variable_spelling(parameter.name())
-                        .unwrap_or_else(|| parameter.name().to_string()),
-                );
-                labels.source_types.insert(*variable, value.program_type());
+            if let Some(variable) = diagnostic_machine_binder(word) {
+                labels.source_name(variable, name());
+                labels.source_types.insert(variable, value.program_type());
             }
         }
         labels.naming = Some(std::sync::Arc::new((
@@ -834,13 +827,14 @@ impl MemoryStateLabels {
         }
     }
 
-    pub(crate) fn fallback_read_name(&mut self, read: &OldMachineTerm, name: String) {
-        self.source_read_names.entry(read.clone()).or_insert(name);
+    pub(crate) fn fallback_read_name(&mut self, read: (KernelMemoryRead, LoadKind), name: String) {
+        self.source_read_names.entry(read).or_insert(name);
     }
 
     fn source_read_name_for(&self, read: &OldMachineTerm) -> Option<&str> {
+        let cell = MachineOperandView::Old(read).written_cell()?;
         self.source_read_names
-            .get(read)
+            .get(&cell)
             .map(String::as_str)
             .filter(|name| name.len() <= 256)
     }
@@ -1070,6 +1064,17 @@ pub(crate) fn renders_exactly(proposition: &Proposition, labels: &MemoryStateLab
 }
 
 impl MemoryStateLabels {
+    /// Whether source rendering can start from this site's original names.
+    /// These are the report-local namespaces the source printer can extend.
+    pub(in crate::surface) fn has_fresh_source_labels(&self) -> bool {
+        !typed_notation()
+            && self.placeholders == 0
+            && self.anonymous_names.is_empty()
+            && self.unnamed_points.is_empty()
+            && self.unknown_states.is_empty()
+            && self.unnamed_pointers.is_empty()
+    }
+
     pub(super) fn count_placeholder(&mut self) {
         self.placeholders += 1;
     }
@@ -1679,6 +1684,15 @@ pub(crate) fn render_integer_term_labeled(
     surface::integer(term, labels)
 }
 
+/// Describe a captured compound word with the Surface printer's binder and point scopes.
+pub(in crate::surface) fn render_machine_word(
+    word: MachineOperandView<'_>,
+    format: MachineIntegerType,
+    binding: ParameterBinding<'_>,
+) -> String {
+    surface::source_machine_word(word, format, &mut MemoryStateLabels::naming(binding))
+}
+
 /// One C value in source syntax, under the report's labels.
 pub(crate) fn render_program_value_labeled(
     value: &crate::kernel::ProgramValue,
@@ -1803,12 +1817,12 @@ impl Renderer<'_> {
                 self.fmt(format_args!("volatile-{operation}-event#{}(", event.id.0));
                 self.pointer(&event.pointer);
                 self.push(", ");
-                self.cvalue(event.value.old_form());
+                self.stored_cvalue(&event.value);
                 self.push(")");
             }
             Proposition::Equal(left, right) => self.binary_term(left, " = ", right),
             Proposition::SequenceMembership { element, .. } => {
-                self.cvalue(element.old_form());
+                self.stored_cvalue(element);
                 self.push(" in sequence(<bounded opaque value>)");
             }
             Proposition::ConditionIs(condition, value) => {
@@ -1910,7 +1924,7 @@ impl Renderer<'_> {
                 } else {
                     ", bytes:uint32="
                 });
-                self.bitvector(bytes.old_form());
+                self.bitvector_operand(bytes.operand_view());
                 self.push(")");
             }
             Proposition::MemoryCanStore {
@@ -2118,7 +2132,7 @@ impl Renderer<'_> {
             Term::Bitvector32(v) => self.bitvector_operand(v.operand_view()),
             Term::Integer(i) => self.integer(i.old_form()),
             Term::PointerOffset(o) => self.offset(o.old_form(), 0),
-            Term::ProgramValue(v) => self.cvalue(v.old_form()),
+            Term::ProgramValue(v) => self.stored_cvalue(v),
             Term::ArrayReadPoint(point) => self.memory(point.memory()),
             Term::ExecutionState(s) => self.state(s),
             Term::Sequence(_) => self.push("sequence(<bounded opaque value>)"),
@@ -3119,7 +3133,7 @@ impl Renderer<'_> {
                     if index > 0 {
                         self.push(", ");
                     }
-                    self.bitvector(hole.old_form());
+                    self.bitvector_operand(hole.operand_view());
                 }
                 self.push("])");
             }
@@ -3143,6 +3157,16 @@ impl Renderer<'_> {
         self.push("state(");
         self.memory(state.memory());
         self.push(")");
+    }
+    fn stored_cvalue(&mut self, value: &crate::kernel::StoredProgramValue) {
+        if let Some((format, word)) = value.value().written_machine() {
+            self.push(format.name());
+            self.push("(");
+            self.bitvector_operand(word);
+            self.push(")");
+        } else {
+            self.cvalue(value.old_form());
+        }
     }
     fn cvalue(&mut self, value: &crate::kernel::ProgramValue) {
         match value.numeric_value() {
@@ -3230,7 +3254,7 @@ impl Renderer<'_> {
     }
     fn outcome(&mut self, outcome: &ExpressionOutcome<crate::kernel::StoredProgramValue>) {
         match outcome {
-            ExpressionOutcome::Value(value) => self.cvalue(value.old_form()),
+            ExpressionOutcome::Value(value) => self.stored_cvalue(value),
             ExpressionOutcome::UndefinedBehavior(_) => self.push("undefined-behavior"),
             ExpressionOutcome::RuntimeError(_) => self.push("runtime-error"),
         }
@@ -3287,6 +3311,61 @@ mod tests {
     use super::render_internal_proposition_labeled as render_proposition_labeled;
     use super::*;
     use crate::kernel::SharedIntegerTerm;
+
+    #[test]
+    fn diagnostic_read_names_follow_each_written_declaration() {
+        use crate::kernel::{
+            AddressBase, LocalBindingId, LocalFunctionId, LocalStorageInstance, ProgramPoint,
+            ProgramType, VerificationSession,
+        };
+        for order in [[0, 1], [1, 0]] {
+            let _session = VerificationSession::enter();
+            let names = ["first", "second"];
+            let addresses = [
+                (names[0], ProgramType::Int32),
+                (names[1], ProgramType::Int64),
+            ]
+            .map(|(name, ty)| {
+                let binding = LocalBindingId::new(
+                    LocalFunctionId::new(None, "labels".into()),
+                    false,
+                    0,
+                    Some(name.into()),
+                );
+                binding.initialize_program_type(ty);
+                Address::new(
+                    AddressBase::AutomaticLocal {
+                        binding,
+                        instance: LocalStorageInstance::Implicit,
+                    },
+                    AddressOffset::constant(0),
+                )
+            });
+            assert_eq!(addresses[0], addresses[1]);
+            let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+            let mut labels = MemoryStateLabels::default();
+            for i in order {
+                labels.fallback_read_name(
+                    (
+                        KernelMemoryRead::at(point.clone(), &addresses[i]),
+                        LoadKind::Int32,
+                    ),
+                    names[i].into(),
+                );
+            }
+            for i in [0, 1] {
+                let cell = KernelMemoryRead::at(point.clone(), &addresses[i]);
+                assert_eq!(
+                    labels.source_read_name_for(&cell.written_scalar(LoadKind::Int32)),
+                    Some(names[i])
+                );
+                assert_eq!(
+                    labels.source_read_name_for(&cell.written_scalar(LoadKind::Bits64)),
+                    None
+                );
+            }
+        }
+    }
 
     #[test]
     fn old_projected_reads_keep_the_recorded_point_without_out_of_scope_values() {

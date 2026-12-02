@@ -130,7 +130,7 @@ pub(super) fn collect_equality_capture_variables(
 
 pub(super) fn equality_scope_summary(
     root: &KernelTerm,
-    summaries: &mut HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut result = IntegerScopeSummary::default();
     visit_equality_inputs(root, |input| match input {
@@ -257,19 +257,19 @@ pub(super) fn collect_addresses_with_summaries<'a>(
 
 pub(crate) fn address_scope_summary(
     address: &SharedAddress,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     addresses_scope_summary(std::iter::once(address), summaries)
 }
 pub(crate) fn pointer_scope_summary(
     pointer: &SharedPointer,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     addresses_scope_summary(pointer.addresses(), summaries)
 }
 pub(super) fn addresses_scope_summary<'a>(
     addresses: impl IntoIterator<Item = &'a SharedAddress>,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut result = IntegerScopeSummary::default();
     visit_components(addresses, |component| match component {

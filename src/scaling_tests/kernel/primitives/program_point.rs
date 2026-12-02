@@ -718,7 +718,7 @@ fn a_static_scalar_entry_version_ignores_disjoint_call_ranges_in_its_block() {
             .program_point()
             .unwritten_static_scalar_version(&cell, ProgramType::Int32)
     };
-    let read = ProgramExpression::Load(Box::new(ProgramExpression::Value(
+    let read = ProgramExpression::Load(Box::new(ProgramExpression::value(
         ProgramValue::typed_pointer(cell.clone(), ProgramType::Int32Pointer),
     )));
     let mut samples = Vec::new();

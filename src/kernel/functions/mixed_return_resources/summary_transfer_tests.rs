@@ -342,7 +342,7 @@ fn verified_pointer_output_frames_without_a_geometric_recipe() {
     let paths = execute_program_function_call_paths(
         &state,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(p))],
+        &[ProgramExpression::value(ProgramValue::pointer(p))],
         &PureFactContext::new(),
         ExecutionContext::apply_verified_rules(&env),
         &mut ExecutionBudget::new(),

@@ -39,7 +39,7 @@ fn normal_evidence_completes_only_exhausted_void_function_source() {
         let body = if tail {
             ProgramStatement::seq(
                 Arc::new(statement.clone()),
-                Arc::new(ProgramStatement::Return(ProgramExpression::Value(
+                Arc::new(ProgramStatement::Return(ProgramExpression::value(
                     ProgramValue::Void,
                 ))),
             )

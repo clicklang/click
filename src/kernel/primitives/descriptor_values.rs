@@ -16,7 +16,7 @@ impl From<OldMachineTerm> for StoredMachineTerm {
 }
 impl From<u32> for StoredMachineTerm {
     fn from(value: u32) -> Self {
-        OldMachineTerm::constant(value).into()
+        Self(ExecutionValue::Shared(KernelTerm::int32_literal(value)).into())
     }
 }
 impl StoredMachineTerm {
@@ -36,37 +36,28 @@ impl StoredMachineTerm {
     }
 
     pub(crate) fn new(ty: MachineIntegerType, value: OldMachineTerm) -> Self {
-        let value = match ty {
-            MachineIntegerType::Int8 => ProgramValue::Int8(value),
-            MachineIntegerType::UInt8 => ProgramValue::UInt8(value),
-            MachineIntegerType::Int16 => ProgramValue::Int16(value),
-            MachineIntegerType::UInt16 => ProgramValue::UInt16(value),
-            MachineIntegerType::Int32 => ProgramValue::Int32(value),
-            MachineIntegerType::UInt32 => ProgramValue::UInt32(value),
-            MachineIntegerType::Int64 => ProgramValue::Int64(value),
-            MachineIntegerType::UInt64 => ProgramValue::UInt64(value),
-            MachineIntegerType::Int128 => ProgramValue::Int128(value),
-            MachineIntegerType::UInt128 => ProgramValue::UInt128(value),
-        };
-        Self::from_value(value.into()).expect("machine descriptor")
+        Self::from_value(crate::kernel::wrap_exact_machine_value(ty, value).into())
+            .expect("machine descriptor")
     }
     pub(crate) fn from_value(value: ExecutionValue) -> Option<Self> {
         match value {
             ExecutionValue::Shared(root) => Self::from_root(root),
-            ExecutionValue::Native(value @ (crate::kernel::integer_c_value!(_))) => {
-                if let crate::kernel::integer_c_value!(
-                    OldMachineTerm::PureApplicationCount(ref application)
-                ) = value
-                {
-                    let format = MachineIntegerType::from_program_type(value.program_type())?;
+            ExecutionValue::Native(value) => {
+                let (crate::kernel::integer_c_value!(word)) = &value else {
+                    return None;
+                };
+                let format = MachineIntegerType::from_program_type(value.program_type())?;
+                if let OldMachineTerm::PureApplicationCount(application) = word {
                     return Self::from_root(
                         KernelTerm::application_count(application)
                             .with_machine_observation_type(format),
                     );
                 }
+                if let Some(root) = KernelTerm::from_written_machine_leaf(format, word) {
+                    return Self::from_root(root);
+                }
                 Some(Self(value.into()))
             }
-            ExecutionValue::Native(_) => None,
         }
     }
     pub(crate) fn as_const(&self) -> Option<u32> {
@@ -144,11 +135,23 @@ impl PartialOrd for StoredMachineTerm {
 }
 impl Ord for StoredMachineTerm {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
-        if let (Some(left), Some(right)) = (
+        use WrittenMachineLeaf::{Literal, Variable};
+        match (
             self.0.written_machine_leaf(),
             other.0.written_machine_leaf(),
         ) {
-            return left.cmp(&right);
+            (Some(left), Some(right)) => return left.cmp(&right),
+            (Some(Literal(..) | Variable(_)), None)
+                if other.root().is_none() || other.operand_view().binary().is_some() =>
+            {
+                return std::cmp::Ordering::Less;
+            }
+            (None, Some(Literal(..) | Variable(_)))
+                if self.root().is_none() || self.operand_view().binary().is_some() =>
+            {
+                return std::cmp::Ordering::Greater;
+            }
+            _ => {}
         }
         match (self.root(), other.root()) {
             (None, None) => self.old_form().cmp(other.old_form()),
@@ -160,9 +163,13 @@ impl Ord for StoredMachineTerm {
 impl std::hash::Hash for StoredMachineTerm {
     fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
         if let Some(leaf) = self.0.written_machine_leaf() {
-            return crate::kernel::execution_value::storage_keys::ScalarAtom::written(leaf).hash(h);
+            crate::kernel::execution_value::storage_keys::ScalarAtom::written(leaf).hash(h);
+        } else if !self
+            .root()
+            .is_some_and(|root| root.hash_leaf_binary_as_word(h))
+        {
+            self.old_form().hash(h);
         }
-        self.old_form().hash(h);
     }
 }
 
@@ -216,6 +223,40 @@ mod tests {
     }
 
     #[test]
+    fn hashing_a_quantity_addition_keeps_both_written_leaves_on_their_roots() {
+        let _session = crate::kernel::VerificationSession::enter();
+        fn hash(word: &impl Hash) -> u64 {
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            word.hash(&mut h);
+            h.finish()
+        }
+        let format = MachineIntegerType::Int32;
+        let variable = OldMachineTerm::Variable(Variable(10994061));
+        let literal = OldMachineTerm::uint32_constant(u32::MAX);
+        for (left, right) in [(variable.clone(), literal.clone()), (literal, variable)] {
+            let native = OldMachineTerm::Binary {
+                op: MachineBinaryOp::Add,
+                format,
+                left: Box::new(left.clone()),
+                right: Box::new(right.clone()),
+            };
+            let root = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [
+                    KernelTerm::from_written_machine_leaf(format, &left).unwrap(),
+                    KernelTerm::from_written_machine_leaf(format, &right).unwrap(),
+                ],
+            );
+            let field = StoredMachineTerm::from_root(root.clone()).unwrap();
+            let before = KernelTermExport::machine_export_count();
+            assert_eq!(hash(&field), hash(&native));
+            assert_eq!(KernelTermExport::machine_export_count(), before);
+            assert!(!root.has_cached_native_argument());
+        }
+    }
+
+    #[test]
     fn native_descriptor_machine_inputs_keep_exact_syntax_and_hash() {
         let _session = crate::kernel::VerificationSession::enter();
         fn hash(v: &impl Hash) -> u64 {
@@ -232,8 +273,15 @@ mod tests {
         for ty in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
             for value in &values {
                 let stored = StoredMachineTerm::new(ty, value.clone());
-                assert_eq!(stored.old_form(), value);
+                let root = stored.root().expect("typed descriptor leaf");
+                assert_eq!(root.ty(), &KernelType::Program(ty.program_type()));
+                assert_eq!(
+                    stored.operand_view().written_leaf(),
+                    MachineOperandView::from(value).written_leaf()
+                );
                 assert_eq!(hash(&stored), hash(value));
+                assert!(!root.has_cached_native_argument());
+                assert_eq!(stored.old_form(), value);
                 assert_eq!(format!("{stored:?}"), format!("{value:?}"));
                 for other in &values {
                     let other_stored = StoredMachineTerm::new(ty, other.clone());
@@ -258,6 +306,11 @@ impl From<ProgramValue> for StoredProgramValue {
         Self(value.into())
     }
 }
+impl From<crate::kernel::StoredExecutionValue> for StoredProgramValue {
+    fn from(value: crate::kernel::StoredExecutionValue) -> Self {
+        Self(value.into_value().into())
+    }
+}
 impl From<ExecutionValue> for StoredProgramValue {
     fn from(value: ExecutionValue) -> Self {
         Self(
@@ -272,7 +325,19 @@ impl From<StoredProgramValue> for ProgramValue {
         value.0.into_native_compat()
     }
 }
+impl PartialEq<ProgramValue> for StoredProgramValue {
+    fn eq(&self, other: &ProgramValue) -> bool {
+        match self.value() {
+            ExecutionValue::Native(value) => value == other,
+            value => value.same_written_value(&ExecutionValue::Native(other.clone())),
+        }
+    }
+}
 impl StoredProgramValue {
+    pub(crate) fn retained(&self) -> &RetainedProgramValue {
+        &self.0
+    }
+
     pub(crate) fn program_type(&self) -> ProgramType {
         self.0.program_type()
     }
@@ -287,9 +352,29 @@ impl StoredProgramValue {
         })
     }
 
-    pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {
+    pub(crate) fn machine_literal(&self) -> Option<MachineIntegerConstant> {
+        if let Some(leaf) = self.0.written_machine_leaf() {
+            let WrittenMachineLeaf::Literal(format, bits) = leaf else {
+                return None;
+            };
+            let carrier = MachineIntegerType::from_program_type(self.program_type())?;
+            return carrier.constant_from_term(&OldMachineTerm::Constant { format, bits });
+        }
         let (format, word) = self.value().written_machine()?;
-        (format == MachineIntegerType::Int32).then_some(word)
+        word.written_input_view()
+            .written_literal()?
+            .constant_at(format)
+    }
+
+    pub(crate) fn int32_word(&self) -> Option<MachineOperandView<'_>> {
+        self.machine_word(MachineIntegerType::Int32)
+    }
+    pub(crate) fn machine_word(
+        &self,
+        expected: MachineIntegerType,
+    ) -> Option<MachineOperandView<'_>> {
+        let (format, word) = self.value().written_machine()?;
+        (format == expected).then(|| word.written_input_view())
     }
     pub(crate) fn value(&self) -> &ExecutionValue {
         self.0.value()
@@ -1151,18 +1236,6 @@ impl StoredConditionTerm {
     ) -> KernelTerm {
         match operand {
             MachineOperandView::Shared(root) => root.clone(),
-            MachineOperandView::Old(OldMachineTerm::Variable(variable)) => {
-                KernelTerm::variable(KernelType::Program(format.program_type()), *variable)
-            }
-            MachineOperandView::Old(OldMachineTerm::Constant {
-                format: written,
-                bits,
-            }) if *bits <= written.format().mask() => KernelTerm::intern(
-                KernelType::Program(format.program_type()),
-                KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(
-                    *written, *bits,
-                )),
-            ),
             MachineOperandView::Old(written) => {
                 KernelTerm::written_machine_operand(format, written)
             }
@@ -1573,6 +1646,16 @@ impl PartialOrd for StoredProgramValue {
 }
 impl Ord for StoredProgramValue {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        // Comparing two leaves at the same carrier needs only their written
+        // atom ordering, including their literal formats and declaration IDs.
+        if let (Some(a), Some(b)) = (
+            self.0.written_machine_leaf(),
+            other.0.written_machine_leaf(),
+        ) && self.0.program_type() == other.0.program_type()
+        {
+            use crate::kernel::execution_value::storage_keys::ScalarAtom;
+            return ScalarAtom::written(a).cmp(&ScalarAtom::written(b));
+        }
         self.0.cmp(&other.0)
     }
 }

@@ -143,7 +143,7 @@ fn private_local_copy_ignores_unrelated_resources() {
                         ProgramType::UInt8Pointer,
                         value.clone(),
                         value.clone(),
-                        ProgramExpression::Value(value),
+                        ProgramExpression::value(value),
                     )
                 } else {
                     (
@@ -2670,7 +2670,7 @@ fn matched_input_argument_views_ignore_unrelated_definitions_and_owners() {
             binding_types: vec![],
             binding_variables: vec![],
             contains: vec![ResourceSpec::owned_memory(MemorySegment::new(
-                ProgramExpression::Value(ProgramValue::pointer(heap_base(TARGET_HEAP))),
+                ProgramExpression::value(ProgramValue::pointer(heap_base(TARGET_HEAP))),
                 crate::kernel::program_expression::int32_literal(0),
                 crate::kernel::program_expression::int32_literal(2),
             ))],

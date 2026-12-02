@@ -62,9 +62,7 @@ pub(super) fn construct(
             for argument in &child.arguments {
                 let expression = match argument {
                     SpecExpression::ProgramExpression(expression) => expression.clone(),
-                    SpecExpression::Value(value) => {
-                        ProgramExpression::Value(value.old_form().clone())
-                    }
+                    SpecExpression::Value(value) => ProgramExpression::value(value.clone()),
                     _ => return None,
                 };
                 if !summary_transfer::invariant_parameter_expression(&expression, &parameters) {

@@ -2558,7 +2558,7 @@ mod tests {
         use super::super::*;
         ResourceSpec::new(
             ResourceTerm::MutexGuard {
-                mutex: Box::new(ProgramExpression::Value(ProgramValue::pointer(mutex))),
+                mutex: Box::new(ProgramExpression::value(ProgramValue::pointer(mutex))),
                 state_source: ResourceStateSource::Current,
             },
             ResourceAccessMode::Own,
@@ -3473,7 +3473,7 @@ mod tests {
             .initialize_empty(address.clone(), 40)
             .unwrap();
         let statement = program_typed_store(
-            ProgramExpression::Value(ProgramValue::pointer(address.clone())),
+            ProgramExpression::value(ProgramValue::pointer(address.clone())),
             crate::kernel::program_expression::int32_literal(7),
             ProgramType::Int32,
         );
@@ -3530,7 +3530,7 @@ mod tests {
                 dispatch: crate::kernel::CallDispatch::Direct,
                 reference_binding: None,
                 function_name: name.into(),
-                arguments: vec![ProgramExpression::Value(ProgramValue::pointer(
+                arguments: vec![ProgramExpression::value(ProgramValue::pointer(
                     address.clone(),
                 ))],
                 callee: None,
@@ -3802,7 +3802,7 @@ mod tests {
             reference_binding: None,
             function_name: "pthread_mutex_init".into(),
             arguments: vec![
-                ProgramExpression::Value(ProgramValue::pointer(pointer.clone())),
+                ProgramExpression::value(ProgramValue::pointer(pointer.clone())),
                 crate::kernel::program_expression::int32_literal(0),
             ],
             callee: None,
@@ -3874,11 +3874,11 @@ mod tests {
             "pthread_mutex_destroy",
         ] {
             let context = MutexContext::new(state.clone());
-            let mut arguments = vec![ProgramExpression::Value(ProgramValue::pointer(
+            let mut arguments = vec![ProgramExpression::value(ProgramValue::pointer(
                 pointer.clone(),
             ))];
             let mut context = if name == "pthread_mutex_init" {
-                arguments.push(ProgramExpression::Value(ProgramValue::pointer(
+                arguments.push(ProgramExpression::value(ProgramValue::pointer(
                     Address::null(),
                 )));
                 context
@@ -4503,7 +4503,7 @@ mod tests {
             dispatch: crate::kernel::CallDispatch::Direct,
             reference_binding: None,
             function_name: name.into(),
-            arguments: vec![ProgramExpression::Value(ProgramValue::pointer(
+            arguments: vec![ProgramExpression::value(ProgramValue::pointer(
                 address.clone(),
             ))],
             callee: None,

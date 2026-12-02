@@ -3806,35 +3806,31 @@ impl<'a> OriginsUnchanged<'a> {
             let read = crate::kernel::eval::scalar_read_observation(
                 crate::kernel::MachineOperandView::Old(term),
             )?;
-            Some(crate::kernel::OldMachineTerm::read_named(
-                read.origin?.for_legacy_read(),
-                read.pointer,
+            Some((
+                crate::kernel::KernelMemoryRead::at(read.origin?.for_legacy_read(), &read.pointer),
                 read.kind,
             ))
         };
-        let (Some(left_load), Some(right_load)) = (origin(left), origin(right)) else {
-            return false;
-        };
-        let (
-            OldMachineTerm::MemoryLoad(_, left_pointer, left_kind),
-            OldMachineTerm::MemoryLoad(_, right_pointer, right_kind),
-        ) = (&left_load, &right_load)
+        let (Some((left_load, left_kind)), Some((right_load, right_kind))) =
+            (origin(left), origin(right))
         else {
             return false;
         };
-        // Retain the selected, checked alias/state path when different
-        // pointer spellings identify this cell. The read kind is preserved.
+        let (_, left_pointer) = left_load.parts();
+        let (_, right_pointer) = right_load.parts();
+        // A checked alias path can relate different bases. For one address,
+        // hand the selected native reads to the explicit memory witness.
         left_kind == right_kind
-            && ((left_pointer.base != right_pointer.base
+            && ((left_pointer.atom() != right_pointer.atom()
                 && crate::kernel::memory_history::checked_origin_load_equality(
                     left,
                     right,
                     self.assumptions,
                 ))
-                || left_pointer.address() == right_pointer.address()
+                || left_pointer == right_pointer
                     && crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                        &left_load,
-                        &right_load,
+                        &left_load.written_scalar(left_kind),
+                        &right_load.written_scalar(right_kind),
                         self.assumptions,
                     ))
     }
@@ -4938,12 +4934,17 @@ mod range_width_state_tests {
 mod annotated_address_condition_tests {
     use super::*;
 
-    fn comparison(annotated: bool) -> crate::kernel::StoredConditionTerm {
-        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+    fn comparison(annotated: bool) -> StoredConditionTerm {
+        comparison_with_class(annotated.then_some(CScalarClass::Int))
+    }
+
+    fn comparison_with_class(class: Option<CScalarClass>) -> StoredConditionTerm {
         let address = |id| {
             OldMachineTerm::object_pointer_address(
                 Address::symbolic(Variable(id)),
-                annotated.then_some(CAccessClass::Scalar(CScalarClass::Int)),
+                class.map(CAccessClass::Scalar),
             )
         };
         StoredConditionTerm::uint64_equal(address(981_020), address(981_021))
@@ -5099,13 +5100,24 @@ mod annotated_address_condition_tests {
     #[test]
     fn normalize_cites_either_address_spelling_without_importing_ambient_negations() {
         let _session = VerificationSession::enter();
-        for annotated in [false, true] {
+        for (source_class, cited_class) in [
+            (None, Some(CScalarClass::Int)),
+            (Some(CScalarClass::Int), None),
+            (Some(CScalarClass::Int), Some(CScalarClass::Long)),
+        ] {
             for value in [false, true] {
-                let source = Proposition::condition_is(comparison(annotated), value);
-                let cited = Proposition::condition_is(comparison(!annotated), value);
+                let source_condition = comparison_with_class(source_class);
+                let cited_condition = comparison_with_class(cited_class);
+                let source = Proposition::condition_is(source_condition.clone(), value);
+                let cited = Proposition::condition_is(cited_condition.clone(), value);
                 let facts = crate::kernel::proof::PureFactStore::from_ordered(&[source]);
-                let goal = choice(comparison(annotated), value);
+                let goal = choice(source_condition, value);
                 normalize_using_conditions(&goal, std::slice::from_ref(&cited), &facts).unwrap();
+                let opposite = Proposition::condition_is(cited_condition, !value);
+                assert!(matches!(
+                    normalize_using_conditions(&goal, &[opposite], &facts),
+                    Err(ConditionalNormalizationError::UnavailablePremise(0))
+                ));
                 assert!(matches!(
                     normalize_using_conditions(
                         &goal,

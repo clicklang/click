@@ -716,6 +716,15 @@ fn scalar_type(t: &Type) -> Result<InterfaceType, String> {
                 .pointer_type()
                 .ok_or_else(|| "a box of a scalar with no pointer type".into())
         }
+        // A box of a box, `Box<Box<u32>>`: the address of the inner box's
+        // address, `uint32**`, as a reference to that box is.
+        Type::Box { pointee } | Type::OptionBox { pointee }
+            if matches!(pointee.as_ref(), Type::Box { .. }) =>
+        {
+            scalar_type(pointee)?
+                .pointer_type()
+                .ok_or_else(|| "a box of a box with no pointer type".into())
+        }
         Type::Box { .. } | Type::OptionBox { .. } => Ok(InterfaceType::Int32Pointer),
         Type::Reference { pointee, .. } => match pointee.as_ref() {
             // A reference to a value of unknown type is opaque as a struct
@@ -2329,7 +2338,7 @@ impl Context<'_> {
                         right_prefix,
                         typed_value_step(vec![step], right_value, ProgramType::Bool, false),
                     );
-                    let skipped_value = ProgramExpression::Value(crate::kernel::bool_value(
+                    let skipped_value = ProgramExpression::value(crate::kernel::bool_value(
                         u32::from(operator == "or"),
                     ));
                     let skipped =

@@ -319,7 +319,7 @@ pub(super) fn verify_execution_theorem(
                         (parameter.name().to_string()).into(),
                     )),
                     operator: ComparisonOperator::Equal,
-                    right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone())),
+                    right: SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone())),
                 })
             }),
     );

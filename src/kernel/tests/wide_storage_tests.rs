@@ -8,7 +8,7 @@ fn literal(value: ProgramExpression) -> ProgramValue {
     let ProgramExpression::Value(value) = value else {
         unreachable!()
     };
-    value
+    value.into()
 }
 
 fn load(pointer: Address, ty: ProgramType) -> ProgramExpression {
@@ -52,7 +52,7 @@ fn wide_storage_exact_typed_store_and_load_preserve_all_bits() {
                 address(0),
                 ProgramType::VoidPointer,
             ),
-            ProgramExpression::Value(value.clone()),
+            ProgramExpression::value(value.clone()),
             ty,
         );
         let theorem = prove_execution_statement_execution(state, statement).unwrap();
@@ -160,7 +160,7 @@ fn wide_storage_refuses_wrong_load_kind_and_typed_reinterpretation() {
             ProgramValue::UInt128(raw)
         };
         assert!(matches!(
-            paths(&state, &ProgramExpression::Value(wrapped))[0].outcome,
+            paths(&state, &ProgramExpression::value(wrapped))[0].outcome,
             ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
         ));
     }

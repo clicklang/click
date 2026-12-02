@@ -302,7 +302,7 @@ fn normalized_resource_specs_validate_families_and_preserve_transfer_metadata() 
 #[test]
 fn validated_resource_rebuilds_preserve_metadata_and_instance_bodies() {
     let variable = Variable(77_700);
-    let quantity = ProgramExpression::Value(int32(OldMachineTerm::Variable(variable)));
+    let quantity = ProgramExpression::value(int32(OldMachineTerm::Variable(variable)));
     let spec = ResourceSpec::new(
         ResourceTerm::Token {
             name: "permit".into(),
@@ -326,14 +326,13 @@ fn validated_resource_rebuilds_preserve_metadata_and_instance_bodies() {
     assert_eq!(substituted.state_source(), ResourceStateSource::Entry);
     assert!(matches!(
         substituted.quantity(),
-        ResourceQuantity::Count(ProgramExpression::Value(ProgramValue::Int32(
-            int32_constant!(3)
-        )))
+        ResourceQuantity::Count(ProgramExpression::Value(value))
+            if value.int32_word().and_then(|word| word.written_input_view().written_word32()) == Some(3)
     ));
     assert!(matches!(
         substituted.term(),
         ResourceTerm::Token { arguments, .. }
-            if matches!(arguments.as_slice(), [ProgramExpression::Value(ProgramValue::Int32(int32_constant!(3)))])
+            if matches!(arguments.as_slice(), [ProgramExpression::Value(value)] if value.int32_word().and_then(|word| word.written_input_view().written_word32()) == Some(3))
     ));
 
     let schema = ResourceFieldSchema::new(vec![]).unwrap();
@@ -1961,7 +1960,7 @@ fn resource_instance_contract_selects_current_fields_without_promising_preservat
         ResourceSpec::composite(
             ResourceAccessMode::Own,
             "marked_cell".into(),
-            vec![ProgramExpression::Value(int32(7))],
+            vec![ProgramExpression::value(int32(7))],
             vec![ProgramType::Int32],
         ),
         ResourceTransferRole::Borrow,
@@ -4325,7 +4324,7 @@ fn resource_clauses_with_no_evaluable_order_name_two_positions() {
     let unowned = |variable| {
         ResourceSpec::owned_memory(MemorySegment {
             value_runs: Default::default(),
-            base: ProgramExpression::Load(Box::new(ProgramExpression::Value(
+            base: ProgramExpression::Load(Box::new(ProgramExpression::value(
                 ProgramValue::pointer(Address::new(
                     AddressBase::ExternalArgument,
                     AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(variable)), 4),
@@ -4534,7 +4533,7 @@ fn expanded_resource_clause_diagnostics_keep_source_positions() {
     let unowned = |variable| {
         ResourceSpec::owned_memory(MemorySegment {
             value_runs: Default::default(),
-            base: ProgramExpression::Load(Box::new(ProgramExpression::Value(
+            base: ProgramExpression::Load(Box::new(ProgramExpression::value(
                 ProgramValue::pointer(Address::new(
                     AddressBase::ExternalArgument,
                     AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(variable)), 4),
@@ -4614,7 +4613,7 @@ fn symbolic_supplied_range_wakes_concrete_pending_dependency() {
         // B is the symbolic provider for that cell.  Its base load waits on C.
         owned(
             load(seed.clone()),
-            ProgramExpression::Value(int32(length.clone())),
+            ProgramExpression::value(int32(length.clone())),
         ),
         // C is the only clause that can evaluate on the first pass.
         owned(

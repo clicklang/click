@@ -860,32 +860,37 @@ fn match_arm_selection(
                 arms: selector_arms,
             },
         operator: ComparisonOperator::Equal,
-        right:
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(
-                int32_constant!(1,),
-            ))),
+        right,
     } = condition
     else {
         return None;
     };
-    if arms.len() != selector_arms.len() || selected.as_ref() != scrutinee {
+    if !matches!(
+        right
+            .machine_word(MachineIntegerType::Int32)
+            .and_then(|word| word.literal()),
+        Some(int32_constant!(1))
+    ) || arms.len() != selector_arms.len()
+        || selected.as_ref() != scrutinee
+    {
         return None;
     }
     let selection = arms
         .iter()
         .zip(selector_arms)
         .map(|(arm, selector)| {
-            let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(
-                int32_constant!(value),
-            ))) = &selector.body
+            let int32_constant!(bits) = selector
+                .body
+                .machine_word(MachineIntegerType::Int32)?
+                .literal()?
             else {
                 return None;
             };
             (arm.type_name == selector.type_name
                 && arm.variant == selector.variant
                 && arm.bindings == selector.bindings
-                && constant_u32(*value) <= 1)
-                .then_some(constant_u32(*value) == 1)
+                && constant_u32(bits) <= 1)
+                .then_some(constant_u32(bits) == 1)
         })
         .collect::<Option<Vec<_>>>()?;
     (selection.iter().any(|selected| *selected) && selection.iter().any(|selected| !selected))

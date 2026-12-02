@@ -1760,7 +1760,7 @@ fn nullable_owner_contract(
                 "allocation".to_string(),
                 vec![
                     crate::kernel::program_expression::variable("item"),
-                    ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(4))),
+                    ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(4))),
                 ],
                 vec![ProgramType::Int32Pointer, ProgramType::Int32],
             ),

@@ -26,7 +26,7 @@ fn named_slice(id: u64) -> ProgramValue {
 }
 
 fn value(value: ProgramValue) -> Box<ProgramExpression> {
-    Box::new(ProgramExpression::Value(value))
+    Box::new(ProgramExpression::value(value))
 }
 
 fn pointer(pointer: &Pointer) -> Box<ProgramExpression> {

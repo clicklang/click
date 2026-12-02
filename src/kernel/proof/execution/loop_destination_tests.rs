@@ -95,7 +95,7 @@ fn nested_loop(
         Vec::new(),
         ProgramStatement::seq(Arc::new(make_inner(post_test)), after_inner.clone()),
     ));
-    let after_function = Arc::new(ProgramStatement::Return(ProgramExpression::Value(
+    let after_function = Arc::new(ProgramStatement::Return(ProgramExpression::value(
         ProgramValue::Void,
     )));
     let source = Arc::new(ProgramStatement::seq(outer.clone(), after_function.clone()));

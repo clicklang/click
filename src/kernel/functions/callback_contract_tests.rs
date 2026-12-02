@@ -246,8 +246,8 @@ fn resource_transition_retains_borrow_role_for_owned_entry_fact() {
     );
     let requirement = ResourceSpec::owned_memory(MemorySegment::new(
         ProgramExpression::Variable("p".into()),
-        ProgramExpression::Value(int32(0)),
-        ProgramExpression::Value(int32(1)),
+        ProgramExpression::value(int32(0)),
+        ProgramExpression::value(int32(1)),
     ))
     .with_role(ResourceTransferRole::Borrow)
     .with_state_source(ResourceStateSource::Entry);
@@ -307,8 +307,8 @@ fn call_site_and_function_boundary_transitions_agree_on_the_callee_entry() {
     let segment = |name: &str| {
         MemorySegment::new(
             ProgramExpression::Variable(name.into()),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         )
     };
     let function = program_function(
@@ -566,7 +566,7 @@ fn named_contract_application_discards_template_body_and_storage() {
     let body_with_load = ProgramStatement::Return(ProgramExpression::Load(Box::new(
         ProgramExpression::Variable("p".into()),
     )));
-    let body_with_variable = ProgramStatement::Return(ProgramExpression::Value(
+    let body_with_variable = ProgramStatement::Return(ProgramExpression::value(
         ProgramValue::Int32(OldMachineTerm::Variable(body_variable)),
     ));
     let with_body_and_storage = program_function(
@@ -599,7 +599,7 @@ fn named_contract_application_discards_template_body_and_storage() {
         "named-contract variable collection must not inspect its discarded body"
     );
 
-    let argument = ProgramExpression::Value(ProgramValue::typed_pointer(
+    let argument = ProgramExpression::value(ProgramValue::typed_pointer(
         Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
         ProgramType::UInt8Pointer,
     ));
@@ -1113,8 +1113,8 @@ fn resource_derived_refinement_compares_checked_ranges() {
     let resource = |start| {
         ResourceSpec::owned_memory(MemorySegment::new(
             ProgramExpression::Variable("p".into()),
-            ProgramExpression::Value(int32(start)),
-            ProgramExpression::Value(int32(start + 1)),
+            ProgramExpression::value(int32(start)),
+            ProgramExpression::value(int32(start + 1)),
         ))
     };
     let target = program_function(
@@ -1169,13 +1169,13 @@ fn resource_derived_frame_rejects_mixed_explicit_effect_metadata() {
         vec![
             MemorySegment::new(
                 ProgramExpression::Variable("p".into()),
-                ProgramExpression::Value(int32(0)),
-                ProgramExpression::Value(int32(1)),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(int32(1)),
             ),
             MemorySegment::new(
                 ProgramExpression::Variable("p".into()),
-                ProgramExpression::Value(int32(2)),
-                ProgramExpression::Value(int32(3)),
+                ProgramExpression::value(int32(2)),
+                ProgramExpression::value(int32(3)),
             ),
         ],
         vec![],
@@ -1184,8 +1184,8 @@ fn resource_derived_frame_rejects_mixed_explicit_effect_metadata() {
     .with_resource_summary(
         vec![ResourceSpec::owned_memory(MemorySegment::new(
             ProgramExpression::Variable("p".into()),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ))],
         vec![],
     )
@@ -1214,8 +1214,8 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
         false,
         vec![ResourceSpec::owned_memory(MemorySegment::new(
             ProgramExpression::Variable("data".into()),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ))],
         vec![],
     );
@@ -1239,8 +1239,8 @@ fn declared_loop_frame_is_installed_from_the_loop_specs_not_from_segments() {
     let declared = LoopEffectCheck::new_with_origin(
         LoopEffect::Mutable(vec![MemorySegment::new(
             ProgramExpression::Variable("p".into()),
-            ProgramExpression::Value(int32(5)),
-            ProgramExpression::Value(int32(9)),
+            ProgramExpression::value(int32(5)),
+            ProgramExpression::value(int32(9)),
         )]),
         LoopEffectSpan::Whole,
         LoopEffectOrigin::DeclaredResource,
@@ -1307,8 +1307,8 @@ fn resource_derived_loop_setup_does_not_fallback_to_surface_metadata() {
     );
     let source_segment = MemorySegment::new(
         ProgramExpression::Variable("p".into()),
-        ProgramExpression::Value(int32(0)),
-        ProgramExpression::Value(int32(1)),
+        ProgramExpression::value(int32(0)),
+        ProgramExpression::value(int32(1)),
     );
     let token = ResourceSpec::declared(
         ResourceFamily::Token,
@@ -2007,7 +2007,7 @@ fn opaque_callback_state(count: u64) -> (ExecutionState, ProgramExpression, Reso
             .with_population_creation_tracking()
             .with_memory(SymbolicMemory::new().with_block(p.base.clone(), 4))
             .with_resource_context(resources),
-        ProgramExpression::Value(ProgramValue::pointer(p)),
+        ProgramExpression::value(ProgramValue::pointer(p)),
         held,
     )
 }

@@ -49,10 +49,7 @@ impl EqualityGraph {
         // Indexed condition applications already propagate operand unions and
         // retain exact source payloads. No independent alias graph is needed.
         for (a, b) in [(&anchors[0], &anchors[1]), (&anchors[1], &anchors[0])] {
-            let condition = StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(a.clone()),
-                OldMachineTerm::integer_address(b.clone()),
-            );
+            let condition = StoredConditionTerm::numeric_pointer_address_equal(a, b);
             // Equal anchors and literal addresses can simplify to a constant.
             // They need no indexed application (and grant no new conclusion).
             let Some(node) =
@@ -98,27 +95,23 @@ impl EqualityGraph {
                 b.integer_address()?.written().ok()?,
             ]
         };
-        let numeric = StoredConditionTerm::uint64_equal(
-            OldMachineTerm::integer_address(a.clone()),
-            OldMachineTerm::integer_address(b.clone()),
-        );
+        let numeric = StoredConditionTerm::numeric_pointer_address_equal(a, b);
         let mut state = self.state.lock().expect("equality graph");
         if state.separation_sources.is_empty() {
             return None;
         }
-        let (format, relation, [left, right]) = numeric.written_comparison_operands()?;
+        let (format, relation, written) = numeric.written_comparison_operands()?;
+        let operands = written.map(MachineOperandView::Old);
         // The numeric equation registers any read or pointer inputs before its class lookup.
-        self.register_machine_operands(&mut state, left, right);
+        self.register_expression_operands(&mut state, operands, [], []);
         let a = state.terms.numeric_address(a);
         let b = state.terms.numeric_address(b);
         if state.terms.scalar_class_root(a) == state.terms.scalar_class_root(b) {
             return None;
         }
-        let node = state.terms.machine_comparison_node(
-            format,
-            relation,
-            [left, right].map(MachineOperandView::Old),
-        )?;
+        let node = state
+            .terms
+            .machine_comparison_node(format, relation, operands)?;
         state
             .terms
             .pointer_facts(node, &terms::PointerFactKey::AddressSeparation)

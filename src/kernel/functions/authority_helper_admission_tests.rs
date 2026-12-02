@@ -278,7 +278,7 @@ fn boundary_receipt_rejects_other_callers_functions_and_arguments() {
         vec![program_parameter("value", ProgramType::Int32)],
         ProgramStatement::Skip,
     ));
-    let arguments = vec![ProgramExpression::Value(int32(3))];
+    let arguments = vec![ProgramExpression::value(int32(3))];
     let receipt = capture_checked_boundary_resource_transfer(
         &caller,
         function.clone(),
@@ -302,7 +302,7 @@ fn boundary_receipt_rejects_other_callers_functions_and_arguments() {
     assert_ne!(receipt, recaptured);
     let other_function = function.as_ref().clone();
     let other_caller = caller.clone().with_local("kept", int32(8));
-    let other_arguments = vec![ProgramExpression::Value(int32(4))];
+    let other_arguments = vec![ProgramExpression::value(int32(4))];
     for (candidate_caller, candidate_function, candidate_arguments) in [
         (&other_caller, function.as_ref(), arguments.as_slice()),
         (&caller, &other_function, arguments.as_slice()),

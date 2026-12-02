@@ -1732,11 +1732,11 @@ impl<'a> Proof<'a> {
         let (surface_condition, empty_source_arms, direct_returns) = if call_outcomes {
             (
                 SyntaxProposition::Comparison {
-                    left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    left: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         crate::kernel::api::int32(0),
                     )),
                     operator: ComparisonOperator::Equal,
-                    right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    right: SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         crate::kernel::api::int32(0),
                     )),
                 },
@@ -3994,7 +3994,7 @@ mod progress_tests {
             crate::surface::parse("int32 identity(int32 x) { ensures result == x; }").unwrap();
         let parsed = syntax::parse_function("int32 identity(int32 x) { return x; }").unwrap();
         let function = parsed.to_kernel_function();
-        let arguments = [ProgramExpression::Value(ProgramValue::Int32(
+        let arguments = [ProgramExpression::value(ProgramValue::Int32(
             OldMachineTerm::Variable(Variable(71_000)),
         ))];
         let functions = ExecutionEnvironment::new();
@@ -4026,13 +4026,13 @@ mod progress_tests {
         let written = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into())),
             operator: ComparisonOperator::LessThan,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(10))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(10))),
         };
         let assertions = [
             ProofAssertion::Fact(SyntaxProposition::Comparison {
-                left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
                 operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
             }),
             ProofAssertion::Fact(written),
         ];
@@ -4134,7 +4134,7 @@ mod progress_tests {
         )
         .expect("test C function should parse");
         let function = parsed_function.to_kernel_function();
-        let arguments = vec![ProgramExpression::Value(ProgramValue::Int32(
+        let arguments = vec![ProgramExpression::value(ProgramValue::Int32(
             OldMachineTerm::Variable(Variable(71_000)),
         ))];
         let function_environment = ExecutionEnvironment::new();
@@ -4143,7 +4143,7 @@ mod progress_tests {
                 ("x".to_string()).into(),
             )),
             operator: ComparisonOperator::GreaterEqual,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
 
         for size in [8_u32, 32, 128] {

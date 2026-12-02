@@ -38,8 +38,8 @@ pub(in crate::surface) fn construction_result_resource(
         // the struct held whole reaches.
         size @ crate::kernel::LayoutSize::Of(_) => MemorySegment::new(
             crate::kernel::program_expression::cast(result, ProgramType::UInt8Pointer),
-            ProgramExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(0))),
-            ProgramExpression::Value(ProgramValue::UInt64(size.term())),
+            crate::kernel::program_expression::uint64_literal(0),
+            ProgramExpression::value(ProgramValue::UInt64(size.term())),
         ),
     };
     Ok(Some(ResourceSpec::owned_memory(
@@ -227,7 +227,7 @@ fn initial_pointer_argument(
     required: Option<crate::kernel::effective_type::CAccessClass>,
 ) -> ProgramExpression {
     let parameter = parameter.to_kernel_parameter();
-    ProgramExpression::Value(
+    ProgramExpression::value(
         ProgramValue::typed_pointer(pointer, parameter.program_type())
             .with_contract_pointer_object_class(parameter.pointee_class(), required, index, scope),
     )
@@ -264,7 +264,7 @@ fn input_arguments(
         }
         match parameter.interface_type() {
             InterfaceType::Parameter(name) => {
-                arguments.push(ProgramExpression::Value(
+                arguments.push(ProgramExpression::value(
                     crate::kernel::symbolic_call_result(
                         crate::kernel::ProgramType::Parameter(name),
                         Variable(arguments.len() as u64),
@@ -304,19 +304,8 @@ fn input_arguments(
                 } else {
                     slice
                 };
-                arguments.push(ProgramExpression::Value(ProgramValue::Pointer(slice)));
+                arguments.push(ProgramExpression::value(ProgramValue::Pointer(slice)));
             }
-            InterfaceType::Int128 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int128(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::UInt128 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::UInt128(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-
             InterfaceType::Void => {
                 return Err(ClickError::new(format!(
                     "parameter `{}` cannot have type void",
@@ -325,7 +314,7 @@ fn input_arguments(
             }
             // A `Bool` parameter is a binder of the kernel sort (Stage 5).
             InterfaceType::Bool => {
-                arguments.push(ProgramExpression::Value(
+                arguments.push(ProgramExpression::value(
                     crate::kernel::ProgramValue::bool_variable(Variable(arguments.len() as u64)),
                 ));
             }
@@ -433,50 +422,31 @@ fn input_arguments(
                 );
                 arguments.push(initial_pointer_argument(pointer, parameter, index, scope));
             }
-            InterfaceType::Int8 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int8(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::Int16 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int16(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::Int32 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int32(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::Char(crate::languages::c::syntax::PlainChar::Signed) => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Int8(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::Char(crate::languages::c::syntax::PlainChar::Unsigned)
-            | InterfaceType::UInt8 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::UInt8(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::UInt16 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::UInt16(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
-            }
-            InterfaceType::UInt32 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::UInt32(
-                    OldMachineTerm::Variable(Variable(arguments.len() as u64)),
-                )));
+            ty @ (InterfaceType::Int8
+            | InterfaceType::Int16
+            | InterfaceType::Int32
+            | InterfaceType::Char(_)
+            | InterfaceType::UInt8
+            | InterfaceType::UInt16
+            | InterfaceType::UInt32
+            | InterfaceType::Int128
+            | InterfaceType::UInt128) => {
+                let root = crate::kernel::KernelTerm::variable(
+                    crate::kernel::KernelType::Program(ty.to_kernel_type()),
+                    Variable(index as u64),
+                );
+                arguments.push(ProgramExpression::value(
+                    crate::kernel::ExecutionValue::Shared(root),
+                ));
             }
             InterfaceType::Int64(_) => {
-                arguments.push(ProgramExpression::Value(
+                arguments.push(ProgramExpression::value(
                     ProgramValue::Int64(OldMachineTerm::Variable(Variable(arguments.len() as u64)))
                         .complete_word(Address::symbolic(input_pointer_variable(scope, index)?)),
                 ));
             }
             InterfaceType::UInt64(_) => {
-                arguments.push(ProgramExpression::Value(
+                arguments.push(ProgramExpression::value(
                     ProgramValue::UInt64(OldMachineTerm::Variable(
                         Variable(arguments.len() as u64),
                     ))
@@ -484,12 +454,12 @@ fn input_arguments(
                 ));
             }
             InterfaceType::Float32 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Float32(
+                arguments.push(ProgramExpression::value(ProgramValue::Float32(
                     OldMachineTerm::Variable(Variable(arguments.len() as u64)),
                 )));
             }
             InterfaceType::Float64 => {
-                arguments.push(ProgramExpression::Value(ProgramValue::Float64(
+                arguments.push(ProgramExpression::value(ProgramValue::Float64(
                     OldMachineTerm::Variable(Variable(arguments.len() as u64)),
                 )));
             }
@@ -784,7 +754,7 @@ pub(in crate::surface) fn initial_call_state(
     INPUT_POINTER_PLACES.with(|places| {
         let mut places = places.borrow_mut();
         for (index, argument) in arguments.iter().take(parameters.len()).enumerate() {
-            if let ProgramExpression::Value(ProgramValue::Pointer(pointer)) = argument
+            if let Some(pointer) = argument.pointer_literal()
                 && let Some(variable) = input_pointer_identity(pointer)
             {
                 places.insert(variable, (scope, index, pointer.clone()));
@@ -1383,12 +1353,15 @@ fn materialize_access_segment_cells(
     // A whole object of a symbolic layout, `[p, p + sizeof(S))`, has its
     // fields at their offsets, fixed or `offsetof` terms: each is observed
     // as a concrete object's is.
-    if let (
-        ProgramExpression::Value(ProgramValue::UInt64(start)),
-        ProgramExpression::Value(ProgramValue::UInt64(end)),
-    ) = (&source_segment.start, &source_segment.end)
-        && start.uint64_as_const() == Some(0)
-        && let Some((layout, None)) = crate::kernel::SymbolicLayoutName::of_term(end)
+    if let (Some(start), Some(end)) = (
+        source_segment
+            .start
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+        source_segment
+            .end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+    ) && start.uint64_constant() == Some(0)
+        && let Some((layout, None)) = crate::kernel::SymbolicLayoutName::of_operand(end)
     {
         let Ok(base) = crate::surface::checking::evaluate_requirement_segment_base(
             parameter_binding,
@@ -2936,14 +2909,14 @@ pub(in crate::surface) fn resource_argument_to_program_expression(
             } else {
                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))
             };
-            Ok(ProgramExpression::Value(value))
+            Ok(ProgramExpression::value(value))
         }
         SyntaxTerm::Negate(expression) => {
             if let SyntaxTerm::IntegerLiteral(text) = expression.as_ref()
                 && let Ok(value) = text.parse::<u64>()
                 && value <= (i32::MAX as u64) + 1
             {
-                return Ok(ProgramExpression::Value(ProgramValue::Int32(
+                return Ok(ProgramExpression::value(ProgramValue::Int32(
                     OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
                 )));
             }
@@ -3661,17 +3634,15 @@ pub(in crate::surface) fn contract_segment_value_runs(
     }
     let (layout, count) = match &segment.surface {
         ContractSegmentSurface::StructRange { layout, .. } => {
-            let (
-                ProgramExpression::Value(ProgramValue::Int32(start)),
-                ProgramExpression::Value(ProgramValue::Int32(end)),
-            ) = (&segment.start, &segment.end)
-            else {
-                return None;
-            };
-            (
-                &layout.layout,
-                end.as_const()?.checked_sub(start.as_const()?)?,
-            )
+            let start = segment
+                .start
+                .machine_word(crate::kernel::MachineIntegerType::Int32)?
+                .word32_constant()?;
+            let end = segment
+                .end
+                .machine_word(crate::kernel::MachineIntegerType::Int32)?
+                .word32_constant()?;
+            (&layout.layout, end.checked_sub(start)?)
         }
         _ => (object_segment_layout(parameters, segment)?, 1),
     };
@@ -4164,7 +4135,8 @@ fn requirement_lowering_state(
             .locals()
             .contains_name(parameter.binding_name())
         {
-            lowering_state = lowering_state.with_local(parameter.binding_name(), value.clone());
+            lowering_state =
+                lowering_state.with_retained_local(parameter.binding_name(), value.value().clone());
         }
     }
     Ok(lowering_state)
@@ -4262,7 +4234,7 @@ pub(in crate::surface) fn parameter_values(
                     parameter.name()
                 )));
             };
-            Ok((parameter.name().to_string(), value.clone()))
+            Ok((parameter.name().to_string(), value.retained().clone()))
         })
         .collect()
 }
@@ -4292,7 +4264,7 @@ pub(in crate::surface) fn parameter_values_named(
                     parameter.name()
                 )));
             };
-            Ok((parameter.name().to_string(), value.clone()))
+            Ok((parameter.name().to_string(), value.retained().clone()))
         })
         .collect()
 }

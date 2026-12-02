@@ -107,7 +107,7 @@ pub(super) fn describe_model_field_at(
             {
                 continue;
             }
-            let ProgramExpression::Value(ProgramValue::Pointer(base)) = argument else {
+            let Some(base) = argument.pointer_literal() else {
                 continue;
             };
             let Some(layout) = parameter

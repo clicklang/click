@@ -272,7 +272,7 @@ mod certificate_tests {
         let mut surface = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramBinding("value".to_string()),
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(0),
             ))),
         };
@@ -435,9 +435,9 @@ mod certificate_tests {
     fn timing_classifies_a_have_with_only_simple_tactics_as_simple() {
         let have = ProofTactic::Have(ProofHave {
             proposition: SyntaxProposition::Comparison {
-                left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             },
             proof: SourceProof::Script(vec![ProofTactic::Known]),
         });
@@ -448,9 +448,9 @@ mod certificate_tests {
     #[test]
     fn timing_classifies_smart_and_structural_have_sites_separately() {
         let proposition = SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+            left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
         };
         let smart = ProofTactic::Have(ProofHave {
             proposition: proposition.clone(),
@@ -475,9 +475,9 @@ mod certificate_tests {
     fn post_execution_timing_charges_have_as_control() {
         let have = PostExecutionTactic::Have(ProofHave {
             proposition: SyntaxProposition::Comparison {
-                left: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+                left: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             },
             proof: SourceProof::Script(vec![ProofTactic::Known]),
         });
@@ -659,7 +659,7 @@ mod certificate_tests {
                 ("x".to_string()).into(),
             )),
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
         let known = ProofCertificate::from_proof_tactics(&[ProofTactic::Known])
             .expect("known is a certificate");
@@ -716,14 +716,14 @@ mod certificate_tests {
                 ("x".to_string()).into(),
             )),
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
         let other = SyntaxProposition::Comparison {
             left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 ("y".to_string()).into(),
             )),
             operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+            right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
         let known = ProofCertificate::from_proof_tactics(&[ProofTactic::Known])
             .expect("known is a certificate");
@@ -2100,9 +2100,11 @@ pub(super) fn initial_claim_context_with_caller_owner(
             )
         })
         .filter_map(|(parameter, argument)| match argument {
-            ProgramExpression::Value(value) => crate::kernel::program_bool_cast_range_facts(value)
-                .and_then(|facts| facts.last().cloned())
-                .map(|fact| (bool_range_surface(parameter.name()), fact)),
+            ProgramExpression::Value(value) => {
+                crate::kernel::retained_bool_cast_range_facts(value.value())
+                    .and_then(|facts| facts.last().cloned())
+                    .map(|fact| (bool_range_surface(parameter.name()), fact))
+            }
             _ => None,
         })
         .collect::<Vec<_>>();
@@ -2111,7 +2113,7 @@ pub(super) fn initial_claim_context_with_caller_owner(
     // parameter is a value of its own format, whose range is the format's.
     for argument in &arguments {
         if let ProgramExpression::Value(value) = argument
-            && let Some(facts) = crate::kernel::program_bool_cast_range_facts(value)
+            && let Some(facts) = crate::kernel::retained_bool_cast_range_facts(value.value())
         {
             requirement_pure_facts.extend(facts);
         }

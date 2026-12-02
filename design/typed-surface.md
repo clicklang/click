@@ -484,11 +484,17 @@ parameter, elaborates to `SurfaceTerm::Apply`, holding the definition
 elaboration instantiated for its arguments; lowering applies that
 definition instead of inferring its type arguments again. Each argument is a
 `SurfaceArgument`, typed by its parameter: an Integer, an algebraic term, the
-null pointer constant at a pointer parameter, or a native operand at another
+null pointer constant at a pointer parameter, an array reference at an
+array-reference parameter (`SurfaceArgument::ArrayRef`), or a native operand at another
 C-valued parameter, which lowering converts to the parameter's type
-(`native_parameter_argument`, shared with the Syntax lowering). An argument
-at an array-reference parameter, or one with no native form here, stays as
-written, and lowering reads it at its parameter's type
+(`native_parameter_argument`, shared with the Syntax lowering). An array
+reference (`SurfaceArrayRef`, `surface_array_ref`) is decided from types, not
+by trying lowerings: a name at its pointee, `old` and `at` in that state's
+scope, `a + k` and `k + a` a step of whichever operand is an array (the left
+one first), `a - k` a backward step, a call at its result's pointee, and any
+other pointer at its pointee; it is viewed as the parameter's own element
+pointer when its elements are of the other signedness. An argument with no
+such form here stays as written, and lowering reads it at its parameter's type
 (`lower_click_function_argument_to_spec`). Lowering builds the application
 (`integer_function_application`). A generic function whose type arguments
 do not follow from its arguments stays `Untyped`.

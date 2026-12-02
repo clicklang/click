@@ -690,7 +690,7 @@ mod tests {
         } else {
             ResourceStateSource::Entry
         };
-        let address = ProgramExpression::Value(ProgramValue::pointer(mutex()));
+        let address = ProgramExpression::value(ProgramValue::pointer(mutex()));
         ResourceSpec::new(
             if guard {
                 ResourceTerm::MutexGuard {

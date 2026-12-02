@@ -814,7 +814,7 @@ fn increment_chain_add_work_does_not_grow_with_earlier_increments() {
     let state = ExecutionState::new();
     let increment = |value: OldMachineTerm, assumptions: &PureFactContext| {
         let expression = crate::kernel::program_expression::add(
-            ProgramExpression::Value(ProgramValue::Int32(value)),
+            ProgramExpression::value(ProgramValue::Int32(value)),
             crate::kernel::program_expression::int32_literal(1),
         );
         crate::instrumentation::measure_deterministic_work(|| {

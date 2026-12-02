@@ -31,7 +31,7 @@ fn paths(expression: &ProgramExpression) -> Vec<ExpressionPath> {
 }
 
 fn value(pointer: &Pointer) -> Box<ProgramExpression> {
-    Box::new(ProgramExpression::Value(ProgramValue::Pointer(
+    Box::new(ProgramExpression::value(ProgramValue::Pointer(
         pointer.clone(),
     )))
 }
@@ -199,7 +199,7 @@ fn thin_pointer_operations_refuse_a_slice() {
     let _session = VerificationSession::enter();
     let s = wide(960_030, 960_031);
     let p = s.as_ptr();
-    let one = Box::new(ProgramExpression::Value(ProgramValue::Int64(
+    let one = Box::new(ProgramExpression::value(ProgramValue::Int64(
         OldMachineTerm::int64_constant(1),
     )));
     for (expression, operation) in [

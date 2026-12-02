@@ -152,11 +152,11 @@ pub(crate) use contracts::{
 mod integer;
 pub(crate) use integer::clear_machine_observation_memo;
 mod kernel_term;
-pub(in crate::kernel) use kernel_term::wrap_exact_machine_value;
 pub(crate) use kernel_term::{
     BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,
     KernelMatch, KernelTermExport, KernelTermImport,
 };
+pub(in crate::kernel) use kernel_term::{WrittenWordSlot, wrap_exact_machine_value};
 // Prepared rewrite interface for the following scoped consumers.
 pub(in crate::kernel) use kernel_term::ArrayObject;
 pub use kernel_term::{
@@ -2667,7 +2667,7 @@ impl Pointer {
         let ProgramType::SlicePointer(element) = slice_type else {
             panic!("internal error: a slice read at the thin type `{slice_type:?}`");
         };
-        let count = OldMachineTerm::read_named(point, cell.clone(), LoadKind::SliceCount);
+        let count = KernelMemoryRead::at(point, cell).written_scalar(LoadKind::SliceCount);
         let OldMachineTerm::MemoryLoad(_, read, _) = &count else {
             unreachable!("a named read is a memory load");
         };
@@ -4041,7 +4041,7 @@ pub enum IntegerCastMode {
 pub enum ProgramExpression {
     /// A literal object installed for this function, never a program local.
     StringLiteral(StringLiteralId),
-    Value(ProgramValue),
+    Value(StoredProgramValue),
     Variable(BindingName),
     FunctionAddress(String),
     Cast {
@@ -4514,7 +4514,7 @@ impl SpecObjectAddress {
     /// All place steps remain syntax, so member provenance is formed by the
     /// same checked transition as a program address, without a fake variable.
     pub(crate) fn program_expression(&self, base: ProgramValue) -> ProgramExpression {
-        let mut pointer = ProgramExpression::Value(base);
+        let mut pointer = ProgramExpression::value(base);
         for step in self.steps.iter().rev() {
             pointer = match step {
                 SpecAddressStep::Subobject { width } => ProgramExpression::Subobject {
@@ -5070,11 +5070,8 @@ impl AlgebraicTermNode {
         pointer: &Address,
         algebraic_type: &AlgebraicType,
     ) -> OldMachineTerm {
-        crate::kernel::OldMachineTerm::read_named(
-            point.clone(),
-            pointer.clone(),
-            LoadKind::of_algebraic(algebraic_type),
-        )
+        KernelMemoryRead::at(point.clone(), pointer)
+            .written_scalar(LoadKind::of_algebraic(algebraic_type))
     }
 
     /// The [`AlgebraicTermNode::MemoryLoad`] whose carrier a rewrite of
@@ -6693,7 +6690,7 @@ pub struct ZeroCell {
     pub(super) offset: u32,
     pub(super) value_type: ProgramType,
     pub(super) pointee_constant: bool,
-    pub(super) zero: ProgramValue,
+    pub(super) zero: StoredProgramValue,
 }
 
 impl ZeroFill {
@@ -6723,13 +6720,13 @@ impl ZeroCell {
         offset: u32,
         value_type: ProgramType,
         pointee_constant: bool,
-        zero: ProgramValue,
+        zero: impl Into<StoredProgramValue>,
     ) -> Self {
         Self {
             offset,
             value_type,
             pointee_constant,
-            zero,
+            zero: zero.into(),
         }
     }
 }
@@ -11887,6 +11884,27 @@ pub enum OperatorKind {
 }
 
 impl ProgramExpression {
+    pub fn value(value: impl Into<StoredProgramValue>) -> Self {
+        Self::Value(value.into())
+    }
+
+    pub(crate) fn machine_word(
+        &self,
+        format: MachineIntegerType,
+    ) -> Option<MachineOperandView<'_>> {
+        let Self::Value(value) = self else {
+            return None;
+        };
+        value.machine_word(format)
+    }
+
+    pub(crate) fn pointer_literal(&self) -> Option<&Pointer> {
+        let Self::Value(value) = self else {
+            return None;
+        };
+        value.value().pointer()
+    }
+
     /// The steps whose results evaluating this expression reads and ends.
     pub(crate) fn collect_step_results_read(&self, steps: &mut Vec<u32>) {
         match self {
@@ -14293,7 +14311,7 @@ impl ResourceSpec {
                             && let ProgramExpression::Variable(name) = argument
                             && let Some(value) = name.metadata_in(entry_values)
                         {
-                            *argument = ProgramExpression::Value(value.clone());
+                            *argument = ProgramExpression::value(value.clone());
                         }
                     }
                 }
@@ -14527,7 +14545,7 @@ mod named_mutex_authority_spec_tests {
 
     #[test]
     fn raw_mutex_authority_bindings_are_typed_and_retained() {
-        let mutex = Box::new(ProgramExpression::Value(ProgramValue::pointer(
+        let mutex = Box::new(ProgramExpression::value(ProgramValue::pointer(
             Address::symbolic(Variable(700)),
         )));
         for term in [
@@ -14608,7 +14626,7 @@ mod named_mutex_authority_spec_tests {
                 )
                 .is_err()
         );
-        let mutex = Box::new(ProgramExpression::Value(ProgramValue::pointer(
+        let mutex = Box::new(ProgramExpression::value(ProgramValue::pointer(
             Address::symbolic(Variable(701)),
         )));
         let viewed = ResourceSpec::new(
@@ -14628,7 +14646,7 @@ mod named_mutex_authority_spec_tests {
                 state_source: ResourceStateSource::Current,
             },
             ResourceAccessMode::Own,
-            ResourceQuantity::Count(ProgramExpression::Value(int32(2))),
+            ResourceQuantity::Count(ProgramExpression::value(int32(2))),
             ResourceTransferRole::Borrow,
             ResourceStateSource::Current,
         );
@@ -14682,7 +14700,7 @@ mod population_authority_spec_tests {
                 ResourceSpec::new(
                     term,
                     ResourceAccessMode::Own,
-                    ResourceQuantity::Count(ProgramExpression::Value(int32(2))),
+                    ResourceQuantity::Count(ProgramExpression::value(int32(2))),
                     ResourceTransferRole::Borrow,
                     ResourceStateSource::Current,
                 )
@@ -17638,7 +17656,11 @@ impl TypeParameterName {
     /// type's size.
     /// The type whose `sizeof(T)` `term` is, for a type of abstract size.
     pub fn of_size_term(term: &OldMachineTerm) -> Option<Self> {
-        let (name, words) = MachineOperandView::from(term).word_call()?;
+        Self::of_size_operand(term.into())
+    }
+
+    pub(crate) fn of_size_operand(operand: MachineOperandView<'_>) -> Option<Self> {
+        let (name, words) = operand.word_call()?;
         let type_name = name.strip_prefix("sizeof<")?.strip_suffix('>')?;
         if words.len() != 0 {
             return None;

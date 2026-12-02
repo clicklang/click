@@ -295,9 +295,15 @@ fn boxed_type_name(pointee: &Type) -> String {
     match pointee {
         Type::Record { name } => name.clone(),
         Type::Parameter { name } => name.clone(),
+        // A box of a box, `Box::new<Box<u32>>`: the inner box's instance name.
+        Type::Box { pointee } => {
+            let mut boxed = String::from("Box");
+            super::names::push_type_argument(&mut boxed, &boxed_type_name(pointee));
+            boxed
+        }
         other => other
             .scalar_name()
-            .expect("a box holds a crate struct, a scalar or a type parameter")
+            .expect("a box holds a crate struct, a scalar, a box or a type parameter")
             .to_string(),
     }
 }
@@ -1332,6 +1338,10 @@ impl Adapter<'_> {
     fn boxable(&self, ty: &a::Ty) -> bool {
         matches!(ty.kind(), a::TyKind::Adt(p)
             if self.records.contains_key(&p.id) || self.generic_records.contains_key(&p.id))
+            // A box of a box, `Box<Box<u32>>`: the address of a box's address.
+            || matches!(ty.kind(), a::TyKind::Adt(b)
+                if b.builtin == Some(a::BuiltinAdt::Box)
+                    && b.generics.types.first().is_some_and(|inner| self.boxable(inner)))
             // A scalar, or a type parameter, which a call's signature may
             // give a scalar or a crate struct: `Box<T>` of `boxed::<u32>` or
             // of `boxed::<Marker>`.
@@ -2781,10 +2791,12 @@ impl BodyAdapter<'_, '_> {
                         (scalar, operand) if scalar.is_scalar() => {
                             (self.operand(operand)?, Vec::new())
                         }
-                        // A value of a type parameter moves into the box.
-                        (Type::Parameter { .. }, operand @ a::Operand::Move(_)) => {
-                            (self.operand(operand)?, Vec::new())
-                        }
+                        // A value of a type parameter moves into the box, and
+                        // so does a box, the address of its own allocation.
+                        (
+                            Type::Parameter { .. } | Type::Box { .. },
+                            operand @ a::Operand::Move(_),
+                        ) => (self.operand(operand)?, Vec::new()),
                         _ => {
                             return Err(unsupported(
                                 "Box::new of a value that is not a struct or a scalar",

@@ -115,7 +115,7 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
             .clone()
             .with_block(target.base.clone(), layout.size_bytes()),
     );
-    let target_expression = ProgramExpression::Value(ProgramValue::typed_pointer(
+    let target_expression = ProgramExpression::value(ProgramValue::typed_pointer(
         target.clone(),
         ProgramType::UInt8Pointer,
     ));

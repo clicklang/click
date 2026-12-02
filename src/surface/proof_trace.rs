@@ -353,11 +353,11 @@ pub(super) fn pointer_definition(pointer: &Address) -> Option<OldMachineTerm> {
             crate::kernel::OffsetView::Constant(0)
         )
         .then(|| {
-            crate::kernel::OldMachineTerm::read_named(
+            crate::kernel::KernelMemoryRead::at(
                 crate::kernel::ProgramPoint::viewing(&read.defining_memory, &read.point),
-                read.defining_address,
-                crate::kernel::LoadKind::Int32,
+                &read.defining_address,
             )
+            .written_scalar(crate::kernel::LoadKind::Int32)
         })
     })
 }

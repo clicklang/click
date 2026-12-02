@@ -278,7 +278,7 @@ fn construction_binding_retains_the_full_destination_borrow_requirement() {
     );
     assert_eq!(direct_obligations, obligations);
 
-    let expressions = arguments.map(ProgramExpression::Value);
+    let expressions = arguments.map(ProgramExpression::value);
     let entry = crate::kernel::program_function_entry_state(&caller, &function, &expressions)
         .expect("naming the result at a proof frontier does not write to it");
     assert_eq!(
@@ -1024,7 +1024,7 @@ fn symbolic_construction_storage_respects_known_aliases() {
                 let paths = execute_execution_statement_paths(
                     &state,
                     &program_return(crate::kernel::program_expression::typed_load(
-                        ProgramExpression::Value(ProgramValue::Pointer(
+                        ProgramExpression::value(ProgramValue::Pointer(
                             Pointer::new(source.clone(), ProgramType::Int32Pointer)
                                 .with_address(read.clone()),
                         )),

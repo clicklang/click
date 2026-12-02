@@ -1646,7 +1646,7 @@ fn validate_resource_fact_memory_read_authority(
     let arguments = bound_names
         .iter()
         .map(|(name, _, _)| {
-            ProgramExpression::Value(
+            ProgramExpression::value(
                 values
                     .get(name)
                     .expect("resource parameter value should exist")
@@ -2304,7 +2304,7 @@ fn unsigned_binder_zero(binder_type: &ClickType) -> Option<ProgramExpression> {
         InterfaceType::UInt64(_) => ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
         _ => return None,
     };
-    Some(ProgramExpression::Value(value))
+    Some(ProgramExpression::value(value))
 }
 
 fn collect_resource_fact_reads_from_contract_segment(
@@ -2963,7 +2963,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                index: ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 expression: describe_program_expression(expression),
                 enclosing_range: None,
                 extent: None,
@@ -2977,7 +2977,7 @@ fn collect_resource_fact_reads_from_program_expression(
             collect_resource_fact_reads_from_program_expression(pointer, reads);
             reads.push(ResourceFactRead {
                 base: pointer.as_ref().clone(),
-                index: ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+                index: ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(0))),
                 expression: describe_program_expression(expression),
                 enclosing_range: None,
                 extent: Some(crate::kernel::AccessExtent::of_type(*value_type)),
@@ -3012,12 +3012,15 @@ fn collect_resource_fact_reads_from_program_expression(
 /// `(p as *u8)[0u64..n]` with `n` the read's extent: a field of a symbolic
 /// layout, or a value of abstract type, held whole.
 fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFactRead) -> bool {
-    let (
-        ProgramExpression::Value(ProgramValue::UInt64(start)),
-        ProgramExpression::Value(ProgramValue::UInt64(end)),
-        Some(extent),
-    ) = (&segment.start, &segment.end, read.extent)
-    else {
+    let (Some(start), Some(end), Some(extent)) = (
+        segment
+            .start
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+        segment
+            .end
+            .machine_word(crate::kernel::MachineIntegerType::UInt64),
+        read.extent,
+    ) else {
         return false;
     };
     // A byte range's base, written `(p as *u8)` or, for a symbolic object or
@@ -3030,13 +3033,17 @@ fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFa
         } => expression.as_ref(),
         base => base,
     };
-    if !matches!(&read.index, ProgramExpression::Value(ProgramValue::Int32(index)) if index.as_const() == Some(0))
-        || start.uint64_as_const() != Some(0)
+    if read
+        .index
+        .machine_word(crate::kernel::MachineIntegerType::Int32)
+        .and_then(|word| word.word32_constant())
+        != Some(0)
+        || start.uint64_constant() != Some(0)
     {
         return false;
     }
     if *base == read.base {
-        return *end == extent.term();
+        return end.same_predicate_operand(crate::kernel::MachineOperandView::Old(&extent.term()));
     }
     // A field's read inside the whole object of its symbolic layout, by the
     // layout's rule: `p + offsetof(L, f)` reaching no further than `f`, in
@@ -3048,7 +3055,9 @@ fn object_segment_covers_typed_read(segment: &ContractSegment, read: &ResourceFa
     else {
         return false;
     };
-    **pointer == *base && *end == layout.size_term() && layout.within_field(*field, extent)
+    **pointer == *base
+        && end.same_predicate_operand(crate::kernel::MachineOperandView::Old(&layout.size_term()))
+        && layout.within_field(*field, extent)
 }
 
 fn analyze_resource_fact_read_authority(
@@ -3344,12 +3353,15 @@ fn constant_segment_covers_index(
 
 fn constant_program_expression_i64(expression: &ProgramExpression) -> Option<i64> {
     match expression {
-        ProgramExpression::Value(ProgramValue::Int32(bits32_constant!(value))) => {
-            Some(constant_u32(*value) as i32 as i64)
-        }
-        ProgramExpression::Value(ProgramValue::UInt8(bits32_constant!(value))) => {
-            Some(i64::from(constant_u32(*value)))
-        }
+        ProgramExpression::Value(value) => match value.value().written_machine()? {
+            (crate::kernel::MachineIntegerType::Int32, word) => {
+                Some(i64::from(word.written_input_view().written_word32()? as i32))
+            }
+            (crate::kernel::MachineIntegerType::UInt8, word) => {
+                Some(i64::from(word.written_input_view().written_word32()?))
+            }
+            _ => None,
+        },
         ProgramExpression::Add(left, right) => {
             Some(constant_program_expression_i64(left)? + constant_program_expression_i64(right)?)
         }
@@ -3528,11 +3540,11 @@ mod read_authority_tests {
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, ProgramExpression::Value(int32(0))),
+            &read(base, ProgramExpression::value(int32(0))),
             &[clause],
             &PureFactContext::new(),
             &ProgramValueBindings::new(),
@@ -3551,7 +3563,7 @@ mod read_authority_tests {
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            ProgramExpression::Value(int32(0)),
+            ProgramExpression::value(int32(0)),
             bound.clone(),
         ));
         let index_value = OldMachineTerm::Variable(Variable(12_001));
@@ -3592,11 +3604,11 @@ mod read_authority_tests {
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Current,
             base.clone(),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, ProgramExpression::Value(int32(1))),
+            &read(base, ProgramExpression::value(int32(1))),
             &[clause],
             &PureFactContext::new(),
             &ProgramValueBindings::new(),
@@ -3610,11 +3622,11 @@ mod read_authority_tests {
         let clause = ResourceClause::ViewMemory(segment(
             ContractSegmentState::Old,
             base.clone(),
-            ProgramExpression::Value(int32(0)),
-            ProgramExpression::Value(int32(1)),
+            ProgramExpression::value(int32(0)),
+            ProgramExpression::value(int32(1)),
         ));
         let result = analysis(
-            &read(base, ProgramExpression::Value(int32(0))),
+            &read(base, ProgramExpression::value(int32(0))),
             &[clause],
             &PureFactContext::new(),
             &ProgramValueBindings::new(),
@@ -3745,7 +3757,7 @@ mod resource_function_composition_tests {
             .map(|definition| (definition.name(), definition))
             .collect();
         for depth in [16, 64, 256] {
-            let mut expression = SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0)));
+            let mut expression = SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0)));
             for _ in 0..depth {
                 expression = SyntaxTerm::Call {
                     name: "identity".into(),

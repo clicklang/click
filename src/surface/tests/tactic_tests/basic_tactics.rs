@@ -292,8 +292,8 @@ fn parses_composite_resource_definition() {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("flag".to_string()).into()),
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(1)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 surface: ContractSegmentSurface::Range {
                     base: current_var("flag"),
                     start: current_int(0),
@@ -441,8 +441,8 @@ fn parses_resource_verb_function_clauses() {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("flag".to_string()).into()),
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(1)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 surface: ContractSegmentSurface::Range {
                     base: current_var("flag"),
                     start: current_int(0),
@@ -482,8 +482,8 @@ fn parses_resource_verb_function_clauses() {
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: ProgramExpression::Variable(("flag".to_string()).into()),
-                    start: ProgramExpression::Value(int32(0)),
-                    end: ProgramExpression::Value(int32(1)),
+                    start: ProgramExpression::value(int32(0)),
+                    end: ProgramExpression::value(int32(1)),
                     surface: ContractSegmentSurface::Range {
                         base: current_var("flag"),
                         start: current_int(0),

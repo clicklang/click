@@ -740,7 +740,7 @@ fn surface_program_condition_unresolved(
         condition => SyntaxProposition::Comparison {
             left: expression(condition),
             operator: ComparisonOperator::NotEqual,
-            right: expression(&ProgramExpression::Value(int32(0))),
+            right: expression(&ProgramExpression::value(int32(0))),
         },
     }
 }

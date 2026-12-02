@@ -1406,7 +1406,7 @@ pub(super) fn route_throw_to_handler(
             program_declare(binding.clone(), crate::kernel::ProgramType::Int32),
             program_assign(
                 binding.clone(),
-                ProgramExpression::Value(throw_value.clone()),
+                ProgramExpression::value(throw_value.clone()),
             ),
         ],
         ExceptionalEntry::Unwind(_) => Vec::new(),
@@ -1476,7 +1476,7 @@ pub(super) fn route_throw_to_handler(
         ExceptionalEntry::Catch(_) => handler.handler.clone(),
         ExceptionalEntry::Unwind(cleanup) => Arc::new(crate::kernel::program_unwind_continuation(
             cleanup,
-            ProgramExpression::Value(throw_value.clone()),
+            ProgramExpression::value(throw_value.clone()),
         )),
     };
     loop {
@@ -3059,7 +3059,7 @@ fn execute_step_from_frontier_position_selecting_path(
                 SyntaxTerm::Index(
                     Box::new(SyntaxTerm::Add(
                         Box::new(at(&store_entry_point, *base)),
-                        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                             int32(0),
                         ))),
                     )),
@@ -4541,15 +4541,18 @@ fn word_store_source(
         return None;
     }
     let index = match index {
-        None => SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
+        None => SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         Some(ProgramExpression::Variable(index)) if stable(index, ProgramType::Int32) => {
             SyntaxTerm::Binding(index.source_spelling()?.to_owned())
         }
-        Some(
-            index @ ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::Constant {
-                ..
-            })),
-        ) => SyntaxTerm::ProgramExpression(index.clone()),
+        Some(index)
+            if index
+                .machine_word(MachineIntegerType::Int32)
+                .and_then(|word| word.literal())
+                .is_some() =>
+        {
+            SyntaxTerm::ProgramExpression(index.clone())
+        }
         _ => return None,
     };
     entry

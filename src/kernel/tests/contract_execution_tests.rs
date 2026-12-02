@@ -293,7 +293,7 @@ fn early_return_paths_share_guard_fact_storage() {
         let execution = prove_symbolic_program_function_execution_paths(
             ExecutionState::new(),
             function,
-            vec![ProgramExpression::Value(int32(OldMachineTerm::Variable(
+            vec![ProgramExpression::value(int32(OldMachineTerm::Variable(
                 Variable(960_000),
             )))],
             PureFactContext::new(),
@@ -472,7 +472,7 @@ fn borrowed_contract_input_refuses_an_owned_clause_inside_a_viewed_range() {
     let refusal = execution_state_with_borrowed_contract_inputs(
         state,
         &function,
-        &[ProgramExpression::Value(ProgramValue::pointer(pointer))],
+        &[ProgramExpression::value(ProgramValue::pointer(pointer))],
         &PureFactContext::new(),
     )
     .expect_err("an owned clause inside the viewed range is refused at entry");
@@ -3753,7 +3753,7 @@ fn symbolic_caller_state() -> ExecutionState {
 /// The entry `drain` is anchored at: its parameter bound to the same symbolic
 /// value the caller state holds, which is what makes M0 that value.
 fn symbolic_entry_arguments() -> Vec<ProgramExpression> {
-    vec![ProgramExpression::Value(int32(OldMachineTerm::Variable(
+    vec![ProgramExpression::value(int32(OldMachineTerm::Variable(
         Variable(31_000),
     )))]
 }
@@ -4696,7 +4696,7 @@ fn cloned_functions_and_specifications_share_their_contracts() {
     let specification = program_function_specification(
         ExecutionState::new(),
         (0..8)
-            .map(|index| ProgramExpression::Value(int32(index)))
+            .map(|index| ProgramExpression::value(int32(index)))
             .collect(),
         vec![
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true);

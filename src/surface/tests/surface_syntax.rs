@@ -891,8 +891,8 @@ fn parses_checked_signature_and_contract_clauses() {
                     uninitialized: false,
                     state: ContractSegmentState::Current,
                     base: ProgramExpression::Variable(("p".to_string()).into()),
-                    start: ProgramExpression::Value(int32(0)),
-                    end: ProgramExpression::Value(int32(3)),
+                    start: ProgramExpression::value(int32(0)),
+                    end: ProgramExpression::value(int32(3)),
                     surface: ContractSegmentSurface::Range {
                         base: current_var("p"),
                         start: current_int(0),
@@ -904,8 +904,8 @@ fn parses_checked_signature_and_contract_clauses() {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("p".to_string()).into()),
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(3)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(3)),
                 surface: ContractSegmentSurface::Range {
                     base: current_var("p"),
                     start: current_int(0),
@@ -1984,7 +1984,7 @@ fn surface_synthesis_omits_a_predicates_hidden_resource_state_argument() {
         &proposition,
         ParameterBinding::new(
             function.parameters(),
-            &[ProgramExpression::Value(ProgramValue::pointer(pool))],
+            &[ProgramExpression::value(ProgramValue::pointer(pool))],
         ),
         &ExecutionState::new(),
     )
@@ -2011,7 +2011,7 @@ fn surface_synthesis_spells_reserved_predicates_by_their_click_names() {
             &Proposition::Predicate { name, arguments },
             ParameterBinding::new(
                 function.parameters(),
-                &[ProgramExpression::Value(ProgramValue::pointer(
+                &[ProgramExpression::value(ProgramValue::pointer(
                     mutex.clone(),
                 ))],
             ),
@@ -2084,7 +2084,7 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
         &proposition,
         ParameterBinding::new(
             function.parameters(),
-            &[ProgramExpression::Value(ProgramValue::pointer(
+            &[ProgramExpression::value(ProgramValue::pointer(
                 owner.clone(),
             ))],
         ),
@@ -2128,7 +2128,7 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
         &proposition,
         ParameterBinding::new(
             function.parameters(),
-            &[ProgramExpression::Value(ProgramValue::pointer(owner))],
+            &[ProgramExpression::value(ProgramValue::pointer(owner))],
         ),
         &ExecutionState::new(),
     )
@@ -2541,7 +2541,7 @@ fn parses_loadable_segment_syntax() {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("p".to_string()).into()),
-                start: ProgramExpression::Value(int32(0)),
+                start: ProgramExpression::value(int32(0)),
                 end: ProgramExpression::Variable(("n".to_string()).into()),
                 surface: ContractSegmentSurface::Range {
                     base: current_var("p"),
@@ -2596,9 +2596,9 @@ fn parses_loadable_segment_proposition() {
                     state: ContractSegmentState::Current,
                     base: ProgramExpression::Add(
                         Box::new(ProgramExpression::Variable(("p".to_string()).into())),
-                        Box::new(ProgramExpression::Value(int32(1))),
+                        Box::new(ProgramExpression::value(int32(1))),
                     ),
-                    start: ProgramExpression::Value(int32(0)),
+                    start: ProgramExpression::value(int32(0)),
                     end: ProgramExpression::Variable(("n".to_string()).into()),
                     surface: ContractSegmentSurface::Range {
                         base: SyntaxTerm::Add(Box::new(current_var("p")), Box::new(current_int(1)),),
@@ -2815,8 +2815,8 @@ fn parses_pilot_struct_pointer_signature_and_field_load() {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: ProgramExpression::Variable(("obj".to_string()).into()),
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(1)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 surface: ContractSegmentSurface::Field {
                     value_bytes: None,
                     base: Some(Box::new(SyntaxTerm::ProgramExpression(
@@ -2940,8 +2940,8 @@ fn nested_field_segments_keep_the_terminal_field_offset() {
     };
     {
         let segment = required;
-        assert_eq!(segment.start, ProgramExpression::Value(int32(1)));
-        assert_eq!(segment.end, ProgramExpression::Value(int32(2)));
+        assert_eq!(segment.start, ProgramExpression::value(int32(1)));
+        assert_eq!(segment.end, ProgramExpression::value(int32(2)));
         assert!(matches!(
             segment.base,
             ProgramExpression::TypedLoad {
@@ -2997,8 +2997,8 @@ fn parses_struct_object_segments_without_exposing_layout_cells() {
         super::diagnostics::describe_contract_segment(segment),
         "*owner"
     );
-    assert_eq!(segment.start, ProgramExpression::Value(int32(0)));
-    assert_eq!(segment.end, ProgramExpression::Value(int32(4)));
+    assert_eq!(segment.start, ProgramExpression::value(int32(0)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(4)));
     assert_eq!(
         segment.surface,
         ContractSegmentSurface::Object("vector".to_string())
@@ -3059,8 +3059,8 @@ fn parses_pilot_struct_field_owned_segment() {
             uninitialized: false,
             state: ContractSegmentState::Current,
             base: ProgramExpression::Variable(("obj".to_string()).into()),
-            start: ProgramExpression::Value(int32(0)),
-            end: ProgramExpression::Value(int32(1)),
+            start: ProgramExpression::value(int32(0)),
+            end: ProgramExpression::value(int32(1)),
             surface: ContractSegmentSurface::Field {
                 value_bytes: None,
                 base: Some(Box::new(SyntaxTerm::ProgramExpression(
@@ -3776,8 +3776,8 @@ fn resource_array_size_excludes_struct_padding() {
     else {
         panic!("expected an array view");
     };
-    assert_eq!(segment.start, ProgramExpression::Value(int32(0)));
-    assert_eq!(segment.end, ProgramExpression::Value(int32(3)));
+    assert_eq!(segment.start, ProgramExpression::value(int32(0)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(3)));
     assert_eq!(segment.field_element_width(), Some(1));
 }
 
@@ -4459,7 +4459,7 @@ fn memory_ranges_use_fields_or_correctly_scaled_source_elements() {
         AddressBase::Concrete("range_base".into()),
         AddressOffset::constant(0),
     );
-    let arguments = [ProgramExpression::Value(ProgramValue::Pointer(
+    let arguments = [ProgramExpression::value(ProgramValue::Pointer(
         Pointer::new(base.clone(), ProgramType::Int32Pointer),
     ))];
     for (low, high, width, expected) in [
@@ -4573,7 +4573,7 @@ fn a_struct_pointer_range_counts_structs() {
         segment.surface,
         ContractSegmentSurface::Range { .. }
     ));
-    assert_eq!(segment.end, ProgramExpression::Value(int32(1)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(1)));
 }
 
 /// `*p` is the object behind a pointer, and a place written alone is its own
@@ -5488,12 +5488,12 @@ fn printed_machine_arithmetic_keeps_exact_transport_premises() {
         let arithmetic = if operator == "-" {
             ProgramExpression::Subtract(
                 Box::new(variable.clone()),
-                Box::new(ProgramExpression::Value(one)),
+                Box::new(ProgramExpression::value(one)),
             )
         } else {
             ProgramExpression::Add(
                 Box::new(variable.clone()),
-                Box::new(ProgramExpression::Value(one)),
+                Box::new(ProgramExpression::value(one)),
             )
         };
         let (left, right) = if operator == "-" {
@@ -5783,7 +5783,7 @@ fn local_storage_and_resource_stars_have_round_tripping_spellings() {
             pointee_volatile: false,
             constant: false,
             pointee_constant: false,
-            initializer: Some(ProgramExpression::Value(ProgramValue::Int32(
+            initializer: Some(ProgramExpression::value(ProgramValue::Int32(
                 OldMachineTerm::constant(7),
             ))),
             zero_fill: None,

@@ -218,23 +218,16 @@ impl ScalarKind {
     pub fn parse_literal(self, value: &str) -> Option<ScalarLiteral> {
         let ty = MachineIntegerType::from_program_type(self.kernel_type())?;
         let value = MachineIntegerConstant::parse_decimal(ty.format(), value)?;
-        Some(ScalarLiteral { ty, value })
+        Some(ScalarLiteral(value))
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) struct ScalarLiteral {
-    ty: MachineIntegerType,
-    value: MachineIntegerConstant,
-}
+pub(super) struct ScalarLiteral(MachineIntegerConstant);
 
 impl ScalarLiteral {
     pub fn kernel_expression(self) -> ProgramExpression {
-        ProgramExpression::Value(
-            self.ty
-                .constant_value(self.value)
-                .expect("a scalar literal's checked format must match its runtime type"),
-        )
+        kernel::program_expression::checked_integer_literal(self.0)
     }
 }
 

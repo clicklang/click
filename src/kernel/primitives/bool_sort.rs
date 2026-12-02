@@ -40,11 +40,9 @@ impl SharedPureApplication {
 
 impl super::StoredConditionTerm {
     pub fn boolean_cell_read(point: super::ProgramPoint, address: super::Address) -> Self {
-        Self::nonzero_bool_word(&super::OldMachineTerm::read_named(
-            point,
-            address,
-            super::LoadKind::UInt8,
-        ))
+        Self::nonzero_bool_word(
+            &super::KernelMemoryRead::at(point, &address).written_scalar(super::LoadKind::UInt8),
+        )
     }
 
     pub(in crate::kernel) fn nonzero_bool_word(word: &super::OldMachineTerm) -> Self {

@@ -248,7 +248,7 @@ impl MachineAtom {
         )
     }
     pub(in crate::kernel) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
-        self.0.operand_view()
+        self.0.operand_view_preserving_casts()
     }
     pub(in crate::kernel) fn value(&self) -> &OldMachineTerm {
         self.0.value()
@@ -580,15 +580,12 @@ pub(in crate::kernel) fn clear_logical_pointer_reads() {
 
 /// The defining load of a producer-retained typed pointer value. The
 /// definition is term metadata, not a hypothesis about the loaded address.
-pub(crate) fn logical_pointer_read_term(value: &Address) -> Option<OldMachineTerm> {
+pub(in crate::kernel) fn logical_pointer_read_cell(
+    value: &Address,
+) -> Option<crate::kernel::KernelMemoryRead> {
     if let Some(read) = value.as_loaded_value() {
-        return matches!(read.displacement.view(), OffsetView::Constant(0)).then(|| {
-            crate::kernel::OldMachineTerm::read_named(
-                read.point,
-                read.defining_address,
-                LoadKind::Int32,
-            )
-        });
+        return matches!(read.displacement.view(), OffsetView::Constant(0))
+            .then(|| crate::kernel::KernelMemoryRead::at(read.point, &read.defining_address));
     }
     let application = LOGICAL_POINTER_READS.with(|reads| {
         reads
@@ -600,11 +597,14 @@ pub(crate) fn logical_pointer_read_term(value: &Address) -> Option<OldMachineTer
             .map(|(application, _)| application.clone())
     });
     let load = application?.as_loaded_value()?;
-    Some(crate::kernel::OldMachineTerm::read_named(
+    Some(crate::kernel::KernelMemoryRead::at(
         ProgramPoint::viewing(&load.defining_memory, &load.point),
-        load.defining_address,
-        LoadKind::Int32,
+        &load.defining_address,
     ))
+}
+/// The written scalar when a caller needs a native proof or Surface operand.
+pub(crate) fn logical_pointer_read_term(value: &Address) -> Option<OldMachineTerm> {
+    Some(logical_pointer_read_cell(value)?.written_scalar(LoadKind::Int32))
 }
 
 impl EqualityGraph {
@@ -1777,15 +1777,15 @@ impl EqualityGraph {
         }
         with_selected_graph_operands(operands, |views| {
             let mut state = self.state.lock().expect("equality graph");
-            match views {
-                [MachineOperandView::Old(a), MachineOperandView::Old(b)] => {
-                    if a == b {
-                        return true;
-                    }
-                    self.register_int32_operands(&mut state, a, b);
-                }
-                _ => self.register_expression_operands(&mut state, views, [], []),
+            if let [
+                MachineOperandView::Old(left),
+                MachineOperandView::Old(right),
+            ] = views
+                && left == right
+            {
+                return true;
             }
+            self.register_int32_operands(&mut state, views);
             if let Some(equal) = state.terms.existing_int32_atom_equality(views) {
                 state.close(Vec::new());
                 return equal;
@@ -1798,32 +1798,23 @@ impl EqualityGraph {
         })
     }
 
+    /// Register the addresses used by these selected expressions. Plain written
+    /// scalar atoms need no read or pointer-class registration.
     fn register_int32_operands(
         &self,
         state: &mut EqualityGraphState,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        operands: [MachineOperandView<'_>; 2],
     ) {
-        if terms::has_machine_operands(left) || terms::has_machine_operands(right) {
-            self.register_machine_operands(state, left, right);
+        if let [
+            MachineOperandView::Old(left),
+            MachineOperandView::Old(right),
+        ] = operands
+            && !terms::has_machine_operands(left)
+            && !terms::has_machine_operands(right)
+        {
+            return;
         }
-    }
-
-    /// Prepare only the addresses used by the selected machine expressions.
-    /// Logical read definitions and affine aliases use the same address classes
-    /// as pointer queries; no history search or ambient-fact scan is needed.
-    fn register_machine_operands(
-        &self,
-        state: &mut EqualityGraphState,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) {
-        self.register_expression_operands(
-            state,
-            [left, right].map(MachineOperandView::Old),
-            [],
-            [],
-        );
+        self.register_expression_operands(state, operands, [], []);
     }
 
     fn expression_pointer_operands<'a>(
@@ -2001,14 +1992,23 @@ impl EqualityGraph {
                         | N::Match(_)
                         | N::FloatConvert { .. }
                         | N::ApplicationCount(_) => {}
-                        N::IntegerToMachine { operand, .. }
-                            if let N::MachineObservation { operand: word, .. } = operand.node()
-                                && word.is_shared_machine_operand() =>
-                        {
-                            pending.push(Work::SharedMachine(word));
+                        N::IntegerToMachine { .. } => {
+                            let (_, integer) = MachineOperandView::Shared(term)
+                                .integer_conversion()
+                                .expect("Integer conversion");
+                            if let N::MachineObservation { operand: word, .. } = integer.node()
+                                && word.is_shared_machine_operand()
+                            {
+                                pending.push(Work::SharedMachine(word));
+                            } else if !integer.is_mathematical_integer() {
+                                pending.push(Work::Integer(
+                                    integer
+                                        .integer_native_compat()
+                                        .expect("written Integer operand"),
+                                ));
+                            }
                         }
-                        N::IntegerToMachine { .. }
-                        | N::MachineObservationInput { .. }
+                        N::MachineObservationInput { .. }
                         | N::WrittenMachine(_)
                         | N::Call { .. }
                         | N::IntegerAddress { .. } => pending.push(Work::Machine(
@@ -2081,6 +2081,18 @@ impl EqualityGraph {
         self.with_wide_classes([term.into()], |terms, [id]| {
             terms.thread_handle_of_class(id)
         })
+    }
+
+    pub(in crate::kernel) fn numeric_pointer_words_equal(
+        &self,
+        left: &Address,
+        right: &Address,
+    ) -> bool {
+        let [a, b] = [left, right].map(crate::kernel::KernelTerm::integer_pointer_word);
+        self.are_uint64_equal(
+            MachineOperandView::Shared(&a),
+            MachineOperandView::Shared(&b),
+        )
     }
 
     pub(in crate::kernel) fn are_uint64_equal<'a>(
@@ -2160,10 +2172,14 @@ impl EqualityGraph {
         left: &Address,
         right: &Address,
     ) -> (Address, Address) {
-        let a = OldMachineTerm::integer_address(left.clone());
-        let b = OldMachineTerm::integer_address(right.clone());
+        let words = [left, right].map(crate::kernel::KernelTerm::integer_pointer_word);
         let mut state = self.state.lock().expect("equality graph");
-        self.register_machine_operands(&mut state, &a, &b);
+        self.register_expression_operands(
+            &mut state,
+            words.each_ref().map(MachineOperandView::Shared),
+            [],
+            [],
+        );
         // Register both before selecting: the second registration can close
         // congruence involving the first.
         state.terms.numeric_address(left);
@@ -2174,24 +2190,12 @@ impl EqualityGraph {
         )
     }
 
-    #[cfg(test)]
-    pub(in crate::kernel) fn add_uint64_equality(
+    pub(in crate::kernel) fn add_uint64_equality<'a>(
         &mut self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        self.add_uint64_equality_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
-    }
-
-    pub(in crate::kernel) fn add_uint64_equality_views(
-        &mut self,
-        left: MachineOperandView<'_>,
-        right: MachineOperandView<'_>,
-    ) -> bool {
-        self.add_machine_equality(crate::kernel::MachineIntegerType::Int64, [left, right])
+        self.add_machine_equality(MachineIntegerType::Int64, [left.into(), right.into()])
     }
 
     /// Bounds retained on any checked equivalent int32 value. Registration
@@ -2225,24 +2229,12 @@ impl EqualityGraph {
         })
     }
 
-    pub(in crate::kernel) fn add_int32_equality_views(
+    pub(in crate::kernel) fn add_int32_equality<'a>(
         &mut self,
-        left: crate::kernel::MachineOperandView<'_>,
-        right: crate::kernel::MachineOperandView<'_>,
+        left: impl Into<MachineOperandView<'a>>,
+        right: impl Into<MachineOperandView<'a>>,
     ) -> bool {
-        self.add_machine_equality(crate::kernel::MachineIntegerType::Int32, [left, right])
-    }
-
-    #[cfg(test)]
-    pub(in crate::kernel) fn add_int32_equality(
-        &mut self,
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-    ) -> bool {
-        self.add_int32_equality_views(
-            MachineOperandView::Old(left),
-            MachineOperandView::Old(right),
-        )
+        self.add_machine_equality(MachineIntegerType::Int32, [left.into(), right.into()])
     }
 
     fn add_machine_equality(
@@ -2266,11 +2258,10 @@ impl EqualityGraph {
         let mut state = self.state.lock().expect("equality graph");
         let scalar = equality.format == MachineIntegerType::Int32;
         if equality.may_have_pointer {
-            match operands {
-                [MachineOperandView::Old(a), MachineOperandView::Old(b)] if scalar => {
-                    self.register_int32_operands(&mut state, a, b);
-                }
-                _ => self.register_expression_operands(&mut state, operands, [], []),
+            if scalar {
+                self.register_int32_operands(&mut state, operands);
+            } else {
+                self.register_expression_operands(&mut state, operands, [], []);
             }
         }
         state.has_scalar_inputs |= scalar;

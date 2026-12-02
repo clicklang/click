@@ -294,7 +294,7 @@ fn private_pointer_copy_retains_qualifier_ownership_and_borrow_refusals() {
         Address::symbolic(Variable(93_700)),
         ProgramType::UInt8Pointer,
     );
-    let copy = program_assign("p", ProgramExpression::Value(value.clone()));
+    let copy = program_assign("p", ProgramExpression::value(value.clone()));
     assert_eq!(
         normal_state(&execute(&state, &copy))
             .locals()
@@ -485,7 +485,7 @@ fn loop_back_edge_rejects_heap_and_resource_state_changes() {
         );
     let freed = execute_execution_statement_paths(
         &top,
-        &program_heap_free(ProgramExpression::Value(ProgramValue::pointer(
+        &program_heap_free(ProgramExpression::value(ProgramValue::pointer(
             Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0)),
         ))),
         &PureFactContext::new(),
@@ -777,8 +777,8 @@ fn symbolic_max_function_call_reports_branch_facts() {
     let state = ExecutionState::new();
     let function = program_max_function();
     let arguments = vec![
-        ProgramExpression::Value(int32(a_bits.clone())),
-        ProgramExpression::Value(int32(b_bits.clone())),
+        ProgramExpression::value(int32(a_bits.clone())),
+        ProgramExpression::value(int32(b_bits.clone())),
     ];
     let execution = prove_symbolic_program_function_execution_paths(
         state.clone(),
@@ -1233,8 +1233,8 @@ fn conditional_catch_has_a_continuing_call_outcome_and_a_terminal_one() {
         ExecutionState::new(),
         caller,
         vec![
-            ProgramExpression::Value(bool_value(OldMachineTerm::Variable(Variable(80_001)))),
-            ProgramExpression::Value(bool_value(OldMachineTerm::Variable(Variable(80_002)))),
+            ProgramExpression::value(bool_value(OldMachineTerm::Variable(Variable(80_001)))),
+            ProgramExpression::value(bool_value(OldMachineTerm::Variable(Variable(80_002)))),
         ],
         PureFactContext::new(),
         ExecutionEnvironment::new().with_function((helper).with_inline_body()),
@@ -1466,7 +1466,7 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         ProgramType::Int32,
         "indexed",
         Vec::new(),
-        program_return(ProgramExpression::Value(ProgramValue::Int32(
+        program_return(ProgramExpression::value(ProgramValue::Int32(
             OldMachineTerm::Variable(reserved),
         ))),
     );
@@ -1508,7 +1508,7 @@ fn statement_checks_share_one_execution_environment_variable_index() {
         ProgramType::Int32,
         "changed",
         Vec::new(),
-        program_return(ProgramExpression::Value(ProgramValue::Int32(
+        program_return(ProgramExpression::value(ProgramValue::Int32(
             OldMachineTerm::Variable(Variable(1_000_001)),
         ))),
     ));
@@ -1564,12 +1564,12 @@ fn adding_a_loop_rule_collects_only_that_rules_variables() {
 #[test]
 fn environment_variable_scans_do_not_multiply_by_statement_count() {
     for size in [8, 32, 128, 512] {
-        let mut body = program_return(ProgramExpression::Value(int32(0)));
+        let mut body = program_return(ProgramExpression::value(int32(0)));
         for index in (0..size).rev() {
             body = program_seq(
                 program_assign(
                     "symbolic",
-                    ProgramExpression::Value(ProgramValue::Int32(OldMachineTerm::Variable(
+                    ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(
                         Variable(1_000_000 + index),
                     ))),
                 ),
@@ -2005,7 +2005,7 @@ fn executor_budgets_cap_steps_calls_and_paths() {
     );
 
     let branchy_statement = program_if(
-        ProgramExpression::Value(int32(OldMachineTerm::Variable(Variable(75)))),
+        ProgramExpression::value(int32(OldMachineTerm::Variable(Variable(75)))),
         program_return(crate::kernel::program_expression::int32_literal(1)),
         program_return(crate::kernel::program_expression::int32_literal(0)),
     );
@@ -3128,7 +3128,7 @@ fn zero_filled_node_array(
                         crate::kernel::program_expression::variable("items"),
                         *offset,
                     ),
-                    ProgramExpression::Value(value.clone()),
+                    ProgramExpression::value(value.clone()),
                     *value_type,
                 ),
             )
@@ -3218,7 +3218,7 @@ fn a_zero_filled_automatic_array_holds_exactly_the_per_element_stores() {
                         crate::kernel::program_expression::variable("items"),
                         offset,
                     ),
-                    ProgramExpression::Value(value),
+                    ProgramExpression::value(value),
                     value_type,
                 )
             })

@@ -2197,7 +2197,7 @@ fn retained_rewrite_sources_do_not_expand_growing_dags() {
                 let goal = IntegerTerm::Machine(
                     SharedMachineIntegerTerm::from_shared(format, source.clone()).unwrap(),
                 );
-                let mut rewrite = TermRewrite::for_machine_operands_checked(
+                let mut rewrite = TermRewrite::for_bits_checked(
                     MachineOperandView::Shared(&source),
                     MachineOperandView::Old(&replacement),
                 );
@@ -2241,7 +2241,7 @@ fn retained_rewrite_replacements_do_not_reindex_growing_prefixes() {
                         ),
                     ],
                 );
-                let mut rewrite = TermRewrite::for_machine_operands_checked(
+                let mut rewrite = TermRewrite::for_bits_checked(
                     MachineOperandView::Shared(&source),
                     MachineOperandView::Shared(&replacement),
                 );

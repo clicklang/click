@@ -28,7 +28,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             );
             let surface = relate(
                 written.clone(),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(100 + index))),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(100 + index))),
                 Relation::Less,
             );
             surfaces.record_lowering(&surface, &fact).unwrap();
@@ -161,7 +161,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
             );
             let surface = relate(
                 written("y"),
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(100 + index))),
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(100 + index))),
                 Relation::Less,
             );
             surfaces.record_lowering(&surface, &fact).unwrap();

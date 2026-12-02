@@ -119,8 +119,8 @@ fn checked_transition_projection_ignores_unrelated_caller_frame() {
                 .map(|index| {
                     ResourceSpec::owned_memory(MemorySegment::new(
                         ProgramExpression::Variable("p".into()),
-                        ProgramExpression::Value(int32(index as u32)),
-                        ProgramExpression::Value(int32(index as u32 + 1)),
+                        ProgramExpression::value(int32(index as u32)),
+                        ProgramExpression::value(int32(index as u32 + 1)),
                     ))
                 })
                 .collect::<Vec<_>>();
@@ -210,8 +210,8 @@ fn checked_wrapper_projection_scales_with_used_members() {
             .map(|index| {
                 ResourceSpec::owned_memory(MemorySegment::new(
                     ProgramExpression::Variable("data".into()),
-                    ProgramExpression::Value(int32(index as u32)),
-                    ProgramExpression::Value(int32(index as u32 + 1)),
+                    ProgramExpression::value(int32(index as u32)),
+                    ProgramExpression::value(int32(index as u32 + 1)),
                 ))
             })
             .collect();

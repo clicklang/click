@@ -977,8 +977,8 @@ fn modeled_pthread_handle_store(
 ) -> ExecutionResult<Option<(ExecutionState, Vec<ProofObligation>)>> {
     let statement = ProgramStatement::TypedStore {
         access_class: None,
-        pointer: ProgramExpression::Value(slot.clone()),
-        value: ProgramExpression::Value(value.into_native()),
+        pointer: ProgramExpression::value(slot.clone()),
+        value: ProgramExpression::value(value),
         value_type: ProgramType::UInt64,
         volatile: false,
         pointee_constant: false,
@@ -6270,7 +6270,7 @@ fn capture_loop_entry_memory_specs(
                 "loop entry memory operand",
                 budget,
             )? {
-                Ok(value) => *expression = ProgramExpression::Value(value),
+                Ok(value) => *expression = ProgramExpression::value(value),
                 Err(message) => {
                     failures.push(LoopResourceFailure::Message(format!(
                         "could not capture loop entry memory footprint: {message}"
@@ -7885,16 +7885,13 @@ pub(super) fn collect_loop_effect_check_obligations(
             };
             !has_disjoint_effect_summary
                 || !explicit_atomic_equality_from_memory_derivations(
-                    &OldMachineTerm::read_named(
+                    &crate::kernel::KernelMemoryRead::at(
                         before_state.memory_named_point(),
-                        pointer.clone(),
-                        kind,
-                    ),
-                    &OldMachineTerm::read_named(
-                        after_state.memory_named_point(),
-                        pointer.clone(),
-                        kind,
-                    ),
+                        pointer,
+                    )
+                    .written_scalar(kind),
+                    &crate::kernel::KernelMemoryRead::at(after_state.memory_named_point(), pointer)
+                        .written_scalar(kind),
                     &effective_assumptions,
                 )
         })

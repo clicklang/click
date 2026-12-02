@@ -177,7 +177,7 @@ pub(in crate::kernel) fn collect_machine_bitvector_variables(
     machine: &SharedMachineIntegerTerm,
     variables: &mut BTreeSet<Variable>,
 ) {
-    collect_machine_term_variables(machine.operand_view(), false, variables);
+    collect_machine_term_variables(machine.operand_view_preserving_casts(), false, variables);
 }
 
 fn collect_operand_bitvector_variables(
@@ -928,6 +928,12 @@ fn collect_machine_term_variables(
     ceiling_only: bool,
     variables: &mut BTreeSet<Variable>,
 ) {
+    if let Some(leaf) = operand.written_leaf() {
+        if let crate::kernel::WrittenMachineLeaf::Variable(variable) = leaf {
+            collect_machine_variable(&variable, variables);
+        }
+        return;
+    }
     let root = match operand {
         MachineOperandView::Old(word) => {
             return collect_written_bitvector_variables(word, variables);
@@ -1233,7 +1239,7 @@ pub(in crate::kernel) fn collect_program_expression_bitvector_variables(
 ) {
     match expression {
         ProgramExpression::Value(value) => {
-            collect_program_value_bitvector_variables(value, variables)
+            collect_expression_value_bitvector_variables(value.value(), variables)
         }
         ProgramExpression::Variable(_)
         | ProgramExpression::StringLiteral(_)
@@ -1562,7 +1568,7 @@ fn collect_integer_bound_identities(
             variables.insert(*variable);
         }
         IntegerTerm::Machine(value) => {
-            collect_bitvector_integer_variables(value.operand_view(), variables);
+            collect_bitvector_integer_variables(value.operand_view_preserving_casts(), variables);
         }
         IntegerTerm::PureFunctionApplication(application) => {
             for argument in application.arguments() {
@@ -1647,7 +1653,7 @@ fn collect_pure_argument_bound_identities(
 ) {
     match argument {
         PureFunctionArgument::SharedMachine(value) => {
-            collect_bitvector_integer_variables(value.operand_view(), variables);
+            collect_bitvector_integer_variables(value.operand_view_preserving_casts(), variables);
         }
         PureFunctionArgument::Value(value) => {
             collect_program_value_bound_identities(value, variables, integer_seen);
@@ -1788,6 +1794,18 @@ fn collect_program_value_bound_identities(
     }
 }
 
+fn collect_stored_expression_bound_identities(
+    value: &StoredProgramValue,
+    variables: &mut BTreeSet<Variable>,
+    integer_seen: &mut SeenTerms,
+) {
+    if let Some((format, word)) = value.value().written_machine() {
+        collect_bitvector_integer_variables(word.retain(format).operand_view(), variables);
+    } else {
+        collect_program_value_bound_identities(value.old_form(), variables, integer_seen);
+    }
+}
+
 fn collect_program_expression_bound_identities(
     expression: &ProgramExpression,
     variables: &mut BTreeSet<Variable>,
@@ -1795,7 +1813,7 @@ fn collect_program_expression_bound_identities(
 ) {
     match expression {
         ProgramExpression::Value(value) => {
-            collect_program_value_bound_identities(value, variables, integer_seen);
+            collect_stored_expression_bound_identities(value, variables, integer_seen);
         }
         ProgramExpression::Variable(_)
         | ProgramExpression::StringLiteral(_)
@@ -1870,18 +1888,7 @@ fn collect_spec_bound_identities(
                 collect_resource_bitvector_variables(resource, variables)
             }
             N::Expression(SpecExpression::Value(value)) => {
-                if let Some((format, word)) = value.value().written_machine() {
-                    collect_bitvector_integer_variables(
-                        word.retain(format).operand_view(),
-                        variables,
-                    );
-                } else {
-                    collect_program_value_bound_identities(
-                        value.old_form(),
-                        variables,
-                        integer_seen,
-                    );
-                }
+                collect_stored_expression_bound_identities(value, variables, integer_seen)
             }
             N::Expression(SpecExpression::ProgramExpression(expression)) => {
                 collect_program_expression_bound_identities(expression, variables, integer_seen);
@@ -2738,7 +2745,7 @@ fn collect_application_capture_variables(
 
 fn collect_application_scope_summary(
     arguments: &[PureFunctionArgument],
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut summary = IntegerScopeSummary::default();
     for argument in arguments {
@@ -3626,7 +3633,7 @@ fn collect_integer_variables_seen(
             }
         }
         IntegerTerm::Machine(value) => collect_machine_term_variables(
-            value.operand_view(),
+            value.operand_view_preserving_casts(),
             EXECUTION_CEILING_ONLY.with(std::cell::Cell::get),
             variables,
         ),
@@ -3746,6 +3753,32 @@ fn collect_machine_read_variables(
     }
 }
 
+fn collect_machine_variable(variable: &Variable, variables: &mut BTreeSet<Variable>) {
+    let newly_seen = variables.insert(*variable);
+    if collecting_connection_variables() && !newly_seen {
+        return;
+    }
+    // A load variable denotes its load, so the variables
+    // of that load's address (a bound index, a loop counter) are
+    // free in the term: a case split or substitution keyed on the
+    // term's variables must see them.
+    if crate::kernel::is_load_variable(variable)
+        && let Some((memory, pointer)) = crate::kernel::eval::registered_load_for_variable(variable)
+    {
+        collect_shared_memory_bitvector_variables(&memory, variables);
+        collect_pointer_bitvector_variables(&pointer, variables);
+        collect_stored_load_connection_variables(&memory, &pointer, variables);
+        if COLLECTING_HAVOC_RANGES.with(std::cell::Cell::get)
+            && let Some((origin, _)) =
+                crate::kernel::eval::registered_load_origin_point_for_variable(variable)
+        {
+            // The canonical state may be a jumped placeholder.
+            // Frame dependencies belong to the live origin DAG.
+            collect_shared_memory_bitvector_variables(origin.shared_memory(), variables);
+        }
+    }
+}
+
 pub(crate) fn collect_bitvector_variables<'a>(
     operand: impl Into<MachineOperandView<'a>>,
     variables: &mut BTreeSet<Variable>,
@@ -3757,32 +3790,7 @@ fn collect_written_bitvector_variables(term: &OldMachineTerm, variables: &mut BT
     match term {
         OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::Constant { .. } => {}
-        OldMachineTerm::Variable(variable) => {
-            let newly_seen = variables.insert(*variable);
-            if collecting_connection_variables() && !newly_seen {
-                return;
-            }
-            // A load variable denotes its load, so the variables
-            // of that load's address (a bound index, a loop counter) are
-            // free in the term: a case split or substitution keyed on the
-            // term's variables must see them.
-            if crate::kernel::is_load_variable(variable)
-                && let Some((memory, pointer)) =
-                    crate::kernel::eval::registered_load_for_variable(variable)
-            {
-                collect_shared_memory_bitvector_variables(&memory, variables);
-                collect_pointer_bitvector_variables(&pointer, variables);
-                collect_stored_load_connection_variables(&memory, &pointer, variables);
-                if COLLECTING_HAVOC_RANGES.with(std::cell::Cell::get)
-                    && let Some((origin, _)) =
-                        crate::kernel::eval::registered_load_origin_point_for_variable(variable)
-                {
-                    // The canonical state may be a jumped placeholder.
-                    // Frame dependencies belong to the live origin DAG.
-                    collect_shared_memory_bitvector_variables(origin.shared_memory(), variables);
-                }
-            }
-        }
+        OldMachineTerm::Variable(variable) => collect_machine_variable(variable, variables),
         OldMachineTerm::FloatArithmetic(operation) => {
             for operand in operation.written_operands() {
                 collect_written_bitvector_variables(operand, variables);
@@ -4289,7 +4297,7 @@ fn collect_pointer_offset_capture_variables(
         }
         OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
             collect_machine_operand_capture_variables(
-                index.operand_view(),
+                index.operand_view_preserving_casts(),
                 variables,
                 integer_seen,
             );
@@ -4646,9 +4654,11 @@ fn collect_integer_bitvector_capture_variables(
     }
     match term {
         IntegerTerm::Constant(_) | IntegerTerm::Variable(_) => {}
-        IntegerTerm::Machine(value) => {
-            collect_machine_operand_capture_variables(value.operand_view(), variables, integer_seen)
-        }
+        IntegerTerm::Machine(value) => collect_machine_operand_capture_variables(
+            value.operand_view_preserving_casts(),
+            variables,
+            integer_seen,
+        ),
         IntegerTerm::PureFunctionApplication(application) => {
             for argument in application.arguments() {
                 if crate::instrumentation::checked_collection_exhausted() {
@@ -4816,12 +4826,20 @@ impl IntegerScopeSummary {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum ScopeNode {
+    Integer(u64),
+    MachineMatch(u64),
+}
+
+type ScopeSummaries = HashMap<ScopeNode, IntegerScopeSummary>;
+
 /// The maxima needed for freshening folds, memoized across the selected
 /// body and its nested folds. Native input leaves retain their own identities.
 #[derive(Default)]
 pub(crate) struct RetainedIntegerScopeSummaries {
     retained: HashMap<u64, IntegerScopeSummary>,
-    native: HashMap<u64, IntegerScopeSummary>,
+    native: ScopeSummaries,
 }
 
 impl RetainedIntegerScopeSummaries {
@@ -4945,29 +4963,29 @@ impl RetainedIntegerScopeSummaries {
 
 fn collect_integer_scope_summary_shared(
     term: &SharedIntegerTerm,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if crate::instrumentation::checked_collection_exhausted() {
         return IntegerScopeSummary::default();
     }
-    if let Some(summary) = summaries.get(&term.id()) {
+    if let Some(summary) = summaries.get(&ScopeNode::Integer(term.id())) {
         return summary.clone();
     }
     let summary = collect_integer_scope_summary(term.as_ref(), summaries);
-    summaries.insert(term.id(), summary.clone());
+    summaries.insert(ScopeNode::Integer(term.id()), summary.clone());
     summary
 }
 
 fn collect_machine_scope_summary(
     machine: &SharedMachineIntegerTerm,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
-    collect_machine_operand_scope_summary(machine.operand_view(), summaries)
+    collect_machine_operand_scope_summary(machine.operand_view_preserving_casts(), summaries)
 }
 
 fn collect_machine_operand_scope_summary(
     operand: MachineOperandView<'_>,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let MachineOperandView::Shared(root) = operand else {
         let MachineOperandView::Old(term) = operand else {
@@ -5062,13 +5080,26 @@ fn collect_machine_operand_scope_summary(
 
 fn scoped_leaf_summary(
     operand: MachineOperandView<'_>,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> Option<IntegerScopeSummary> {
     if let Some(application) = operand.counted_application() {
         return Some(collect_application_scope_summary(
             application.arguments(),
             summaries,
         ));
+    }
+    if let MachineOperandView::Shared(root) = operand
+        && let KernelTermNode::Match(matched) = root.node()
+    {
+        let key = ScopeNode::MachineMatch(root.id());
+        if let Some(summary) = summaries.get(&key) {
+            return Some(summary.clone());
+        }
+        let summary = retained_matches::machine_scope_summary(matched, summaries);
+        if !crate::instrumentation::checked_collection_exhausted() {
+            summaries.insert(key, summary.clone());
+        }
+        return Some(summary);
     }
     if let Some((_, value)) = operand.stored_integer_conversion() {
         return Some(collect_integer_scope_summary_shared(&value, summaries));
@@ -5082,7 +5113,7 @@ fn scoped_leaf_summary(
 
 fn collect_fold_scope_summary(
     fold: &KernelFold,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut result = IntegerScopeSummary::default();
     for child in &fold.arguments {
@@ -5097,7 +5128,7 @@ fn collect_fold_scope_summary(
 
 fn collect_integer_scope_summary(
     term: &IntegerTerm,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();
@@ -5205,7 +5236,7 @@ fn collect_integer_scope_summary(
 
 fn collect_bitvector_scope_summary(
     term: &OldMachineTerm,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();
@@ -5341,7 +5372,7 @@ fn collect_bitvector_scope_summary(
 
 fn collect_pointer_scope_summary(
     pointer: &Address,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();
@@ -5363,7 +5394,7 @@ fn collect_pointer_scope_summary(
 
 fn collect_pointer_offset_scope_summary(
     offset: &AddressOffset,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();
@@ -5386,7 +5417,7 @@ fn collect_pointer_offset_scope_summary(
 
 fn collect_condition_scope_summary(
     view: BooleanOperandView<'_>,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut result = IntegerScopeSummary::default();
     let complete = visit_checked_condition_inputs(view, |input| {
@@ -5420,7 +5451,7 @@ fn collect_condition_scope_summary(
 
 fn collect_integer_comparison_scope_summary(
     [left, right]: [&SharedIntegerTerm; 2],
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut summary = collect_integer_scope_summary_shared(left, summaries);
     if crate::instrumentation::checked_collection_exhausted() {
@@ -5432,7 +5463,7 @@ fn collect_integer_comparison_scope_summary(
 
 fn collect_machine_predicate_scope_summary(
     [left, right]: [MachineOperandView<'_>; 2],
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     let mut summary = collect_machine_operand_scope_summary(left, summaries);
     if crate::instrumentation::checked_collection_exhausted() {
@@ -5444,7 +5475,7 @@ fn collect_machine_predicate_scope_summary(
 
 fn collect_predicate_scope_summary(
     condition: &OldConditionTerm,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     match condition {
         OldConditionTerm::PointerEqual(left, right) => {
@@ -5479,7 +5510,7 @@ fn collect_predicate_scope_summary(
 
 fn collect_scope_summary_in_argument(
     argument: &PureFunctionArgument,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();
@@ -5501,7 +5532,7 @@ fn collect_scope_summary_in_argument(
 
 fn collect_program_value_scope_summary(
     value: &ProgramValue,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();
@@ -5545,7 +5576,7 @@ fn collect_program_value_scope_summary(
 
 fn collect_algebraic_scope_summary(
     term: &AlgebraicTerm,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();
@@ -5617,7 +5648,7 @@ fn collect_algebraic_scope_summary(
 
 fn collect_algebraic_value_scope_summary(
     value: &AlgebraicValue,
-    summaries: &mut std::collections::HashMap<u64, IntegerScopeSummary>,
+    summaries: &mut ScopeSummaries,
 ) -> IntegerScopeSummary {
     if checked_collection_checkpoint() {
         return IntegerScopeSummary::default();

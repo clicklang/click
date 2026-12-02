@@ -33,7 +33,7 @@ fn ordinary_authority_wrapper_checks_only_its_delta() {
         ProgramType::Void,
         "wrapper_scaling",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+        ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
     )
     .with_composite_resource_definitions(vec![definition, member_definition]);
     let wrapper = function

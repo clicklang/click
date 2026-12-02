@@ -1111,7 +1111,9 @@ pub(in crate::surface) fn evaluate_resource_argument_through_kernel(
     let original = if result.is_none()
         || !crate::surface::lowering::contract_expression_referenced_names(original)
             .contains("result")
-        || matches!(lowered, ProgramExpression::Value(ProgramValue::Pointer(pointer)) if pointer.is_null())
+        || lowered
+            .pointer_literal()
+            .is_some_and(|pointer| pointer.is_null())
     {
         None
     } else {
@@ -1412,10 +1414,12 @@ impl FixedStateLowering {
                 let parameter = name;
                 if let Some(value) = contract_environment.parameter_value(&parameter) {
                     if !entry_state.locals().contains_name(&parameter) {
-                        entry_state = entry_state.with_local(parameter.clone(), value.clone());
+                        entry_state = entry_state
+                            .with_retained_local(parameter.clone(), value.clone().into_value());
                     }
                     if !lowering_state.locals().contains_name(&parameter) {
-                        lowering_state = lowering_state.with_local(parameter, value.clone());
+                        lowering_state = lowering_state
+                            .with_retained_local(parameter, value.clone().into_value());
                     }
                 }
                 continue;
@@ -1910,7 +1914,7 @@ mod retained_capture_tests {
             )),
         ];
         for value in values {
-            let expression = SyntaxTerm::ProgramExpression(ProgramExpression::Value(value.clone()));
+            let expression = SyntaxTerm::ProgramExpression(ProgramExpression::value(value.clone()));
             let exports = KernelTermExport::machine_export_count();
             let (root, guards) = capture(&expression).unwrap();
             assert!(guards.is_empty());

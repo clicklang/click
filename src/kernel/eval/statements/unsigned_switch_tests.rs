@@ -7,7 +7,7 @@ fn dispatch(
 ) -> StatementOutcome {
     execute_execution_statement(
         &ExecutionState::new(),
-        &crate::kernel::program_switch(ProgramExpression::Value(selector), cases),
+        &crate::kernel::program_switch(ProgramExpression::value(selector), cases),
         facts,
     )
     .expect("established selector must choose one switch path")
@@ -16,7 +16,7 @@ fn dispatch(
 fn returning_case(value: Option<u32>, result: u32) -> SwitchCase {
     SwitchCase {
         value,
-        body: Box::new(ProgramStatement::Return(ProgramExpression::Value(int32(
+        body: Box::new(ProgramStatement::Return(ProgramExpression::value(int32(
             result,
         )))),
     }

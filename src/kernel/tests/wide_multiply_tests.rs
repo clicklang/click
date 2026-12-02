@@ -100,7 +100,7 @@ fn wide_multiply_promotes_narrow_operands_before_multiplying() {
             -BigInt::from(i128::MIN + 1),
         ),
         (
-            ProgramExpression::Value(ProgramValue::bool_constant(true)),
+            ProgramExpression::value(ProgramValue::bool_constant(true)),
             crate::kernel::program_expression::int128_literal(i128::MIN),
             BigInt::from(i128::MIN),
         ),
@@ -216,10 +216,10 @@ fn wide_multiply_unknown_bounds_retain_normal_and_both_overflow_paths() {
         );
     }
     let expression = crate::kernel::program_expression::multiply(
-        ProgramExpression::Value(ProgramValue::Int128(OldMachineTerm::Variable(Variable(
+        ProgramExpression::value(ProgramValue::Int128(OldMachineTerm::Variable(Variable(
             150_001,
         )))),
-        ProgramExpression::Value(ProgramValue::Int128(OldMachineTerm::Variable(Variable(
+        ProgramExpression::value(ProgramValue::Int128(OldMachineTerm::Variable(Variable(
             150_002,
         )))),
     );

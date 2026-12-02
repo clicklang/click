@@ -188,64 +188,60 @@ pub fn pointer_offset_bytes(
     }
 }
 
+pub(crate) fn checked_integer_literal(value: MachineIntegerConstant) -> ProgramExpression {
+    ProgramExpression::value(ExecutionValue::Shared(KernelMachineLiteral::constant_term(
+        value,
+    )))
+}
+
+fn machine_literal(format: MachineIntegerType, bits: u128) -> ProgramExpression {
+    ProgramExpression::value(ExecutionValue::Shared(KernelTerm::machine_word(
+        format, bits,
+    )))
+}
+
 pub fn int32_literal(value: u32) -> ProgramExpression {
-    ProgramExpression::Value(int32(OldMachineTerm::constant(value)))
+    machine_literal(MachineIntegerType::Int32, u128::from(value))
 }
 
 pub fn uint8_literal(value: u8) -> ProgramExpression {
-    ProgramExpression::Value(uint8(OldMachineTerm::constant(u32::from(value))))
+    machine_literal(MachineIntegerType::UInt8, u128::from(value))
 }
 
 pub fn uint32_literal(value: u32) -> ProgramExpression {
-    ProgramExpression::Value(uint32(OldMachineTerm::constant(value)))
+    machine_literal(MachineIntegerType::UInt32, u128::from(value))
 }
 
-/// Signed wide literal in the common checked machine arena.
 pub fn int128_literal(value: i128) -> ProgramExpression {
-    let ty = MachineIntegerType::Int128;
-    ProgramExpression::Value(
-        ty.constant_value(
-            MachineIntegerConstant::from_signed(ty.format(), value)
-                .expect("i128 fits the signed 128-bit format"),
-        )
-        .expect("exact wide format"),
-    )
+    machine_literal(MachineIntegerType::Int128, value as u128)
 }
 
-/// Unsigned wide literal; the high 64 bits are retained.
 pub fn uint128_literal(value: u128) -> ProgramExpression {
-    let ty = MachineIntegerType::UInt128;
-    ProgramExpression::Value(
-        ty.constant_value(
-            MachineIntegerConstant::from_unsigned(ty.format(), value)
-                .expect("u128 fits the unsigned 128-bit format"),
-        )
-        .expect("exact wide format"),
-    )
+    machine_literal(MachineIntegerType::UInt128, value)
 }
 
 pub fn int64_literal(value: i64) -> ProgramExpression {
-    ProgramExpression::Value(int64(OldMachineTerm::int64_constant(value)))
+    machine_literal(MachineIntegerType::Int64, u128::from(value as u64))
 }
 
 pub fn uint64_literal(value: u64) -> ProgramExpression {
-    ProgramExpression::Value(uint64(OldMachineTerm::uint64_constant(value)))
+    machine_literal(MachineIntegerType::UInt64, u128::from(value))
 }
 
 pub fn float32_literal(bits: u32) -> ProgramExpression {
-    ProgramExpression::Value(float32(OldMachineTerm::constant(bits)))
+    ProgramExpression::value(float32(OldMachineTerm::constant(bits)))
 }
 
 pub fn float64_literal(bits: u64) -> ProgramExpression {
-    ProgramExpression::Value(float64(OldMachineTerm::uint64_constant(bits)))
+    ProgramExpression::value(float64(OldMachineTerm::uint64_constant(bits)))
 }
 
 pub fn pointer_value(pointer: Address) -> ProgramExpression {
-    ProgramExpression::Value(ProgramValue::pointer(pointer))
+    ProgramExpression::value(ProgramValue::pointer(pointer))
 }
 
 pub fn typed_pointer_value(pointer: Address, program_type: ProgramType) -> ProgramExpression {
-    ProgramExpression::Value(ProgramValue::typed_pointer(pointer, program_type))
+    ProgramExpression::value(ProgramValue::typed_pointer(pointer, program_type))
 }
 
 pub fn less_than(left: ProgramExpression, right: ProgramExpression) -> ProgramExpression {

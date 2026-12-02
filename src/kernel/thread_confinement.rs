@@ -219,7 +219,7 @@ mod tests {
         };
         let guard = ResourceSpec::new(
             ResourceTerm::MutexGuard {
-                mutex: Box::new(ProgramExpression::Value(ProgramValue::pointer(
+                mutex: Box::new(ProgramExpression::value(ProgramValue::pointer(
                     Address::null(),
                 ))),
                 state_source: ResourceStateSource::Current,

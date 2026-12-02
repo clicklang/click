@@ -302,7 +302,8 @@ fn direct_result(value: &SpecExpression) -> bool {
 }
 fn zero(value: &SpecExpression) -> bool {
     match value {
-        SpecExpression::Value(value) => {
+        SpecExpression::Value(value)
+        | SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => {
             if let Some(pointer) = value.value().pointer() {
                 return pointer.is_null();
             }
@@ -319,13 +320,6 @@ fn zero(value: &SpecExpression) -> bool {
                     _ => false,
                 })
         }
-        SpecExpression::ProgramExpression(ProgramExpression::Value(value)) => match value {
-            ProgramValue::Pointer(p) => p.is_null(),
-            ProgramValue::Int32(bits32_constant!(0))
-            | ProgramValue::UInt32(bits32_constant!(0))
-            | ProgramValue::UInt64(uint64_constant!(0)) => true,
-            _ => false,
-        },
         SpecExpression::Cast(value, _) => zero(value),
         _ => false,
     }

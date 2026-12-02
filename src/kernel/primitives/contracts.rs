@@ -957,14 +957,18 @@ impl FunctionContractInterface {
         let ProgramExpression::Value(value) = bytes else {
             return true;
         };
-        match value.numeric_value() {
-            ProgramValue::Int32(term) => term.as_const().is_none_or(|bytes| bytes == 0),
-            ProgramValue::UInt64(term) => {
-                if let Some(bytes) = term.uint64_as_const() {
+        let numeric = value.retained().numeric_value();
+        match numeric.value().written_machine() {
+            Some((MachineIntegerType::Int32, word)) => word
+                .written_input_view()
+                .word32_constant()
+                .is_none_or(|bytes| bytes == 0),
+            Some((MachineIntegerType::UInt64, word)) => {
+                if let Some(bytes) = word.written_input_view().uint64_constant() {
                     bytes == 0
                 } else {
                     !matches!(
-                        crate::kernel::SymbolicLayoutName::of_term(&term),
+                        crate::kernel::SymbolicLayoutName::of_operand(word),
                         Some((layout, None)) if layout.size_is_positive()
                     )
                 }
@@ -2126,12 +2130,11 @@ impl CompositeResourceDefinition {
                 let ProgramExpression::Variable(parameter) = &segment.base else {
                     return false;
                 };
-                let (ProgramExpression::Value(ProgramValue::Int32(start)), ProgramExpression::Value(ProgramValue::Int32(end))) =
-                    (&segment.start, &segment.end) else { return false; };
+                let (Some(start), Some(end)) = (segment.start.machine_word(MachineIntegerType::Int32), segment.end.machine_word(MachineIntegerType::Int32)) else { return false; };
                 segment.guard.is_none()
                     && segment.element_width > 0
                     && self.parameters.iter().any(|p| p.binding_name() == parameter)
-                    && matches!((start.as_const(), end.as_const()), (Some(a), Some(b)) if (a as i32) < (b as i32))
+                    && matches!((start.word32_constant(), end.word32_constant()), (Some(a), Some(b)) if (a as i32) < (b as i32))
             })
     }
 
@@ -2153,7 +2156,7 @@ impl CompositeResourceDefinition {
         ) -> bool {
             match expression {
                 ProgramExpression::Variable(name) => parameter(name),
-                ProgramExpression::Value(value) => !matches!(value, ProgramValue::Pointer(_)),
+                ProgramExpression::Value(value) => value.value().pointer().is_none(),
                 ProgramExpression::Cast { expression, .. } => direct(expression, parameter),
                 ProgramExpression::PointerOffsetBytes { pointer, .. } => direct(pointer, parameter),
                 ProgramExpression::Add(left, right)
@@ -2213,12 +2216,15 @@ impl CompositeResourceDefinition {
             return false;
         };
         let rooted = |expression: &ProgramExpression| matches!(expression, ProgramExpression::Variable(name) if name == parameter.binding_name());
-        let literal = |expression: &ProgramExpression| match expression {
-            ProgramExpression::Value(ProgramValue::Int32(term)) => term.as_const().is_some(),
-            ProgramExpression::Value(ProgramValue::UInt64(term)) => {
-                term.uint64_as_const().is_some()
-            }
-            _ => false,
+        let literal = |expression: &ProgramExpression| {
+            expression
+                .machine_word(MachineIntegerType::Int32)
+                .and_then(|word| word.word32_constant())
+                .is_some()
+                || expression
+                    .machine_word(MachineIntegerType::UInt64)
+                    .and_then(|word| word.uint64_constant())
+                    .is_some()
         };
         parameter.program_type() == argument_type
             && self.witnesses.is_empty()
@@ -2612,6 +2618,15 @@ impl MemorySegment {
     }
 }
 
+impl RangeIndexKind {
+    pub(in crate::kernel) fn machine_format(self) -> MachineIntegerType {
+        match self {
+            Self::Int32 => MachineIntegerType::Int32,
+            Self::UInt64 => MachineIntegerType::UInt64,
+        }
+    }
+}
+
 impl MemoryRange {
     /// Physical identity for separation only. This does not carry permission
     /// to access the bytes and must not be used for ownership or containment.
@@ -2637,17 +2652,16 @@ impl MemoryRange {
             (ProgramType::UInt64, ProgramType::UInt64) => RangeIndexKind::UInt64,
             _ => return None,
         };
-        let mut range = Self::new_with_element_width(
-            base.address().clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(0),
-            element_width,
+        Some(
+            Self::from_bound_operands(
+                base.address().clone(),
+                StoredMachineTerm::from_value(start)?,
+                StoredMachineTerm::from_value(end)?,
+                element_width,
+                kind,
+            )
+            .with_pointer_carrier(base),
         )
-        .with_pointer_carrier(base);
-        range.start_bound = StoredMachineTerm::from_value(start)?;
-        range.end_bound = StoredMachineTerm::from_value(end)?;
-        range.kind = kind;
-        Some(range)
     }
 
     pub(crate) fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
@@ -2669,6 +2683,22 @@ impl MemoryRange {
         end: OldMachineTerm,
         element_width: u32,
     ) -> Self {
+        Self::from_bound_operands(
+            base,
+            start.into(),
+            end.into(),
+            element_width,
+            RangeIndexKind::Int32,
+        )
+    }
+
+    fn from_bound_operands(
+        base: Address,
+        start_bound: StoredMachineTerm,
+        end_bound: StoredMachineTerm,
+        element_width: u32,
+        kind: RangeIndexKind,
+    ) -> Self {
         assert!(element_width > 0, "memory element width must be positive");
         let carrier = Pointer::new(base.clone(), ProgramType::VoidPointer);
         Self {
@@ -2676,10 +2706,10 @@ impl MemoryRange {
             provenance: base.object_identity(),
             typed_carrier: false,
             base,
-            start_bound: StoredMachineTerm::new(MachineIntegerType::Int32, start),
-            end_bound: StoredMachineTerm::new(MachineIntegerType::Int32, end),
+            start_bound,
+            end_bound,
             element_width,
-            kind: RangeIndexKind::Int32,
+            kind,
             formation_coverage: Default::default(),
             holes: Default::default(),
         }
@@ -2861,20 +2891,24 @@ impl MemoryRange {
     /// A bound's bit pattern when it is a signed 32-bit constant. A wide
     /// range answers as a symbolic one does: not constant.
     pub(crate) fn constant_start(&self) -> Option<u32> {
-        self.int32_bounds()?.0.as_const()
+        (self.kind == RangeIndexKind::Int32)
+            .then(|| self.start_bound.as_const())
+            .flatten()
     }
 
     pub(crate) fn constant_end(&self) -> Option<u32> {
-        self.int32_bounds()?.1.as_const()
+        (self.kind == RangeIndexKind::Int32)
+            .then(|| self.end_bound.as_const())
+            .flatten()
     }
 
     /// A bound as the signed number it is, when it is a 32-bit constant.
     pub(crate) fn signed_constant_start(&self) -> Option<i64> {
-        signed_bitvector_constant(self.int32_bounds()?.0)
+        self.constant_start().map(|bits| i64::from(bits as i32))
     }
 
     pub(crate) fn signed_constant_end(&self) -> Option<i64> {
-        signed_bitvector_constant(self.int32_bounds()?.1)
+        self.constant_end().map(|bits| i64::from(bits as i32))
     }
 
     /// Whether either bound is not a constant.
@@ -2884,8 +2918,8 @@ impl MemoryRange {
                 self.start_bound.as_const().is_none() || self.end_bound.as_const().is_none()
             }
             RangeIndexKind::UInt64 => {
-                self.start_bound.old_form().uint64_as_const().is_none()
-                    || self.end_bound.old_form().uint64_as_const().is_none()
+                self.start_bound.operand_view().uint64_constant().is_none()
+                    || self.end_bound.operand_view().uint64_constant().is_none()
             }
         }
     }
@@ -2948,13 +2982,8 @@ impl MemoryRange {
 
     /// Keep the existing native count spelling while retaining shared bounds.
     fn loadable_byte_count(&self) -> StoredMachineTerm {
-        use crate::kernel::{ExecutionValue, KernelTerm};
         let wide = self.kind == RangeIndexKind::UInt64;
-        let format = if wide {
-            MachineIntegerType::UInt64
-        } else {
-            MachineIntegerType::Int32
-        };
+        let format = self.kind.machine_format();
         let (start, end) = self.retained_bounds();
         if start.root().is_none() && end.root().is_none() {
             return StoredMachineTerm::new(
@@ -2981,23 +3010,24 @@ impl MemoryRange {
         let mut left = end.operand_view();
         let mut right = start.operand_view();
         let count = if wide {
-            let a = left.literal();
-            let b = right.literal();
-            if matches!(b, Some(uint64_constant!(0))) {
+            let word = |view: MachineOperandView<'_>| match view.written_leaf()? {
+                WrittenMachineLeaf::Literal(MachineIntegerType::UInt64, bits) => Some(bits as u64),
+                _ => None,
+            };
+            let a = word(left);
+            let b = word(right);
+            if b == Some(0) {
                 root(left)
             } else if matches!((left.variable(), right.variable()), (Some(a), Some(b)) if a == b) {
-                root(MachineOperandView::Old(&OldMachineTerm::uint64_constant(0)))
+                KernelTerm::machine_word(format, 0)
             } else if let Some((MachineIntegerType::UInt64, MachineBinaryOp::Add, [inner, added])) =
                 left.binary()
-                && let (Some(uint64_constant!(a)), Some(uint64_constant!(b))) =
-                    (added.literal(), b.as_ref())
-                && constant_u64(a) == constant_u64(*b)
+                && let Some(b) = b
+                && word(added) == Some(b)
             {
                 root(inner)
-            } else if let (Some(uint64_constant!(a)), Some(uint64_constant!(b))) = (a, b) {
-                root(MachineOperandView::Old(&OldMachineTerm::uint64_constant(
-                    constant_u64(a).wrapping_sub(constant_u64(b)),
-                )))
+            } else if let (Some(a), Some(b)) = (a, b) {
+                KernelTerm::machine_word(format, a.wrapping_sub(b).into())
             } else {
                 KernelTerm::machine_binary_shared(
                     format,
@@ -3007,18 +3037,14 @@ impl MemoryRange {
             }
         } else {
             loop {
-                if let (Some(bits32_constant!(a)), Some(bits32_constant!(b))) =
-                    (left.literal(), right.literal())
-                {
-                    break root(MachineOperandView::Old(&OldMachineTerm::constant(
-                        constant_u32(a).wrapping_sub(constant_u32(b)),
-                    )));
+                if let (Some(a), Some(b)) = (left.written_word32(), right.written_word32()) {
+                    break KernelTerm::machine_word(format, a.wrapping_sub(b).into());
                 }
-                if matches!(right.literal(), Some(bits32_constant!(0))) {
+                if right.written_word32() == Some(0) {
                     break root(left);
                 }
                 if crate::kernel::shared_machine_syntax_equal(&root(left), &root(right)) {
-                    break root(MachineOperandView::Old(&OldMachineTerm::constant(0)));
+                    break KernelTerm::machine_word(format, 0);
                 }
                 if let (
                     Some((MachineIntegerType::Int32, MachineBinaryOp::Add, [a, x])),
@@ -3039,23 +3065,11 @@ impl MemoryRange {
         };
         let result = if self.element_width == 1 {
             count
-        } else if !wide
-            && let Some(bits32_constant!(a)) = MachineOperandView::Shared(&count).literal()
-        {
-            root(MachineOperandView::Old(&OldMachineTerm::constant(
-                constant_u32(a).wrapping_mul(self.element_width),
-            )))
+        } else if !wide && let Some(a) = MachineOperandView::Shared(&count).written_word32() {
+            KernelTerm::machine_word(format, a.wrapping_mul(self.element_width).into())
         } else {
-            let width = if wide {
-                OldMachineTerm::uint64_constant(u64::from(self.element_width))
-            } else {
-                OldMachineTerm::constant(self.element_width)
-            };
-            KernelTerm::machine_binary_shared(
-                format,
-                MachineBinaryOp::Multiply,
-                [count, root(MachineOperandView::Old(&width))],
-            )
+            let width = KernelTerm::machine_word(format, self.element_width.into());
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Multiply, [count, width])
         };
         StoredMachineTerm::from_root(result).expect("machine count")
     }
@@ -3128,13 +3142,13 @@ impl MemoryRange {
         start: OldMachineTerm,
         end: OldMachineTerm,
     ) -> Self {
+        let format = self.kind.machine_format();
         Self {
-            kind: self.kind,
-            formation_coverage: self.formation_coverage.clone(),
-            provenance: self.provenance.clone(),
-            typed_carrier: self.typed_carrier,
-            carrier: self.carrier.clone(),
-            ..Self::new_with_element_width(base, start, end, self.element_width)
+            start_bound: StoredMachineTerm::new(format, start),
+            end_bound: StoredMachineTerm::new(format, end),
+            base,
+            holes: Default::default(),
+            ..self.clone()
         }
     }
 
@@ -3318,10 +3332,13 @@ impl MemoryRange {
         end: OldMachineTerm,
         element_width: u32,
     ) -> Self {
-        Self {
-            kind: RangeIndexKind::UInt64,
-            ..Self::new_with_element_width(base, start, end, element_width)
-        }
+        Self::from_bound_operands(
+            base,
+            StoredMachineTerm::new(MachineIntegerType::UInt64, start),
+            StoredMachineTerm::new(MachineIntegerType::UInt64, end),
+            element_width,
+            RangeIndexKind::UInt64,
+        )
     }
 
     pub fn base(&self) -> &Address {
@@ -4918,7 +4935,10 @@ mod retained_loadable_count_tests {
                                     &expected,
                                     "wide={wide}, width={width}, start={start:?}, end={end:?}"
                                 );
-                                assert_eq!(actual.root().is_some(), retain_start || retain_end);
+                                let typed = range.start_bound.root().is_some()
+                                    || range.end_bound.root().is_some()
+                                    || MachineOperandView::from(&expected).written_leaf().is_some();
+                                assert_eq!(actual.root().is_some(), typed);
                             }
                         }
                     }

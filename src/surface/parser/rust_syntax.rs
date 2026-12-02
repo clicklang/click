@@ -1837,6 +1837,35 @@ impl Parser {
         };
         if let Some(option) = boxed {
             self.position += if option { 4 } else { 2 };
+            // A box of a box, `Box<Box<u32>>`, is the address of the inner
+            // box's address, a `uint32**`.
+            if !option
+                && matches!(self.peek(), Some(Token::Ident(w)) if w == "Box")
+                && self.peek_next() == Some(&Token::LessThan)
+            {
+                let inner = self.parse_rust_type()?;
+                if self.peek() == Some(&Token::ShiftRight) {
+                    self.tokens[self.position] = Token::GreaterThan;
+                } else {
+                    self.expect(Token::GreaterThan)?;
+                }
+                let interface_type = if inner.struct_name.is_some() {
+                    InterfaceType::Int32PointerPointer
+                } else {
+                    inner
+                        .interface_type
+                        .pointer_type()
+                        .ok_or_else(|| self.error("a box of this box is not supported"))?
+                };
+                return Ok(ParsedType {
+                    interface_type,
+                    struct_pointer: inner.struct_name.is_some(),
+                    struct_name: inner.struct_name,
+                    constant: false,
+                    pointee_constant: false,
+                    reference: false,
+                });
+            }
             let spelling = self.expect_rust_type_name("boxed type")?;
             for _ in 0..1 + usize::from(option) {
                 if self.peek() == Some(&Token::ShiftRight) {
@@ -2099,7 +2128,7 @@ impl Parser {
             );
             let expression = match contract_expression_as_program_expression(&operand) {
                 Some(expression) => expression,
-                None if integer_target => ProgramExpression::Value(int32(0)),
+                None if integer_target => ProgramExpression::value(int32(0)),
                 None => return Err(self.error("scalar cast expects a current C expression; put old(...) around the whole cast for an entry-state value")),
             };
             // Keep the same operand-bearing representation as a C-style

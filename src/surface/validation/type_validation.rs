@@ -2156,8 +2156,8 @@ pub(super) fn infer_scoped_range_fold_bindings(
         let literal = |expression: &SyntaxTerm| {
             matches!(
                 contract_expression_as_program_expression(expression),
-                Some(ProgramExpression::Value(ProgramValue::Int32(value)))
-                    if value.as_const().is_some_and(|value| value <= i32::MAX as u32)
+                Some(ProgramExpression::Value(value))
+                    if value.int32_word().and_then(|word| word.word32_constant()).is_some_and(|value| value <= i32::MAX as u32)
             )
         };
         (uint64(&start_type) && (uint64(&end_type) || literal(end)))
@@ -4536,36 +4536,11 @@ pub(in crate::surface) fn infer_program_expression_type(
     variables: &BinderMap<InterfaceType>,
 ) -> Option<InterfaceType> {
     match expression {
-        ProgramExpression::Value(ProgramValue::PointerInteger(_)) => infer_program_expression_type(
-            &ProgramExpression::Value(match expression {
-                ProgramExpression::Value(v) => v.numeric_value().clone(),
-                _ => unreachable!(),
-            }),
-            variables,
-        ),
-        ProgramExpression::Value(ProgramValue::Int128(_)) => Some(InterfaceType::Int128),
-        ProgramExpression::Value(ProgramValue::UInt128(_)) => Some(InterfaceType::UInt128),
-
-        ProgramExpression::Value(ProgramValue::Void) => Some(InterfaceType::Void),
-        ProgramExpression::Value(ProgramValue::Bool(_)) => Some(InterfaceType::Bool),
-        ProgramExpression::Value(ProgramValue::Int8(_)) => Some(InterfaceType::Int8),
-        ProgramExpression::Value(ProgramValue::Int16(_)) => Some(InterfaceType::Int16),
-        ProgramExpression::Value(ProgramValue::Int32(_)) => Some(InterfaceType::Int32),
-        ProgramExpression::Value(ProgramValue::UInt8(_)) => Some(InterfaceType::UInt8),
-        ProgramExpression::Value(ProgramValue::UInt16(_)) => Some(InterfaceType::UInt16),
-        ProgramExpression::Value(ProgramValue::UInt32(_)) => Some(InterfaceType::UInt32),
-        ProgramExpression::Value(ProgramValue::Int64(_)) => {
-            Some(InterfaceType::Int64(LongRank::Long))
-        }
-        ProgramExpression::Value(ProgramValue::UInt64(_)) => {
-            Some(InterfaceType::UInt64(LongRank::Long))
-        }
-        ProgramExpression::Value(ProgramValue::Float32(_)) => Some(InterfaceType::Float32),
-        ProgramExpression::Value(ProgramValue::Float64(_)) => Some(InterfaceType::Float64),
-        ProgramExpression::Value(ProgramValue::Parameter(term)) => Some(InterfaceType::Parameter(
-            crate::kernel::TypeParameterName::of(&term.algebraic_type),
-        )),
-        ProgramExpression::Value(ProgramValue::Pointer(_)) => None,
+        ProgramExpression::Value(value) => match value.program_type() {
+            ProgramType::Void => Some(InterfaceType::Void),
+            ty if ty.is_pointer() => None,
+            ty => interface_type_from_program_type(&ty),
+        },
         ProgramExpression::Variable(name) => match name {
             crate::kernel::BindingName::ReferenceCarrier(referent) => variables
                 .get(name)

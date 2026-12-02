@@ -28,11 +28,11 @@ fn authority_named_memory_rewrite_preserves_population_ledger() {
             crate::kernel::MemorySegment {
                 uninitialized: false,
                 value_runs: Default::default(),
-                base: ProgramExpression::Value(ProgramValue::pointer(
+                base: ProgramExpression::value(ProgramValue::pointer(
                     crate::kernel::Address::symbolic(Variable(9_850_002)),
                 )),
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(1)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 element_width: 4,
                 guard: None,
             },
@@ -44,7 +44,7 @@ fn authority_named_memory_rewrite_preserves_population_ledger() {
         ProgramType::Int32,
         "test",
         vec![],
-        ProgramStatement::Return(ProgramExpression::Value(int32(7))),
+        ProgramStatement::Return(ProgramExpression::value(int32(7))),
     )
     .with_composite_resource_definitions(vec![definition.clone()]);
     let selected = ResourceFact::own(Resource::Instance(instance.clone()));

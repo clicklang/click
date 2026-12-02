@@ -1014,7 +1014,7 @@ fn byte_list_expression(bytes: &[u8]) -> SyntaxTerm {
             algebraic_type: algebraic_type.clone(),
             variant: "Cons".to_string(),
             arguments: vec![
-                SyntaxTerm::ProgramExpression(ProgramExpression::Value(crate::kernel::uint8(
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(crate::kernel::uint8(
                     u32::from(*byte),
                 ))),
                 tail,
@@ -6994,7 +6994,7 @@ impl Parser {
             };
             return Ok(SyntaxTerm::QualifiedC {
                 name,
-                lowered: ProgramExpression::Value(value.clone()),
+                lowered: ProgramExpression::value(value.clone()),
             });
         }
         Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -14169,15 +14169,15 @@ impl Parser {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(1)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 surface: ContractSegmentSurface::Range {
                     base: SyntaxTerm::CUnary {
                         operand: Box::new(surface_base),
                         lowered: address,
                     },
-                    start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
-                    end: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+                    start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                    end: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 },
             }]);
         }
@@ -14211,10 +14211,10 @@ impl Parser {
             if let ProgramExpression::Variable(binding) = carrier.as_ref()
                 && let Some(parameter) = self.abstract_referent(binding)
             {
-                let start = ProgramExpression::Value(ProgramValue::UInt64(
+                let start = ProgramExpression::value(ProgramValue::UInt64(
                     crate::kernel::OldMachineTerm::uint64_constant(0),
                 ));
-                let end = ProgramExpression::Value(ProgramValue::UInt64(parameter.size_term()));
+                let end = ProgramExpression::value(ProgramValue::UInt64(parameter.size_term()));
                 return Ok(vec![ContractSegment {
                     uninitialized: false,
                     state: ContractSegmentState::Current,
@@ -14229,8 +14229,8 @@ impl Parser {
                 }]);
             }
             let (start, end) = (
-                ProgramExpression::Value(int32(0)),
-                ProgramExpression::Value(int32(1)),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(int32(1)),
             );
             return Ok(vec![ContractSegment {
                 uninitialized: false,
@@ -14268,7 +14268,7 @@ impl Parser {
                     name.as_str().into(),
                 )));
                 let end_expression = SyntaxTerm::ProgramExpression(end.clone());
-                let start = ProgramExpression::Value(int32(0));
+                let start = ProgramExpression::value(int32(0));
                 return Ok(vec![ContractSegment {
                     uninitialized: false,
                     state: ContractSegmentState::Current,
@@ -14288,10 +14288,10 @@ impl Parser {
             if let ProgramExpression::Variable(binding) = &base
                 && let Some(parameter) = self.abstract_referent(binding)
             {
-                let start = ProgramExpression::Value(ProgramValue::UInt64(
+                let start = ProgramExpression::value(ProgramValue::UInt64(
                     crate::kernel::OldMachineTerm::uint64_constant(0),
                 ));
-                let end = ProgramExpression::Value(ProgramValue::UInt64(parameter.size_term()));
+                let end = ProgramExpression::value(ProgramValue::UInt64(parameter.size_term()));
                 return Ok(vec![ContractSegment {
                     uninitialized: false,
                     state: ContractSegmentState::Current,
@@ -14306,8 +14306,8 @@ impl Parser {
                 }]);
             }
             let (start, end) = (
-                ProgramExpression::Value(int32(0)),
-                ProgramExpression::Value(int32(1)),
+                ProgramExpression::value(int32(0)),
+                ProgramExpression::value(int32(1)),
             );
             let Some(struct_name) = struct_name else {
                 return Ok(vec![ContractSegment {
@@ -14382,7 +14382,9 @@ impl Parser {
             }
             let base = match base {
                 ProgramExpression::TypedLoad { pointer, .. } => *pointer,
-                ProgramExpression::Value(ProgramValue::Pointer(_)) => {
+                ProgramExpression::Value(literal_value)
+                    if let Some(_) = literal_value.value().pointer() =>
+                {
                     let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)) =
                         &surface_base
                     else {
@@ -14404,12 +14406,12 @@ impl Parser {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(1)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 surface: ContractSegmentSurface::Range {
                     base: surface_base,
-                    start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0))),
-                    end: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(1))),
+                    start: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
+                    end: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
                 },
             }]);
         }
@@ -14484,10 +14486,10 @@ impl Parser {
         })?;
         // A symbolic struct's object is its `sizeof` bytes from `p`.
         if let crate::kernel::LayoutSize::Of(_) = layout.size() {
-            let start = ProgramExpression::Value(ProgramValue::UInt64(
+            let start = ProgramExpression::value(ProgramValue::UInt64(
                 crate::kernel::OldMachineTerm::uint64_constant(0),
             ));
-            let end = ProgramExpression::Value(ProgramValue::UInt64(layout.size().term()));
+            let end = ProgramExpression::value(ProgramValue::UInt64(layout.size().term()));
             let surface_base = SyntaxTerm::ProgramExpression(base.clone());
             // The range is in bytes, as its `sizeof` end says; the base keeps
             // the pointer's own bounds.
@@ -14514,8 +14516,8 @@ impl Parser {
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
-            start: ProgramExpression::Value(int32(0)),
-            end: ProgramExpression::Value(int32(layout.size_bytes() / 4)),
+            start: ProgramExpression::value(int32(0)),
+            end: ProgramExpression::value(int32(layout.size_bytes() / 4)),
             surface: ContractSegmentSurface::Object(struct_name),
         })
     }
@@ -14719,8 +14721,8 @@ impl Parser {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base,
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(1)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(1)),
                 surface: ContractSegmentSurface::Field {
                     value_bytes: None,
                     base: surface_base.map(Box::new),
@@ -14771,8 +14773,8 @@ impl Parser {
                     access_class: None,
                     source: Default::default(),
                 },
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(length)),
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(length)),
                 surface: ContractSegmentSurface::Field {
                     value_bytes: None,
                     base: surface_base.map(Box::new),
@@ -14802,10 +14804,10 @@ impl Parser {
             if let InterfaceType::Parameter(parameter) = field.interface_type
                 && parameter.has_abstract_size()
             {
-                let start = ProgramExpression::Value(ProgramValue::UInt64(
+                let start = ProgramExpression::value(ProgramValue::UInt64(
                     crate::kernel::OldMachineTerm::uint64_constant(0),
                 ));
-                let end = ProgramExpression::Value(ProgramValue::UInt64(parameter.size_term()));
+                let end = ProgramExpression::value(ProgramValue::UInt64(parameter.size_term()));
                 return ContractSegment {
                     uninitialized: false,
                     state: ContractSegmentState::Current,
@@ -14825,8 +14827,8 @@ impl Parser {
                 uninitialized: false,
                 state: ContractSegmentState::Current,
                 base: field_pointer,
-                start: ProgramExpression::Value(int32(0)),
-                end: ProgramExpression::Value(int32(
+                start: ProgramExpression::value(int32(0)),
+                end: ProgramExpression::value(int32(
                     field.byte_width.div_ceil(element_width).max(1),
                 )),
                 surface: ContractSegmentSurface::Field {
@@ -14844,8 +14846,8 @@ impl Parser {
             uninitialized: false,
             state: ContractSegmentState::Current,
             base,
-            start: ProgramExpression::Value(int32(start)),
-            end: ProgramExpression::Value(int32(end)),
+            start: ProgramExpression::value(int32(start)),
+            end: ProgramExpression::value(int32(end)),
             surface: ContractSegmentSurface::Field {
                 base: surface_base.map(Box::new),
                 name: field_name.to_string(),
@@ -15979,7 +15981,7 @@ impl Parser {
             return Err(self.error("scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value"));
         }
         let expression = contract_expression_as_program_expression(&operand)
-            .unwrap_or(ProgramExpression::Value(int32(0)));
+            .unwrap_or(ProgramExpression::value(int32(0)));
         if target_type == ProgramType::VoidPointer && !recorded_pointer_source {
             crate::surface::validation::validate_void_pointer_cast_source(
                 &expression,
@@ -16046,7 +16048,7 @@ impl Parser {
             }
             if self.peek_next() == Some(&Token::Int64MinimumMagnitude) {
                 self.position += 2;
-                return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                     ProgramValue::Int64(OldMachineTerm::int64_constant(i64::MIN)),
                 )));
             }
@@ -16628,7 +16630,7 @@ impl Parser {
                                             SyntaxTerm::Multiply(
                                                 Box::new(expression),
                                                 Box::new(SyntaxTerm::ProgramExpression(
-                                                    ProgramExpression::Value(int32(stride)),
+                                                    ProgramExpression::value(int32(stride)),
                                                 )),
                                             )
                                         }
@@ -17118,7 +17120,7 @@ impl Parser {
             .get(&id)
             .ok_or_else(|| self.error(format!("unknown string literal `{id}`")))?;
         Ok(Some(SyntaxTerm::ProgramExpression(
-            ProgramExpression::Value(value.clone()),
+            ProgramExpression::value(value.clone()),
         )))
     }
 
@@ -17140,7 +17142,7 @@ impl Parser {
             self.position += 2;
             self.expect(Token::LParen)?;
             self.expect(Token::RParen)?;
-            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 ProgramValue::typed_pointer(
                     Address::new(
                         crate::kernel::AddressBase::StaticObject { binding: id },
@@ -17382,7 +17384,7 @@ impl Parser {
             };
             self.expect(Token::RParen)?;
             return Ok(Some(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(ProgramValue::typed_pointer(
+                ProgramExpression::value(ProgramValue::typed_pointer(
                     Address::new(
                         crate::kernel::AddressBase::AutomaticLocal {
                             binding: id,
@@ -17546,7 +17548,7 @@ impl Parser {
                 crate::kernel::AddressBase::AggregateReturn { frame }
             };
             self.expect(Token::RParen)?;
-            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 ProgramValue::typed_pointer(
                     Address::new(block, crate::kernel::AddressOffset::constant(0)),
                     ProgramType::UInt8Pointer,
@@ -17670,7 +17672,7 @@ impl Parser {
                 Alignment::Bytes(bytes) => OldMachineTerm::uint64_constant(u64::from(bytes)),
                 Alignment::Of(parameter) => parameter.align_term(),
             };
-            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 ProgramValue::UInt64(term),
             )));
         }
@@ -17687,7 +17689,7 @@ impl Parser {
                     .ok_or_else(|| self.error(format!("unknown struct declaration `{name}`")))?
                     .size();
                 if let crate::kernel::LayoutSize::Of(_) = size {
-                    return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         ProgramValue::UInt64(size.term()),
                     )));
                 }
@@ -17707,7 +17709,7 @@ impl Parser {
                 // Click does not know: `sizeof(T)`, which each instance reads
                 // as its type argument's size.
                 if let InterfaceType::Parameter(parameter) = parsed_type.interface_type {
-                    return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                    return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                         ProgramValue::UInt64(parameter.size_term()),
                     )));
                 }
@@ -17719,7 +17721,7 @@ impl Parser {
                         if let Some(size @ crate::kernel::LayoutSize::Of(_)) =
                             self.struct_layouts.get(name).map(|layout| layout.size())
                         {
-                            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+                            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                                 ProgramValue::UInt64(size.term()),
                             )));
                         }
@@ -17733,7 +17735,7 @@ impl Parser {
                     _ => parsed_type.interface_type.abi_size_bytes(),
                 }
             };
-            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 int32(bytes),
             )));
         }
@@ -17822,7 +17824,7 @@ impl Parser {
             // As with numeric casts, the contract operand supplies the value.
             // Saved reads and named call results need not have a current C AST.
             let pointer = contract_expression_as_program_expression(&source_pointer)
-                .unwrap_or(ProgramExpression::Value(int32(0)));
+                .unwrap_or(ProgramExpression::value(int32(0)));
             self.expect(Token::RParen)?;
             let cast = ProgramExpression::Cast {
                 expression: Box::new(pointer),
@@ -17884,7 +17886,7 @@ impl Parser {
                     }
                     None => SyntaxTerm::CUnary {
                         operand: Box::new(source_pointer),
-                        lowered: lowered(ProgramExpression::Value(int32(0))),
+                        lowered: lowered(ProgramExpression::value(int32(0))),
                     },
                 },
             );
@@ -18074,22 +18076,22 @@ impl Parser {
             }
             Some(Token::ByteString(bytes)) => Ok(byte_list_expression(&bytes)),
             Some(Token::UInt8Number(value)) => Ok(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(crate::kernel::uint8(u32::from(value))),
+                ProgramExpression::value(crate::kernel::uint8(u32::from(value))),
             )),
             Some(Token::UInt32Number(value)) => Ok(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(value))),
+                ProgramExpression::value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(value))),
             )),
             Some(Token::Int64MinimumMagnitude) => Err(self.error(
                 "positive int64 literal `9223372036854775808i64` is outside 0..9223372036854775807; this magnitude is allowed only after unary minus",
             )),
             Some(Token::Int64Number(value)) => Ok(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(ProgramValue::Int64(OldMachineTerm::int64_constant(value))),
+                ProgramExpression::value(ProgramValue::Int64(OldMachineTerm::int64_constant(value))),
             )),
             Some(Token::UInt64Number(value)) => Ok(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))),
+                ProgramExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(value))),
             )),
             Some(Token::CharLiteral(value)) => Ok(SyntaxTerm::ProgramExpression(
-                ProgramExpression::Value(self.character_constant_value(value)?),
+                ProgramExpression::value(self.character_constant_value(value)?),
             )),
             Some(Token::LParen) => {
                 let start = self.position;
@@ -19565,7 +19567,7 @@ pub(in crate::surface) fn flatten_array_indices(
         } else {
             ProgramExpression::Multiply(
                 Box::new(expression),
-                Box::new(ProgramExpression::Value(int32(stride))),
+                Box::new(ProgramExpression::value(int32(stride))),
             )
         });
     }
@@ -19863,10 +19865,10 @@ fn aligned_to_term(pointer: ProgramExpression, alignment: OldMachineTerm) -> Syn
         unreachable!("an alignment is a masked comparison")
     };
     let mask = SyntaxTerm::Subtract(
-        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             ProgramValue::UInt64(alignment),
         ))),
-        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+        Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
         ))),
     );
@@ -19879,7 +19881,7 @@ fn aligned_to_term(pointer: ProgramExpression, alignment: OldMachineTerm) -> Syn
 
 fn aligned_proposition(pointer: ProgramExpression, alignment: u64) -> SyntaxProposition {
     let uint64 = |value: u64| {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(
+        SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt64(
             OldMachineTerm::uint64_constant(value),
         )))
     };
@@ -20162,7 +20164,7 @@ fn struct_byte_stride(index: ProgramExpression, width: u32) -> ProgramExpression
             pointee_constant: false,
             explicit_qualification: false,
         }),
-        Box::new(ProgramExpression::Value(crate::kernel::int64(
+        Box::new(ProgramExpression::value(crate::kernel::int64(
             crate::kernel::OldMachineTerm::int64_constant(i64::from(width)),
         ))),
     )
@@ -21031,17 +21033,17 @@ fn closed_contract_condition(condition: &SyntaxProposition) -> Option<bool> {
     let number = |term: &SyntaxTerm| -> Option<i128> {
         match term {
             SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(bits))) => {
-                bits.as_const().map(i128::from)
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(bits)) => {
+                bits.int32_word()?.word32_constant().map(i128::from)
             }
             _ => None,
         }
     };
     let positive_size = |term: &SyntaxTerm| match term {
-        SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::UInt64(size))) => {
-            crate::kernel::SymbolicLayoutName::of_term(size)
-                .is_some_and(|(layout, field)| field.is_none() && layout.size_is_positive())
-        }
+        SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => value
+            .machine_word(crate::kernel::MachineIntegerType::UInt64)
+            .and_then(crate::kernel::SymbolicLayoutName::of_operand)
+            .is_some_and(|(layout, field)| field.is_none() && layout.size_is_positive()),
         _ => false,
     };
     let (left, right) = match (number(left), number(right)) {

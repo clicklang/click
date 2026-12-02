@@ -498,7 +498,7 @@ impl Parser {
             suffix: Some(suffix),
         };
         match literal.native_value(negative) {
-            Ok(fixed) => Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+            Ok(fixed) => Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
                 fixed,
             ))),
             Err(_) => {

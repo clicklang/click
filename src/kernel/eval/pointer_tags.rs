@@ -499,18 +499,10 @@ fn form_of_uncached(
     }
     // One exact recorded 64-bit equality may name the word's address form,
     // as a resource fact `word == address(next) + tag` does.
-    if let Some(value) = term.read_source() {
-        for (equal, fact) in assumptions.recorded_uint64_equals(value.as_ref()) {
-            if let Some(form) = form_of(
-                MachineOperandView::Old(&equal),
-                assumptions,
-                undecided,
-                used,
-                false,
-            )? {
-                used.cite(Proposition::condition_is(fact, true));
-                return Ok(Some(form));
-            }
+    for (equal, source) in assumptions.recorded_uint64_equals(term) {
+        if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
+            used.cite(source.clone());
+            return Ok(Some(form));
         }
     }
     // A native C read can be named by a retained specification comparison.
@@ -519,7 +511,12 @@ fn form_of_uncached(
         .equality_graph
         .admitted
         .wide_constant_sources
-        .neighbors(term)
+        .normalized_neighbors(
+            &crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(
+                MachineIntegerType::UInt64,
+                term,
+            ),
+        )
     {
         if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
             used.cite(source.clone());
@@ -540,14 +537,8 @@ fn form_of_uncached(
             continue;
         }
         for (equal, fact) in assumptions.recorded_uint64_equals(endpoint.operand_view()) {
-            if let Some(form) = form_of(
-                MachineOperandView::Old(&equal),
-                assumptions,
-                undecided,
-                used,
-                false,
-            )? {
-                used.cite(Proposition::condition_is(fact, true));
+            if let Some(form) = form_of(equal, assumptions, undecided, used, false)? {
+                used.cite(fact.clone());
                 used.complete = false;
                 return Ok(Some(form));
             }

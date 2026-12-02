@@ -2,7 +2,8 @@
 
 Status: approved (2026-12-01); section 2 revised the same day to zero-byte
 allocations. Steps 1-3 (`alignof(T)`, zero-byte ranges and allocations, and
-`Box<T>` at a type parameter) are implemented; steps 4-5 are not.
+`Box<T>` at a type parameter) are implemented; step 4's groundwork is (4a
+below); the rest of step 4 and step 5 are not.
 
 ## Scope
 
@@ -210,6 +211,21 @@ Each step is one pull request.
    2, no written proof).
 4. Abstract type resources `T(v)` and the abstract drop; lift the `Copy` and
    `Clone` bound on generic resources and drop glue (case 3).
+   - 4a (implemented; `design/charon-trial/owned-generics`): `T(v)` keyed by
+     the value (decided 2026-12-01 over keying by place). `type Box<T>` owns
+     `T(*self)`; `Box::new` consumes `T(x)` and produces `T(*result)`; a
+     by-value `x: T` consumes `T(x)` and `-> T` produces `T(result)`. At a
+     concrete type `T(v)` is that type's resource or nothing; for an
+     unbounded parameter, an opaque resource; a `Copy` parameter owns
+     nothing. `Box<Box<u32>>` is typed and constructed.
+   - Blocked on read naming: two reads of one unchanged pointer cell must
+     name one pointer, provenance included, so a resource keyed by a
+     produced pointer, `Box<u32>(*result)`, matches a later read of the
+     cell. A pointer's address has an indexed canonical read today; its
+     provenance does not, and the per-cell version lookup that would give it
+     one is a walk. Until then, moving a box out of a box, `unboxed<T>` for
+     an unbounded `T`, and acceptance case 3 wait.
+   - 4b: the abstract drop.
 5. Derived type resources and drop glue for generic structs and enums (case
    4), then a first library container with its own `type` declaration.
 

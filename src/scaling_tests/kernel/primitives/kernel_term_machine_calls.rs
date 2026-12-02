@@ -256,3 +256,52 @@ fn opaque_call_slots_scale_with_argument_count() {
         );
     }
 }
+
+#[test]
+fn selecting_an_unsized_word_slot_is_constant_work_and_leaves_the_other_producers_cold() {
+    use crate::kernel::{StoredMachineTerm, VerificationSession};
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::UInt8;
+    for arity in [2, 64, 1024] {
+        let variable = |index| Variable(990_000 + index as u64);
+        let call = OldMachineTerm::PureFunctionApplication {
+            name: "unsized".into(),
+            arguments: (0..arity)
+                .map(|i| OldMachineTerm::Variable(variable(i)))
+                .collect(),
+        };
+        for stored in [
+            StoredMachineTerm::new(format, call.clone()),
+            StoredMachineTerm::from_root(KernelTermImport::default().machine(format, &call))
+                .unwrap(),
+        ] {
+            let root = stored.root().unwrap();
+            // Indexing can inspect every producer, while their written outputs stay cold.
+            let _key = root.scalar_storage_key();
+            assert!(root.machine_constant_reading().is_none());
+            assert!(stored.operand_view().written_leaf().is_none());
+            let exports = KernelTermExport::machine_export_count();
+            let selected = arity - 1;
+            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+                let (name, words) = stored.operand_view().word_call().unwrap();
+                assert_eq!(name, "unsized");
+                assert_eq!(words.len(), arity);
+                assert!(
+                    matches!(words.get(selected), Some(MachineOperandView::Old(OldMachineTerm::Variable(v))) if *v == variable(selected))
+                );
+                assert!(words.get(arity).is_none());
+            });
+            assert_eq!(work, 1);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let (_, slots) = root.node().written_word_slots().unwrap();
+            for (index, slot) in slots.iter().enumerate() {
+                let WrittenWordSlot::Variable(id, output) = slot else {
+                    panic!("unsized variable producer")
+                };
+                assert_eq!(*id, variable(index));
+                assert_eq!(output.get().is_some(), index == selected);
+            }
+            assert_eq!(stored.old_form(), &call);
+        }
+    }
+}

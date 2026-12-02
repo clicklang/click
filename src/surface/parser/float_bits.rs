@@ -54,7 +54,7 @@ impl Parser {
         } else {
             ProgramValue::Float64(OldMachineTerm::uint64_constant(bits))
         };
-        Ok(SyntaxTerm::ProgramExpression(ProgramExpression::Value(
+        Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
             value,
         )))
     }

@@ -665,12 +665,12 @@ pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
             // that full-width equality, never through equality of low words.
             for (alias, fact) in assumptions.exact_uint64_equalities(value.operand_view()) {
                 crate::instrumentation::record_deterministic_work(1);
-                if bounded(V::Old(alias)) {
+                if bounded(alias) {
                     crate::kernel::assumptions::record_implicit_consulted_premises(
                         assumptions,
-                        &Proposition::condition_is(fact.clone(), true),
+                        fact,
                     );
-                    return Some(low_word(V::Old(alias)));
+                    return Some(low_word(alias));
                 }
             }
             // A constant subtraction retains equality of the full-width
@@ -686,16 +686,13 @@ pub(in crate::kernel) fn shared_element_index_from_offset_with_facts(
                         crate::kernel::proof::term_rewrite::TermRewrite::machine_binary_reading(
                             T::UInt64,
                             MachineBinaryOp::Subtract,
-                            crate::kernel::KernelTerm::retained_machine_operand(
-                                T::UInt64,
-                                V::Old(alias),
-                            ),
+                            crate::kernel::KernelTerm::retained_machine_operand(T::UInt64, alias),
                             crate::kernel::KernelTerm::retained_machine_operand(T::UInt64, right),
                         );
                     if bounded(V::Shared(&candidate)) {
                         crate::kernel::assumptions::record_implicit_consulted_premises(
                             assumptions,
-                            &Proposition::condition_is(fact.clone(), true),
+                            fact,
                         );
                         return Some(low_word(V::Shared(&candidate)));
                     }

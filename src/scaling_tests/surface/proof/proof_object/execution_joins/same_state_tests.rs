@@ -8,7 +8,7 @@ fn branch_join_compares_equal_writes_beside_untouched_memory() {
     )
     .unwrap();
     let function = parsed.to_kernel_function();
-    let arguments = [ProgramExpression::Value(ProgramValue::Int32(
+    let arguments = [ProgramExpression::value(ProgramValue::Int32(
         OldMachineTerm::Variable(Variable(72_000)),
     ))];
     let functions = ExecutionEnvironment::new();

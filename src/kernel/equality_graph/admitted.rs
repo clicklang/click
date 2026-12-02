@@ -1,7 +1,76 @@
 //! Exact, persistent admission inputs owned by the equality service.
 //! These indexes retain source spellings and premises for certificate
 //! selection. They are not independent equality decisions.
+use crate::kernel::MachineOperandView;
+use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey;
 use crate::kernel::primitives::*;
+use crate::persistent::PersistentMap;
+
+/// Equal numeric neighbors may come from different declarations or read points.
+/// Each admission keeps its oriented premise, including both sides of an
+/// equality whose endpoints share the same numeric key.
+#[derive(Clone, Debug, Default)]
+pub(in crate::kernel) struct WideCitations(PersistentMap<(ScalarOperandKey, usize), WideCitation>);
+
+#[derive(Clone, Debug)]
+pub(in crate::kernel) struct WideCitation {
+    operands: [StoredMachineTerm; 2],
+    pub(super) source: std::sync::Arc<Proposition>,
+}
+
+impl WideCitation {
+    pub(super) fn directions(
+        format: MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+        source: &Proposition,
+    ) -> [Self; 2] {
+        let [left, right] = operands.map(|operand| match operand {
+            MachineOperandView::Shared(root) => {
+                StoredMachineTerm::from_root(root.clone()).expect("machine operand")
+            }
+            MachineOperandView::Old(word) => StoredMachineTerm::new(format, word.clone()),
+        });
+        let source = std::sync::Arc::new(source.clone());
+        [
+            Self {
+                operands: [left.clone(), right.clone()],
+                source: source.clone(),
+            },
+            Self {
+                operands: [right, left],
+                source,
+            },
+        ]
+    }
+
+    pub(super) fn neighbor(&self) -> MachineOperandView<'_> {
+        self.operands[1].operand_view()
+    }
+
+    pub(super) fn operands(&self) -> [MachineOperandView<'_>; 2] {
+        self.operands
+            .each_ref()
+            .map(StoredMachineTerm::operand_view)
+    }
+}
+
+impl WideCitations {
+    pub(super) fn insert(&mut self, neighbor: &ScalarOperandKey, citation: WideCitation) {
+        self.0.insert((neighbor.clone(), self.0.len()), citation);
+    }
+
+    pub(super) fn neighbors(&self) -> impl Iterator<Item = (MachineOperandView<'_>, &Proposition)> {
+        self.0
+            .values()
+            .map(|citation| (citation.neighbor(), citation.source.as_ref()))
+    }
+
+    pub(in crate::kernel) fn iter(
+        &self,
+    ) -> impl Iterator<Item = (&ScalarOperandKey, &WideCitation)> {
+        self.0.iter().map(|((key, _), citation)| (key, citation))
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct InputData {
@@ -29,16 +98,14 @@ pub(in crate::kernel) struct InputData {
     pub(in crate::kernel) scalar_dependencies: crate::persistent::PersistentSet<Variable>,
     /// Full-width load premises by exact address and interpretation. MemoryState
     /// transport checks only this bucket; it never scans ambient conditions.
-    pub(in crate::kernel) wide_load_sources: crate::persistent::PersistentMap<
-        (Address, LoadKind),
-        crate::persistent::PersistentSet<crate::kernel::StoredConditionTerm>,
-    >,
+    pub(in crate::kernel) wide_load_sources:
+        crate::persistent::PersistentMap<(Address, LoadKind), WideCitations>,
     /// True 64-bit equalities as an undirected adjacency map, derived
     /// incrementally from `condition_facts`. Unchanged branches share it;
     /// inserting an equality updates only its two endpoints.
     pub(in crate::kernel) bitvector64_equality_facts: crate::persistent::PersistentMap<
         crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey,
-        crate::persistent::PersistentMap<OldMachineTerm, crate::kernel::StoredConditionTerm>,
+        WideCitations,
     >,
     /// Exact literal-pinning source premises, in deterministic source order.
     pub(in crate::kernel) exact_constant_equalities: crate::persistent::PersistentMap<
@@ -71,8 +138,10 @@ pub(in crate::kernel) struct InputData {
         crate::persistent::PersistentMap<Address, crate::persistent::PersistentSet<Address>>,
     /// Pointer-address endpoints of full-width equalities, by object.
     /// Lets store framing follow address copies without scanning size facts.
-    pub(in crate::kernel) wide_pointer_alias_endpoints_by_object:
-        crate::persistent::PersistentMap<Address, crate::persistent::PersistentSet<OldMachineTerm>>,
+    pub(in crate::kernel) wide_pointer_alias_endpoints_by_object: crate::persistent::PersistentMap<
+        Address,
+        crate::persistent::PersistentSet<(ScalarOperandKey, Address)>,
+    >,
     pub(in crate::kernel) algebraic_graph_equalities: crate::persistent::PersistentMap<
         (
             crate::kernel::SharedPureApplication,
@@ -125,6 +194,62 @@ pub(in crate::kernel) struct InputData {
         Proposition,
         crate::persistent::PersistentMap<(Proposition, usize), ()>,
     >,
+}
+
+impl InputData {
+    pub(in crate::kernel) fn file_wide_citations(
+        &mut self,
+        operands: [MachineOperandView<'_>; 2],
+        source: &Proposition,
+    ) {
+        let keys = operands
+            .map(|operand| ScalarOperandKey::for_format(MachineIntegerType::UInt64, operand));
+        let addresses = operands.map(|operand| operand.integer_address()?.export().ok());
+        let pointer_alias_endpoints = &self.pointer_alias_endpoints_by_object;
+        self.numeric_address_connectivity.record(
+            [
+                (&keys[0], addresses[0].as_ref()),
+                (&keys[1], addresses[1].as_ref()),
+            ],
+            |bucket| pointer_alias_endpoints.contains_key(bucket),
+        );
+        let citations = WideCitation::directions(MachineIntegerType::Int64, operands, source);
+        for (side, (address, citation)) in addresses.into_iter().zip(citations).enumerate() {
+            let key = &keys[side];
+            let mut neighbors = self
+                .bitvector64_equality_facts
+                .get(key)
+                .cloned()
+                .unwrap_or_default();
+            let other_side = 1 - side;
+            let neighbor = &keys[other_side];
+            if let Some((_, pointer, kind)) =
+                crate::kernel::assumptions::load_state_and_pointer(operands[side])
+            {
+                let cell = (pointer, kind);
+                let mut citations = self
+                    .wide_load_sources
+                    .get(&cell)
+                    .cloned()
+                    .unwrap_or_default();
+                citations.insert(neighbor, citation.clone());
+                self.wide_load_sources.insert(cell, citations);
+            }
+            neighbors.insert(neighbor, citation);
+            self.bitvector64_equality_facts
+                .insert(key.clone(), neighbors);
+            if let Some(address) = address {
+                let bucket = crate::kernel::assumptions::parameter_alias_bucket(&address);
+                let endpoints = self
+                    .wide_pointer_alias_endpoints_by_object
+                    .get(&bucket)
+                    .cloned()
+                    .unwrap_or_default();
+                self.wide_pointer_alias_endpoints_by_object
+                    .insert(bucket, endpoints.with_value((key.clone(), address)));
+            }
+        }
+    }
 }
 
 /// Source premises may themselves carry memory/proof contexts. Erasing only

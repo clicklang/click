@@ -501,7 +501,9 @@ impl SymbolicLayoutName {
         Self::of_operand(term.into())
     }
 
-    fn of_operand(operand: super::MachineOperandView<'_>) -> Option<(Self, Option<u32>)> {
+    pub(crate) fn of_operand(
+        operand: super::MachineOperandView<'_>,
+    ) -> Option<(Self, Option<u32>)> {
         let (name, words) = operand.word_call()?;
         if words.len() != 0 || !(name.starts_with("offsetof<") || name.starts_with("sizeof<")) {
             return None;

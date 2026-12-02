@@ -61,7 +61,7 @@ fn store_byte(
     };
     let statement = ProgramStatement::TypedStore {
         access_class: None,
-        pointer: ProgramExpression::Value(ProgramValue::typed_pointer(
+        pointer: ProgramExpression::value(ProgramValue::typed_pointer(
             word(offset),
             if value_type == ProgramType::Int8 {
                 ProgramType::Int8Pointer
@@ -69,7 +69,7 @@ fn store_byte(
                 ProgramType::UInt8Pointer
             },
         )),
-        value: ProgramExpression::Value(byte),
+        value: ProgramExpression::value(byte),
         value_type,
         volatile: false,
         pointee_constant: false,

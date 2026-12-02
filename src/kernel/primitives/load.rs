@@ -436,11 +436,8 @@ pub(crate) fn legacy_pointer_word_read(
     site: &ProgramPoint,
     cell: &Address,
 ) -> crate::kernel::OldMachineTerm {
-    crate::kernel::OldMachineTerm::read_named(
-        ProgramPoint::read_at(memory, site),
-        cell.clone(),
-        crate::kernel::LoadKind::Bits64,
-    )
+    crate::kernel::KernelMemoryRead::at(ProgramPoint::read_at(memory, site), cell)
+        .written_scalar(crate::kernel::LoadKind::Bits64)
 }
 
 /// The interned loads, as one value a reusable session captures and

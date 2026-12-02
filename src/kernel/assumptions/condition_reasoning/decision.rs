@@ -2717,9 +2717,7 @@ impl PureFactContext {
             | OldMachineTerm::PureApplicationCount(_)
             | OldMachineTerm::AlgebraicMatch { .. }
             | OldMachineTerm::IntegerToMachine { .. } => term.clone(),
-            OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-                OldMachineTerm::read_named(memory.clone(), pointer.clone(), *kind)
-            }
+            OldMachineTerm::MemoryLoad(..) => term.clone(),
             OldMachineTerm::IntegerAddress(_, _) => term.clone(),
             term => match (term.as_binary(), term.as_unary()) {
                 (Some((op, left, right)), _) => op.build(

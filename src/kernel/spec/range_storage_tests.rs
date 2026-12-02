@@ -35,6 +35,23 @@ fn evaluated_memory_range_keeps_existing_common_bounds() {
     }
 }
 
+#[test]
+fn native_wide_range_bounds_keep_their_carrier_after_replacement() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let base = Address::symbolic(Variable(10994025));
+    let start = OldMachineTerm::uint64_constant(1 << 63);
+    let end = OldMachineTerm::Variable(Variable(10994026));
+    let range = MemoryRange::new_wide(base.clone(), start.clone(), end.clone(), 1);
+    for range in [&range, &range.with_bounds(base, start.clone(), end.clone())] {
+        let (lo, hi) = range.retained_bounds();
+        for bound in [lo, hi] {
+            assert_eq!(bound.value().program_type(), ProgramType::UInt64);
+        }
+        assert_eq!(lo.operand_view().uint64_constant(), Some(1 << 63));
+        assert_eq!(hi.operand_view().variable(), Some(&Variable(10994026)));
+    }
+}
+
 mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/spec/range_storage_tests.rs");

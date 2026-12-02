@@ -656,7 +656,9 @@ impl Elaborator<'_> {
             ProgramExpression::TypedLoad { value_type, .. } => {
                 pointee_less_pointer_spelling(*value_type)
             }
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => {
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
                 pointee_less_pointer_spelling(pointer.program_type())
             }
             ProgramExpression::PointerOffsetBytes { pointer, .. } => {
@@ -936,10 +938,14 @@ impl Elaborator<'_> {
                     .map(ProgramType::byte_width),
                 _ => None,
             },
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => pointer
-                .program_type()
-                .pointee_type()
-                .map(ProgramType::byte_width),
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
+                pointer
+                    .program_type()
+                    .pointee_type()
+                    .map(ProgramType::byte_width)
+            }
             ProgramExpression::Cast { target_type, .. } => {
                 target_type.pointee_type().map(ProgramType::byte_width)
             }
@@ -1003,7 +1009,9 @@ impl Elaborator<'_> {
         typing: &TypingEnvironment<'_>,
     ) -> Option<crate::surface::PointerElement> {
         match expression {
-            ProgramExpression::Value(ProgramValue::Pointer(pointer)) => {
+            ProgramExpression::Value(literal_value)
+                if let Some(pointer) = literal_value.value().pointer() =>
+            {
                 Some(crate::surface::PointerElement::of(pointer))
             }
             ProgramExpression::Variable(name) => typing.bound_pointer_element(name),
@@ -1183,9 +1191,9 @@ impl Elaborator<'_> {
                 .algebraic_binding_click_type(name)
                 .or_else(|| typing.program_binding_click_type(name))
                 .or_else(|| self.contract_expression_click_type(argument, typing))),
-            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-                Ok(Some(generics::click_type_from_program_value(value)))
-            }
+            SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => Ok(Some(
+                generics::click_type_from_retained_value(value.value()),
+            )),
             // A Rust slice named as the program resolves it, `program::s`,
             // has its declared slice type.
             SyntaxTerm::ProgramBinding(name)
@@ -1534,10 +1542,12 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
     let algebraic_values = algebraic_values.clone().into_iter().collect();
+    let values = PersistentBinderMap::default();
     let declared = super::declared_scope::DeclaredScope {
         declarations: &declarations,
         integer_values,
         algebraic_values: &algebraic_values,
+        values: &values,
         contract_result_in_scope: result_in_scope,
     };
     let mut captures = BTreeSet::<QuantifierCapture>::new();

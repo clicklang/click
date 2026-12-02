@@ -302,12 +302,10 @@ fn loadable_cell(surface: Option<&SyntaxProposition>) -> Option<Cell> {
 
 /// The constant an index expression is, when it is one.
 fn constant_index(expression: &SyntaxTerm) -> Option<u32> {
-    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(ProgramValue::Int32(term))) =
-        expression
-    else {
+    let SyntaxTerm::ProgramExpression(ProgramExpression::Value(term)) = expression else {
         return None;
     };
-    term.as_const()
+    term.int32_word()?.word32_constant()
 }
 
 /// One expression spelling without the parentheses the expression printer adds
@@ -382,27 +380,50 @@ fn load_definition_cell(condition: &Proposition) -> Option<&Address> {
     Some(read.read()?.1)
 }
 
-/// The premises the refusing lowering consulted, in source spelling.
-///
-/// The set is read through the context's own fact indexes and the rendering is
-/// clipped to [`PREMISE_LIMIT`]; nothing here clones the fact set.
-fn consulted_premises(
-    assumptions: &PureFactContext,
-    site: &StatedSite<'_>,
-    labels: &mut render::MemoryStateLabels,
-) -> (Vec<String>, usize) {
+/// A bounded sample for all the refusals raised at one site in one fact
+/// context. Reuse display text only for reports starting from the same
+/// source names and finished with their numbering of anonymous values.
+struct PremiseSample {
+    entries: Vec<PremiseSpelling>,
+    total: usize,
+    fresh_display: std::cell::OnceCell<Vec<String>>,
+}
+
+enum PremiseSpelling {
+    Source(String),
+    Unnamed(Proposition),
+}
+
+fn consulted_premises(assumptions: &PureFactContext, site: &StatedSite<'_>) -> PremiseSample {
     let (premises, total) = assumptions.diagnostic_fact_sample(PREMISE_LIMIT, 0);
-    let shown = premises
+    let entries = premises
         .into_iter()
-        .map(|premise| {
-            let spelled = site.spell_proposition(&premise).map_or_else(
-                || render::render_proposition_labeled(&premise, labels),
-                |surface| crate::surface::diagnostics::describe_click_proposition(&surface),
-            );
-            format!("`{spelled}`")
+        .map(|premise| match site.spell_proposition(&premise) {
+            Some(surface) => PremiseSpelling::Source(
+                crate::surface::diagnostics::describe_click_proposition(&surface),
+            ),
+            None => PremiseSpelling::Unnamed(premise),
         })
         .collect();
-    (shown, total)
+    PremiseSample {
+        entries,
+        total,
+        fresh_display: Default::default(),
+    }
+}
+
+impl PremiseSample {
+    fn render(&self, labels: &mut render::MemoryStateLabels) -> Vec<String> {
+        self.entries
+            .iter()
+            .map(|entry| match entry {
+                PremiseSpelling::Source(text) => format!("`{text}`"),
+                PremiseSpelling::Unnamed(premise) => {
+                    format!("`{}`", render::render_proposition_labeled(premise, labels))
+                }
+            })
+            .collect()
+    }
 }
 
 /// Why a loadability condition over one cell was not established, when a
@@ -476,6 +497,7 @@ pub(in crate::surface::proof) fn refuse_unproved_conversion_bounds(
     assumptions: &PureFactContext,
     site: &StatedSite<'_>,
 ) -> Result<(), String> {
+    let premises = std::cell::OnceCell::new();
     for obligation in obligations {
         if obligation.is_assumable() || established_condition(assumptions, obligation.proposition())
         {
@@ -498,7 +520,7 @@ pub(in crate::surface::proof) fn refuse_unproved_conversion_bounds(
         let message = if crate::surface::proof::theorem_application::preparing_application() {
             "theorem argument has an evaluation obligation".to_owned()
         } else {
-            describe_refusal(obligation.proposition(), assumptions, site)
+            describe_refusal(obligation.proposition(), assumptions, site, &premises)
         };
         crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
             ClickError::new(message.clone()).with_unresolved_requirement(obligation),
@@ -517,6 +539,7 @@ fn describe_refusal(
     obligation: &Proposition,
     assumptions: &PureFactContext,
     site: &StatedSite<'_>,
+    premises: &std::cell::OnceCell<PremiseSample>,
 ) -> String {
     let mut labels = site.labels();
     let mut conjuncts = Vec::new();
@@ -584,7 +607,22 @@ fn describe_refusal(
         message.push_str(&format!("\n  established: {}", names.join("; ")));
     }
 
-    let (premises, premise_total) = consulted_premises(assumptions, site, &mut labels);
+    let sample = premises.get_or_init(|| consulted_premises(assumptions, site));
+    let premise_total = sample.total;
+    // Loadability explanations below can introduce more labels in this report.
+    // Every other refusal is finished naming its values after the sample.
+    let premises = if !matches!(unproved, Proposition::MemoryLoadable { .. })
+        && labels.has_fresh_source_labels()
+    {
+        std::borrow::Cow::Borrowed(
+            sample
+                .fresh_display
+                .get_or_init(|| sample.render(&mut labels))
+                .as_slice(),
+        )
+    } else {
+        std::borrow::Cow::Owned(sample.render(&mut labels))
+    };
     if premise_total == 0 {
         message.push_str(
             "\n  premises consulted: none — the premise set this lowering was given is empty, so \
@@ -706,7 +744,9 @@ pub(in crate::surface::proof) fn describe_dropped_fold_body(
         ));
     }
 
-    let (premises, premise_total) = consulted_premises(assumptions, site, &mut labels);
+    let sample = consulted_premises(assumptions, site);
+    let premise_total = sample.total;
+    let premises = sample.render(&mut labels);
     if premise_total == 0 {
         message.push_str(
             "\n  premises consulted: none — the premise set this lowering was given is empty, so \

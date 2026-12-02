@@ -573,7 +573,7 @@ impl AnnotationLowerer<'_> {
                 } => {
                     let function = match function {
                         crate::surface::SurfaceContractFunction::Address(value) => {
-                            SpecExpression::ProgramExpression(ProgramExpression::Value(
+                            SpecExpression::ProgramExpression(ProgramExpression::value(
                                 value.clone(),
                             ))
                         }
@@ -1560,6 +1560,103 @@ impl AnnotationLowerer<'_> {
                 fields,
             },
         })
+    }
+
+    /// Lower an elaborated array reference: a name read where it is bound,
+    /// or through the array reference it is bound to; `old` and `at` in
+    /// that state's context; a step by whole elements; and any other pointer
+    /// in the current state; each at the element type elaboration chose.
+    pub(super) fn lower_surface_array_ref(
+        &mut self,
+        array: &crate::surface::SurfaceArrayRef,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::surface::SpecArrayRef, String> {
+        use crate::surface::SpecArrayRef;
+        use crate::surface::SurfaceArrayRefForm as Form;
+        let element_type = array.element_type;
+        match &array.form {
+            Form::Name(name) => {
+                if let Some(array_ref) = environment.array_refs.get(name) {
+                    return Ok(array_ref.clone());
+                }
+                let (point, pointer) = self.array_name_location(name, environment)?;
+                Ok(SpecArrayRef {
+                    point,
+                    pointer,
+                    element_type,
+                })
+            }
+            Form::Old(array) => {
+                let entry = self.entry_scope(environment)?;
+                self.lower_surface_array_ref(array, &entry)
+            }
+            Form::At { selector, array } => {
+                if let Some(retained_state) = self.point_environment(selector, environment)? {
+                    return self.lower_surface_array_ref(array, &retained_state);
+                }
+                match self.resolve_visit_selector(selector, environment)? {
+                    ResolvedProgramPoint::Current => {
+                        self.lower_surface_array_ref(array, environment)
+                    }
+                    ResolvedProgramPoint::FunctionEntry => {
+                        let entry = self.entry_scope(environment)?;
+                        self.lower_surface_array_ref(array, &entry)
+                    }
+                    ResolvedProgramPoint::LoopEntry(loop_index) => {
+                        if environment.current_loop_entry != Some(loop_index) {
+                            return Err(format!(
+                                "`at(loop({loop_index}).entry, ...)` is currently supported only inside that loop's invariant"
+                            ));
+                        }
+                        let SpecArrayRef {
+                            point,
+                            pointer,
+                            element_type,
+                        } = self.lower_surface_array_ref(array, environment)?;
+                        Ok(SpecArrayRef {
+                            point: match point {
+                                SpecPoint::Current => SpecPoint::LoopEntry,
+                                point => point,
+                            },
+                            pointer: SpecExpression::LoopEntryState(Box::new(pointer)),
+                            element_type,
+                        })
+                    }
+                }
+            }
+            Form::Step {
+                array,
+                offset,
+                backward,
+            } => {
+                let array = self.lower_surface_array_ref(array, environment)?;
+                let offset = self.lower_surface_native(offset, environment)?;
+                let elements = if *backward {
+                    SpecExpression::Subtract(
+                        Box::new(SpecExpression::value(ProgramValue::Int32(
+                            OldMachineTerm::constant(0),
+                        ))),
+                        Box::new(offset),
+                    )
+                } else {
+                    offset
+                };
+                Ok(SpecArrayRef {
+                    point: array.point,
+                    pointer: SpecExpression::PointerOffset {
+                        pointer: Box::new(array.pointer),
+                        elements: Box::new(elements),
+                        byte_width: array.element_type.byte_width(),
+                    },
+                    element_type: array.element_type,
+                })
+            }
+            Form::Pointer(pointer) => Ok(SpecArrayRef {
+                point: environment.current_point.clone(),
+                pointer: self.lower_surface_native(pointer, environment)?,
+                element_type,
+            }),
+        }
     }
 
     /// Lower an elaborated resource subject, as the Syntax lowering lowers
@@ -2699,12 +2796,29 @@ impl Elaborator<'_> {
                 {
                     crate::surface::SurfaceArgument::NullPointer
                 }
-                // An array reference stays as written: lowering reads it
-                // through its array.
+                // An array reference, read at the element type elaboration
+                // gives it, and viewed as the parameter's own element when
+                // its elements are of the other signedness.
                 ClickType::Program(_) | ClickType::CObjectPointer { .. }
                     if crate::surface::parameter_is_click_array_ref(parameter) =>
                 {
-                    crate::surface::SurfaceArgument::Untyped(argument)
+                    match self.surface_array_ref(&argument, typing) {
+                        Some(array) => {
+                            let view = crate::surface::click_array_element_type(
+                                parameter.interface_type(),
+                            )
+                            .filter(|expected| {
+                                array.element_type != *expected
+                                    && crate::surface::validation::array_ref_elements_compatible(
+                                        array.element_type,
+                                        *expected,
+                                    )
+                                    && expected.pointer_to().is_some()
+                            });
+                            crate::surface::SurfaceArgument::ArrayRef { array, view }
+                        }
+                        None => crate::surface::SurfaceArgument::Untyped(argument),
+                    }
                 }
                 ClickType::Program(_) | ClickType::CObjectPointer { .. } => {
                     match self.native_operand(&argument, typing) {
@@ -2797,6 +2911,108 @@ impl Elaborator<'_> {
             .instantiate_click_function_for_call(definition, arguments, typing)
             .ok()?;
         (definition.return_type() == &ClickType::Integer).then_some(definition)
+    }
+
+    /// The array reference `term` reads, decided from types: a name at its
+    /// pointee, `old` and `at` in that state's scope, a step of whichever
+    /// operand is an array (the left one first), a call at its result's
+    /// pointee, and any other pointer at its pointee. `None` where no
+    /// element type is known, which lowering refuses or reads at the
+    /// placeholder as before.
+    pub(super) fn surface_array_ref(
+        &self,
+        term: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<crate::surface::SurfaceArrayRef> {
+        use crate::surface::{SurfaceArrayRef, SurfaceArrayRefForm as Form};
+        let pointer = |term: &SyntaxTerm, element_type| SurfaceArrayRef {
+            form: Form::Pointer(self.native_surface_term(term.clone(), typing)),
+            element_type,
+        };
+        match term {
+            SyntaxTerm::Old(inner) => {
+                let entry = typing.at_entry(&self.point_inputs()).ok();
+                let array = match &entry {
+                    Some(entry) => self.surface_array_ref(inner, &typing.over(&**entry)),
+                    None => self.surface_array_ref(inner, typing),
+                }?;
+                Some(SurfaceArrayRef {
+                    element_type: array.element_type,
+                    form: Form::Old(Box::new(array)),
+                })
+            }
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => {
+                let scope = typing
+                    .at_point(selector, &self.point_inputs())
+                    .ok()
+                    .flatten();
+                let array = match &scope {
+                    Some(scope) => self.surface_array_ref(expression, &typing.over(&**scope)),
+                    None => self.surface_array_ref(expression, typing),
+                }?;
+                Some(SurfaceArrayRef {
+                    element_type: array.element_type,
+                    form: Form::At {
+                        selector: selector.clone(),
+                        array: Box::new(array),
+                    },
+                })
+            }
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => Some(SurfaceArrayRef {
+                element_type: self.pointee_element_type(term, typing)?,
+                form: Form::Name(name.clone()),
+            }),
+            SyntaxTerm::Add(left, right) => {
+                let step = |array: SurfaceArrayRef, offset: &SyntaxTerm| SurfaceArrayRef {
+                    element_type: array.element_type,
+                    form: Form::Step {
+                        array: Box::new(array),
+                        offset: self.native_surface_term(offset.clone(), typing),
+                        backward: false,
+                    },
+                };
+                if let Some(array) = self.surface_array_ref(left, typing) {
+                    return Some(step(array, right));
+                }
+                if let Some(array) = self.surface_array_ref(right, typing) {
+                    return Some(step(array, left));
+                }
+                Some(pointer(term, self.pointee_element_type(term, typing)?))
+            }
+            SyntaxTerm::Subtract(left, right) => {
+                if let Some(array) = self.surface_array_ref(left, typing) {
+                    return Some(SurfaceArrayRef {
+                        element_type: array.element_type,
+                        form: Form::Step {
+                            array: Box::new(array),
+                            offset: self.native_surface_term((**right).clone(), typing),
+                            backward: true,
+                        },
+                    });
+                }
+                Some(pointer(term, self.pointee_element_type(term, typing)?))
+            }
+            // A pointer-valued pure call steps by its result's pointee.
+            SyntaxTerm::Call { .. } => {
+                let element_type = match self
+                    .infer_unconstrained_call_argument_type(term, typing)
+                    .ok()?
+                    .and_then(|result| result.interface_type())
+                    .and_then(|result| result.pointee_type())
+                {
+                    Some(element_type) => element_type.to_kernel_type(),
+                    None => self.pointee_element_type(term, typing)?,
+                };
+                Some(pointer(term, element_type))
+            }
+            term => Some(pointer(term, self.pointee_element_type(term, typing)?)),
+        }
     }
 
     /// The Surface form of the predicate call `name(arguments)`, as

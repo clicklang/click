@@ -145,6 +145,31 @@ pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
     ))
 }
 
+pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
+    if let Some(root) = value.shared() {
+        if let Some(PureFunctionArgument::Value(written)) = root.written_argument() {
+            return program_bool_cast_range_facts(written);
+        }
+        if root.requires_stored_boolean() {
+            if root.cached_condition_output().is_some() {
+                return program_bool_cast_range_facts(&root.boolean_value()?);
+            }
+            return bool_cast_range_facts(&KernelTerm::boolean_cast(
+                MachineIntegerType::Int32,
+                root.clone(),
+            ));
+        }
+    }
+    if let Some(native) = value.native_payload() {
+        return program_bool_cast_range_facts(native);
+    }
+    let (format, _) = value.written_machine()?;
+    if format.format().bits() > 64 {
+        return None;
+    }
+    bool_cast_range_facts(value.shared()?)
+}
+
 /// Rule C1b: the range of a `Bool`'s integer cast, `0 <= c`, `c <= 1` and
 /// `c == 0 or c == 1`, filed where a C value is introduced (an entry value, a
 /// read), beside a narrow integer's range.
@@ -2793,7 +2818,7 @@ pub fn program_return(expression: ProgramExpression) -> ProgramStatement {
 }
 
 pub fn program_void_value() -> ProgramExpression {
-    ProgramExpression::Value(ProgramValue::Void)
+    ProgramExpression::value(ProgramValue::Void)
 }
 
 pub fn program_store(pointer: ProgramExpression, value: ProgramExpression) -> ProgramStatement {
@@ -3273,13 +3298,22 @@ pub fn program_check_contract_clauses_lower(
     arguments: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Result<(), String> {
+    check_contract_argument_clauses_lower(function, state, arguments, assumptions)
+}
+
+pub(crate) fn check_contract_argument_clauses_lower(
+    function: &ProgramFunction,
+    state: &ExecutionState,
+    arguments: &[impl crate::kernel::functions::ContractArgumentValue],
+    assumptions: &PureFactContext,
+) -> Result<(), String> {
     // The parameters are bound to the arguments as model values, as a call
     // binds them; no storage is declared for them.
     let mut entry_state = state.clone();
     for (parameter, argument) in function.parameters().iter().zip(arguments) {
         entry_state.locals.bind_logical_typed(
             parameter.binding_name(),
-            argument.clone(),
+            argument.execution_value(),
             parameter.program_type(),
         );
     }
@@ -3915,19 +3949,21 @@ pub(crate) fn program_mutex_use_resource(state: &ExecutionState, mutex: &Address
 pub(crate) fn bind_contract_value_parameters(
     entry: &mut ExecutionState,
     parameters: &[ProgramParameter],
-    values: &[ProgramValue],
+    values: &[impl crate::kernel::functions::ContractArgumentValue],
 ) {
     for (parameter, value) in parameters.iter().zip(values) {
-        entry.locals.set_typed_qualified_with_all_qualifiers(
-            parameter.binding_name().clone(),
-            value.clone(),
-            parameter.program_type(),
-            SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
-            false,
-            false,
-            false,
-            false,
-        );
+        entry
+            .locals
+            .set_retained_typed_qualified_with_all_qualifiers(
+                parameter.binding_name().clone(),
+                value.execution_value(),
+                parameter.program_type(),
+                SymbolicMemory::value_parameter_pointer(parameter.binding_name()),
+                false,
+                false,
+                false,
+                false,
+            );
     }
 }
 
@@ -6274,7 +6310,7 @@ mod proof_case_evidence_tests {
             ProgramType::Void,
             "borrow_entry_rebase",
             Vec::new(),
-            ProgramStatement::Return(ProgramExpression::Value(ProgramValue::Void)),
+            ProgramStatement::Return(ProgramExpression::value(ProgramValue::Void)),
         );
         let ledger = crate::kernel::borrows::BorrowLedger::new();
         let first_holder = ledger.fresh_participant().unwrap();
