@@ -8402,10 +8402,8 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                     if let Some((point, address)) = observation
                         && let ExpressionOutcome::Value(value) = &path.outcome
                     {
-                        crate::kernel::eval::typed_reads::record_at(
-                            &point,
-                            &address,
-                            &value.native(),
+                        crate::kernel::eval::typed_reads::record_execution_at(
+                            &point, &address, value,
                         );
                     }
                     if value_type.is_pointer() {
