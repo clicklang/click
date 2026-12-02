@@ -1893,6 +1893,17 @@ impl ProgramPoint {
         .settled()
     }
 
+    /// The caller has walked or projected this exact cell from `source`
+    /// without changing its bytes. A snapshot with no node of its own
+    /// can take the version of this cell at the source of that operation.
+    pub(crate) fn for_unchanged_cell(self, source: &Self, address: &Address, bytes: u32) -> Self {
+        if matches!(self.read, ReadSelection::Legacy(LegacyPlace::WalkedFrom(_))) {
+            source.unchanged_since(address, bytes).unwrap_or(self)
+        } else {
+            self
+        }
+    }
+
     /// Where this point's memory belongs, for a point built from it.
     fn place(&self) -> LegacyPlace {
         if let Some(node) = &self.path.0 {
