@@ -123,10 +123,17 @@ pub(crate) struct PureApplicationIdentity {
 struct SharedPureApplicationNode {
     identity: Arc<PureApplicationIdentity>,
     name: String,
-    slots: Option<Vec<ApplicationSlot>>,
-    arguments: OnceLock<Vec<PureFunctionArgument>>,
+    arguments: ApplicationArguments,
     native_output: OnceLock<OldMachineTerm>,
     common_arguments: Mutex<Option<PreparedApplicationArguments>>,
+}
+
+enum ApplicationArguments {
+    Descriptors(Vec<PureFunctionArgument>),
+    Slots {
+        slots: Vec<ApplicationSlot>,
+        written: OnceLock<Vec<PureFunctionArgument>>,
+    },
 }
 
 #[derive(Debug)]
@@ -347,28 +354,24 @@ impl SharedPureApplication {
         // Semantic identity is interned separately from the exact payload.
         // A caller never receives a previous producer's native/shared reading,
         // and repeated readings do not accumulate a bucket of payload versions.
-        // A descriptor-only application can borrow the supplied argument vector
-        // as its complete written call. Native scalar slots keep their producer
-        // alongside the application identity.
-        let native_output = OnceLock::new();
-        let slots = if arguments
+        // Descriptor-only calls can lend the original vector and its slots.
+        // Calls with retained scalar producers assemble a slice on request.
+        let arguments = if arguments
             .iter()
             .any(|argument| matches!(argument, PureFunctionArgument::Value(value) if ApplicationSlot::retains_scalar(value)))
         {
-            Some(arguments.into_iter().map(ApplicationSlot::new).collect())
+            ApplicationArguments::Slots {
+                slots: arguments.into_iter().map(ApplicationSlot::new).collect(),
+                written: OnceLock::new(),
+            }
         } else {
-            native_output.get_or_init(|| OldMachineTerm::ClickFunctionApplication {
-                name: name.clone(),
-                arguments,
-            });
-            None
+            ApplicationArguments::Descriptors(arguments)
         };
         SharedPureApplication(Arc::new(SharedPureApplicationNode {
             identity,
             name,
-            slots,
-            arguments: OnceLock::new(),
-            native_output,
+            arguments,
+            native_output: OnceLock::new(),
             common_arguments: Mutex::new(None),
         }))
     }
@@ -498,16 +501,19 @@ impl SharedPureApplication {
         &self.0.name
     }
     pub(crate) fn arity(&self) -> usize {
-        match &self.0.slots {
-            Some(slots) => slots.len(),
-            None => self.supplied_arguments().len(),
+        match &self.0.arguments {
+            ApplicationArguments::Slots { slots, .. } => slots.len(),
+            ApplicationArguments::Descriptors(arguments) => arguments.len(),
         }
     }
     pub(in crate::kernel) fn written_scalar_argument(
         &self,
         index: usize,
     ) -> Option<&crate::kernel::RetainedProgramValue> {
-        match &self.0.slots.as_ref()?[index] {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
+            return None;
+        };
+        match &slots[index] {
             ApplicationSlot::Scalar { producer, .. } => Some(producer),
             ApplicationSlot::Input(_) => None,
         }
@@ -526,25 +532,19 @@ impl SharedPureApplication {
     }
 
     pub(crate) fn argument(&self, index: usize) -> &PureFunctionArgument {
-        match &self.0.slots {
-            Some(slots) => slots[index].written(),
-            None => &self.supplied_arguments()[index],
-        }
-    }
-    fn supplied_arguments(&self) -> &[PureFunctionArgument] {
-        match self.0.native_output.get() {
-            Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) => arguments,
-            _ => unreachable!("descriptor-only application owns its supplied call"),
+        match &self.0.arguments {
+            ApplicationArguments::Slots { slots, .. } => slots[index].written(),
+            ApplicationArguments::Descriptors(arguments) => &arguments[index],
         }
     }
     pub(crate) fn arguments(&self) -> &[PureFunctionArgument] {
-        let Some(slots) = &self.0.slots else {
-            return self.supplied_arguments();
-        };
-        self.0.arguments.get_or_init(|| {
-            crate::instrumentation::record_deterministic_work(slots.len());
-            slots.iter().map(|slot| slot.written().clone()).collect()
-        })
+        match &self.0.arguments {
+            ApplicationArguments::Descriptors(arguments) => arguments,
+            ApplicationArguments::Slots { slots, written } => written.get_or_init(|| {
+                crate::instrumentation::record_deterministic_work(slots.len());
+                slots.iter().map(|slot| slot.written().clone()).collect()
+            }),
+        }
     }
     /// Compatibility output for callers that still borrow a complete machine
     /// word. Reading the name, slots, or identity does not construct this output.
@@ -3263,9 +3263,10 @@ mod tests {
                 crate::kernel::execution_value::storage_keys::ScalarStorageKey::mixed_call(&second)
             );
             for application in [&first, &second] {
-                let [ApplicationSlot::Scalar { producer, output }] =
-                    application.0.slots.as_deref().expect("retained float slot")
-                else {
+                let ApplicationArguments::Slots { slots, .. } = &application.0.arguments else {
+                    panic!("retained slots");
+                };
+                let [ApplicationSlot::Scalar { producer, output }] = slots.as_slice() else {
                     panic!("one float slot");
                 };
                 assert!(output.get().is_none());
@@ -3296,6 +3297,71 @@ mod tests {
                 assert_ne!(a, call(other));
             }
         }
+    }
+
+    #[test]
+    fn descriptor_only_machine_call_lends_the_selected_slot_before_native_output() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let address = Address::symbolic(Variable(998855));
+        let class = CAccessClass::Scalar(CScalarClass::Int);
+        let pointer = Pointer::new(address.clone(), ProgramType::Int32Pointer)
+            .with_declared_object_class(Some(class.clone()));
+        let arguments = vec![
+            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+                MachineIntegerType::UInt16,
+                OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::UInt16),
+            )),
+            PureFunctionArgument::ArrayRef {
+                point: Some(point.clone()),
+                pointer: ProgramValue::Pointer(pointer),
+                element_type: ProgramType::Int32,
+            },
+        ];
+        let application = SharedPureApplication::intern("selected_array".into(), arguments);
+        let root =
+            KernelTermImport::default().machine_call(MachineIntegerType::UInt64, &application);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(MachineOperandView::Shared(&root).root_width().is_none());
+        let call = root.captured_machine_application().unwrap();
+        assert_eq!(call.name(), "selected_array");
+        assert_eq!(call.arity(), 2);
+        let argument = call.argument(1);
+        assert!(std::ptr::eq(argument, application.argument(1)));
+        let PureFunctionArgument::ArrayRef {
+            point: Some(at),
+            pointer: ProgramValue::Pointer(pointer),
+            element_type,
+        } = argument
+        else {
+            panic!("selected array descriptor")
+        };
+        assert_eq!(*element_type, ProgramType::Int32);
+        assert_eq!(pointer.address(), &address);
+        assert_eq!(pointer.object_class(), Some(class));
+        assert!(at.written_read_key() == point.written_read_key());
+        let PureFunctionArgument::SharedMachine(word) = call.argument(0) else {
+            panic!("selected machine descriptor")
+        };
+        assert_eq!(word.ty(), MachineIntegerType::UInt16);
+        let (read, cell, kind) = word.operand_view().written_read_point().unwrap();
+        assert!(read.written_read_key() == point.written_read_key());
+        assert_eq!((cell, kind), (address, LoadKind::UInt16));
+        assert!(call.0.native_output.get().is_none());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let written = root.machine_conversion_leaf().unwrap();
+        assert!(std::ptr::eq(written, call.native_call()));
+        let OldMachineTerm::ClickFunctionApplication { name, arguments } = written else {
+            panic!("explicit whole-call output")
+        };
+        assert_eq!(name, call.name());
+        assert_eq!(arguments.as_slice(), call.arguments());
     }
 
     #[test]

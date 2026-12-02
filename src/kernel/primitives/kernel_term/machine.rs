@@ -1233,12 +1233,10 @@ impl KernelTermImport {
         result: MachineIntegerType,
         application: &SharedPureApplication,
     ) -> KernelTerm {
-        let arguments = application
-            .arguments()
-            .iter()
-            .enumerate()
-            .map(|(index, argument)| {
+        let arguments = (0..application.arity())
+            .map(|index| {
                 if self.exact_field_inputs {
+                    let argument = application.argument(index);
                     if matches!(argument, PureFunctionArgument::SharedMachine(_)) {
                         // This is a typed input descriptor, not a boxed value
                         // argument. Keep its existing shared operand and exact
@@ -1265,11 +1263,9 @@ impl KernelTermImport {
         // Their compatibility reading must use those handles, even if a later
         // producer reuses this root with an already-shared argument. Opaque
         // descriptors and shared numeric inputs can borrow the original call.
-        crate::instrumentation::record_deterministic_work(application.arguments().len());
-        if application
-            .arguments()
-            .iter()
-            .all(|argument| !matches!(argument, PureFunctionArgument::Value(integer_c_value!(_))))
+        crate::instrumentation::record_deterministic_work(application.arity());
+        if (0..application.arity())
+            .all(|index| application.written_machine_argument(index).is_none())
         {
             root.0.machine_leaf.retain_application(application);
         }
