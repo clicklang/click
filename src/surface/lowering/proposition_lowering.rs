@@ -2,7 +2,7 @@ use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType, StoredConditionTerm};
 use crate::kernel::{binary_node, unary_node};
 use crate::kernel::{binary_term, unary_term};
-use crate::kernel::{bits32_constant, constant_u32, int32_constant};
+use MachineIntegerType::Int32;
 
 /// Two lowered operands whose C types have no common comparison, named by
 /// value and type rather than as kernel term dumps.
@@ -29,10 +29,14 @@ pub(in crate::surface) fn comparison_proposition(
     let left = left.numeric_value().clone();
     let right = right.numeric_value().clone();
     let pointer_and_null = match (&left, &right) {
-        (ProgramValue::Pointer(pointer), ProgramValue::Int32(bits32_constant!(0))) => {
+        (ProgramValue::Pointer(pointer), ProgramValue::Int32(word))
+            if matches!(word32_literal(word), Some((_, 0))) =>
+        {
             Some((pointer.address().clone(), Address::null()))
         }
-        (ProgramValue::Int32(int32_constant!(0)), ProgramValue::Pointer(pointer)) => {
+        (ProgramValue::Int32(word), ProgramValue::Pointer(pointer))
+            if word32_literal(word) == Some((Int32, 0)) =>
+        {
             Some((Address::null(), pointer.address().clone()))
         }
         _ => None,
@@ -246,50 +250,65 @@ fn promoted_uint64_term(value: &ProgramValue) -> Option<OldMachineTerm> {
     }
 }
 
+/// Read a written 32-bit literal at its own spelling. An unsized word with
+/// bits above its declared width cannot supply a numeric operand.
+fn word32_literal(term: &OldMachineTerm) -> Option<(MachineIntegerType, u32)> {
+    let (format, bits) = term.written_literal_bits()?;
+    if matches!(format, Int32 | MachineIntegerType::UInt32) {
+        Some((format, u32::try_from(bits).ok()?))
+    } else {
+        None
+    }
+}
+
 pub(in crate::surface) fn bitvector32_add(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> OldMachineTerm {
+    let left_literal = word32_literal(&left);
+    let right_literal = word32_literal(&right);
+    if let (Some((_, a)), Some((_, b))) = (left_literal, right_literal) {
+        return OldMachineTerm::constant(a.wrapping_add(b));
+    }
     match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldMachineTerm::constant(constant_u32(*left).wrapping_add(constant_u32(*right)))
-        }
-        (int32_constant!(constant), binary_term!(Int32, Subtract, base, subtrahend))
-            if subtrahend.as_ref() == &OldMachineTerm::constant(constant_u32(*constant)) =>
+        (_, binary_term!(Int32, Subtract, base, subtrahend))
+            if let Some((Int32, bits)) = left_literal
+                && word32_literal(subtrahend) == Some((Int32, bits)) =>
         {
             base.as_ref().clone()
         }
-        (binary_term!(Int32, Subtract, base, subtrahend), bits32_constant!(constant))
-            if subtrahend.as_ref() == &OldMachineTerm::constant(constant_u32(*constant)) =>
+        (binary_term!(Int32, Subtract, base, subtrahend), _)
+            if let Some((_, bits)) = right_literal
+                && word32_literal(subtrahend) == Some((Int32, bits)) =>
         {
             base.as_ref().clone()
         }
         (
             binary_term!(Int32, Subtract, zero, subtrahend),
             binary_term!(Int32, Add, base, addend),
-        ) if zero.as_ref() == &OldMachineTerm::constant(0) && subtrahend == base => {
+        ) if word32_literal(zero) == Some((Int32, 0)) && subtrahend == base => {
             addend.as_ref().clone()
         }
         (
             binary_term!(Int32, Subtract, zero, subtrahend),
             binary_term!(Int32, Add, addend, base),
-        ) if zero.as_ref() == &OldMachineTerm::constant(0) && subtrahend == base => {
+        ) if word32_literal(zero) == Some((Int32, 0)) && subtrahend == base => {
             addend.as_ref().clone()
         }
         (
             binary_term!(Int32, Add, base, addend),
             binary_term!(Int32, Subtract, zero, subtrahend),
-        ) if zero.as_ref() == &OldMachineTerm::constant(0) && base == subtrahend => {
+        ) if word32_literal(zero) == Some((Int32, 0)) && base == subtrahend => {
             addend.as_ref().clone()
         }
         (
             binary_term!(Int32, Add, addend, base),
             binary_term!(Int32, Subtract, zero, subtrahend),
-        ) if zero.as_ref() == &OldMachineTerm::constant(0) && base == subtrahend => {
+        ) if word32_literal(zero) == Some((Int32, 0)) && base == subtrahend => {
             addend.as_ref().clone()
         }
-        (_, bits32_constant!(0)) => left,
-        (int32_constant!(0), _) => right,
+        _ if matches!(right_literal, Some((_, 0))) => left,
+        _ if left_literal == Some((Int32, 0)) => right,
         _ => binary_node!(Int32, Add, Box::new(left), Box::new(right)),
     }
 }
@@ -298,11 +317,12 @@ pub(in crate::surface) fn bitvector32_subtract(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> OldMachineTerm {
+    match (word32_literal(&left), word32_literal(&right)) {
+        (Some((_, a)), Some((_, b))) => return OldMachineTerm::constant(a.wrapping_sub(b)),
+        (_, Some((_, 0))) => return left,
+        _ => {}
+    }
     match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldMachineTerm::constant(constant_u32(*left).wrapping_sub(constant_u32(*right)))
-        }
-        (_, bits32_constant!(0)) => left,
         _ if left == right => OldMachineTerm::constant(0),
         (
             binary_term!(Int32, Add, left_base, left_addend),
@@ -350,13 +370,11 @@ pub(in crate::surface) fn bitvector32_multiply(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> OldMachineTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldMachineTerm::constant(constant_u32(*left).wrapping_mul(constant_u32(*right)))
-        }
-        (_, bits32_constant!(1)) => left,
-        (int32_constant!(1), _) => right,
-        (_, bits32_constant!(0)) | (int32_constant!(0), _) => OldMachineTerm::constant(0),
+    match (word32_literal(&left), word32_literal(&right)) {
+        (Some((_, left)), Some((_, right))) => OldMachineTerm::constant(left.wrapping_mul(right)),
+        (_, Some((_, 1))) => left,
+        (Some((Int32, 1)), _) => right,
+        (_, Some((_, 0))) | (Some((Int32, 0)), _) => OldMachineTerm::constant(0),
         _ => binary_node!(Int32, Multiply, Box::new(left), Box::new(right)),
     }
 }
@@ -365,17 +383,17 @@ pub(in crate::surface) fn bitvector32_divide(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> Result<OldMachineTerm, String> {
-    match (&left, &right) {
-        (_, bits32_constant!(0)) => Err("division by zero in proposition".to_string()),
-        (bits32_constant!(left), bits32_constant!(right))
-            if constant_u32(*left) == i32::MIN as u32 && constant_u32(*right) == (-1i32) as u32 =>
+    match (word32_literal(&left), word32_literal(&right)) {
+        (_, Some((_, 0))) => Err("division by zero in proposition".to_string()),
+        (Some((_, left)), Some((_, right)))
+            if left == i32::MIN as u32 && right == (-1i32) as u32 =>
         {
             Err("signed division overflow in proposition".to_string())
         }
-        (bits32_constant!(left), bits32_constant!(right)) => Ok(OldMachineTerm::constant(
-            ((constant_u32(*left) as i32) / (constant_u32(*right) as i32)) as u32,
+        (Some((_, left)), Some((_, right))) => Ok(OldMachineTerm::constant(
+            ((left as i32) / (right as i32)) as u32,
         )),
-        (_, bits32_constant!(1)) => Ok(left),
+        (_, Some((_, 1))) => Ok(left),
         _ => Ok(binary_node!(Int32, Divide, Box::new(left), Box::new(right))),
     }
 }
@@ -384,17 +402,17 @@ pub(in crate::surface) fn bitvector32_remainder(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> Result<OldMachineTerm, String> {
-    match (&left, &right) {
-        (_, bits32_constant!(0)) => Err("division by zero in proposition".to_string()),
-        (bits32_constant!(left), bits32_constant!(right))
-            if constant_u32(*left) == i32::MIN as u32 && constant_u32(*right) == (-1i32) as u32 =>
+    match (word32_literal(&left), word32_literal(&right)) {
+        (_, Some((_, 0))) => Err("division by zero in proposition".to_string()),
+        (Some((_, left)), Some((_, right)))
+            if left == i32::MIN as u32 && right == (-1i32) as u32 =>
         {
             Err("signed division overflow in proposition".to_string())
         }
-        (bits32_constant!(left), bits32_constant!(right)) => Ok(OldMachineTerm::constant(
-            ((constant_u32(*left) as i32) % (constant_u32(*right) as i32)) as u32,
+        (Some((_, left)), Some((_, right))) => Ok(OldMachineTerm::constant(
+            ((left as i32) % (right as i32)) as u32,
         )),
-        (_, bits32_constant!(1)) => Ok(OldMachineTerm::constant(0)),
+        (_, Some((_, 1))) => Ok(OldMachineTerm::constant(0)),
         _ => Ok(binary_node!(
             Int32,
             Remainder,
@@ -413,17 +431,17 @@ pub(in crate::surface) fn bitvector32_shift_left(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> Result<OldMachineTerm, String> {
-    match (&left, &right) {
-        (_, bits32_constant!(right)) if bitvector32_shift_count(constant_u32(*right)).is_none() => {
+    match (word32_literal(&left), word32_literal(&right)) {
+        (_, Some((_, right))) if bitvector32_shift_count(right).is_none() => {
             Err("invalid shift count in proposition".to_string())
         }
-        (int32_constant!(left), _) if (constant_u32(*left) as i32) < 0 => {
+        (Some((Int32, left)), _) if (left as i32) < 0 => {
             Err("left shift of negative value in proposition".to_string())
         }
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            let count = bitvector32_shift_count(constant_u32(*right))
-                .expect("constant shift count was checked above");
-            let shifted = ((constant_u32(*left) as i32) as i64) << count;
+        (Some((_, left)), Some((_, right))) => {
+            let count =
+                bitvector32_shift_count(right).expect("constant shift count was checked above");
+            let shifted = ((left as i32) as i64) << count;
             if shifted > i64::from(i32::MAX) {
                 Err("signed left shift overflow in proposition".to_string())
             } else {
@@ -443,18 +461,16 @@ pub(in crate::surface) fn bitvector32_shift_right(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> Result<OldMachineTerm, String> {
-    match (&left, &right) {
-        (_, bits32_constant!(right)) if bitvector32_shift_count(constant_u32(*right)).is_none() => {
+    match (word32_literal(&left), word32_literal(&right)) {
+        (_, Some((_, right))) if bitvector32_shift_count(right).is_none() => {
             Err("invalid shift count in proposition".to_string())
         }
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            let count = bitvector32_shift_count(constant_u32(*right))
-                .expect("constant shift count was checked above");
-            Ok(OldMachineTerm::constant(
-                ((constant_u32(*left) as i32) >> count) as u32,
-            ))
+        (Some((_, left)), Some((_, right))) => {
+            let count =
+                bitvector32_shift_count(right).expect("constant shift count was checked above");
+            Ok(OldMachineTerm::constant(((left as i32) >> count) as u32))
         }
-        (_, bits32_constant!(0)) => Ok(left),
+        (_, Some((_, 0))) => Ok(left),
         _ => Ok(binary_node!(
             Int32,
             ShiftRight,
@@ -468,13 +484,11 @@ pub(in crate::surface) fn bitvector32_and(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> OldMachineTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldMachineTerm::constant(constant_u32(*left) & constant_u32(*right))
-        }
-        (_, bits32_constant!(0xFFFF_FFFF)) => left,
-        (int32_constant!(0xFFFF_FFFF), _) => right,
-        (_, bits32_constant!(0)) | (int32_constant!(0), _) => OldMachineTerm::constant(0),
+    match (word32_literal(&left), word32_literal(&right)) {
+        (Some((_, left)), Some((_, right))) => OldMachineTerm::constant(left & right),
+        (_, Some((_, 0xFFFF_FFFF))) => left,
+        (Some((Int32, 0xFFFF_FFFF)), _) => right,
+        (_, Some((_, 0))) | (Some((Int32, 0)), _) => OldMachineTerm::constant(0),
         _ if left == right => left,
         _ => binary_node!(Int32, BitwiseAnd, Box::new(left), Box::new(right)),
     }
@@ -484,13 +498,11 @@ pub(in crate::surface) fn bitvector32_or(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> OldMachineTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldMachineTerm::constant(constant_u32(*left) | constant_u32(*right))
-        }
-        (_, bits32_constant!(0)) => left,
-        (int32_constant!(0), _) => right,
-        (_, bits32_constant!(0xFFFF_FFFF)) | (int32_constant!(0xFFFF_FFFF), _) => {
+    match (word32_literal(&left), word32_literal(&right)) {
+        (Some((_, left)), Some((_, right))) => OldMachineTerm::constant(left | right),
+        (_, Some((_, 0))) => left,
+        (Some((Int32, 0)), _) => right,
+        (_, Some((_, 0xFFFF_FFFF))) | (Some((Int32, 0xFFFF_FFFF)), _) => {
             OldMachineTerm::constant(u32::MAX)
         }
         _ if left == right => left,
@@ -502,20 +514,20 @@ pub(in crate::surface) fn bitvector32_xor(
     left: OldMachineTerm,
     right: OldMachineTerm,
 ) -> OldMachineTerm {
-    match (&left, &right) {
-        (bits32_constant!(left), bits32_constant!(right)) => {
-            OldMachineTerm::constant(constant_u32(*left) ^ constant_u32(*right))
-        }
-        (_, bits32_constant!(0)) => left,
-        (int32_constant!(0), _) => right,
+    match (word32_literal(&left), word32_literal(&right)) {
+        (Some((_, left)), Some((_, right))) => OldMachineTerm::constant(left ^ right),
+        (_, Some((_, 0))) => left,
+        (Some((Int32, 0)), _) => right,
         _ if left == right => OldMachineTerm::constant(0),
         _ => binary_node!(Int32, BitwiseXor, Box::new(left), Box::new(right)),
     }
 }
 
 pub(in crate::surface) fn bitvector32_not(value: OldMachineTerm) -> OldMachineTerm {
+    if let Some((_, bits)) = word32_literal(&value) {
+        return OldMachineTerm::constant(!bits);
+    }
     match value {
-        bits32_constant!(value) => OldMachineTerm::constant(!constant_u32(value)),
         unary_term!(Int32, BitwiseNot, inner) => *inner,
         value => unary_node!(Int32, BitwiseNot, Box::new(value)),
     }
