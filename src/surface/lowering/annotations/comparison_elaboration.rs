@@ -2610,6 +2610,21 @@ impl Elaborator<'_> {
                     operand: Box::new(self.native_surface_term(*operand, typing)),
                 }
             }
+            // A Click binder read as a C value is read as the C name of its
+            // spelling, typed as that name is. An algebraic one, which
+            // lowering refuses here, and one with no known type stay
+            // `Untyped`.
+            SyntaxTerm::Binding(name) if !typing.binding_is_algebraic(name.as_str()) => {
+                match self.native_surface_term(
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                        crate::kernel::BindingName::Named(name.clone()),
+                    )),
+                    typing,
+                ) {
+                    SurfaceTerm::Untyped(_) => SurfaceTerm::Untyped(SyntaxTerm::Binding(name)),
+                    typed => typed,
+                }
+            }
             // A binder the clause declares, read by its C spelling, is a
             // name at the type its binder declares.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
