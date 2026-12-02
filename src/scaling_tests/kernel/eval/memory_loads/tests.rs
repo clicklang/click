@@ -2329,3 +2329,79 @@ fn slot_cell(offset: u32) -> Address {
         AddressOffset::constant(i64::from(offset)),
     )
 }
+
+#[test]
+fn symbolic_storage_reads_use_the_last_write_within_their_width() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = SymbolicMemory::local_pointer("symbolic_width");
+    let start =
+        ExecutionState::new().with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 32));
+    let write = |state: &ExecutionState, offset, value| {
+        state.clone().with_memory(state.memory().clone().store(
+            cell.offset_by_bytes(offset),
+            ProgramValue::UInt8(OldMachineTerm::constant(value)),
+        ))
+    };
+    let low = write(&start, 0, 1);
+    let high_pointer_byte = write(&low, 7, 2);
+    let high_slice_byte = write(&high_pointer_byte, 15, 3);
+    let pointer_type = ProgramType::Int32Pointer;
+    let slice_type = ProgramType::SlicePointer(crate::kernel::SliceElement::UInt8);
+    let abstract_type = crate::kernel::TypeParameterName::intern("SymbolicWidthT");
+    let boolean =
+        ProgramValue::of_stored_bool(crate::kernel::StoredConditionTerm::boolean_cell_read(
+            low.program_point().for_exact_read(),
+            cell.clone(),
+        ));
+    let pointer = ProgramValue::Pointer(Pointer::from_point_read(
+        high_pointer_byte.program_point().for_exact_read(),
+        pointer_type,
+        &cell,
+    ));
+    let slice = ProgramValue::Pointer(Pointer::slice_read(
+        high_slice_byte.program_point().for_exact_read(),
+        &cell,
+        slice_type,
+    ));
+    let mut samples = Vec::new();
+    for count in [4, 64, 256] {
+        let mut state = high_slice_byte.clone();
+        for value in 0..count {
+            state = write(&state, 24, value);
+        }
+        let site = state.program_point();
+        let opaque = AlgebraicTermNode::parameter_load_at(
+            site.clone().for_exact_read(),
+            cell.clone(),
+            abstract_type,
+        );
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(
+                symbolic_load_value_unrecorded(&site, &cell, ProgramType::Bool).as_ref(),
+                Some(&boolean)
+            );
+            assert_eq!(
+                symbolic_load_value_unrecorded(&site, &cell, ProgramType::Parameter(abstract_type))
+                    .as_ref(),
+                Some(&opaque)
+            );
+            assert_eq!(
+                symbolic_load_value_unrecorded(&site, &cell, slice_type).as_ref(),
+                Some(&slice)
+            );
+            assert_eq!(
+                symbolic_storage_cell_value(&site, &cell, pointer_type, false).as_ref(),
+                Some(&pointer)
+            );
+            assert_eq!(
+                cached_symbolic_storage_cell_value(&site, &cell, pointer_type).as_ref(),
+                Some(&pointer)
+            );
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0]),
+        "{samples:?}"
+    );
+}

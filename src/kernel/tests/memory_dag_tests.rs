@@ -788,14 +788,12 @@ fn separated_range_store_hop_retains_symbolic_membership_bounds() {
     // An `Int32` read also encodes LP64 pointers. These terms represent int32 reads,
     // so use the typed producer to record their four-byte access width.
     crate::kernel::eval::symbolic_load_value(
-        &base,
         &crate::kernel::ProgramPoint::of_memory(&base),
         &load,
         ProgramType::Int32,
     )
     .unwrap();
     crate::kernel::eval::symbolic_load_value(
-        &after,
         &crate::kernel::ProgramPoint::of_memory(&after),
         &load,
         ProgramType::Int32,
@@ -3604,7 +3602,6 @@ fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
         ProgramType::Int32Pointer,
     );
     let Some(ProgramValue::Pointer(child)) = crate::kernel::eval::symbolic_load_value(
-        &before,
         &crate::kernel::ProgramPoint::of_memory(&before),
         &p,
         ProgramType::Int32Pointer,

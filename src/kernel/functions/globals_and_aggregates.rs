@@ -1511,8 +1511,7 @@ pub(super) fn copy_aggregate_fields_from(
                             .or_else(|| {
                                 // The copy reads the source at its point.
                                 crate::kernel::eval::symbolic_storage_cell_value(
-                                    &memory,
-                                    site,
+                                    naming.unwrap_or(site),
                                     &source_field,
                                     element_type,
                                     true,
@@ -1530,11 +1529,7 @@ pub(super) fn copy_aggregate_fields_from(
                         })
                         .or_else(|| {
                             crate::kernel::eval::symbolic_load_value_unrecorded(
-                                &memory,
-                                &ProgramPoint::read_at(
-                                    &crate::kernel::intern_memory(memory.clone()),
-                                    site,
-                                ),
+                                naming.unwrap_or(site),
                                 &source_field,
                                 element_type,
                             )
@@ -1613,8 +1608,7 @@ fn copy_retained_aggregate_union_member(
             .map(ProgramValue::Pointer)
             .or_else(|| {
                 crate::kernel::eval::symbolic_storage_cell_value(
-                    memory,
-                    site,
+                    naming.unwrap_or(site),
                     source_field,
                     element_type,
                     true,

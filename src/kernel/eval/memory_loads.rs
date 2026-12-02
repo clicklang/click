@@ -2283,6 +2283,10 @@ fn cell_value_recorded_on_path(
     ) else {
         // Static storage holds no entry placeholder: a cell the path's facts
         // carry unwritten back to function entry reads its entry load.
+        if !ProgramPoint::supports_static_entry_version(pointer, value_type) {
+            return None;
+        }
+        let origin = origin?;
         let (entry, root) =
             crate::kernel::resource_tracker::static_cell_unwritten_since_entry_on_path(
                 &at,
@@ -2290,40 +2294,24 @@ fn cell_value_recorded_on_path(
                 value_type.byte_width(),
                 assumptions,
             )?;
-        if ProgramPoint::supports_static_entry_version(pointer, value_type)
-            && let Some(version) = origin.and_then(|point| {
-                point
-                    .static_entry_matching_resolved_read(pointer, value_type, &entry)
-                    .or_else(|| {
-                        point.static_entry_matching_resolved_read(pointer, value_type, &root)
-                    })
-            })
-        {
-            let path = evaluate_retained_indexed_read(
-                version.clone(),
-                &version,
-                pointer.clone(),
-                value_type,
-                ExecutionFacts::new(),
-                Vec::new(),
-            );
-            if let ExpressionOutcome::Value(value) = path.outcome {
-                facts.extend_shared(&path.facts);
-                return Some(value);
-            }
-        }
-        return canonicalized_retained_symbolic_load_value_with_identity(
-            entry.memory(),
-            // The walk found the entry state; the read is placed as walked
-            // from the read's site.
-            read,
-            pointer,
+        // Only the recorded entry can supply an earlier read. Without it,
+        // leave the cell unresolved so the ordinary read uses its own site.
+        let version = origin
+            .static_entry_matching_resolved_read(pointer, value_type, &entry)
+            .or_else(|| origin.static_entry_matching_resolved_read(pointer, value_type, &root))?;
+        let path = evaluate_retained_indexed_read(
+            version.clone(),
+            &version,
+            pointer.clone(),
             value_type,
-            facts,
-            assumptions,
-            source,
-            purpose,
+            ExecutionFacts::new(),
+            Vec::new(),
         );
+        if let ExpressionOutcome::Value(value) = path.outcome {
+            facts.extend_shared(&path.facts);
+            return Some(value);
+        }
+        return None;
     };
     if let Some(value) = canonicalized_pointer_value_from_int_cell(
         memory,
@@ -2857,7 +2845,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         record_load_access_width(memory, &address, value_type.byte_width());
         memory.symbolic_pointer_version_load(read.site, &address, value_type)
     } else {
-        symbolic_load_value(memory, &placed(), &address, value_type)?
+        symbolic_load_value(site, &address, value_type)?
     };
     // Ordinary scalar reads retain their selected memory and address directly.
     match &value {
@@ -6541,7 +6529,7 @@ fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel:
         if let Some(bytes) = descriptor.narrow_bytes() {
             scalar_reads::record_comparison_observation(&identity, descriptor.point(), Some(bytes));
             read_observations::produced(&identity, descriptor);
-            return identity.cell_at(descriptor.point(), descriptor.address());
+            return identity.cell_at(descriptor.address());
         }
         // A conservative, untyped selection is not an observed access width.
         // Once a producer supplies the width, select its version with that
@@ -6551,7 +6539,7 @@ fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel:
             || recorded_load_access_width(descriptor.memory(), descriptor.address()).is_none()
         {
             read_observations::produced(&identity, descriptor);
-            return identity.cell_at(descriptor.point(), descriptor.address());
+            return identity.cell_at(descriptor.address());
         }
     }
     let (identity, observed_bytes) = scalar_reads::select_comparison_identity(descriptor);
@@ -6564,7 +6552,7 @@ fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel:
         }
         cache.insert(key, (identity.clone(), observed_bytes.is_some()));
     });
-    identity.cell_at(descriptor.point(), descriptor.address())
+    identity.cell_at(descriptor.address())
 }
 
 pub(crate) fn latest_scalar_read_observation(read: &OldMachineTerm) -> Option<OldMachineTerm> {
@@ -6817,7 +6805,6 @@ fn record_load_variable_defining_fact_with_source_and_pointer(
 
 #[cfg_attr(test, track_caller)]
 pub(in crate::kernel) fn symbolic_load_value(
-    memory: &SymbolicMemory,
     site: &ProgramPoint,
     pointer: &Address,
     value_type: ProgramType,
@@ -6827,19 +6814,23 @@ pub(in crate::kernel) fn symbolic_load_value(
     // recorded width, which every read there shares, is kept beside it.
     // Recording it here is what lets an `int32` load keep being separated
     // from a store one element away.
-    record_load_access_width(memory, pointer, value_type.byte_width());
-    symbolic_load_value_unrecorded(memory, site, pointer, value_type)
+    record_load_access_width(site.memory(), pointer, value_type.byte_width());
+    symbolic_load_value_unrecorded(site, pointer, value_type)
 }
 
 /// [`symbolic_load_value`] without recording the access width, for a caller
 /// that has already said how wide the access is.
 #[cfg_attr(test, track_caller)]
 pub(in crate::kernel) fn symbolic_load_value_unrecorded(
-    memory: &SymbolicMemory,
     site: &ProgramPoint,
     pointer: &Address,
     value_type: ProgramType,
 ) -> Option<ProgramValue> {
+    let memory = site.memory();
+    let point_for_width = || {
+        site.unchanged_since(pointer, value_type.byte_width())
+            .unwrap_or_else(|| site.clone().for_exact_read())
+    };
     match value_type {
         ProgramType::Int128 | ProgramType::UInt128 => memory.symbolic_wide_integer_load(
             site,
@@ -6848,7 +6839,6 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
         ),
         // An abstract value is the load of its type at the address.
         ProgramType::Parameter(parameter) => Some(AlgebraicTermNode::parameter_load(
-            crate::kernel::intern_memory(memory.clone()),
             site,
             pointer.clone(),
             parameter,
@@ -6856,7 +6846,7 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
         ProgramType::Void | ProgramType::VoidPointer => None,
         ProgramType::Bool => Some(ProgramValue::of_stored_bool(
             crate::kernel::StoredConditionTerm::boolean_cell_read(
-                ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), site),
+                point_for_width(),
                 pointer.clone(),
             ),
         )),
@@ -6924,33 +6914,20 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
         // own read of the one load (`design/rust-slice-values.md`, step
         // 2b-ii-b).
         ProgramType::SlicePointer(_) => Some(ProgramValue::Pointer(Pointer::slice_read(
-            ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), site),
+            point_for_width(),
             pointer,
             value_type,
         ))),
     }
 }
 
-/// The value a symbolic static-storage cell of type `program_type` at `pointer`
-/// holds at function entry, where `memory` holds only the storage's block: a
-/// fresh symbolic pointer named by the cell's load for an object pointer (a
-/// stored pointer may point into any block), and otherwise the cell's typed
-/// load, with its memory state and address retained directly.
-///
-/// `record_width` says the access width here, as [`symbolic_load_value`]
-/// does; a caller that declared it for a whole array
-/// ([`declare_symbolic_array_access_widths`]) passes `false`. An object
-/// pointer's load retains the same typed definition as a logical read.
-/// Reuse only a load already named at this exact state and address.
-/// An optional cell-cache reconciliation must not canonicalize a cold load
-/// by walking its unrelated memory history. Missing names give no evidence.
+/// The indexed name of a cell for loop-exit reconciliation. A missing
+/// version gives no evidence that a cell agrees across exits.
 pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
     at: &ProgramPoint,
     pointer: &Address,
     program_type: ProgramType,
 ) -> Option<ProgramValue> {
-    // The cache is keyed by the read's memory; the read is made at `at`.
-    let read_point = ProgramPoint::read_at(at.shared_memory(), at);
     let (kind, wrap): (LoadKind, fn(OldMachineTerm) -> ProgramValue) = match program_type {
         // A signed byte read is its own load.
         ProgramType::Int8 => (LoadKind::Int8, ProgramValue::Int8),
@@ -6962,45 +6939,26 @@ pub(in crate::kernel) fn cached_symbolic_storage_cell_value(
         ProgramType::Int64 => (LoadKind::Bits64, ProgramValue::Int64),
         ProgramType::UInt64 => (LoadKind::Bits64, ProgramValue::UInt64),
         _ if program_type.is_object_pointer() => {
-            let key = (Load::at(read_point.clone(), pointer), LoadKind::Int32);
-            return SCALAR_READ_IDENTITY_CACHE.with(|cache| {
-                let read = cache
-                    .borrow()
-                    .get(&key)?
-                    .0
-                    .cell_at(&read_point, pointer)
-                    .written_scalar(LoadKind::Int32);
-                Some(ProgramValue::Pointer(Pointer::from_read_at(
-                    Address::loaded(&read).expect("cached pointer read descriptor"),
-                    program_type,
-                    at.shared_memory(),
-                    at,
-                    pointer,
-                )))
-            });
+            let version = at.unchanged_since(pointer, program_type.byte_width())?;
+            return Some(ProgramValue::Pointer(Pointer::from_point_read(
+                version,
+                program_type,
+                pointer,
+            )));
         }
         _ => return None,
     };
-    // A read is named at the point its site selects for the cell, as every
-    // read is; the memory-keyed identity cache is only the older route.
-    if let Some(version) = at.point_for_read(pointer, kind) {
-        return Some(wrap(OldMachineTerm::read_named(
-            version,
-            pointer.clone(),
-            kind,
-        )));
-    }
-    let key = (Load::at(read_point.clone(), pointer), kind);
-    crate::instrumentation::record_deterministic_work(1);
-    SCALAR_READ_IDENTITY_CACHE
-        .with(|cache| cache.borrow().get(&key).cloned())
-        .map(|(identity, _)| wrap(identity.cell_at(&read_point, pointer).written_scalar(kind)))
+    let version = at.point_for_read(pointer, kind)?;
+    Some(wrap(OldMachineTerm::read_named(
+        version,
+        pointer.clone(),
+        kind,
+    )))
 }
 
-/// `site`, when the caller has one, is where the read is made; the read
-/// records it and is the same term.
+/// Read a symbolic storage cell at its producer's point. A caller that
+/// already declared the width of the array passes `false` for `record_width`.
 pub(in crate::kernel) fn symbolic_storage_cell_value(
-    memory: &SymbolicMemory,
     site: &ProgramPoint,
     pointer: &Address,
     program_type: ProgramType,
@@ -7008,27 +6966,22 @@ pub(in crate::kernel) fn symbolic_storage_cell_value(
 ) -> Option<ProgramValue> {
     if program_type.is_object_pointer() {
         if record_width && pointer.base.is_local_block() {
-            record_load_access_width(memory, pointer, program_type.byte_width());
+            record_load_access_width(site.memory(), pointer, program_type.byte_width());
         }
-        let load = crate::kernel::KernelMemoryRead::at(
-            ProgramPoint::read_at(&(crate::kernel::intern_memory(memory.clone())), site),
-            pointer,
-        )
-        .written_scalar(LoadKind::Int32);
-        let value = Address::loaded(&load).expect("symbolic pointer cell read");
-        return Some(ProgramValue::Pointer(Pointer::from_read_at(
-            value,
+        let version = site
+            .unchanged_since(pointer, program_type.byte_width())
+            .unwrap_or_else(|| site.clone().for_exact_read());
+        return Some(ProgramValue::Pointer(Pointer::from_point_read(
+            version,
             program_type,
-            &crate::kernel::intern_memory(memory.clone()),
-            site,
             pointer,
         )));
     }
     // Entry cells and contract reads select the same structural descriptor.
     let value = if record_width {
-        symbolic_load_value(memory, site, pointer, program_type)
+        symbolic_load_value(site, pointer, program_type)
     } else {
-        symbolic_load_value_unrecorded(memory, site, pointer, program_type)
+        symbolic_load_value_unrecorded(site, pointer, program_type)
     };
     value.map(|value| match value {
         ProgramValue::Int8(bits) => ProgramValue::Int8(canonical_scalar_read(&bits)),

@@ -4979,13 +4979,12 @@ impl AlgebraicTermNode {
         parameter: TypeParameterName,
     ) -> ProgramValue {
         let site = ProgramPoint::at(&memory);
-        Self::parameter_load(memory, &site, pointer, parameter)
+        Self::parameter_load(&site, pointer, parameter)
     }
 
     /// The value of abstract type `parameter` that `memory` holds at
     /// `pointer`, read at `site`.
     pub(crate) fn parameter_load(
-        memory: SharedMemory,
         site: &ProgramPoint,
         pointer: Address,
         parameter: TypeParameterName,
@@ -4993,21 +4992,11 @@ impl AlgebraicTermNode {
         // A value is named by the point after which nothing changed its
         // bytes, so a read after unrelated stores is the read before them.
         let extent = AccessExtent::of_algebraic(&parameter.algebraic_type());
-        if &memory == site.shared_memory()
-            && let Some(version) = extent
-                .bytes()
-                .and_then(|bytes| site.unchanged_since(&pointer, bytes))
-                .or_else(|| {
-                    site.has_certified_read_view()
-                        .then(|| site.clone().for_exact_read())
-                })
-        {
-            return Self::parameter_load_at(version, pointer, parameter);
-        }
-        // A memory other than the site's own is still placed by the walk.
-        let memory =
-            crate::kernel::memory_history::canonical_value_load_memory(&memory, &pointer, extent);
-        Self::parameter_load_at(ProgramPoint::walked(&memory, site), pointer, parameter)
+        let version = extent
+            .bytes()
+            .and_then(|bytes| site.unchanged_since(&pointer, bytes))
+            .unwrap_or_else(|| site.clone().for_exact_read());
+        Self::parameter_load_at(version, pointer, parameter)
     }
 
     /// A checked cell observation uses the same typed version as a logical read.
@@ -5021,7 +5010,7 @@ impl AlgebraicTermNode {
         {
             return Self::parameter_load_at(version, pointer, parameter);
         }
-        Self::parameter_load(source.shared_memory().clone(), source, pointer, parameter)
+        Self::parameter_load(source, pointer, parameter)
     }
 
     pub(crate) fn parameter_load_at(
