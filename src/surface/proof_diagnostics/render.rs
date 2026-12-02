@@ -134,12 +134,13 @@ fn widened_word(term: &OldMachineTerm) -> &OldMachineTerm {
 
 /// The binder a parameter's value is, if it is one: a scalar's variable, or
 /// a `Bool` binder carried as its cast (Stage 5).
-fn value_binder(term: &OldMachineTerm) -> Option<Variable> {
-    match widened_word(term) {
-        OldMachineTerm::Variable(variable) => Some(*variable),
-        OldMachineTerm::BoolCast { value, .. } => value.operand_view().variable().copied(),
-        _ => None,
-    }
+pub(in crate::surface) fn diagnostic_machine_binder(
+    word: MachineOperandView<'_>,
+) -> Option<Variable> {
+    word.variable().copied().or_else(|| {
+        let (_, guard) = word.boolean_conversion()?;
+        guard.operand_view().variable().copied()
+    })
 }
 
 impl MemoryStateLabels {
@@ -269,7 +270,7 @@ impl MemoryStateLabels {
                             .unwrap_or_else(|| parameter.name().to_string())
                     });
             }
-            if let Some(variable) = value_binder(term) {
+            if let Some(variable) = diagnostic_machine_binder(widened_word(term).into()) {
                 let variable = &variable;
                 labels.source_name(
                     *variable,
@@ -2356,12 +2357,17 @@ impl Renderer<'_> {
             );
             return;
         }
+        if let Some([a, b]) = view.written_algebraic_equality() {
+            self.algebraic(a);
+            self.push(" = ");
+            self.algebraic(b);
+            return;
+        }
+        if view.float_predicate().is_some() {
+            self.push("condition(<bounded operation>)");
+            return;
+        }
         match view.native().as_ref() {
-            OldConditionTerm::AlgebraicEqual(a, b) => {
-                self.algebraic(a);
-                self.push(" = ");
-                self.algebraic(b);
-            }
             OldConditionTerm::AddressOffsetEqual(a, b) => {
                 self.offset(a, 0);
                 self.push(" = ");
@@ -2674,6 +2680,17 @@ impl Renderer<'_> {
                 self.condition_operand(value.producer_view());
                 self.fmt(format_args!(") as {to:?}"));
             }
+            self.depth -= 1;
+            return;
+        }
+        if let Some((guard, [yes, no])) = operand.conditional_view() {
+            self.push("if(");
+            self.condition_operand(guard);
+            self.push(", ");
+            self.bitvector_operand(yes);
+            self.push(", ");
+            self.bitvector_operand(no);
+            self.push(")");
             self.depth -= 1;
             return;
         }
@@ -3647,6 +3664,31 @@ mod tests {
                 MemoryStateLabels::default().describe_state(&memory),
                 expected
             );
+        }
+    }
+
+    #[test]
+    fn cast_binder_names_require_a_single_written_boolean_variable() {
+        use crate::kernel::{KernelTerm, KernelTermExport, MachineIntegerType as T};
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(1017113);
+        let named = crate::kernel::StoredConditionTerm::variable(variable);
+        for (guard, expected) in [
+            (named, Some(variable)),
+            (crate::kernel::StoredConditionTerm::constant(true), None),
+        ] {
+            let root = KernelTerm::bool_cast(T::UInt8, guard.kernel_operand()).unwrap();
+            let native = OldMachineTerm::BoolCast {
+                to: T::UInt8,
+                value: guard,
+            };
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(diagnostic_machine_binder((&native).into()), expected);
+            assert_eq!(
+                diagnostic_machine_binder(MachineOperandView::Shared(&root)),
+                expected
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

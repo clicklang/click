@@ -1621,7 +1621,7 @@ fn collect_condition_operand_reads(
             for side in sides {
                 side.for_each_machine_operand(|term| collect_operand_reads(term, reads));
             }
-        } else if let Some(predicate) = leaf.written_float_predicate() {
+        } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
                 collect_bitvector_reads(operand.written_operand().expect("float operand"), reads);
             }

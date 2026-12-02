@@ -564,8 +564,10 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
                 None
             } else if let Some((format, operation, operands)) = leaf.overflow() {
                 overflow_width_mismatch(format, operation, operands)
-            } else {
+            } else if leaf.comparison().is_some() {
                 condition_width_mismatch(&leaf.native())
+            } else {
+                None
             }
         },
         |children| children.into_iter().flatten().next(),

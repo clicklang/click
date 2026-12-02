@@ -33,6 +33,9 @@ struct OffsetData {
     /// was built from, else the one explicit output names, held so its
     /// identity never changes while the node is alive.
     index: std::sync::OnceLock<Result<SharedMachineIntegerTerm, &'static str>>,
+    /// Numeric identity used by written offset comparisons. The index itself
+    /// keeps the exact read producer so a premise can raise that declaration.
+    numeric_index: std::sync::OnceLock<Option<SharedMachineIntegerTerm>>,
     /// The written syntax fingerprint ([`AddressOffset`]'s equality fast path).
     syntax_hash: std::sync::OnceLock<Result<u64, &'static str>>,
     /// The written constant fold ([`AddressOffset::as_const`]).
@@ -45,6 +48,7 @@ impl OffsetData {
             node,
             constant,
             index: Default::default(),
+            numeric_index: Default::default(),
             syntax_hash: Default::default(),
             syntax_constant: Default::default(),
         }

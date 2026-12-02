@@ -5537,7 +5537,8 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
             AtomicCanonicalizationTask::VisitCondition(field)
                 if field.producer_view().is_bool_value_form()
                     || field.producer_view().constant().is_some()
-                    || field.producer_view().is_integer_comparison() =>
+                    || field.producer_view().is_integer_comparison()
+                    || field.operand_view().algebraic_equality().is_some() =>
             {
                 condition_results.push(field.clone())
             }
@@ -5562,9 +5563,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                 }));
             }
             AtomicCanonicalizationTask::VisitCondition(field) => match field.old_form() {
-                OldConditionTerm::AlgebraicEqual(_, _) | OldConditionTerm::PointerEqual(..) => {
-                    condition_results.push(field.clone())
-                }
+                OldConditionTerm::PointerEqual(..) => condition_results.push(field.clone()),
                 OldConditionTerm::AddressOffsetEqual(left, right) => {
                     tasks.push(AtomicCanonicalizationTask::RebuildAddressOffsetEqual);
                     tasks.push(AtomicCanonicalizationTask::VisitOffset(right));
@@ -6521,7 +6520,7 @@ fn transport_framed_atomic_condition(
             )?),
         )
         .into(),
-        OldConditionTerm::AlgebraicEqual(_, _) => return None,
+
         OldConditionTerm::AddressOffsetEqual(left, right) => {
             OldConditionTerm::address_offset_equal(
                 transport_framed_atomic_pointer_offset(left, after, assumptions)?,

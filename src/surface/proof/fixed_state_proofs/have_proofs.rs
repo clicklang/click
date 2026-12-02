@@ -1628,33 +1628,10 @@ pub(in crate::surface::proof) fn reverse_kernel_equality(
                 true,
             ))
         }
-        ref condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::PointerEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some(Proposition::condition_is(
-                OldConditionTerm::PointerEqual(right.clone(), left.clone()),
-                true,
-            ))
-        }
-        ref condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AddressEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some(Proposition::condition_is(
-                OldConditionTerm::AddressEqual(right.clone(), left.clone()),
-                true,
-            ))
-        }
-        ref condition_source_0 @ Proposition::ConditionIs(_, true)
-            if let Some((OldConditionTerm::AddressOffsetEqual(left, right), _)) =
-                condition_source_0.old_condition() =>
-        {
-            Some(Proposition::condition_is(
-                OldConditionTerm::AddressOffsetEqual(right.clone(), left.clone()),
-                true,
-            ))
-        }
+        Proposition::ConditionIs(ref condition, true) => Some(Proposition::condition_is(
+            condition.mirrored_pointer_equality()?,
+            true,
+        )),
         _ => None,
     }
 }

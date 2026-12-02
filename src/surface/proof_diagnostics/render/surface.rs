@@ -860,6 +860,67 @@ impl Printer<'_> {
             let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
             return self.overflow(format, operation, &left, &right, polarity, depth);
         }
+        if let Some([left, right]) = view.written_algebraic_equality() {
+            let left = self.algebraic(left, depth)?;
+            let right = self.algebraic(right, depth)?;
+            return Some(atom(format!(
+                "{} {} {}",
+                operand(left, SHIFT),
+                if polarity { "==" } else { "!=" },
+                operand(right, SHIFT)
+            )));
+        }
+
+        if let Some(float) = view.float_predicate() {
+            if !self.source_mode() {
+                return None;
+            }
+            let single =
+                float.operands().next()?.format() == crate::kernel::KernelFloatType::Float32;
+            return match float {
+                crate::kernel::FloatCondition::Comparison {
+                    operator,
+                    left,
+                    right,
+                } => {
+                    use crate::kernel::ComparisonOperator as C;
+                    let symbol = match operator {
+                        C::Equal => "==",
+                        C::NotEqual => "!=",
+                        C::LessThan => "<",
+                        C::LessEqual => "<=",
+                        C::GreaterThan => ">",
+                        C::GreaterEqual => ">=",
+                    };
+                    let left = self.float_operand(left.written_operand()?, single, depth)?;
+                    let right = self.float_operand(right.written_operand()?, single, depth)?;
+                    // A float comparison with a NaN operand is false
+                    // either way, so its negation keeps the `not`.
+                    Some(negate(
+                        format!(
+                            "{} {symbol} {}",
+                            operand(left, SHIFT),
+                            operand(right, SHIFT)
+                        ),
+                        polarity,
+                    ))
+                }
+                crate::kernel::FloatCondition::Classification {
+                    classification,
+                    value,
+                } => {
+                    let value = self.float_operand(value.written_operand()?, single, depth)?;
+                    Some(negate(
+                        format!(
+                            "is{}({})",
+                            format!("{classification:?}").to_ascii_lowercase(),
+                            value.text
+                        ),
+                        polarity,
+                    ))
+                }
+            };
+        }
         let written = view.native();
         let condition = written.as_ref();
         match condition {
@@ -954,66 +1015,6 @@ impl Printer<'_> {
                     "{left} {} {right}",
                     if polarity { "==" } else { "!=" }
                 )));
-            }
-            OldConditionTerm::AlgebraicEqual(left, right) => {
-                let left = self.algebraic(left, depth)?;
-                let right = self.algebraic(right, depth)?;
-                return Some(atom(format!(
-                    "{} {} {}",
-                    operand(left, SHIFT),
-                    if polarity { "==" } else { "!=" },
-                    operand(right, SHIFT)
-                )));
-            }
-
-            OldConditionTerm::Float32(float) | OldConditionTerm::Float64(float) => {
-                if !self.source_mode() {
-                    return None;
-                }
-                let single = matches!(condition, OldConditionTerm::Float32(_));
-                return match float {
-                    crate::kernel::FloatCondition::Comparison {
-                        operator,
-                        left,
-                        right,
-                    } => {
-                        use crate::kernel::ComparisonOperator as C;
-                        let symbol = match operator {
-                            C::Equal => "==",
-                            C::NotEqual => "!=",
-                            C::LessThan => "<",
-                            C::LessEqual => "<=",
-                            C::GreaterThan => ">",
-                            C::GreaterEqual => ">=",
-                        };
-                        let left = self.float_operand(left, single, depth)?;
-                        let right = self.float_operand(right, single, depth)?;
-                        // A float comparison with a NaN operand is false
-                        // either way, so its negation keeps the `not`.
-                        Some(negate(
-                            format!(
-                                "{} {symbol} {}",
-                                operand(left, SHIFT),
-                                operand(right, SHIFT)
-                            ),
-                            polarity,
-                        ))
-                    }
-                    crate::kernel::FloatCondition::Classification {
-                        classification,
-                        value,
-                    } => {
-                        let value = self.float_operand(value, single, depth)?;
-                        Some(negate(
-                            format!(
-                                "is{}({})",
-                                format!("{classification:?}").to_ascii_lowercase(),
-                                value.text
-                            ),
-                            polarity,
-                        ))
-                    }
-                };
             }
             _ => None,
         }
@@ -1644,6 +1645,21 @@ impl Printer<'_> {
                 value.text
             )));
         }
+        if let Some((guard, [yes, no])) = view.conditional_view() {
+            if !self.source_mode() {
+                return None;
+            }
+            let guard = self.condition_operand(guard, true, depth)?;
+            let yes = self.bitvector_operand(yes, hint, depth)?;
+            let no = self.bitvector_operand(no, hint, depth)?;
+            return Some(spelled(
+                format!(
+                    "if {} {{ {} }} else {{ {} }}",
+                    guard.text, yes.text, no.text
+                ),
+                0,
+            ));
+        }
         let written = view.written_predicate_operand();
         let value = written.as_ref();
         use OldMachineTerm as B;
@@ -1738,23 +1754,6 @@ impl Printer<'_> {
             return Some(spelled(format!("{prefix}{}", operand(inner, UNARY)), UNARY));
         }
         match value {
-            B::If {
-                condition,
-                then_term,
-                else_term,
-            } => {
-                let condition = self.condition_operand(condition.producer_view(), true, depth)?;
-                let then_term = self.bitvector(then_term, hint, depth)?;
-                let else_term = self.bitvector(else_term, hint, depth)?;
-                // Parenthesized wherever it is an operand, for the reader.
-                Some(spelled(
-                    format!(
-                        "if {} {{ {} }} else {{ {} }}",
-                        condition.text, then_term.text, else_term.text
-                    ),
-                    0,
-                ))
-            }
             B::RangeFold { .. } => {
                 self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
             }
@@ -3568,6 +3567,38 @@ mod tests {
         }
     }
 
+    #[test]
+    fn stored_conditionals_print_both_narrow_literal_arms_in_their_written_format() {
+        use crate::kernel::{KernelTerm, KernelTermImport, MachineIntegerType as M};
+        let _session = crate::kernel::VerificationSession::enter();
+        for (format, yes, no, expected) in [
+            (M::Int8, 0x80, 0x81, "if true { -128 } else { -127 }"),
+            (M::UInt8, 0x80, 0x81, "if true { 128 } else { 129 }"),
+            (M::Int16, 0xffff, 0x8000, "if true { -1 } else { -32768 }"),
+            (
+                M::UInt16,
+                0xffff,
+                0x8000,
+                "if true { 65535 } else { 32768 }",
+            ),
+        ] {
+            let literal = |bits| {
+                KernelTermImport::for_exact_field_inputs()
+                    .machine(format, &OldMachineTerm::Constant { format, bits })
+            };
+            let root = KernelTerm::machine_if_shared(
+                format,
+                [KernelTerm::boolean_literal(true), literal(yes), literal(no)],
+            );
+            let mut labels = MemoryStateLabels::default();
+            let text = printer(&mut labels, Mode::Source)
+                .bitvector_operand(MachineOperandView::Shared(&root), None, 0)
+                .expect("source conditional")
+                .text;
+            assert_eq!(text, expected);
+        }
+    }
+
     fn equality(value: OldMachineTerm) -> Proposition {
         Proposition::condition_is(
             StoredConditionTerm::written_machine_comparison(
@@ -3616,25 +3647,29 @@ mod tests {
             (1.5, "d >= float64_from_bits(0x3ff8000000000000u64)"),
         ] {
             let fact = Proposition::condition_is(
-                OldConditionTerm::Float64(crate::kernel::FloatCondition::Comparison {
-                    operator: crate::kernel::ComparisonOperator::GreaterEqual,
-                    left: Box::new(OldMachineTerm::Variable(Variable(7))),
-                    right: Box::new(OldMachineTerm::uint64_constant(value.to_bits())),
-                }),
+                crate::kernel::KernelFloatType::Float64.written_predicate(
+                    &crate::kernel::FloatCondition::Comparison {
+                        operator: crate::kernel::ComparisonOperator::GreaterEqual,
+                        left: Box::new(OldMachineTerm::Variable(Variable(7))),
+                        right: Box::new(OldMachineTerm::uint64_constant(value.to_bits())),
+                    },
+                ),
                 true,
             );
             assert_eq!(source(&fact, &mut labels), expected);
         }
         let fact = Proposition::condition_is(
-            OldConditionTerm::Float32(crate::kernel::FloatCondition::Comparison {
-                operator: crate::kernel::ComparisonOperator::LessThan,
-                left: Box::new(OldMachineTerm::Float32Binary {
-                    operator: crate::kernel::FloatBinaryOperator::Add,
-                    left: Box::new(OldMachineTerm::Variable(Variable(8))),
-                    right: Box::new(OldMachineTerm::constant(1.5_f32.to_bits())),
-                }),
-                right: Box::new(OldMachineTerm::constant(2.0_f32.to_bits())),
-            }),
+            crate::kernel::KernelFloatType::Float32.written_predicate(
+                &crate::kernel::FloatCondition::Comparison {
+                    operator: crate::kernel::ComparisonOperator::LessThan,
+                    left: Box::new(OldMachineTerm::Float32Binary {
+                        operator: crate::kernel::FloatBinaryOperator::Add,
+                        left: Box::new(OldMachineTerm::Variable(Variable(8))),
+                        right: Box::new(OldMachineTerm::constant(1.5_f32.to_bits())),
+                    }),
+                    right: Box::new(OldMachineTerm::constant(2.0_f32.to_bits())),
+                },
+            ),
             true,
         );
         assert_eq!(

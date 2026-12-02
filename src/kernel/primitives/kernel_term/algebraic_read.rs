@@ -85,7 +85,7 @@ mod tests {
                 root.clone(),
                 KernelTermImport::default().algebraic(&variable),
             ]);
-            let written = OldConditionTerm::AlgebraicEqual(Box::new(value), Box::new(variable));
+            let written = crate::kernel::StoredConditionTerm::algebraic_equal(&value, &variable);
             let stored = StoredConditionTerm::from(written.clone());
             assert_eq!(stored.root(), Some(&condition));
             let [left, _] = stored.operand_view().written_algebraic_equality().unwrap();
@@ -112,7 +112,7 @@ mod tests {
             let native = SharedMachineIntegerTerm::intern(
                 format,
                 OldMachineTerm::If {
-                    condition: crate::kernel::StoredConditionTerm::from_native_input(written),
+                    condition: written,
                     then_term: Box::new(a),
                     else_term: Box::new(b),
                 },

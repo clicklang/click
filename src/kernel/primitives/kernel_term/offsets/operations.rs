@@ -192,32 +192,26 @@ impl SharedAddressOffset {
                     pending.extend(a.iter().zip(b))
                 }
                 (
-                    KernelAddressOffset::Int32Scaled {
-                        value: a,
-                        byte_width: aw,
-                    },
-                    KernelAddressOffset::Int32Scaled {
-                        value: b,
-                        byte_width: bw,
-                    },
+                    KernelAddressOffset::Int32Scaled { byte_width: aw, .. },
+                    KernelAddressOffset::Int32Scaled { byte_width: bw, .. },
                 ) if aw == bw => {
-                    if Self::exact_index(a) != Self::exact_index(b) {
+                    if !matches!((a.numeric_index(), b.numeric_index()), (Ok(a), Ok(b)) if a == b) {
                         return false;
                     }
                 }
                 (
                     KernelAddressOffset::Int64Scaled {
-                        value: a,
                         byte_width: aw,
                         unsigned: au,
+                        ..
                     },
                     KernelAddressOffset::Int64Scaled {
-                        value: b,
                         byte_width: bw,
                         unsigned: bu,
+                        ..
                     },
                 ) if aw == bw && au == bu => {
-                    if Self::exact_index(a) != Self::exact_index(b) {
+                    if !matches!((a.numeric_index(), b.numeric_index()), (Ok(a), Ok(b)) if a == b) {
                         return false;
                     }
                 }
