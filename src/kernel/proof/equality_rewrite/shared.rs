@@ -1110,11 +1110,10 @@ mod tests {
             MachineOperandView::Old(&source),
             MachineOperandView::Shared(&source_root),
         ] {
-            let mut rewrite =
-                crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
-                    from,
-                    MachineOperandView::Old(&replacement),
-                );
+            let mut rewrite = crate::kernel::proof::term_rewrite::TermRewrite::for_bits_checked(
+                from,
+                MachineOperandView::Old(&replacement),
+            );
             assert_eq!(rewrite.integer(&input), IntegerTerm::constant_i64(7));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(rewrite.refusal().is_none());

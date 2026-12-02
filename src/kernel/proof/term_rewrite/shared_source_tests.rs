@@ -133,10 +133,8 @@ fn retained_sources_preserve_fold_shadowing_capture_and_refusal() {
             MachineOperandView::Shared(&retained_replacement),
         ] {
             let exports = KernelTermExport::machine_export_count();
-            let mut rewrite = TermRewrite::for_bits_checked(
-                MachineOperandView::Shared(&retained),
-                target,
-            );
+            let mut rewrite =
+                TermRewrite::for_bits_checked(MachineOperandView::Shared(&retained), target);
             assert_eq!(rewrite.integer(&goal), expected);
             assert_eq!(rewrite.changed, changed);
             assert_eq!(rewrite.refusal(), refusal);
