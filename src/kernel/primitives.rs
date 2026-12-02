@@ -1261,16 +1261,10 @@ pub enum OldMachineTerm {
     /// preserves the written scalar order and hash used by stored facts.
     RetainedLiteral(SharedMachineLeaf),
     RetainedVariable(RetainedMachineVariable),
-    /// `left op right`, both operands read at `format`. Signed and unsigned
-    /// division, remainder and right shift are told apart by the format, not
-    /// the operator; a shift count is its own operand of any width. The
-    /// formats are the 32- and 64-bit ones. A 32-bit operator reads words
-    /// (rule K1), so the sign-free operators (`+ - * << & | ^`) are filed at
-    /// `int32`, the signed format of their width, as equality is, and only
-    /// `Divide`, `Remainder` and `ShiftRight` are built at `uint32`; the width
-    /// audit (`term_width`) refuses any other format. `op` precedes `format`
-    /// so that the derived order of the 32-bit nodes is the order their
-    /// per-operator variants had (`design/machine-integers.md`, "Stage 3").
+    /// The written operator format selects signed or unsigned division,
+    /// remainder and right shift. Each operand retains its typed producer,
+    /// including a shift count whose width differs from the result.
+    /// Field order keeps the historical word ordering by operator, then format.
     RetainedBinary {
         op: MachineBinaryOp,
         format: MachineIntegerType,

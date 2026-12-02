@@ -2207,8 +2207,7 @@ impl OldMachineTerm {
     /// smart constructor. Division, remainder and right shift are signed at
     /// a signed format and unsigned at an unsigned one; every other operator
     /// is built at the format asked, over operands in that format
-    /// (`design/machine-integers.md`, "Every format its own nodes"). No
-    /// other format has [`Self::RetainedBinary`] nodes.
+    /// (`design/machine-integers.md`, "Every format its own nodes").
     pub(crate) fn machine_binary(
         format: MachineIntegerType,
         op: MachineBinaryOp,
