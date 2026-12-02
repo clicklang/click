@@ -4834,6 +4834,8 @@ impl PureFactContext {
             }
         }
 
+        use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
+
         /// The component label of one key, walking its equality-graph
         /// component on first use. A key with no equality fact becomes its
         /// own singleton, and a component no relevant term touches is never
@@ -4841,62 +4843,63 @@ impl PureFactContext {
         fn key_component(
             key: OldMachineTerm,
             equality_graph: &crate::kernel::equality_graph::EqualityGraph,
-            class_of_key: &mut BTreeMap<OldMachineTerm, usize>,
+            class_of_key: &mut BTreeMap<ScalarStorageKey, usize>,
             next_class: &mut usize,
         ) -> usize {
-            if let Some(class) = class_of_key.get(&key) {
+            let lookup = ScalarStorageKey::native(&key);
+            if let Some(class) = class_of_key.get(&lookup) {
                 return *class;
             }
             let class = *next_class;
             *next_class += 1;
             let members = equality_graph.scalar_evidence_class(&key);
-            for term in std::iter::once(key).chain(members) {
+            crate::instrumentation::record_deterministic_work(1);
+            class_of_key.insert(lookup, class);
+            for term in members {
                 crate::instrumentation::record_deterministic_work(1);
-                class_of_key.insert(term, class);
+                class_of_key.insert(ScalarStorageKey::native(&term), class);
             }
             class
         }
 
         let equality_index = &self.equality_graph;
-        let mut class_of_key = BTreeMap::<OldMachineTerm, usize>::new();
+        let mut class_of_key = BTreeMap::<ScalarStorageKey, usize>::new();
         let mut next_class = 0usize;
         let mut merged = ClassMerge(Vec::new());
-        let mut registered = BTreeMap::<OldMachineTerm, usize>::new();
-        {
-            let order_endpoints = order_facts
-                .iter()
-                .flat_map(|(left, right, _)| [left, right]);
-            let equal_sides = equal_facts.iter().flat_map(|(left, right)| [left, right]);
-            for term in order_endpoints.chain(equal_sides) {
-                if registered.contains_key(term) {
-                    continue;
-                }
-                crate::instrumentation::record_deterministic_work(1);
-                let bucket_key = order_endpoint_key(term);
-                let graph_component = key_component(
-                    equality_graph_term_key(term),
-                    equality_index,
-                    &mut class_of_key,
-                    &mut next_class,
-                );
-                let bucket_component = key_component(
-                    bucket_key,
-                    equality_index,
-                    &mut class_of_key,
-                    &mut next_class,
-                );
-                merged.union(graph_component, bucket_component);
-                registered.insert(term.clone(), bucket_component);
-            }
+        let mut registered = BTreeMap::<ScalarStorageKey, usize>::new();
+        let mut register = |term: &OldMachineTerm| {
+            *registered
+                .entry(ScalarStorageKey::native(term))
+                .or_insert_with(|| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    let graph_component = key_component(
+                        equality_graph_term_key(term),
+                        equality_index,
+                        &mut class_of_key,
+                        &mut next_class,
+                    );
+                    let bucket_component = key_component(
+                        order_endpoint_key(term),
+                        equality_index,
+                        &mut class_of_key,
+                        &mut next_class,
+                    );
+                    merged.union(graph_component, bucket_component);
+                    bucket_component
+                })
+        };
+        let mut order_classes: Vec<_> = order_facts
+            .iter()
+            .map(|(left, right, _)| (register(left), register(right)))
+            .collect();
+        for (left, right) in &equal_facts {
+            register(left);
+            register(right);
         }
-        let final_class = registered
-            .iter()
-            .map(|(term, component)| (term.clone(), merged.find(*component)))
-            .collect::<BTreeMap<_, _>>();
-        let order_classes = order_facts
-            .iter()
-            .map(|(left, right, _)| (final_class[left], final_class[right]))
-            .collect::<Vec<_>>();
+        for (left, right) in &mut order_classes {
+            *left = merged.find(*left);
+            *right = merged.find(*right);
+        }
         drop(class_timing);
 
         let order_conflict_timing = crate::instrumentation::OperationTiming::new(
