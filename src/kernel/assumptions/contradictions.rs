@@ -14,7 +14,7 @@
 //!
 //! An equality class is a union-find over order-endpoint keys
 //! (`order_endpoint_key`), joined by the scalar evidence edges of the
-//! context's equalities (`scalar_evidence_pair`). Order edges are filed
+//! context's equalities (`offset_evidence_pair`). Order edges are filed
 //! under their endpoints' class roots; a merge moves the smaller class's
 //! edges to the larger root, so each edge moves at most logarithmically
 //! often. Both kinds of key are context-free, so a fact files the same way
@@ -32,9 +32,7 @@ use super::proposition_reasoning::normalized_contradiction_condition;
 use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
 use crate::kernel::MachineOperandView as V;
-#[cfg(test)]
-use crate::kernel::OldMachineTerm;
-use crate::kernel::equality_graph::scalar_evidence_pair;
+use crate::kernel::equality_graph::offset_evidence_pair;
 use crate::kernel::machine_integer::{
     Relation,
     comparison::{
@@ -43,7 +41,9 @@ use crate::kernel::machine_integer::{
     },
 };
 use crate::kernel::primitives::WrittenConditionKey;
-use crate::kernel::{OldConditionTerm, StoredConditionTerm, Variable};
+#[cfg(test)]
+use crate::kernel::{OldConditionTerm, OldMachineTerm};
+use crate::kernel::{StoredConditionTerm, Variable};
 use crate::persistent::{PersistentMap, PersistentSet};
 
 /// The widest bounded interval whose values are checked one by one against
@@ -180,21 +180,21 @@ impl Contradictions {
             }
             return;
         }
-        let Some(condition) = condition.try_old_form() else {
+        if !value {
             return;
-        };
-        if value && let OldConditionTerm::PointerEqual(left, right) = condition {
+        }
+        if let Some([left, right]) = view.written_pointer_values() {
             // Full pointer equality entails address equality, while its
             // negation makes no claim about addresses.
-            let address =
-                OldConditionTerm::address_equal(left.address().clone(), right.address().clone());
+            let address = StoredConditionTerm::address_equal(left.address(), right.address());
             self.adjust_polarity(
                 normalized_contradiction_condition(&address).unwrap_or(address),
                 true,
             );
         }
-        if condition.true_pointer_offset_sides().is_some()
-            && let Some((left, right)) = scalar_evidence_pair(condition, value)
+        if let Some((left, right)) = condition
+            .true_pointer_offset_sides()
+            .and_then(offset_evidence_pair)
         {
             self.union(
                 &Key::new(left.operand_view()),

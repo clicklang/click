@@ -89,7 +89,7 @@ mod uint64_tests;
 #[cfg(test)]
 mod wide_pointer_tests;
 mod wide_sources;
-pub(in crate::kernel) use evidence::scalar_evidence_pair;
+pub(in crate::kernel) use evidence::offset_evidence_pair;
 pub(in crate::kernel) use inputs::InputKey;
 pub(crate) use inputs::{ReadEqualityCheckpoint, ReadEqualityDelta};
 pub(in crate::kernel) use wide_sources::{NumericAddressConnectivity, NumericAddressOwners};
@@ -1994,7 +1994,8 @@ impl EqualityGraph {
                         N::MachineLiteral(_) | N::ThreadHandle(_) => {}
                         // Native pointer discovery treats conditionals, Boolean
                         // casts and folds as opaque; do not inspect their children.
-                        N::MachineIf { .. }
+                        N::MachineWordCall { .. }
+                        | N::MachineIf { .. }
                         | N::BoolCast { .. }
                         | N::Fold(_)
                         | N::Match(_)
@@ -2439,19 +2440,21 @@ impl EqualityGraph {
             state.close(Vec::new());
             return supported;
         }
+        if value && condition.is_pointer_equality() {
+            return false;
+        }
+        if let Some(supported) = condition.with_written_pointer_equality(|pair| {
+            let mut state = self.state.lock().expect("equality graph");
+            self.prepare_pointer_equation(&mut state, pair);
+            state.terms.admit_pointer_disequality(pair);
+            state.close(Vec::new());
+            true
+        }) {
+            return supported;
+        }
         let Some(condition) = condition.try_old_form() else {
             return false;
         };
-        if value
-            && matches!(
-                condition,
-                OldConditionTerm::AddressEqual(..)
-                    | OldConditionTerm::PointerEqual(..)
-                    | OldConditionTerm::AddressOffsetEqual(..)
-            )
-        {
-            return false;
-        }
         let mut state = self.state.lock().expect("equality graph");
         self.prepare_condition(&mut state, condition);
         let supported = state.terms.admit_condition(condition, value);

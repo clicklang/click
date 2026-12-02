@@ -721,8 +721,13 @@ fn complete_pointer_equalities_supply_only_their_true_numeric_consequences() {
         )
     };
     let (left, right) = (pointer(941_001), pointer(941_002));
-    let equality = OldConditionTerm::pointer_equal(left.clone(), right.clone());
+    let equality = StoredConditionTerm::reduced_pointer_equal(&left, &right);
     assert!(equality.pointer_offset_sides().is_none());
+    let mut graph = EqualityGraph::default();
+    assert!(equality.available_written().is_none());
+    assert!(!graph.add_condition(&equality, true));
+    assert!(graph.add_condition(&equality, false));
+    assert!(equality.available_written().is_none());
     let context = PureFactContext::new().assume_condition_field(equality.clone(), true);
     assert!(
         context

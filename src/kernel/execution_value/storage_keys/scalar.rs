@@ -503,6 +503,13 @@ impl ScalarStorageKey {
                     })
                     .collect(),
             ),
+            KernelTermNode::MachineWordCall { name, arguments } => ScalarShape::Application(
+                name.clone(),
+                arguments
+                    .iter()
+                    .map(KernelTerm::scalar_storage_key)
+                    .collect(),
+            ),
             KernelTermNode::Call { name, arguments } => ScalarShape::Call(
                 name.clone(),
                 arguments.iter().map(ArgumentKey::shared).collect(),
@@ -802,6 +809,7 @@ pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
                             (carrier.is_none() && has_scalar_key(child)).then_some(child)
                         })
                         .collect(),
+                    KernelTermNode::MachineWordCall { arguments, .. } => arguments.iter().collect(),
                     KernelTermNode::Call { arguments, .. } => arguments
                         .iter()
                         .filter(|child| has_scalar_key(child))

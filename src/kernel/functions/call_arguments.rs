@@ -359,8 +359,11 @@ pub(super) fn incompatible_pointer_argument(
                 return None;
             }
             if assumptions.decide_boolean_operand(
-                OldConditionTerm::address_equal(pointer.address().clone(), Address::null())
-                    .producer_view(),
+                crate::kernel::StoredConditionTerm::address_equal(
+                    &pointer.address(),
+                    &Address::null(),
+                )
+                .producer_view(),
             ) == Some(true)
             {
                 return None;
@@ -401,7 +404,8 @@ pub(super) fn incompatible_pointer_return(
         return None;
     }
     if assumptions.decide_boolean_operand(
-        OldConditionTerm::address_equal(pointer.address().clone(), Address::null()).producer_view(),
+        crate::kernel::StoredConditionTerm::address_equal(&pointer.address(), &Address::null())
+            .producer_view(),
     ) == Some(true)
     {
         return None;

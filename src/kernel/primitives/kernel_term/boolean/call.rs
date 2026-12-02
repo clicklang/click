@@ -8,7 +8,9 @@ impl KernelTermImport {
         // An opaque shared word and a boxed word can hold the same bits.
         // Keep the supplied carrier when the scalar root alone loses it.
         if matches!(argument, PureFunctionArgument::SharedMachine(_))
-            && (root.requires_native_argument_input() || root.written_argument().is_some())
+            && (root.requires_native_argument_input()
+                || root.written_argument().is_some()
+                || matches!(root.node(), KernelTermNode::MachineWordCall { .. }))
         {
             return KernelTerm::native_descriptor(argument);
         }

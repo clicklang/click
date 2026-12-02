@@ -254,6 +254,13 @@ impl Comparison {
                 pending.push((av, bv));
                 continue;
             }
+            if let (Some((an, aa)), Some((bn, ba))) = (left.word_call(), right.word_call()) {
+                if an != bn || aa.len() != ba.len() {
+                    return false;
+                }
+                pending.extend(aa.iter().zip(ba.iter()));
+                continue;
+            }
             // Common machine calls use the same argument reader as retained
             // float calls. Do not build a native call merely to compare it.
             let retained_call = |view| {
@@ -379,25 +386,6 @@ impl Comparison {
                     {
                         return false;
                     }
-                }
-                (
-                    OldMachineTerm::PureFunctionApplication {
-                        name: an,
-                        arguments: aa,
-                    },
-                    OldMachineTerm::PureFunctionApplication {
-                        name: bn,
-                        arguments: ba,
-                    },
-                ) => {
-                    if an != bn || aa.len() != ba.len() {
-                        return false;
-                    }
-                    pending.extend(
-                        aa.iter()
-                            .zip(ba)
-                            .map(|(a, b)| (Operand::Old(a), Operand::Old(b))),
-                    );
                 }
                 (
                     OldMachineTerm::MemoryLoad(am, ap, ak),

@@ -134,6 +134,18 @@ fn syntax_cmp(left: &KernelTerm, right: &KernelTerm) -> std::cmp::Ordering {
         if a == b || !seen.insert((a.id(), b.id())) {
             continue;
         }
+        if matches!(a.node(), KernelTermNode::MachineWordCall { .. })
+            || matches!(b.node(), KernelTermNode::MachineWordCall { .. })
+        {
+            let order = crate::kernel::machine_operand_syntax_cmp(
+                crate::kernel::MachineOperandView::Shared(a),
+                crate::kernel::MachineOperandView::Shared(b),
+            );
+            if !order.is_eq() {
+                return order;
+            }
+            continue;
+        }
         // Cast's native declaration compares its child before its formats.
         if let (
             KernelTermNode::MachineCast {
