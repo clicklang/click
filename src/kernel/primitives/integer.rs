@@ -9,6 +9,7 @@ use super::*;
 use crate::kernel::constant_u32;
 use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use crate::kernel::{MachineCastSpelling, cast_term};
+mod arithmetic_imports;
 mod machine_view;
 mod operand_correspondence;
 #[cfg(test)]
@@ -910,6 +911,7 @@ thread_local! {
 }
 
 pub(crate) fn clear_machine_observation_memo() {
+    arithmetic_imports::clear();
     observation_identity::clear();
     MACHINE_OBSERVATION_IMPORTS.with(|seen| seen.borrow_mut().clear());
 }
@@ -925,6 +927,9 @@ impl SharedMachineIntegerTerm {
     /// An explicit native operand already imported in this verification.
     /// Read-only: a miss does not import syntax or retain an opaque payload.
     pub(crate) fn retained_import(ty: MachineIntegerType, value: &OldMachineTerm) -> Option<Self> {
+        if let Some(found) = arithmetic_imports::Probe::new(value).and_then(|probe| probe.get(ty)) {
+            return Some(found);
+        }
         Self::retained_import_key(&MachineIntegerKey::native(ty, value))
     }
 
@@ -1061,17 +1066,28 @@ impl SharedMachineIntegerTerm {
                 reading: OnceLock::new(),
             }));
         }
-        let key = MachineIntegerKey::native(ty, &value);
-        let interner =
-            MACHINE_INTEGER_INTERNER.get_or_init(|| Mutex::new(MachineIntegerInterner::default()));
-        let fingerprint = key.fingerprint();
-        if let Some(found) = interner
-            .lock()
-            .expect("machine Integer interner lock poisoned")
-            .find(&key, fingerprint)
-            && (found.shared_operand().is_none()
-                || MACHINE_OBSERVATION_IMPORTS.with(|seen| seen.borrow().contains_key(&found.id())))
-        {
+        let arithmetic = arithmetic_imports::Probe::new(&value);
+        let key = arithmetic
+            .is_none()
+            .then(|| MachineIntegerKey::native(ty, &value));
+        let found = arithmetic
+            .as_ref()
+            .and_then(|probe| probe.get(ty))
+            .or_else(|| {
+                let key = key.as_ref()?;
+                let fingerprint = key.fingerprint();
+                MACHINE_INTEGER_INTERNER
+                    .get_or_init(|| Mutex::new(MachineIntegerInterner::default()))
+                    .lock()
+                    .expect("machine Integer interner lock poisoned")
+                    .find(key, fingerprint)
+                    .filter(|found| {
+                        found.shared_operand().is_none()
+                            || MACHINE_OBSERVATION_IMPORTS
+                                .with(|seen| seen.borrow().contains_key(&found.id()))
+                    })
+            });
+        if let Some(found) = found {
             // A graph lookup may have memoized only the shared identity.
             // This constructor receives an explicit boxed input, so retain
             // that input rather than exporting the shared DAG on a later read.
@@ -1085,11 +1101,18 @@ impl SharedMachineIntegerTerm {
         if let Some(term) = KernelTermImport::default().machine_arithmetic(ty, &value) {
             let shared =
                 Self::arithmetic_observation(ty, term).expect("arithmetic storage fragment");
+            if !arithmetic
+                .as_ref()
+                .is_some_and(|probe| probe.remember(&shared))
+            {
+                shared.remember_explicit_import(
+                    key.unwrap_or_else(|| MachineIntegerKey::native(ty, &value)),
+                );
+            }
             let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand else {
                 unreachable!()
             };
             let _ = native_source.set(MachineIntegerNativeSource::Written(value));
-            shared.remember_explicit_import(key);
             return shared;
         }
         let view = MachineOperandView::Old(&value);
@@ -1100,13 +1123,23 @@ impl SharedMachineIntegerTerm {
         {
             let root = KernelTerm::retained_machine_operand(ty, view);
             let shared = Self::observe_shared(ty, root).expect("retained machine observation");
+            if !arithmetic
+                .as_ref()
+                .is_some_and(|probe| probe.remember(&shared))
+            {
+                shared.remember_explicit_import(
+                    key.unwrap_or_else(|| MachineIntegerKey::native(ty, &value)),
+                );
+            }
             if let MachineIntegerOperand::Shared { native_source, .. } = &shared.0.operand {
                 let _ = native_source.set(MachineIntegerNativeSource::Written(value));
             }
-            shared.remember_explicit_import(key);
             return shared;
         }
-        Self::intern_key(key, || MachineIntegerOperand::Legacy(value))
+        Self::intern_key(
+            key.unwrap_or_else(|| MachineIntegerKey::native(ty, &value)),
+            || MachineIntegerOperand::Legacy(value),
+        )
     }
 
     /// Import an explicitly supplied native arithmetic operand once per
@@ -1121,10 +1154,6 @@ impl SharedMachineIntegerTerm {
                 ty,
                 KernelTerm::application_count(application).with_machine_observation_type(ty),
             );
-        }
-        let mut key = MachineIntegerKey::native(ty, value);
-        if let Some(found) = Self::retained_import_key(&key) {
-            return Some(found);
         }
         // Signed and unsigned observations retain the same word syntax.
         // Admission may already have imported the opposite reading; retag its
@@ -1141,6 +1170,29 @@ impl SharedMachineIntegerTerm {
             MachineIntegerType::Int128 => MachineIntegerType::UInt128,
             MachineIntegerType::UInt128 => MachineIntegerType::Int128,
         };
+        if let Some(probe) = arithmetic_imports::Probe::new(value) {
+            if let Some(found) = probe.get(ty) {
+                return Some(found);
+            }
+            let root = probe
+                .get(alternate)
+                .and_then(|retained| {
+                    retained
+                        .shared_operand()
+                        .map(|root| root.with_machine_observation_type(ty))
+                })
+                .or_else(|| KernelTermImport::default().machine_arithmetic(ty, value));
+            if let Some(root) = root
+                && let Some(shared) = Self::arithmetic_observation(ty, root)
+                && probe.remember(&shared)
+            {
+                return Some(shared);
+            }
+        }
+        let mut key = MachineIntegerKey::native(ty, value);
+        if let Some(found) = Self::retained_import_key(&key) {
+            return Some(found);
+        }
         key.ty = alternate;
         let root = Self::retained_import_key(&key)
             .and_then(|retained| {
@@ -1165,9 +1217,10 @@ impl SharedMachineIntegerTerm {
         value: &OldMachineTerm,
         root: KernelTerm,
     ) {
-        Self::from_shared(ty, root)
-            .expect("typed arithmetic root")
-            .remember_explicit_import(MachineIntegerKey::native(ty, value));
+        let shared = Self::from_shared(ty, root).expect("typed arithmetic root");
+        if !arithmetic_imports::Probe::new(value).is_some_and(|probe| probe.remember(&shared)) {
+            shared.remember_explicit_import(MachineIntegerKey::native(ty, value));
+        }
     }
 
     fn remember_explicit_import(&self, key: MachineIntegerKey) {
