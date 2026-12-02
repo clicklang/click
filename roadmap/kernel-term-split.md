@@ -1101,6 +1101,11 @@ pointer-translation reader looks up just the selected operand.
 [PR 5007](https://github.com/clicklang/click/pull/5007),
 [PR 5013](https://github.com/clicklang/click/pull/5013)
 
+Stored mixed machine calls keep the selected application slots. Two calls
+with the same numeric argument can each raise the read point supplied by
+their own program-value argument.
+[PR 5019](https://github.com/clicklang/click/pull/5019)
+
 Step 21 remains open for stored compound values, observation inputs and the
 remaining machine-keyed maps.
 
