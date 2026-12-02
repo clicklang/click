@@ -401,10 +401,7 @@ impl VariableSubstitution for PointerSubstitution<'_> {
                 crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(
                     self.from, self.to,
                 )
-                .condition(&OldConditionTerm::PointerEqual(
-                    left.clone().into(),
-                    right.clone().into(),
-                ))
+                .substitute_written_pointer_comparison(left, right)
             }
         }
     }
@@ -3662,10 +3659,7 @@ fn collect_pointer_bound_variables(pointer: &Address, variables: &mut BTreeSet<V
         AddressBase::PureFunctionApplication(_) => {
             collect_proposition_capture_variables(
                 &Proposition::condition_is(
-                    OldConditionTerm::AddressEqual(
-                        Box::new(pointer.clone()),
-                        Box::new(pointer.clone()),
-                    ),
+                    crate::kernel::StoredConditionTerm::written_address_equal(pointer, pointer),
                     true,
                 ),
                 variables,

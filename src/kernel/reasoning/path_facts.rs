@@ -1447,7 +1447,7 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
     add_condition_path_fact(
         facts,
         assumptions,
-        OldConditionTerm::address_offset_equal(left.clone(), right.clone()),
+        StoredConditionTerm::address_offset_equal(&left, &right),
         value,
     )?;
 

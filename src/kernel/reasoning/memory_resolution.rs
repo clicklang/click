@@ -3298,11 +3298,11 @@ pub(in crate::kernel) fn pointers_proven_equal_by_reasoning(
     left == right
         || left.base == right.base
             && assumptions.decide_boolean_operand(
-                OldConditionTerm::address_offset_equal(left.offset.clone(), right.offset.clone())
+                StoredConditionTerm::address_offset_equal(&left.offset, &right.offset)
                     .producer_view(),
             ) == Some(true)
         || assumptions.decide_boolean_operand(
-            OldConditionTerm::address_equal(left.clone(), right.clone()).producer_view(),
+            StoredConditionTerm::address_equal(&left, &right).producer_view(),
         ) == Some(true)
 }
 

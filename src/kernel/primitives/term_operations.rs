@@ -3003,6 +3003,20 @@ impl AddressOffset {
 }
 
 impl StoredConditionTerm {
+    /// The program pointer reduction compares integer-derived addresses as unsigned words.
+    pub(crate) fn reduced_pointer_equal(left: &Pointer, right: &Pointer) -> StoredConditionTerm {
+        if matches!(
+            left.equality_kind(right),
+            PointerEqualityKind::IntegerAddress
+        ) {
+            return StoredConditionTerm::uint64_equal(
+                OldMachineTerm::integer_address(left.address().clone()),
+                OldMachineTerm::integer_address(right.address().clone()),
+            );
+        }
+        StoredConditionTerm::pointer_equal(left, right)
+    }
+
     pub(crate) fn int64_equal(left: OldMachineTerm, right: OldMachineTerm) -> Self {
         if left == right {
             return Self::constant(true);
@@ -3010,7 +3024,7 @@ impl StoredConditionTerm {
         match distinct_word64_equality(left, right) {
             Word64Equality::Constant(value) => Self::constant(value),
             Word64Equality::Null(address) => {
-                OldConditionTerm::address_equal(*address, Address::null())
+                StoredConditionTerm::address_equal(&address, &Address::null())
             }
             Word64Equality::Alignment(condition) => condition,
             Word64Equality::Words(left, right) => Self::written_word_comparison(
@@ -3099,18 +3113,15 @@ impl OldConditionTerm {
     ) -> Option<StoredConditionTerm> {
         match (left, right) {
             (OldMachineTerm::IntegerAddress(left, _), OldMachineTerm::IntegerAddress(right, _)) => {
-                Some(Self::address_equal(
-                    left.as_ref().clone(),
-                    right.as_ref().clone(),
-                ))
+                Some(StoredConditionTerm::address_equal(left, right))
             }
             (OldMachineTerm::IntegerAddress(pointer, _), other)
             | (other, OldMachineTerm::IntegerAddress(pointer, _))
                 if other.uint64_as_const() == Some(0) =>
             {
-                Some(Self::address_equal(
-                    pointer.as_ref().clone(),
-                    Address::null(),
+                Some(StoredConditionTerm::address_equal(
+                    pointer,
+                    &Address::null(),
                 ))
             }
             _ => None,
@@ -3120,7 +3131,7 @@ impl OldConditionTerm {
     /// The same relation with its operands swapped, for looking up a stored
     /// fact in either orientation. Symmetric relations flip to their mirror
     /// image; other conditions are returned unchanged.
-    pub(crate) fn flipped(&self) -> Self {
+    pub(crate) fn flipped_machine_comparison(&self) -> Self {
         match self {
             Self::Compare {
                 format: MachineIntegerType::Int32,
@@ -3144,13 +3155,21 @@ impl OldConditionTerm {
                 left: right.clone(),
                 right: left.clone(),
             },
-            Self::AddressEqual(left, right) => Self::AddressEqual(right.clone(), left.clone()),
-            Self::PointerEqual(left, right) => Self::PointerEqual(right.clone(), left.clone()),
-            Self::AddressOffsetEqual(left, right) => {
-                Self::AddressOffsetEqual(right.clone(), left.clone())
-            }
             other => other.clone(),
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn flipped(&self) -> Self {
+        if let Some(pair) = WrittenPointerEquality::from_condition(self) {
+            return pair
+                .stored()
+                .mirrored_pointer_equality()
+                .expect("pointer equality")
+                .old_form()
+                .clone();
+        }
+        self.flipped_machine_comparison()
     }
 
     /// `address(pointer) & (alignment - 1) == 0`: the low address bits are
@@ -3214,16 +3233,7 @@ impl OldConditionTerm {
     }
 
     pub(crate) fn pointer_equal(left: Pointer, right: Pointer) -> StoredConditionTerm {
-        if matches!(
-            left.equality_kind(&right),
-            PointerEqualityKind::IntegerAddress
-        ) {
-            return StoredConditionTerm::uint64_equal(
-                OldMachineTerm::integer_address(left.into_pointer()),
-                OldMachineTerm::integer_address(right.into_pointer()),
-            );
-        }
-        StoredConditionTerm::pointer_equal(&left, &right)
+        StoredConditionTerm::reduced_pointer_equal(&left, &right)
     }
 
     pub fn address_equal(left: Address, right: Address) -> StoredConditionTerm {

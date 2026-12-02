@@ -50,18 +50,14 @@ pub(in crate::surface::proof) fn path_condition_equivalent(
         _ => return false,
     }
 
-    match (
-        left_condition.try_old_form(),
-        right_condition.try_old_form(),
+    let left = left_condition.operand_view();
+    let right = right_condition.operand_view();
+    if let (Some([a, b]), Some([c, d])) = (
+        left.written_offset_operands(),
+        right.written_offset_operands(),
     ) {
-        (
-            Some(OldConditionTerm::AddressOffsetEqual(a, b)),
-            Some(OldConditionTerm::AddressOffsetEqual(c, d)),
-        ) => a == d && b == c,
-        (
-            Some(OldConditionTerm::AddressEqual(a, b)),
-            Some(OldConditionTerm::AddressEqual(c, d)),
-        ) => a == d && b == c,
-        _ => false,
+        return a == d && b == c;
     }
+    matches!((left.written_address_operands(), right.written_address_operands()),
+        (Some([a,b]), Some([c,d])) if a == d && b == c)
 }

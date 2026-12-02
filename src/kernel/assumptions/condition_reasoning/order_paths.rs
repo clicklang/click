@@ -42,10 +42,7 @@ impl PureFactContext {
         condition: impl Into<BooleanOperandView<'a>>,
     ) -> Option<bool> {
         let condition = condition.into();
-        self.decide_from_order_facts_with(condition, || match condition {
-            BooleanOperandView::Native(written) => self.decide_from_order_rules(written),
-            _ => self.decide_observed_order_rules(condition),
-        })
+        self.decide_from_order_facts_with(condition, || self.decide_from_order_rules(condition))
     }
 
     pub(super) fn decide_from_written_machine_order_facts(
@@ -223,7 +220,8 @@ impl PureFactContext {
                     a.clone(),
                     b.clone(),
                 )
-                .try_old_form()?,
+                .try_old_form()?
+                .into(),
             );
         }
         if count_fold_split_matches(left, right, self)
@@ -398,58 +396,84 @@ impl PureFactContext {
         signature(a) == signature(b)
     }
 
-    fn decide_from_order_rules(&self, condition: &OldConditionTerm) -> Option<bool> {
-        match condition {
-            OldConditionTerm::AddressEqual(left, right) if left == right => Some(true),
-            OldConditionTerm::AddressEqual(left, right) => {
-                if self.pointers_known_equal(left, right) {
-                    Some(true)
-                } else if left.base == right.base {
-                    self.decide_from_order_rules(
-                        OldConditionTerm::address_offset_equal(
-                            left.offset.clone(),
-                            right.offset.clone(),
-                        )
-                        .try_old_form()?,
-                    )
-                } else {
-                    left.addresses_proven_distinct(right).then_some(false)
-                }
+    fn decide_from_order_rules(&self, view: BooleanOperandView<'_>) -> Option<bool> {
+        if let Some([left, right]) = view.written_address_operands() {
+            if left == right || self.pointers_known_equal(left, right) {
+                return Some(true);
             }
-            OldConditionTerm::AddressOffsetEqual(left, right) if left == right => Some(true),
-            OldConditionTerm::AddressOffsetEqual(left, right) => {
-                if pointer_offsets_proven_equal_for_memory_resolution(left, right, self) {
-                    return Some(true);
+            if left.base == right.base {
+                let pair = StoredConditionTerm::address_offset_equal(&left.offset, &right.offset);
+                let [a, b] = pair.operand_view().written_offset_operands()?;
+                return self.decide_offset_order_rules(a, b);
+            }
+            return left.addresses_proven_distinct(right).then_some(false);
+        }
+        if let Some([a, b]) = view.written_offset_operands() {
+            return self.decide_offset_order_rules(a, b);
+        }
+        if let BooleanOperandView::Native(OldConditionTerm::Compare {
+            format,
+            relation,
+            left,
+            right,
+        }) = view
+        {
+            return self.decide_written_machine_order_rules(
+                view,
+                *format,
+                *relation,
+                [left, right],
+            );
+        }
+        self.decide_observed_order_rules(view)
+    }
+
+    fn decide_offset_order_rules(
+        &self,
+        left: &AddressOffset,
+        right: &AddressOffset,
+    ) -> Option<bool> {
+        if left == right {
+            return Some(true);
+        }
+        if pointer_offsets_proven_equal_for_memory_resolution(left, right, self) {
+            return Some(true);
+        }
+        match (left.as_const(), right.as_const()) {
+            (Some(left), Some(right)) => Some(left == right),
+            _ => {
+                // Addends both offsets share cancel exactly over the
+                // integers, so only the remainders are compared; a
+                // shared symbolic base offset then no longer blocks
+                // an exact decision about the indices.
+                let (left, right) = cancel_common_offset_addends(left, right);
+                if let (Some(left), Some(right)) = (left.as_const(), right.as_const()) {
+                    return Some(left == right);
                 }
-                match (left.as_ref().as_const(), right.as_ref().as_const()) {
-                    (Some(left), Some(right)) => Some(left == right),
-                    _ => {
-                        // Addends both offsets share cancel exactly over the
-                        // integers, so only the remainders are compared; a
-                        // shared symbolic base offset then no longer blocks
-                        // an exact decision about the indices.
-                        let (left, right) = cancel_common_offset_addends(left, right);
-                        if let (Some(left), Some(right)) = (left.as_const(), right.as_const()) {
-                            return Some(left == right);
-                        }
-                        let (left, right) = (&left, &right);
-                        // One scaled index against a constant is exactly a
-                        // question about the index: `x * 8 + 4 == 12` is
-                        // `x == 1`, at any stride.
-                        if let Some((index, element)) =
-                            single_scaled_index_equal_to_constant(left, right)
-                                .or_else(|| single_scaled_index_equal_to_constant(right, left))
-                        {
-                            return self.decide_boolean_operand(crate::kernel::machine_integer::comparison::condition_for_operand_views(
-                                MachineIntegerType::Int32, CompareRelation::Equal,
-                                [index.operand_view(), MachineOperandView::Old(&OldMachineTerm::constant(element as u32))],
-                            ).producer_view());
-                        }
-                        let left_index =
-                            crate::kernel::reasoning::shared_element_index_from_offset(left, 4);
-                        let right_index =
-                            crate::kernel::reasoning::shared_element_index_from_offset(right, 4);
-                        match (left_index, right_index) {
+                let (left, right) = (&left, &right);
+                // One scaled index against a constant is exactly a
+                // question about the index: `x * 8 + 4 == 12` is
+                // `x == 1`, at any stride.
+                if let Some((index, element)) = single_scaled_index_equal_to_constant(left, right)
+                    .or_else(|| single_scaled_index_equal_to_constant(right, left))
+                {
+                    return self.decide_boolean_operand(
+                        crate::kernel::machine_integer::comparison::condition_for_operand_views(
+                            MachineIntegerType::Int32,
+                            CompareRelation::Equal,
+                            [
+                                index.operand_view(),
+                                MachineOperandView::Old(&OldMachineTerm::constant(element as u32)),
+                            ],
+                        )
+                        .producer_view(),
+                    );
+                }
+                let left_index =
+                    crate::kernel::reasoning::shared_element_index_from_offset(left, 4);
+                let right_index =
+                    crate::kernel::reasoning::shared_element_index_from_offset(right, 4);
+                match (left_index, right_index) {
                             (Some(left_index), Some(right_index)) => exact_or_unequal(
                                 self.decide_boolean_operand(crate::kernel::machine_integer::comparison::condition_for_operand_views(
                                     MachineIntegerType::Int32, CompareRelation::Equal,
@@ -474,21 +498,7 @@ impl PureFactContext {
                                 }
                             }
                         }
-                    }
-                }
             }
-            OldConditionTerm::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } => self.decide_written_machine_order_rules(
-                condition.into(),
-                *format,
-                *relation,
-                [left, right],
-            ),
-            _ => self.decide_observed_order_rules(condition.into()),
         }
     }
 
@@ -567,16 +577,16 @@ impl PureFactContext {
                         true,
                     )
                     || self.has_condition_fact(
-                        OldConditionTerm::address_offset_equal(
-                            AddressOffset::scale_int32(left.clone(), 4),
-                            AddressOffset::scale_int32(right.clone(), 4),
+                        StoredConditionTerm::address_offset_equal(
+                            &AddressOffset::scale_int32(left.clone(), 4),
+                            &AddressOffset::scale_int32(right.clone(), 4),
                         ),
                         true,
                     )
                     || self.has_condition_fact(
-                        OldConditionTerm::address_offset_equal(
-                            AddressOffset::scale_int32(right.clone(), 4),
-                            AddressOffset::scale_int32(left.clone(), 4),
+                        StoredConditionTerm::address_offset_equal(
+                            &AddressOffset::scale_int32(right.clone(), 4),
+                            &AddressOffset::scale_int32(left.clone(), 4),
                         ),
                         true,
                     )
@@ -616,16 +626,16 @@ impl PureFactContext {
                             .producer_view(),
                     ) == Some(true)
                     || self.has_condition_fact(
-                        OldConditionTerm::address_offset_equal(
-                            AddressOffset::scale_int32(left.clone(), 4),
-                            AddressOffset::scale_int32(right.clone(), 4),
+                        StoredConditionTerm::address_offset_equal(
+                            &AddressOffset::scale_int32(left.clone(), 4),
+                            &AddressOffset::scale_int32(right.clone(), 4),
                         ),
                         false,
                     )
                     || self.has_condition_fact(
-                        OldConditionTerm::address_offset_equal(
-                            AddressOffset::scale_int32(right.clone(), 4),
-                            AddressOffset::scale_int32(left.clone(), 4),
+                        StoredConditionTerm::address_offset_equal(
+                            &AddressOffset::scale_int32(right.clone(), 4),
+                            &AddressOffset::scale_int32(left.clone(), 4),
                         ),
                         false,
                     )
@@ -1745,7 +1755,7 @@ impl PureFactContext {
             return None;
         }
         // The null pointer's address is zero, which every alignment divides.
-        let null_fact = OldConditionTerm::address_equal(pointer.clone(), Address::null());
+        let null_fact = StoredConditionTerm::address_equal(&pointer, &Address::null());
         let null = if allow_class_witness {
             self.decide_boolean_operand(null_fact.producer_view())
         } else {
@@ -1923,7 +1933,7 @@ impl PureFactContext {
             (Some(left), Some(right)) => {
                 if crate::kernel::eval::pointer_tags::same_tag_syntax(&left.tag, &right.tag) {
                     return self.decide_citing(
-                        &OldConditionTerm::address_equal(left.pointer, right.pointer),
+                        &StoredConditionTerm::address_equal(&left.pointer, &right.pointer),
                         used,
                     );
                 }
@@ -1949,10 +1959,7 @@ impl PureFactContext {
                 ) == Some(false);
                 let distinct = tags_differ
                     || self.decide_citing(
-                        &OldConditionTerm::address_equal(
-                            left.pointer.clone(),
-                            right.pointer.clone(),
-                        ),
+                        &StoredConditionTerm::address_equal(&left.pointer, &right.pointer),
                         used,
                     ) == Some(false);
                 let both_aligned = self.decide_citing(
@@ -1976,7 +1983,7 @@ impl PureFactContext {
                 let tag = tag_bound(form.tag.operand_view())?;
                 let alignment = tag.checked_add(1)?.checked_next_power_of_two()?;
                 let nonnull = self.decide_citing(
-                    &OldConditionTerm::address_equal(form.pointer.clone(), Address::null()),
+                    &StoredConditionTerm::address_equal(&form.pointer, &Address::null()),
                     used,
                 ) == Some(false);
                 let aligned = self.decide_citing(
