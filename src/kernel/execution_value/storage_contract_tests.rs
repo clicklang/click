@@ -310,6 +310,61 @@ fn hashing_an_integer_address_keeps_each_cells_declaration_cold() {
 }
 
 #[test]
+fn equal_stored_choices_keep_the_written_declaration_of_each_selected_arm() {
+    use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+    for classes in [
+        [CScalarClass::Int, CScalarClass::Char],
+        [CScalarClass::Char, CScalarClass::Int],
+    ] {
+        let _session = VerificationSession::enter();
+        let address = Address::symbolic(Variable(998951));
+        let branch = |class| {
+            OldMachineTerm::IntegerAddress(
+                Box::new(address.clone()),
+                AddressObjectClass::new(Some(CAccessClass::Scalar(class))),
+            )
+        };
+        let inputs = [classes, [classes[1], classes[0]]].map(|[yes, no]| {
+            ProgramValue::UInt64(OldMachineTerm::If {
+                condition: StoredConditionTerm::variable(Variable(998952)),
+                then_term: Box::new(branch(yes)),
+                else_term: Box::new(branch(no)),
+            })
+        });
+        let stored = inputs.clone().map(RetainedProgramValue::from);
+        assert_eq!(stored[0].storage_key(), stored[1].storage_key());
+        for i in [1, 0] {
+            let root = stored[i].root().expect("stored choice");
+            assert!(matches!(root.node(), KernelTermNode::MachineIf { .. }));
+            assert_eq!(
+                stored[i].storage_key(),
+                &ProgramStorageKey::native(&inputs[i])
+            );
+            let ProgramValue::UInt64(OldMachineTerm::If {
+                then_term,
+                else_term,
+                ..
+            }) = stored[i].old_form()
+            else {
+                panic!("written choice");
+            };
+            let expected = if i == 0 {
+                classes
+            } else {
+                [classes[1], classes[0]]
+            };
+            for (word, class) in [then_term, else_term].into_iter().zip(expected) {
+                let OldMachineTerm::IntegerAddress(selected, annotation) = word.as_ref() else {
+                    panic!("written address");
+                };
+                assert_eq!(selected.as_ref(), &address);
+                assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));
+            }
+        }
+    }
+}
+
+#[test]
 fn stored_reads_keep_the_selected_point_when_their_keys_agree() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();

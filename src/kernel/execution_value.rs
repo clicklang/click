@@ -1339,6 +1339,9 @@ impl StoredProgramPayload {
                 OldMachineTerm::FloatArithmetic(operation) if operation.format() == format => {
                     operation.root()
                 }
+                OldMachineTerm::MemoryLoad(_, _, kind) if *kind == format.load_kind() => {
+                    KernelTermImport::default().float(format, word)
+                }
                 OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::Variable(_) => {
                     KernelTermImport::default().float(format, word)
                 }
@@ -1367,6 +1370,18 @@ impl StoredProgramPayload {
                     .machine_arithmetic(carrier, &word)
                     .unwrap_or_else(|| KernelTerm::owned_written_machine_operand(carrier, word));
                 return Self::Value(root.into());
+            }
+            OldMachineTerm::If {
+                condition,
+                then_term,
+                else_term,
+            } => {
+                let condition = condition.kernel_operand();
+                let [yes, no] = [then_term, else_term]
+                    .map(|word| KernelTerm::owned_written_machine_operand(carrier, *word));
+                return Self::Value(
+                    KernelTerm::machine_if_shared(carrier, [condition, yes, no]).into(),
+                );
             }
             OldMachineTerm::PureApplicationCount(application) => {
                 let root = KernelTerm::application_count(&application)
