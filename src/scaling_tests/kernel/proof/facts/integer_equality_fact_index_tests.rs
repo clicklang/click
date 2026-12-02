@@ -11,8 +11,8 @@ use crate::kernel::{
 
 #[test]
 fn wide_equality_decision_uses_only_its_indexed_component() {
-    let left = OldMachineTerm::Variable(Variable(211_000));
-    let middle = OldMachineTerm::Variable(Variable(211_001));
+    let left = OldMachineTerm::var(Variable(211_000));
+    let middle = OldMachineTerm::var(Variable(211_001));
     let equality = |a: OldMachineTerm, b: OldMachineTerm| {
         Proposition::condition_is(
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -30,7 +30,7 @@ fn wide_equality_decision_uses_only_its_indexed_component() {
         let unrelated = (0..size)
             .map(|index| {
                 equality(
-                    OldMachineTerm::Variable(Variable(212_000 + index)),
+                    OldMachineTerm::var(Variable(212_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 )
             })
@@ -57,8 +57,8 @@ fn wide_equality_decision_uses_only_its_indexed_component() {
     should_panic(expected = "a variable used at another width")
 )]
 fn a_narrow_equality_does_not_decide_a_wide_one() {
-    let left = OldMachineTerm::Variable(Variable(211_000));
-    let middle = OldMachineTerm::Variable(Variable(211_001));
+    let left = OldMachineTerm::var(Variable(211_000));
+    let middle = OldMachineTerm::var(Variable(211_001));
     let required = Proposition::condition_is(
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::Int64,
@@ -104,7 +104,7 @@ fn quantified_loadable_alpha_query_ignores_unrelated_state_size() {
             ),
             // A value the binder does not name, as the alpha query compares
             // the retained state exactly.
-            ProgramValue::Int32(OldMachineTerm::Variable(Variable(209_900))),
+            ProgramValue::Int32(OldMachineTerm::var(Variable(209_900))),
         );
         let source = loadable_forall(
             &source_memory,
@@ -442,7 +442,7 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
                 Address::new("same-bucket-facts".into(), AddressOffset::constant(0)),
                 // Distinct states without contradictory literal
                 // premises: each read may consistently equal zero.
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(986_000 + value as u64))),
+                ProgramValue::Int32(OldMachineTerm::var(Variable(986_000 + value as u64))),
             );
             memories.push(crate::kernel::intern_memory(memory));
         }
@@ -503,7 +503,7 @@ fn memory_erased_same_bucket_lookup_scales_without_deep_dedup() {
 fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
     use crate::kernel::machine_integer::comparison::retained_arithmetic_comparison;
     let sum = OldMachineTerm::uint64_add(
-        OldMachineTerm::Variable(Variable(992_801)),
+        OldMachineTerm::var(Variable(992_801)),
         OldMachineTerm::uint64_constant(1),
     );
     let condition =
@@ -518,7 +518,7 @@ fn proper_conjunct_observation_keys_ignore_unrelated_facts() {
             .map(|i| {
                 Proposition::condition_is(
                     StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::Variable(Variable(993_000 + i)),
+                        OldMachineTerm::var(Variable(993_000 + i)),
                         OldMachineTerm::uint64_constant(i),
                     ),
                     true,
@@ -574,7 +574,7 @@ fn retained_call_atom_keys_own_their_observation_identities() {
                 SharedPureApplication::intern(
                     "unrelated_call_key".into(),
                     vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                        OldMachineTerm::Variable(Variable(998_800 + index)),
+                        OldMachineTerm::var(Variable(998_800 + index)),
                     ))],
                 )
             })

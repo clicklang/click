@@ -11,7 +11,7 @@ use super::*;
 fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
     let base = Address::symbolic(Variable(920_000));
     let alias = Address::symbolic(Variable(920_001));
-    let n = OldMachineTerm::Variable(Variable(920_002));
+    let n = OldMachineTerm::var(Variable(920_002));
     let empty = PureFactContext::new();
     let facts = empty.clone().assume_condition_field(
         OldConditionTerm::address_equal(base.clone(), alias.clone()),
@@ -23,7 +23,7 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
         let mut resources =
             ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held.clone());
         for i in 0..size {
-            let end = OldMachineTerm::Variable(Variable(921_000 + i));
+            let end = OldMachineTerm::var(Variable(921_000 + i));
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(range(
                 &base,
                 0u32.into(),
@@ -40,11 +40,7 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
                     resources.symbolic_range_read_supported(&required, &facts, None),
                     Some(true)
                 );
-                let uncertain = range(
-                    &alias,
-                    0u32.into(),
-                    OldMachineTerm::Variable(Variable(950_000)),
-                );
+                let uncertain = range(&alias, 0u32.into(), OldMachineTerm::var(Variable(950_000)));
                 assert_eq!(
                     resources.symbolic_range_read_supported(&uncertain, &facts, None),
                     None
@@ -77,8 +73,8 @@ fn symbolic_footprint_selection_does_not_scan_same_base_ranges() {
 fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
     let base = Address::symbolic(Variable(960_000));
     let alias = Address::symbolic(Variable(960_001));
-    let n = OldMachineTerm::Variable(Variable(960_002));
-    let m = OldMachineTerm::Variable(Variable(960_003));
+    let n = OldMachineTerm::var(Variable(960_002));
+    let m = OldMachineTerm::var(Variable(960_003));
     let empty = PureFactContext::new();
     let facts = empty
         .clone()
@@ -102,7 +98,7 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
             resources = resources.unchecked_with_fact(ResourceFact::view_memory(range(
                 &base,
                 0u32.into(),
-                OldMachineTerm::Variable(Variable(961_000 + i)),
+                OldMachineTerm::var(Variable(961_000 + i)),
             )));
         }
         resources.synchronize_memory_equalities(&facts);

@@ -8,7 +8,7 @@ fn parameter_pointer(variable: u64) -> Pointer {
     Pointer::new(
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(variable)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
         ),
         ProgramType::Int32Pointer,
     )

@@ -2230,8 +2230,8 @@ fn condition_premise_selection_walks_a_reversed_chain_once() {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessThan,
-                &OldMachineTerm::Variable(Variable(left)),
-                &OldMachineTerm::Variable(Variable(right)),
+                &OldMachineTerm::var(Variable(left)),
+                &OldMachineTerm::var(Variable(right)),
             ),
             true,
         )
@@ -2243,7 +2243,7 @@ fn condition_premise_selection_walks_a_reversed_chain_once() {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::Variable(Variable(441_000 + index as u64)),
+                    &OldMachineTerm::var(Variable(441_000 + index as u64)),
                     &OldMachineTerm::constant(1_000 + index as u32),
                 ),
                 true,
@@ -4850,7 +4850,7 @@ fn failing_solve_derivation_ignores_unrelated_disjunctions() {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::Variable(Variable(variable)),
+                &OldMachineTerm::var(Variable(variable)),
                 &OldMachineTerm::constant(value),
             ),
             true,
@@ -4871,7 +4871,7 @@ fn failing_solve_derivation_ignores_unrelated_disjunctions() {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::Variable(Variable(433_000)),
+                    &OldMachineTerm::var(Variable(433_000)),
                     &OldMachineTerm::constant(5),
                 ),
                 true,
@@ -4955,7 +4955,7 @@ fn failing_solve_derivation_ignores_unrelated_algebraic_disjunctions() {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::Variable(Variable(435_000)),
+                    &OldMachineTerm::var(Variable(435_000)),
                     &OldMachineTerm::constant(5),
                 ),
                 true,
@@ -6532,7 +6532,7 @@ fn entry_resource_clauses_do_not_rebuild_every_parameter() {
             syntax::parse_function(&format!("void f({parameters}) {{ }}")).unwrap();
         let arguments = (0..count as u64)
             .map(|index| {
-                ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::Variable(Variable(
+                ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::var(Variable(
                     9_100_000 + index,
                 ))))
             })
@@ -7231,7 +7231,7 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
     let at = |variable: u64| {
         Address::new(
             "goal".into(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(variable)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
         )
     };
     let loadable = |base: Address, bytes: u32| Proposition::MemoryLoadable {
@@ -7246,8 +7246,8 @@ fn atomic_memory_evidence_cites_only_connected_conditions() {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                &OldMachineTerm::Variable(Variable(left)),
-                &OldMachineTerm::Variable(Variable(right)),
+                &OldMachineTerm::var(Variable(left)),
+                &OldMachineTerm::var(Variable(right)),
             ),
             true,
         )
@@ -7388,7 +7388,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
     };
 
     let index_cell = Address::new("selected-index".into(), AddressOffset::constant(0));
-    let index = OldMachineTerm::Variable(Variable(490_000));
+    let index = OldMachineTerm::var(Variable(490_000));
     let equality = Proposition::condition_is(
         raw_machine_comparison(
             MachineIntegerType::Int32,
@@ -7404,7 +7404,7 @@ fn atomic_load_dependencies_ignore_other_state_cells() {
             SymbolicMemory::new().store(index_cell.clone(), ProgramValue::Int32(index.clone()));
         let mut context = PureFactContext::new();
         for i in 0..size {
-            let value = OldMachineTerm::Variable(Variable(491_000 + i as u64));
+            let value = OldMachineTerm::var(Variable(491_000 + i as u64));
             memory = memory.store(
                 Address::new(
                     format!("other-cell-{i}").as_str().into(),
@@ -7516,7 +7516,7 @@ fn atomic_evidence_without_one_source_cites_connected_facts() {
             holds,
         )
     };
-    let variable = |id: u64| OldMachineTerm::Variable(Variable(id));
+    let variable = |id: u64| OldMachineTerm::var(Variable(id));
     let index = Variable(480_000);
     // forall index. index < exit ==> data[index] == index
     let quantified = crate::kernel::quantifiers::test_forall(
@@ -8286,7 +8286,7 @@ fn recorded_value_names_index_only_the_locals_each_point_changes() {
         region: CodeRegionRef::Region(index),
         kind: ProgramPointKind::Exit,
     };
-    let value = |index: usize| OldMachineTerm::Variable(Variable(700_000 + index as u64));
+    let value = |index: usize| OldMachineTerm::var(Variable(700_000 + index as u64));
     let schema = crate::kernel::ResourceFieldSchema::new(vec![(
         "size".into(),
         crate::kernel::ResourceFieldType::Program(ProgramType::Int32),
@@ -11501,13 +11501,13 @@ fn volatile_read_results_use_selected_event_indexes() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for index in 0..size {
                 let value =
-                    ProgramValue::Int32(OldMachineTerm::Variable(Variable(800000 + index as u64)));
+                    ProgramValue::Int32(OldMachineTerm::var(Variable(800000 + index as u64)));
                 points.record_read_event_values(index, std::iter::once(&value));
                 assert!(points.read_event_naming_value(&value).is_some());
             }
         });
         samples.push(work);
-        let first = ProgramValue::Int32(OldMachineTerm::Variable(Variable(800000)));
+        let first = ProgramValue::Int32(OldMachineTerm::var(Variable(800000)));
         let branch = points.clone();
         points.record_read_event_values(0, std::iter::empty());
         assert!(points.read_event_naming_value(&first).is_none());

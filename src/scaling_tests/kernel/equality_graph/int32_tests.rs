@@ -69,7 +69,7 @@ fn resolved_four_byte_load_graph_queries_scale_without_fact_index() {
                 .with_block("resolved-int32-scale", 4)
                 .store(pointer.clone(), ProgramValue::Int32(sum(var(0)))),
         );
-        let load = OldMachineTerm::Variable(load_variable_for_cell_with_origin(
+        let load = OldMachineTerm::var(load_variable_for_cell_with_origin(
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
@@ -110,7 +110,7 @@ fn two_resolved_four_byte_load_queries_scale_without_fact_index() {
                 .store(pointer(4), ProgramValue::Int32(sum(var(size)))),
         );
         let load = |offset| {
-            OldMachineTerm::Variable(load_variable_for_cell_with_origin(
+            OldMachineTerm::var(load_variable_for_cell_with_origin(
                 &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
                 &pointer(offset),
                 crate::kernel::LoadKind::Int32,

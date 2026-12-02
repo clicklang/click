@@ -28,7 +28,7 @@ fn growing_prefixes(unresolved: bool, cancel: bool) {
                 };
                 context = context.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(982010 + n as u64)),
+                        OldMachineTerm::var(Variable(982010 + n as u64)),
                         OldMachineTerm::constant(n as u32),
                     ),
                     true,

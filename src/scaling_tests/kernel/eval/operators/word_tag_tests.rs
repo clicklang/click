@@ -16,7 +16,7 @@ fn checked_word_tag_addition_ignores_unrelated_facts() {
         for index in 0..size {
             context = context.assume_condition_field(
                 StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::Variable(Variable(998_000 + index)),
+                    OldMachineTerm::var(Variable(998_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 ),
                 true,
@@ -50,7 +50,7 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
     let costs = [4u64, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
         let (_, value) = word();
-        let tag = OldMachineTerm::Variable(Variable(997_080));
+        let tag = OldMachineTerm::var(Variable(997_080));
         let tag_value =
             ProgramValue::UInt64(tag.clone()).complete_word(Address::symbolic(Variable(997_081)));
         let mut context = PureFactContext::new().assume_condition_field(
@@ -60,7 +60,7 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
         for index in 0..size {
             context = context.assume_condition_field(
                 StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::Variable(Variable(998_000 + index)),
+                    OldMachineTerm::var(Variable(998_000 + index)),
                     OldMachineTerm::uint64_constant(index),
                 ),
                 true,
@@ -97,8 +97,8 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
 fn tag_clearing_equations_ignore_unrelated_and_looser_bounds() {
     let costs = [4u64, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
-        let word = OldMachineTerm::Variable(Variable(997_090));
-        let tag = OldMachineTerm::Variable(Variable(997_091));
+        let word = OldMachineTerm::var(Variable(997_090));
+        let tag = OldMachineTerm::var(Variable(997_091));
         let mut context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::uint64_less_equal(tag.clone(), OldMachineTerm::uint64_constant(1)),
             true,
@@ -107,7 +107,7 @@ fn tag_clearing_equations_ignore_unrelated_and_looser_bounds() {
             context = context
                 .assume_condition_field(
                     StoredConditionTerm::uint64_equal(
-                        OldMachineTerm::Variable(Variable(998_000 + index)),
+                        OldMachineTerm::var(Variable(998_000 + index)),
                         OldMachineTerm::uint64_constant(index),
                     ),
                     true,

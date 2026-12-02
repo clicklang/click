@@ -121,7 +121,7 @@ fn shared_machine_variable_collection_keeps_state_deferral_and_load_addresses() 
         IntegerTerm::constant_i64(0).into(),
     );
     let written = crate::kernel::IntegerComparisonOperator::Equal.written(
-        IntegerTerm::from_machine(format, OldMachineTerm::Variable(load))
+        IntegerTerm::from_machine(format, OldMachineTerm::var(load))
             .unwrap()
             .into(),
         IntegerTerm::constant_i64(0).into(),

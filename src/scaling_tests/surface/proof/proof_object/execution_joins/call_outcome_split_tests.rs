@@ -84,8 +84,8 @@ fn call_outcome_split_does_not_copy_the_proofs_facts() {
     .unwrap();
     let function_block = &click_file.function_blocks()[0];
     let arguments = vec![
-        ProgramExpression::value(bool_value(OldMachineTerm::Variable(Variable(80_112)))),
-        ProgramExpression::value(bool_value(OldMachineTerm::Variable(Variable(80_113)))),
+        ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_112)))),
+        ProgramExpression::value(bool_value(OldMachineTerm::var(Variable(80_113)))),
     ];
     let predicates = PredicateEnvironment::new(&[]);
     let functions = ClickFunctionEnvironment::new(&[]);
@@ -103,7 +103,7 @@ fn call_outcome_split_does_not_copy_the_proofs_facts() {
                     raw_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
-                        &OldMachineTerm::Variable(Variable(81_000 + index)),
+                        &OldMachineTerm::var(Variable(81_000 + index)),
                         &OldMachineTerm::constant(index as u32),
                     ),
                     true,

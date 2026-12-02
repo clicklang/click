@@ -21,8 +21,8 @@ fn wide_multiply_known_bounds_work_does_not_scan_unrelated_ambient_facts() {
         }
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::eval::apply_program_multiply(
-                ProgramValue::Int128(OldMachineTerm::Variable(Variable(150_001))),
-                ProgramValue::Int128(OldMachineTerm::Variable(Variable(150_002))),
+                ProgramValue::Int128(OldMachineTerm::var(Variable(150_001))),
+                ProgramValue::Int128(OldMachineTerm::var(Variable(150_002))),
                 Vec::new().into(),
                 Vec::new(),
                 &assumptions,
@@ -56,7 +56,7 @@ fn wide_multiply_resolves_indexed_narrow_inputs_with_their_signedness() {
             BigInt::from(u64::MAX) * 2,
         ),
     ] {
-        let variable = OldMachineTerm::Variable(Variable(153_000));
+        let variable = OldMachineTerm::var(Variable(153_000));
         let condition = if ty == MachineIntegerType::Int64 {
             StoredConditionTerm::int64_equal(variable.clone(), input)
         } else {

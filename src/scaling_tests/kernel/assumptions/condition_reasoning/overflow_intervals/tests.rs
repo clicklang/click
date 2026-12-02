@@ -11,7 +11,7 @@ fn equal_value_interval_queries_scale_with_delta_and_skip_unrelated_facts() {
     let mut works = Vec::new();
     for size in [32u64, 64, 128] {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let root = OldMachineTerm::Variable(Variable(200_000 + size * 10));
+            let root = OldMachineTerm::var(Variable(200_000 + size * 10));
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
                     StoredConditionTerm::signed_greater_equal(root.clone(), 0u32.into()),
@@ -23,8 +23,8 @@ fn equal_value_interval_queries_scale_with_delta_and_skip_unrelated_facts() {
                 );
             PureFactContext::reset_signed_interval_fallback_fact_visits();
             for index in 0..size {
-                let alias = OldMachineTerm::Variable(Variable(300_000 + size * 10 + index));
-                let unrelated = OldMachineTerm::Variable(Variable(400_000 + size * 10 + index));
+                let alias = OldMachineTerm::var(Variable(300_000 + size * 10 + index));
+                let unrelated = OldMachineTerm::var(Variable(400_000 + size * 10 + index));
                 facts = facts
                     .assume_condition_field(
                         StoredConditionTerm::signed_less_equal(unrelated, 1000u32.into()),
@@ -54,8 +54,8 @@ fn order_chain_interval_requires_explicit_endpoint_bound() {
     let chain_context = |length: u64, unrelated: u64| {
         let mut assumptions = PureFactContext::new();
         for index in 0..unrelated {
-            let a = OldMachineTerm::Variable(Variable(97_000 + 2 * index));
-            let b = OldMachineTerm::Variable(Variable(97_001 + 2 * index));
+            let a = OldMachineTerm::var(Variable(97_000 + 2 * index));
+            let b = OldMachineTerm::var(Variable(97_001 + 2 * index));
             assumptions = assumptions
                 .assume_condition_field(StoredConditionTerm::signed_less_equal(a, b.clone()), true)
                 .assume_condition_field(
@@ -63,7 +63,7 @@ fn order_chain_interval_requires_explicit_endpoint_bound() {
                     true,
                 );
         }
-        let link = |index: u64| OldMachineTerm::Variable(Variable(98_000 + index));
+        let link = |index: u64| OldMachineTerm::var(Variable(98_000 + index));
         assumptions = assumptions.assume_condition_field(
             StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), link(0)),
             true,
@@ -106,8 +106,8 @@ fn order_chain_interval_requires_explicit_endpoint_bound() {
 
 #[test]
 fn int64_guard_work_is_independent_of_unrelated_facts() {
-    let n = OldMachineTerm::Variable(Variable(95_111));
-    let d = OldMachineTerm::Variable(Variable(95_112));
+    let n = OldMachineTerm::var(Variable(95_111));
+    let d = OldMachineTerm::var(Variable(95_112));
     let constant = OldMachineTerm::int64_constant;
     let mut work_counts = Vec::new();
     for size in [8, 32, 128, 512] {
@@ -115,7 +115,7 @@ fn int64_guard_work_is_independent_of_unrelated_facts() {
         for index in 0..size {
             facts = facts.assume_condition_field(
                 crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                    OldMachineTerm::Variable(Variable(96_000 + index)),
+                    OldMachineTerm::var(Variable(96_000 + index)),
                     constant(123),
                 ),
                 true,
@@ -161,8 +161,8 @@ fn int64_guard_work_is_independent_of_unrelated_facts() {
 
 #[test]
 fn int64_zero_alias_addition_and_subtraction_are_safe_and_indexed() {
-    let x = OldMachineTerm::Variable(Variable(96_001));
-    let zero = OldMachineTerm::Variable(Variable(96_002));
+    let x = OldMachineTerm::var(Variable(96_001));
+    let zero = OldMachineTerm::var(Variable(96_002));
     let constant = OldMachineTerm::int64_constant;
     let mut baseline_work = None;
     for population in [8u64, 32, 128, 512] {
@@ -173,7 +173,7 @@ fn int64_zero_alias_addition_and_subtraction_are_safe_and_indexed() {
         for i in 0..population {
             facts = facts.assume_condition_field(
                 crate::kernel::StoredConditionTerm::int64_signed_less_equal(
-                    OldMachineTerm::Variable(Variable(97_000 + i)),
+                    OldMachineTerm::var(Variable(97_000 + i)),
                     constant(100),
                 ),
                 true,
@@ -282,8 +282,8 @@ fn int64_zero_alias_addition_and_subtraction_are_safe_and_indexed() {
 
 #[test]
 fn int64_zero_identity_chains_scale_with_the_queried_term() {
-    let x = OldMachineTerm::Variable(Variable(98_001));
-    let zero = OldMachineTerm::Variable(Variable(98_002));
+    let x = OldMachineTerm::var(Variable(98_001));
+    let zero = OldMachineTerm::var(Variable(98_002));
     let facts = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int64_equal(zero.clone(), OldMachineTerm::int64_constant(0)),
         true,
@@ -312,14 +312,14 @@ fn int64_zero_identity_chains_scale_with_the_queried_term() {
 
 #[test]
 fn bit_preserving_64_bit_conversion_equalities_are_indexed_and_scale() {
-    let value = OldMachineTerm::Variable(Variable(99_001));
+    let value = OldMachineTerm::var(Variable(99_001));
     let mut baseline = None;
     for population in [8u64, 32, 128] {
         let mut facts = PureFactContext::new();
         for index in 0..population {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::uint64_equal(
-                    OldMachineTerm::Variable(Variable(100_000 + index)),
+                    OldMachineTerm::var(Variable(100_000 + index)),
                     OldMachineTerm::uint64_constant(0),
                 ),
                 true,
@@ -370,7 +370,7 @@ fn signed_wide_interval_queries_ignore_bound_bucket_size() {
     let mut baseline = None;
     for size in [4, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(982002));
+        let x = OldMachineTerm::var(Variable(982002));
         let mut facts = PureFactContext::new();
         for offset in 0..size {
             facts = facts.assume_condition_field(
@@ -545,7 +545,7 @@ fn widened_source_selection_is_bounded_in_related_bounds() {
     let mut samples = Vec::new();
     for size in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
-        let value = OldMachineTerm::Variable(Variable(986202));
+        let value = OldMachineTerm::var(Variable(986202));
         let mut context = PureFactContext::new();
         for index in 0..size {
             context = context.assume_condition_field(
@@ -649,7 +649,7 @@ fn signed_ranges_keep_shared_prefixes_and_memoize_refusals() {
         for ambient in [1, 64] {
             let _session = crate::kernel::VerificationSession::enter();
             let ty = MachineIntegerType::Int32;
-            let x = OldMachineTerm::Variable(Variable(994601));
+            let x = OldMachineTerm::var(Variable(994601));
             let mut facts = PureFactContext::new()
                 .assume_condition_field(
                     StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), x.clone()),
@@ -662,7 +662,7 @@ fn signed_ranges_keep_shared_prefixes_and_memoize_refusals() {
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(995600 + i)),
+                        OldMachineTerm::var(Variable(995600 + i)),
                         OldMachineTerm::constant(3),
                     ),
                     true,
@@ -752,7 +752,7 @@ fn shared_overflow_queries_keep_prefixes_across_context_changes() {
                 );
                 context = context.clone().assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(996800 + index)),
+                        OldMachineTerm::var(Variable(996800 + index)),
                         OldMachineTerm::constant(3),
                     ),
                     true,
@@ -779,7 +779,7 @@ fn retained_overflow_source_lookup_ignores_unrelated_guards() {
     for size in [8, 32, 96] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::Int32;
-        let written = OldMachineTerm::Variable(Variable(997701));
+        let written = OldMachineTerm::var(Variable(997701));
         let operand = SharedMachineIntegerTerm::from_shared(
             format,
             KernelTermImport::default()
@@ -802,7 +802,7 @@ fn retained_overflow_source_lookup_ignores_unrelated_guards() {
                     format,
                     OverflowOperation::Multiply,
                     [
-                        &OldMachineTerm::Variable(Variable(997800 + i)),
+                        &OldMachineTerm::var(Variable(997800 + i)),
                         &OldMachineTerm::constant(2),
                     ]
                     .map(MachineOperandView::Old),

@@ -262,8 +262,8 @@ fn optional_exit_cache_reconciliation_does_not_walk_unrelated_store_history() {
 #[test]
 fn loop_exit_cell_pins_use_indexed_constants() {
     let _session = crate::kernel::VerificationSession::enter();
-    let held = int32(OldMachineTerm::Variable(Variable(1)));
-    let missing = int32(OldMachineTerm::Variable(Variable(2)));
+    let held = int32(OldMachineTerm::var(Variable(1)));
+    let missing = int32(OldMachineTerm::var(Variable(2)));
     let equation = |left: &ProgramValue, right: &ProgramValue| {
         program_value_comparison_proposition(left, ComparisonOperator::Equal, right).unwrap()
     };
@@ -273,10 +273,10 @@ fn loop_exit_cell_pins_use_indexed_constants() {
         for index in 0..size {
             context = context.assume_proposition(equation(
                 &held,
-                &int32(OldMachineTerm::Variable(Variable(100 + u64::from(index)))),
+                &int32(OldMachineTerm::var(Variable(100 + u64::from(index)))),
             ));
             context = context.assume_proposition(equation(
-                &int32(OldMachineTerm::Variable(Variable(1000 + u64::from(index)))),
+                &int32(OldMachineTerm::var(Variable(1000 + u64::from(index)))),
                 &int32(7),
             ));
         }

@@ -31,7 +31,7 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
     let pointer = |index| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(index)), 1),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(index)), 1),
         )
     };
     let target = pointer(900_000);

@@ -9,7 +9,7 @@ fn shared_pointer_transport_walks_offset_dags_once_beside_unrelated_state() {
         for i in 0..unrelated {
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(1008000 + i)),
+                    OldMachineTerm::var(Variable(1008000 + i)),
                     OldMachineTerm::constant(1),
                 ),
                 true,

@@ -150,7 +150,7 @@ fn wildcard_helper_birth_does_not_scan_unrelated_imports() {
                 .import_opaque_wildcard_authority(&opaque_scope(index).0)
                 .unwrap();
         }
-        let counter = OldMachineTerm::Variable(Variable(960_721));
+        let counter = OldMachineTerm::var(Variable(960_721));
         let mut bounded = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::int32_equal(
@@ -169,7 +169,7 @@ fn wildcard_helper_birth_does_not_scan_unrelated_imports() {
         for index in 0..size {
             bounded = bounded.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(970_000 + u64::from(index))),
+                    OldMachineTerm::var(Variable(970_000 + u64::from(index))),
                     OldMachineTerm::constant(0),
                 ),
                 true,

@@ -28,7 +28,7 @@ fn growing_shared_state_comparisons_reuse_syntax_but_recheck_loads() {
                     } else {
                         // Import the named read exactly as the original guard input.
                         crate::kernel::KernelTermImport::default()
-                            .machine(ty, &OldMachineTerm::Variable(variable))
+                            .machine(ty, &OldMachineTerm::var(variable))
                     };
                     KernelTerm::boolean_comparison_raw(
                         ty,

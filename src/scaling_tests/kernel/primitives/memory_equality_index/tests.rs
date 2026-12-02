@@ -26,7 +26,7 @@ fn checked_read_endpoint_selects_framed_ranges_without_ambient_scan() {
                 C_POINTER_BYTE_WIDTH,
                 &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
             );
-            let pointer = Address::loaded(&OldMachineTerm::Variable(variable)).unwrap();
+            let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
             context.register_pointer_read(&pointer, &retained_state, address);
             pointer
         };
@@ -37,7 +37,7 @@ fn checked_read_endpoint_selects_framed_ranges_without_ambient_scan() {
             field.clone(),
             ProgramValue::Pointer(Pointer::new(source.clone(), ProgramType::Int32Pointer)),
         );
-        let count = OldMachineTerm::Variable(Variable(999_321));
+        let count = OldMachineTerm::var(Variable(999_321));
         let range = |base| MemoryRange::new_with_element_width(base, 0u32.into(), count.clone(), 4);
         let field_range =
             MemoryRange::new_with_element_width(field.clone(), 0u32.into(), 2u32.into(), 4);
@@ -135,11 +135,11 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(989_200)), 1),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(989_200)), 1),
         );
-        let prefix = OldMachineTerm::Variable(Variable(989_201));
-        let local = OldMachineTerm::Variable(Variable(989_202));
-        let full = OldMachineTerm::Variable(Variable(989_203));
+        let prefix = OldMachineTerm::var(Variable(989_201));
+        let local = OldMachineTerm::var(Variable(989_202));
+        let full = OldMachineTerm::var(Variable(989_203));
         let batch = Address::symbolic(Variable(989_204));
         let query = Address::symbolic(Variable(989_205));
         let global = base.offset_by_typed_elements(full.clone(), 1, true, true);
@@ -154,7 +154,7 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
             .assume_condition_field(
                 OldConditionTerm::address_equal(
                     query.clone(),
-                    batch.offset_by_elements(OldMachineTerm::Variable(Variable(989_206)), 1),
+                    batch.offset_by_elements(OldMachineTerm::var(Variable(989_206)), 1),
                 ),
                 true,
             )
@@ -170,7 +170,7 @@ fn wide_read_keeps_full_buffer_index_beside_a_batch_cursor() {
             aliases = aliases.assume_condition_field(
                 OldConditionTerm::address_equal(
                     query.clone(),
-                    batch.offset_by_elements(OldMachineTerm::Variable(Variable(990_000 + i)), 1),
+                    batch.offset_by_elements(OldMachineTerm::var(Variable(990_000 + i)), 1),
                 ),
                 true,
             );
@@ -240,8 +240,8 @@ fn wide_read_keeps_native_index_beside_a_narrow_alias() {
         let _session = crate::kernel::VerificationSession::enter();
         let bytes = Address::symbolic(Variable(986_000));
         let alternate = Address::symbolic(Variable(986_001));
-        let native_index = OldMachineTerm::Variable(Variable(986_002));
-        let narrow = alternate.offset_by_elements(OldMachineTerm::Variable(Variable(986_003)), 1);
+        let native_index = OldMachineTerm::var(Variable(986_002));
+        let narrow = alternate.offset_by_elements(OldMachineTerm::var(Variable(986_003)), 1);
         let wide = bytes.offset_by_typed_elements(native_index.clone(), 1, true, true);
         let query = Address::symbolic(Variable(986_004));
         let mut facts = PureFactContext::new()
@@ -296,13 +296,13 @@ fn wide_cursor_advance_keeps_its_native_producer_beside_narrow_aliases() {
         let _session = crate::kernel::VerificationSession::enter();
         let bytes = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(988_400)), 1),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(988_400)), 1),
         );
         let cursor = Address::symbolic(Variable(988_402));
-        let remaining = OldMachineTerm::Variable(Variable(988_403));
-        let advance = OldMachineTerm::Variable(Variable(988_404));
-        let length = OldMachineTerm::Variable(Variable(988_410));
-        let prefix = OldMachineTerm::Variable(Variable(988_411));
+        let remaining = OldMachineTerm::var(Variable(988_403));
+        let advance = OldMachineTerm::var(Variable(988_404));
+        let length = OldMachineTerm::var(Variable(988_410));
+        let prefix = OldMachineTerm::var(Variable(988_411));
         let narrow = bytes.offset_by_elements(
             OldMachineTerm::subtract(
                 OldMachineTerm::legacy_cast(
@@ -453,15 +453,15 @@ fn constant_base_interior_lookup_scales_with_selected_range() {
         let model = Address::symbolic(Variable(950_001));
         let parameter = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(950_002)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(950_002)), 4),
         );
         let old_read = parent.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::Variable(Variable(950_003)),
+            OldMachineTerm::var(Variable(950_003)),
             4,
         ));
         let cursor = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(950_004)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(950_004)), 4),
         );
         let prefix = PureFactContext::new()
             .assume_condition_field(OldConditionTerm::address_equal(parameter, parent), true)
@@ -530,15 +530,15 @@ fn modeled_pointer_alias_field_lookup_scales_with_selected_addresses() {
         let model = Address::symbolic(Variable(940_001));
         let parameter = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(940_002)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_002)), 4),
         );
         let old_read = parent.with_offset(AddressOffset::scale_int32(
-            OldMachineTerm::Variable(Variable(940_003)),
+            OldMachineTerm::var(Variable(940_003)),
             4,
         ));
         let cursor = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(940_004)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_004)), 4),
         );
         let prefix = PureFactContext::new()
             .assume_condition_field(OldConditionTerm::address_equal(parameter, parent), true)
@@ -656,7 +656,7 @@ fn logical_field_coordinates_keep_symbolic_offsets_without_scanning_aliases() {
     for size in [4u64, 16, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let owner = Address::symbolic(Variable(955_930))
-            .offset_by_elements(OldMachineTerm::Variable(Variable(955_931)), 4);
+            .offset_by_elements(OldMachineTerm::var(Variable(955_931)), 4);
         let alias = Address::symbolic(Variable(955_932));
         let mut resources = ResourceContext::new().unchecked_with_fact(ResourceFact::view_memory(
             MemoryRange::new_with_element_width(owner.clone(), 2u32.into(), 4u32.into(), 4),
@@ -922,7 +922,7 @@ fn cold_singleton_return_checks_do_not_enumerate_loaded_pointer_alias_stars() {
         let query = Address::loaded_value(&memory, &field);
         let held = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_980_001)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_980_001)), 4),
         );
         let mut facts = PureFactContext::new();
         for index in 0..count {
@@ -940,7 +940,7 @@ fn cold_singleton_return_checks_do_not_enumerate_loaded_pointer_alias_stars() {
             .unchecked_with_fact(ResourceFact::own_memory(range(held.clone(), 4u32.into())));
         let new_owner = ResourceFact::own_memory(range(
             query.clone(),
-            OldMachineTerm::Variable(Variable(9_980_002)),
+            OldMachineTerm::var(Variable(9_980_002)),
         ));
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             let _fast = crate::kernel::search::FastOperationScope::enter(

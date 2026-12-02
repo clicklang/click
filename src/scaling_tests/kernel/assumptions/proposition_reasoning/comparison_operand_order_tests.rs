@@ -4,8 +4,8 @@ use super::*;
 
 #[test]
 fn rejecting_comparison_bound_ignores_unrelated_getter_payload() {
-    let x = OldMachineTerm::Variable(Variable(9_991_011));
-    let y = OldMachineTerm::Variable(Variable(9_991_012));
+    let x = OldMachineTerm::var(Variable(9_991_011));
+    let y = OldMachineTerm::var(Variable(9_991_012));
     for mirrored in [false, true] {
         let mut baseline = None;
         for size in [4, 16, 64, 256] {

@@ -75,7 +75,7 @@ fn partial_borrow_footprints_prepare_only_changed_tree_paths() {
                     Address::new(
                         AddressBase::ExternalArgument,
                         AddressOffset::scaled_int32_node(
-                            OldMachineTerm::Variable(Variable(1_967_000 + index as u64)),
+                            OldMachineTerm::var(Variable(1_967_000 + index as u64)),
                             4,
                         ),
                     ),

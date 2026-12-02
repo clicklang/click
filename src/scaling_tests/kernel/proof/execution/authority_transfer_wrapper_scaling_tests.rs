@@ -66,7 +66,7 @@ fn ordinary_authority_wrapper_checks_only_its_delta() {
                     crate::kernel::MachineIntegerType::Int32,
                     crate::kernel::CompareRelation::Equal,
                     [
-                        &OldMachineTerm::Variable(Variable(index as u64 + 100)),
+                        &OldMachineTerm::var(Variable(index as u64 + 100)),
                         &OldMachineTerm::constant(index as u32),
                     ],
                 ),

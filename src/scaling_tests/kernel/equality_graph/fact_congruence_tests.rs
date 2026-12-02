@@ -203,7 +203,7 @@ fn full_pointer_alias_queries_do_not_walk_unrelated_conditions() {
         for index in 0..size {
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(9_000_000 + index)),
+                    OldMachineTerm::var(Variable(9_000_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,
@@ -233,7 +233,7 @@ fn cited_pointer_context_construction_scales_with_selected_conditions() {
         for index in 0..size {
             selected.push(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(9_100_000 + index)),
+                    OldMachineTerm::var(Variable(9_100_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,
@@ -365,7 +365,7 @@ fn complete_pointer_read_registration_scales_with_new_definitions() {
         for i in 0..unrelated {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(988_100 + i)),
+                    OldMachineTerm::var(Variable(988_100 + i)),
                     1000u32.into(),
                 ),
                 true,

@@ -10,7 +10,7 @@ fn split_formation_selects_the_owned_piece_beside_unrelated_owners() {
             let other = Pointer::new(
                 Address::new(
                     AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(932_000 + i)), 4),
+                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(932_000 + i)), 4),
                 ),
                 ProgramType::Int32Pointer,
             );
@@ -78,7 +78,7 @@ fn symbolic_offset_zero_query_does_not_build_unrelated_stated_keys() {
         for index in 0..size {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(934_000)),
+                    OldMachineTerm::var(Variable(934_000)),
                     OldMachineTerm::constant(10_000 + index as u32),
                 ),
                 true,
@@ -88,7 +88,7 @@ fn symbolic_offset_zero_query_does_not_build_unrelated_stated_keys() {
         let result = pointer_offset_by_elements_paths(
             &ExecutionState::new(),
             Pointer::new(Address::null(), ProgramType::Int32Pointer),
-            OldMachineTerm::Variable(Variable(934_001)),
+            OldMachineTerm::var(Variable(934_001)),
             4,
             false,
             false,

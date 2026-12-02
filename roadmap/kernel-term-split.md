@@ -1133,6 +1133,22 @@ and the separate program carrier. The null-address reading and the conversion
 replay both use the selected producer.
 [PR 5023](https://github.com/clicklang/click/pull/5023)
 
+Stored reads and slice counts compare and hash by their selected data.
+Floating argument keys retain the program carrier and written payload.
+Quantified replay keeps the selected witness.
+[PR 5034](https://github.com/clicklang/click/pull/5034)
+
+Raw nested arguments use retained call slots. Selecting a child borrows its
+producer without opening another child’s output. Imported machine observations
+prepare their lookup keys from these slots.
+[PR 5037](https://github.com/clicklang/click/pull/5037)
+
+Consistency and ranking maps use scalar keys or retained coefficient
+operands. An Integer observation of a read shares its numeric identity and
+raises its own declaration and point.
+[PR 5040](https://github.com/clicklang/click/pull/5040),
+[PR 5046](https://github.com/clicklang/click/pull/5046)
+
 Step 21 remains open for stored compound values, observation inputs and the
 remaining machine-keyed maps.
 

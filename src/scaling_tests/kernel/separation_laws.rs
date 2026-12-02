@@ -122,7 +122,7 @@ fn conjunction_lowering_visits_written_operands_not_ambient_facts() {
                 Resource::Memory(MemoryRange::new_with_element_width(
                     Address::symbolic(Variable(8_391_000)),
                     0u32.into(),
-                    OldMachineTerm::Variable(Variable(8_392_000 + i as u64)),
+                    OldMachineTerm::var(Variable(8_392_000 + i as u64)),
                     4,
                 ))
             } else {

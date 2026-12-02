@@ -114,7 +114,7 @@ fn float_arithmetic_machine_boundaries_reuse_the_typed_operands() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-            let mut native = OldMachineTerm::Variable(Variable(999932));
+            let mut native = OldMachineTerm::var(Variable(999932));
             for _ in 0..size {
                 native = format.written_negate(&native);
             }
@@ -138,7 +138,7 @@ fn evaluated_float_arithmetic_reuses_symbolic_prefixes() {
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let _session = crate::kernel::VerificationSession::enter();
         let mut root =
-            KernelTermImport::default().float(format, &OldMachineTerm::Variable(Variable(999958)));
+            KernelTermImport::default().float(format, &OldMachineTerm::var(Variable(999958)));
         for _ in 0..256 {
             let (next, work) = crate::instrumentation::measure_deterministic_work(|| {
                 let operand = FloatOperandView::Shared(&root);
@@ -157,7 +157,7 @@ fn evaluated_float_arithmetic_reuses_symbolic_prefixes() {
 #[test]
 fn conversion_rebuild_does_not_scan_symbolic_operand_prefixes() {
     for size in [16, 64, 256] {
-        let mut operand = OldMachineTerm::Variable(Variable(999951));
+        let mut operand = OldMachineTerm::var(Variable(999951));
         for _ in 0..size {
             operand = crate::kernel::KernelFloatType::Float32.written_negate(&operand);
         }
@@ -338,7 +338,7 @@ fn float_call_import_and_export_scale_with_explicit_native_output() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = KernelFloatType::Float64;
-        let mut native = OldMachineTerm::Variable(Variable(1008202));
+        let mut native = OldMachineTerm::var(Variable(1008202));
         for _ in 0..size {
             native = OldMachineTerm::ClickFunctionApplication {
                 name: "step".into(),

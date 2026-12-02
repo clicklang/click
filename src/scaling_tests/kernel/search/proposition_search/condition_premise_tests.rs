@@ -341,7 +341,7 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::Equal,
-                    [&OldMachineTerm::Variable(variable), &load],
+                    [&OldMachineTerm::var(variable), &load],
                 ),
                 true,
             );
@@ -353,7 +353,7 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&OldMachineTerm::Variable(reads[0].0), &reads[1].1.clone()],
+                [&OldMachineTerm::var(reads[0].0), &reads[1].1.clone()],
             ),
             true,
         );
@@ -363,7 +363,7 @@ fn arithmetic_candidates_omit_registered_read_definitions() {
                 Int32,
                 Add,
                 Box::new(sum),
-                Box::new(OldMachineTerm::Variable(*variable)),
+                Box::new(OldMachineTerm::var(*variable)),
             )
         });
         let goal = Proposition::condition_is(

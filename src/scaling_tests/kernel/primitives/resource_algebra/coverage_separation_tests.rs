@@ -16,8 +16,8 @@ fn range_coverage_ignores_related_separations() {
     for size in [16u64, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::symbolic(Variable(9_889_001));
-        let n = OldMachineTerm::Variable(Variable(9_889_002));
-        let count = OldMachineTerm::Variable(Variable(9_889_003));
+        let n = OldMachineTerm::var(Variable(9_889_002));
+        let count = OldMachineTerm::var(Variable(9_889_003));
         let window = |offset: OldMachineTerm, length: OldMachineTerm| {
             MemoryRange::new_wide(
                 base.offset_by_typed_elements(offset, 1, true, true),
@@ -41,7 +41,7 @@ fn range_coverage_ignores_related_separations() {
         for index in 0..size {
             facts = facts.assume_proposition(separation(
                 window(
-                    OldMachineTerm::Variable(Variable(9_890_000 + index)),
+                    OldMachineTerm::var(Variable(9_890_000 + index)),
                     OldMachineTerm::uint64_constant(8),
                 ),
                 MemoryRange::new_wide(
