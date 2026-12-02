@@ -190,14 +190,21 @@ The same probe compiled the library test configuration with both arms
 deleted. Its 5,278 diagnostics span 4,686 source lines in 552 files.
 The remaining callers include test fixtures that build native words directly.
 
-For a written spec value, use
-`KernelTerm::from_written_machine_leaf(carrier, &word)` to keep the
-literal spelling and variable declaration. It leaves registered variables
-as variables. Evaluating a program expression still selects its recorded
-load. Borrow a variable from a native word slot with
+Step 11d merged in [PR 4963](https://github.com/clicklang/click/pull/4963)
+at `fd7f02f6c5`. A captured specification value keeps its selected
+producer. A written machine leaf keeps its literal spelling or its declared
+variable. Evaluating a program expression still selects its recorded
+load. Replaying a promoted 8- or 16-bit variable preserves its original
+machine comparison. Borrow a variable from a native word slot with
 `word.written_variable()` or directly from a typed operand with
 `MachineOperandView::variable()`. Trace and source printers use
 `written_leaf()` for literal bits and names.
+
+Use `StoredProgramValue::producer_root()` on a captured value to retrieve
+its producer or introduce its written leaf directly from the descriptor.
+`MachineOperandView::written_literal()` reads the literal at its written
+format. Its `constant_at(carrier)` method checks whether that spelling
+admits the requested numeric observation.
 
 The step 4a deletion probe at `cb12c0a370` removed only the enum arm and ran
 `cargo check --all-targets --features fast-gate`. The compiler reported the
