@@ -795,7 +795,7 @@ mod tests {
                 AddressOffset::variable(connection),
             ),
         );
-        let memory = intern_memory(
+        let defining = crate::kernel::ExecutionState::new().with_memory(
             SymbolicMemory::new()
                 .store(
                     SymbolicMemory::global_pointer("comparison-reader-history"),
@@ -816,23 +816,26 @@ mod tests {
                 right: Box::new(1.into()),
             },
         );
-        let origin = intern_memory(memory.memory().clone().with_call_memory_havoc(
-            Variable(999956),
-            &[writes],
-            &crate::kernel::PureFactContext::new(),
-            None,
-        ));
+        let observed =
+            defining
+                .clone()
+                .with_memory(defining.memory().clone().with_call_memory_havoc(
+                    Variable(999956),
+                    &[writes],
+                    &crate::kernel::PureFactContext::new(),
+                    None,
+                ));
         let load = crate::kernel::eval::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &defining.program_point(),
             &pointer,
             LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&origin).memory()),
+            &observed.program_point(),
         );
         let native = [
             OldMachineTerm::Variable(load),
             OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
+                defining.program_point().for_exact_read(),
                 Box::new(pointer.clone()),
                 LoadKind::Int32,
             ),

@@ -9538,6 +9538,11 @@ impl PureFactContext {
             // arithmetic guard in the surface spelling of a call requirement.
             return true;
         }
+        // An exact stated fact can be checked by its existing membership key.
+        // Only a miss needs the deferred identity index.
+        if self.contains_assumed_exact(goal) {
+            return true;
+        }
         // Loads emitted from a callee contract may retain its entry state
         // while the caller's retained fact uses the registered load variable.
         // Canonicalize a condition leaf through the kernel's load naming law
@@ -9558,9 +9563,7 @@ impl PureFactContext {
             // cannot silently broaden this query.
             return crate::kernel::proof::propositions_are_alpha_equal(candidate, goal);
         }
-        // Unsupported proposition forms retain the old exact route.  This is
-        // still a named fact check and never scans for a related proposition.
-        self.contains_assumed_exact(goal)
+        false
     }
 
     /// One checked restriction: a context carrying exactly the named
@@ -15046,18 +15049,11 @@ mod shared_load_atom_comparison_tests {
             _ => unreachable!(),
         };
         let load = |block: &str| {
-            let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 16));
+            let point = ProgramPoint::starting_at(&SymbolicMemory::new().with_block(block, 16));
             let pointer = Address::new(block.into(), AddressOffset::constant(0));
-            let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                &pointer,
-                kind,
-                ty.format().bits() / 8,
-            );
-            (
-                crate::kernel::OldMachineTerm::read_named(ProgramPoint::at(&memory), pointer, kind),
-                variable,
-            )
+            let read = OldMachineTerm::read_named(point.for_exact_read(), pointer, kind);
+            let (variable, _) = crate::kernel::eval::load_variable_for_term(&read).unwrap();
+            (read, variable)
         };
         let (left, a) = load("shared-left");
         let (right, b) = load("shared-right");
@@ -15262,22 +15258,37 @@ mod shared_load_atom_comparison_tests {
             .with_block("call-havoc:0", 0);
         let after = before.clone().with_block("call-havoc:1", 0);
         let loaded = Address::new("shared-frame".into(), AddressOffset::constant(0));
-        let (_, _, equality) = crate::kernel::tests::explicit_frame(
-            &before,
-            &after,
+        let entry = crate::kernel::ExecutionState::new()
+            .with_memory(before)
+            .begin_function_entry_memory();
+        let exit = entry.clone().with_memory(after);
+        let (before_read, after_read, equality) = crate::kernel::tests::explicit_frame_between(
+            &entry,
+            &exit,
             &loaded,
             ProgramType::Int32,
             &PureFactContext::new(),
         )
         .expect("disjoint selected footprint");
-        let condition = |memory: &SymbolicMemory| {
-            let memory = crate::kernel::intern_memory(memory.clone());
-            let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                &loaded,
-                LoadKind::Int32,
-                4,
-            );
+        let read_variable = |observation: &ProgramValue| {
+            let ProgramValue::Int32(word) = observation.numeric_value() else {
+                unreachable!()
+            };
+            if let OldMachineTerm::Variable(v) = word {
+                *v
+            } else {
+                crate::kernel::eval::load_variable_for_term(word)
+                    .expect("observed Int32 read")
+                    .0
+            }
+        };
+        let before = read_variable(&before_read);
+        let after = read_variable(&after_read);
+        assert_ne!(
+            before, after,
+            "the selected frame must connect distinct read names"
+        );
+        let condition = |variable| {
             let root = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int32,
                 MachineBinaryOp::Multiply,
@@ -15295,13 +15306,13 @@ mod shared_load_atom_comparison_tests {
         };
         let (source, truth) =
             crate::kernel::machine_integer::comparison::native_comparison_of_integer_observation(
-                condition(&before).producer_view(),
+                condition(before).producer_view(),
                 true,
             )
             .unwrap();
         let source = Proposition::condition_is(source, truth);
-        let target = Proposition::condition_is(condition(&after), true);
-        for source in std::iter::once(Proposition::condition_is(condition(&before), true)).chain(
+        let target = Proposition::condition_is(condition(after), true);
+        for source in std::iter::once(Proposition::condition_is(condition(before), true)).chain(
             crate::kernel::proof::fact_reasoning::order_claim_forms(&source),
         ) {
             let unframed = PureFactStore::from_ordered(std::slice::from_ref(&source));
@@ -15331,14 +15342,7 @@ mod shared_load_atom_comparison_tests {
         use crate::kernel::machine_integer::{
             Operation, comparison::native_comparison_view, definedness::OverflowQueryView,
         };
-        let loaded_variable = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at(
-                (&crate::kernel::intern_memory(before.clone())).memory(),
-            ),
-            &loaded,
-            LoadKind::Int32,
-            4,
-        );
+        let loaded_variable = before;
         let left = OldMachineTerm::Binary {
             format: MachineIntegerType::Int32,
             op: MachineBinaryOp::Multiply,
@@ -15356,7 +15360,7 @@ mod shared_load_atom_comparison_tests {
         );
         let missing_frame = PureFactStore::from_ordered(std::slice::from_ref(&source));
         let framed = PureFactStore::from_ordered(&[source, equality]);
-        let later = condition(&after);
+        let later = condition(after);
         let view = native_comparison_view(later.producer_view(), true).unwrap();
         let query = OverflowQueryView::from_operands(
             MachineIntegerType::Int32,

@@ -2348,7 +2348,8 @@ fn verify_kernel_standard_theorem_axiom(
                 "uint32_from_le_bytes requires a uint32 pointer",
             ));
         };
-        crate::kernel::prove_uint32_from_le_bytes(pointer.clone()).map_err(ClickError::new)?
+        crate::kernel::prove_uint32_from_le_bytes(pointer.clone(), &context.point)
+            .map_err(ClickError::new)?
     } else if let Some(
         law @ ("click::separation::separate_elements" | "click::separation::distinct_elements"),
     ) = theorem.name().split("::<").next()

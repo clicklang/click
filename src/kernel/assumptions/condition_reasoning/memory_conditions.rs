@@ -506,27 +506,17 @@ mod tests {
     #[test]
     fn held_word_read_equality_accepts_named_raw_and_mixed_atoms() {
         let _session = crate::kernel::VerificationSession::enter();
-        let memory = crate::kernel::intern_memory(
-            SymbolicMemory::new()
+        let point = ProgramPoint::starting_at(
+            &SymbolicMemory::new()
                 .with_block("held-read-left", 4)
                 .with_block("held-read-right", 4),
-        );
+        )
+        .for_exact_read();
         let read = |block: &str| {
             let pointer = Address::new(block.into(), AddressOffset::constant(0));
-            let variable = crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                &pointer,
-                LoadKind::Int32,
-                4,
-            );
-            (
-                OldMachineTerm::Variable(variable),
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    Box::new(pointer),
-                    LoadKind::Int32,
-                ),
-            )
+            let raw = OldMachineTerm::read_named(point.clone(), pointer, LoadKind::Int32);
+            let (variable, _) = crate::kernel::eval::load_variable_for_term(&raw).unwrap();
+            (OldMachineTerm::Variable(variable), raw)
         };
         let (left_name, left_raw) = read("held-read-left");
         let (right_name, right_raw) = read("held-read-right");

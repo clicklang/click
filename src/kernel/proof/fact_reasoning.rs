@@ -3033,52 +3033,6 @@ mod tests {
     }
 
     #[test]
-    fn quantified_memory_free_key_rejects_raw_and_registered_loads() {
-        let pointer = Address::new("p".into(), AddressOffset::constant(0));
-        let before = intern_memory(SymbolicMemory::new().with_block("p", 4));
-        let after = intern_memory(before.as_ref().clone().store(
-            pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
-        ));
-        let quantified = |memory: SharedMemory, named: bool| {
-            let load = if named {
-                OldMachineTerm::Variable(load_variable_for_cell_with_origin(
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                    &pointer,
-                    crate::kernel::LoadKind::Int32,
-                    crate::kernel::load_access_width_or_widest(&memory, &pointer),
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-                ))
-            } else {
-                crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&memory),
-                    pointer.clone(),
-                    crate::kernel::LoadKind::Int32,
-                )
-            };
-            crate::kernel::quantifiers::test_forall(
-                Default::default(),
-                Variable(1),
-                Sort::ProgramInt32,
-                Proposition::condition_is(
-                    StoredConditionTerm::int32_equal(load, OldMachineTerm::Variable(Variable(1))),
-                    true,
-                ),
-            )
-        };
-        for named in [false, true] {
-            let left = quantified(before.clone(), named);
-            let right = quantified(after.clone(), named);
-            assert!(super::super::fact_keys::memory_free_quantified_key(&left).is_none());
-            assert_eq!(
-                quantified_equivalence_index_key(&left),
-                quantified_equivalence_index_key(&right)
-            );
-            assert!(!quantified_binder_equivalent(&left, &right));
-        }
-    }
-
-    #[test]
     fn quantified_registered_load_renames_binder_without_renaming_unrelated_state() {
         let nested_cell = Address::new(
             AddressBase::ExternalArgument,

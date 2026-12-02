@@ -334,50 +334,48 @@ impl Comparison {
                 }
                 continue;
             }
-            // Selected native leaves are already stored payloads, not exports.
-            fn native(view: Operand<'_>) -> Option<&OldMachineTerm> {
-                match view {
-                    Operand::Old(term) => Some(term),
-                    Operand::Shared(root) => root
-                        .machine_conversion_leaf()
-                        .or_else(|| root.machine_read_leaf()),
-                }
-            }
-            let (Some(a), Some(b)) = (native(left), native(right)) else {
+            // Only a written input or the selected read can reach these last
+            // two syntax cases. Reading the descriptor keeps its cache empty.
+            let selected = |view| match view {
+                Operand::Shared(root) => root
+                    .retained_machine_input()
+                    .map(Operand::Old)
+                    .or_else(|| matches!(root.node(), N::MemoryLoad { .. }).then_some(view)),
+                Operand::Old(_) => Some(view),
+            };
+            let (Some(a), Some(b)) = (selected(left), selected(right)) else {
                 return false;
             };
-            match (a, b) {
-                (
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: an,
-                        arguments: aa,
-                    },
-                    OldMachineTerm::ClickFunctionApplication {
-                        name: bn,
-                        arguments: ba,
-                    },
-                ) => {
-                    if an != bn
-                        || aa.len() != ba.len()
-                        || !aa.iter().zip(ba).all(|(a, b)| self.argument(a, b))
-                    {
-                        return false;
-                    }
+            if let (
+                Operand::Old(OldMachineTerm::ClickFunctionApplication {
+                    name: an,
+                    arguments: aa,
+                }),
+                Operand::Old(OldMachineTerm::ClickFunctionApplication {
+                    name: bn,
+                    arguments: ba,
+                }),
+            ) = (a, b)
+            {
+                if an != bn
+                    || aa.len() != ba.len()
+                    || !aa.iter().zip(ba).all(|(a, b)| self.argument(a, b))
+                {
+                    return false;
                 }
-                (
-                    OldMachineTerm::MemoryLoad(am, ap, ak),
-                    OldMachineTerm::MemoryLoad(bm, bp, bk),
-                ) => {
-                    if am.read_version_id() != bm.read_version_id()
-                        || am.shared_memory().arena_id() != bm.shared_memory().arena_id()
-                        || ak != bk
-                        || !self.pointer(ap, bp)
-                    {
-                        return false;
-                    }
-                }
-                // Unknown native domains are not granted a new equivalence.
-                _ => return false,
+                continue;
+            }
+            let (Some((am, ap, ak)), Some((bm, bp, bk))) =
+                (a.written_read_point(), b.written_read_point())
+            else {
+                return false;
+            };
+            if am.read_version_id() != bm.read_version_id()
+                || am.shared_memory().arena_id() != bm.shared_memory().arena_id()
+                || ak != bk
+                || !self.pointer(&ap, &bp)
+            {
+                return false;
             }
         }
         true
@@ -887,6 +885,55 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn certificate_reads_compare_the_selected_descriptor_without_caching_a_native_leaf() {
+        use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::starting_at(&memory);
+        let address = Address::symbolic(Variable(999971));
+        let root = KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::Int32,
+            &point,
+            &address,
+            LoadKind::Int32,
+        )
+        .unwrap();
+        let changed = memory.clone().store(
+            address.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(1)),
+        );
+        for (point, cell, kind, expected) in [
+            (point.clone(), address.clone(), LoadKind::Int32, true),
+            (
+                ProgramPoint::starting_at(&changed),
+                address.clone(),
+                LoadKind::Int32,
+                false,
+            ),
+            (
+                point.clone(),
+                Address::symbolic(Variable(999970)),
+                LoadKind::Int32,
+                false,
+            ),
+            (point.clone(), address.clone(), LoadKind::UInt32, false),
+        ] {
+            let native = OldMachineTerm::read_named(point, cell, kind);
+            for width in [false, true] {
+                assert_eq!(
+                    Comparison::default().machine_operands(
+                        Operand::Shared(&root),
+                        Operand::Old(&native),
+                        width
+                    ),
+                    expected
+                );
+            }
+        }
+        assert!(!root.has_cached_machine_leaf());
     }
 
     #[test]

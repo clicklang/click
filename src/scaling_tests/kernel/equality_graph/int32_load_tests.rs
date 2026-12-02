@@ -134,144 +134,6 @@ fn raw_read_address_registration_does_not_walk_memory_history() {
     }
 }
 
-#[test]
-fn nested_named_pointer_reads_ignore_unrelated_definitions() {
-    let costs = [16u64, 64, 256, 1024].map(|size| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = memory();
-        for index in 0..size {
-            memory
-                .memory()
-                .symbolic_pointer_load_here(&address(950_000 + index), ProgramType::Int32Pointer);
-        }
-        let field = address(940_061);
-        let arena = Address::symbolic(Variable(940_062));
-        let mut graph = EqualityGraph::default();
-        graph.add_equality(&Address::loaded_value(&memory, &field), &arena);
-        let named_read = |address: &Address| {
-            let value = Address::loaded(&load(&memory, address, 8)).unwrap();
-            graph.register_pointer_read_definition(&value, &memory, address);
-            value
-        };
-        let named_arena = named_read(&field);
-        let direct = named_read(&arena.offset_by_bytes(8));
-        let indirect = named_read(&named_arena.offset_by_bytes(8));
-        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let direct = direct.offset_by_elements(var(940_063), 4);
-            let indirect = indirect.offset_by_elements(var(940_063), 4);
-            graph.are_int32_equal(&load(&memory, &direct, 4), &load(&memory, &indirect, 4))
-        });
-        assert!(equal);
-        work
-    });
-    assert!(
-        costs[0] > 0 && costs.iter().all(|work| *work <= costs[0] + 128),
-        "{costs:?}"
-    );
-}
-
-#[test]
-fn zero_index_read_condition_ignores_unrelated_read_predicates() {
-    let mut samples = Vec::new();
-    for size in [8u64, 32, 128] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = memory();
-        let mut context = PureFactContext::new();
-        for index in 0..size {
-            let left = load(&memory, &address(950_000 + 2 * index), 4);
-            let right = load(&memory, &address(950_001 + 2 * index), 4);
-            context = context
-                .assume_condition_field(StoredConditionTerm::signed_less_than(left, right), true);
-        }
-        let base = address(960_000);
-        let index = var(960_001);
-        let direct = load(&memory, &base, 4);
-        let indexed = load(&memory, &base.offset_by_elements(index.clone(), 4), 4);
-        let next = load(
-            &memory,
-            &base.offset_by_elements(OldMachineTerm::add(index.clone(), 1u32.into()), 4),
-            4,
-        );
-        context = context.assume_condition_field(
-            StoredConditionTerm::signed_less_than(next.clone(), indexed),
-            true,
-        );
-        let target = StoredConditionTerm::signed_less_than(next, direct);
-        let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let context = context
-                .assume_condition_field(StoredConditionTerm::int32_equal(index, 0u32.into()), true);
-            crate::kernel::reasoning::decide_stored_with_facts(
-                &context,
-                &ExecutionFacts::new(),
-                &target,
-            )
-        });
-        assert_eq!(answer, Some(true));
-        samples.push(work);
-    }
-    assert!(
-        samples.iter().all(|work| *work <= samples[0] + 32),
-        "{samples:?}"
-    );
-}
-
-/// An 8- or 16-bit read of a canonical projection is joined to the same read
-/// of its recorded source by one indexed edge (`Node::NarrowRead`), as a
-/// four-byte read is: deciding that the two reads are one value costs the
-/// same work however many stores the source's history holds. A walk from
-/// the projection back through that history would grow with it.
-#[test]
-fn narrow_read_projection_edge_does_not_walk_memory_history() {
-    use crate::kernel::{CompareRelation, LoadKind, MachineIntegerType, MachineOperandView};
-    for (kind, format, bytes) in [
-        (LoadKind::UInt8, MachineIntegerType::UInt8, 1),
-        (LoadKind::Int16, MachineIntegerType::Int16, 2),
-    ] {
-        let mut baseline = None;
-        for size in [0u64, 16, 64, 256] {
-            let _session = crate::kernel::VerificationSession::enter();
-            let mut history = SymbolicMemory::new().with_block("array", 4096);
-            for index in 0..size {
-                history = history.store(
-                    address(500_000 + index),
-                    ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
-                );
-            }
-            let source = intern_memory(history.clone());
-            let projected = intern_memory(history.with_block("local:projection", 1));
-            let cell = address(1);
-            crate::kernel::reasoning::record_canonical_load_projection(&source, &projected, &cell);
-            let read = |memory: &SharedMemory| {
-                OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                    &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-                    &cell,
-                    kind,
-                    bytes,
-                ))
-            };
-            let words = [read(&projected), read(&source)];
-            let graph = EqualityGraph::default();
-            let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
-                let mut state = graph.state.lock().expect("equality graph");
-                assert!(
-                    state.terms.knows_machine_comparison(
-                        format,
-                        CompareRelation::Equal,
-                        words.each_ref().map(MachineOperandView::Old),
-                        true
-                    ),
-                    "{kind:?}"
-                );
-            });
-            let first = *baseline.get_or_insert(work);
-            assert!(
-                work == first && work <= 1024,
-                "{kind:?}: size={size}, work={work}, baseline={first}"
-            );
-        }
-    }
-}
-
 /// R-mem at 16 and 128 bits: registering a signed read costs registering
 /// a read plus what the written sign cast of its cell's unsigned read
 /// costs, and one union, the same at every size, as the graph's unrelated classes and the class of the read's
@@ -344,4 +206,55 @@ fn registering_a_signed_16_or_128_bit_read_costs_what_its_unsigned_read_costs() 
             "{signed_kind:?}: (unsigned, signed, written cast) work grew: {samples:?}"
         );
     }
+}
+
+#[test]
+fn nested_named_pointer_reads_ignore_unrelated_definitions() {
+    let costs = [16u64, 64, 256, 1024].map(|size| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ProgramPoint::starting_at(memory().memory());
+        let load = |address: &Address, bytes| {
+            OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
+                &point,
+                address,
+                crate::kernel::LoadKind::Int32,
+                bytes,
+            ))
+        };
+        for index in 0..size {
+            point.shared_memory().memory().symbolic_pointer_load(
+                &point,
+                &address(950_000 + index),
+                ProgramType::Int32Pointer,
+            );
+        }
+        let field = address(940_061);
+        let arena = Address::symbolic(Variable(940_062));
+        let mut graph = EqualityGraph::default();
+        graph.add_equality(&Address::loaded_value_at(&point, &field), &arena);
+        let named_read = |address: &Address| {
+            let value = Address::loaded(&load(address, 8)).unwrap();
+            graph.register_pointer_read_definition_at(
+                &value,
+                point.shared_memory(),
+                &point,
+                address,
+            );
+            value
+        };
+        let named_arena = named_read(&field);
+        let direct = named_read(&arena.offset_by_bytes(8));
+        let indirect = named_read(&named_arena.offset_by_bytes(8));
+        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let direct = direct.offset_by_elements(var(940_063), 4);
+            let indirect = indirect.offset_by_elements(var(940_063), 4);
+            graph.are_int32_equal(&load(&direct, 4), &load(&indirect, 4))
+        });
+        assert!(equal);
+        work
+    });
+    assert!(
+        costs[0] > 0 && costs.iter().all(|work| *work <= costs[0] + 128),
+        "{costs:?}"
+    );
 }

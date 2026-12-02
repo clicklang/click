@@ -4846,6 +4846,77 @@ mod memory_state_alpha_tests {
     }
 
     #[test]
+    fn state_alpha_explicit_and_registered_loads_share_nested_identity() {
+        let block = "retained_state-alpha-equivalent-loads";
+        let point =
+            crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new().with_block(block, 64));
+        let first_pointer = Address::new(block.into(), AddressOffset::constant(0));
+        let first_load = crate::kernel::load_variable_for_cell_with_origin(
+            &point,
+            &first_pointer,
+            crate::kernel::LoadKind::Int32,
+            4,
+            &point,
+        );
+        let nested_pointer = Address::new(block.into(), AddressOffset::variable(first_load));
+        let nested_load = crate::kernel::load_variable_for_cell_with_origin(
+            &point,
+            &nested_pointer,
+            crate::kernel::LoadKind::Int32,
+            4,
+            &point,
+        );
+        // Rebuild each explicit read at precisely the point its variable names.
+        let (first_point, first_registered_pointer) =
+            crate::kernel::eval::registered_load_point_for_variable(&first_load)
+                .expect("first load should have a registry entry");
+        let (nested_point, nested_registered_pointer) =
+            crate::kernel::eval::registered_load_point_for_variable(&nested_load)
+                .expect("nested load should have a registry entry");
+        let fold_with_body = |body: OldMachineTerm| {
+            IntegerTerm::range_fold(
+                int32_index(),
+                IntegerTerm::constant_i64(0),
+                Variable(313_100),
+                Variable(313_101),
+                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
+                    MachineIntegerType::Int32,
+                    body,
+                )),
+            )
+        };
+        let explicit_first: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
+            first_point,
+            Box::new(first_registered_pointer),
+            crate::kernel::LoadKind::Int32,
+        ))
+        .into();
+        let registered_first: SharedIntegerTerm =
+            fold_with_body(OldMachineTerm::Variable(first_load)).into();
+        let explicit_nested: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
+            nested_point,
+            Box::new(nested_registered_pointer),
+            crate::kernel::LoadKind::Int32,
+        ))
+        .into();
+        let registered_nested: SharedIntegerTerm =
+            fold_with_body(OldMachineTerm::Variable(nested_load)).into();
+
+        assert_eq!(
+            integer_fold_alpha_key(&explicit_first),
+            integer_fold_alpha_key(&registered_first)
+        );
+        assert_eq!(
+            integer_fold_alpha_key(&explicit_nested),
+            integer_fold_alpha_key(&registered_nested)
+        );
+        assert_eq!(
+            integer_equality_alpha_key(&equality(explicit_nested.as_ref().clone())),
+            integer_equality_alpha_key(&equality(registered_nested.as_ref().clone()))
+        );
+    }
+
+    #[test]
     fn state_alpha_fold_loads_require_exact_state_identity() {
         let pointer = Address::new("retained_state-alpha".into(), AddressOffset::constant(0));
         let before = crate::kernel::intern_memory(
@@ -5031,79 +5102,6 @@ mod memory_state_alpha_tests {
 
         assert_eq!(key, renamed);
         assert_ne!(key, other_base);
-    }
-
-    #[test]
-    fn state_alpha_explicit_and_registered_loads_share_nested_identity() {
-        let block = "retained_state-alpha-equivalent-loads";
-        let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block(block, 64));
-        let first_pointer = Address::new(block.into(), AddressOffset::constant(0));
-        let first_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &first_pointer,
-            crate::kernel::LoadKind::Int32,
-            4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        );
-        let nested_pointer = Address::new(block.into(), AddressOffset::variable(first_load));
-        let nested_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-            &nested_pointer,
-            crate::kernel::LoadKind::Int32,
-            4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
-        );
-        // The load registry keeps the history-projected state used by
-        // the minted variable.  Use those exact identities for the explicit
-        // forms below; the original `memory` may project to a different DAG
-        // version even though it names the same source cell.
-        let (first_memory, first_registered_pointer) =
-            crate::kernel::registered_load_for_variable(&first_load)
-                .expect("first load should have a registry entry");
-        let (nested_memory, nested_registered_pointer) =
-            crate::kernel::registered_load_for_variable(&nested_load)
-                .expect("nested load should have a registry entry");
-        let fold_with_body = |body: OldMachineTerm| {
-            IntegerTerm::range_fold(
-                int32_index(),
-                IntegerTerm::constant_i64(0),
-                Variable(313_100),
-                Variable(313_101),
-                IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
-                    MachineIntegerType::Int32,
-                    body,
-                )),
-            )
-        };
-        let explicit_first: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&first_memory),
-            Box::new(first_registered_pointer),
-            crate::kernel::LoadKind::Int32,
-        ))
-        .into();
-        let registered_first: SharedIntegerTerm =
-            fold_with_body(OldMachineTerm::Variable(first_load)).into();
-        let explicit_nested: SharedIntegerTerm = fold_with_body(OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&nested_memory),
-            Box::new(nested_registered_pointer),
-            crate::kernel::LoadKind::Int32,
-        ))
-        .into();
-        let registered_nested: SharedIntegerTerm =
-            fold_with_body(OldMachineTerm::Variable(nested_load)).into();
-
-        assert_eq!(
-            integer_fold_alpha_key(&explicit_first),
-            integer_fold_alpha_key(&registered_first)
-        );
-        assert_eq!(
-            integer_fold_alpha_key(&explicit_nested),
-            integer_fold_alpha_key(&registered_nested)
-        );
-        assert_eq!(
-            integer_equality_alpha_key(&equality(explicit_nested.as_ref().clone())),
-            integer_equality_alpha_key(&equality(registered_nested.as_ref().clone()))
-        );
     }
 
     #[test]

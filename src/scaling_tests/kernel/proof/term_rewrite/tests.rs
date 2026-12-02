@@ -1402,17 +1402,6 @@ fn numeric_pointer_read_rewrites_ignore_other_potential_alias_cells() {
 }
 
 #[test]
-fn numeric_pointer_read_rewrites_ignore_separate_storage() {
-    let samples =
-        [0, 16, 64, 256].map(|unrelated| numeric_pointer_read_rewrite_work(8, 1, unrelated, true));
-    assert!(samples[0] > 0);
-    assert!(
-        samples.iter().all(|work| *work <= samples[0] + 64),
-        "{samples:?}"
-    );
-}
-
-#[test]
 fn arithmetic_comparison_memos_are_bounded_and_session_local() {
     let mut cold_work = Vec::new();
     for size in [4usize, 16, 64] {

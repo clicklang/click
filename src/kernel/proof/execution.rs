@@ -1160,9 +1160,15 @@ fn memory_only_adds_named_cells(
                 pointer,
                 value.program_type(),
             );
+            // A read named at the point after which its bytes are unchanged
+            // is the cell's own read as every read is now named.
             if expected
                 .as_ref()
                 .is_none_or(|load| !cell_value_is_exactly_load(&value, load))
+                && !cell_value_is_exactly_load(
+                    &value,
+                    &crate::kernel::canonical_form_of_load_at(&source, pointer.clone(), kind),
+                )
             {
                 return Err(format!(
                     "added a cell at {pointer:?} without its indexed source read"

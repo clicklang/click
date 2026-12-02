@@ -7903,6 +7903,20 @@ impl<'a> TermRewrite<'a> {
         let indexed_store_read =
             self.pointer_exact.is_some() && memory.indexed_stored_value().is_some();
         if (memory.is_exact_read() || indexed_store_read) && memory.has_certified_read_view() {
+            // Arithmetic normalization preserves the address's value. Consult
+            // the rewritten cell at the selected point, even when the load's
+            // observation was registered later.
+            if self.comparison_arithmetic
+                && let Some(value) = memory
+                    .shared_memory()
+                    .memory()
+                    .known_value(&rewritten)
+                    .and_then(|value| kind.read_cell(&value))
+                    .and_then(|value| crate::kernel::spec::program_value_bitvector_term(&value))
+            {
+                self.changed = true;
+                return Some(RewrittenScalarRead::Value(value));
+            }
             return Some(exact(
                 &memory.clone().for_exact_read(),
                 &rewritten,
