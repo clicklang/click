@@ -3313,7 +3313,6 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::Known
             | ProofTactic::Close
             | ProofTactic::CloseUnreachable
-            | ProofTactic::CloseBounds(_)
             | ProofTactic::ArithmeticUsing(_)
             | ProofTactic::Intro
             | ProofTactic::IntroAs(_)
@@ -3439,7 +3438,6 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofTactic::Close | ProofTactic::CloseUnreachable => "close",
         ProofTactic::Known => "known",
-        ProofTactic::CloseBounds(_) => "close",
         ProofTactic::ArithmeticUsing(_) => "arithmetic",
         ProofTactic::Intro
         | ProofTactic::IntroAs(_)

@@ -2527,6 +2527,81 @@ theorem use_float64_subtract_finite_monotone(c: double, a: double, b: double) {
     }
 }
 
+
+theorem check_int8_to_float32_le(a: int8, b: int8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float) by { apply(click::float_order::int8_to_float32_le(a, b)); }
+}
+
+theorem check_int8_to_float64_le(a: int8, b: int8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double) by { apply(click::float_order::int8_to_float64_le(a, b)); }
+}
+
+theorem check_uint8_to_float32_le(a: uint8, b: uint8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float) by { apply(click::float_order::uint8_to_float32_le(a, b)); }
+}
+
+theorem check_uint8_to_float64_le(a: uint8, b: uint8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double) by { apply(click::float_order::uint8_to_float64_le(a, b)); }
+}
+
+theorem check_int16_to_float32_le(a: int16, b: int16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float) by { apply(click::float_order::int16_to_float32_le(a, b)); }
+}
+
+theorem check_int16_to_float64_le(a: int16, b: int16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double) by { apply(click::float_order::int16_to_float64_le(a, b)); }
+}
+
+theorem check_uint16_to_float32_le(a: uint16, b: uint16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float) by { apply(click::float_order::uint16_to_float32_le(a, b)); }
+}
+
+theorem check_uint16_to_float64_le(a: uint16, b: uint16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double) by { apply(click::float_order::uint16_to_float64_le(a, b)); }
+}
+
+theorem check_int32_to_float64_le(a: int32, b: int32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double) by { apply(click::float_order::int32_to_float64_le(a, b)); }
+}
+
+theorem check_uint32_to_float32_le(a: uint32, b: uint32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float) by { apply(click::float_order::uint32_to_float32_le(a, b)); }
+}
+
+theorem check_uint32_to_float64_le(a: uint32, b: uint32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double) by { apply(click::float_order::uint32_to_float64_le(a, b)); }
+}
+
+theorem check_int64_to_float32_le(a: int64, b: int64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float) by { apply(click::float_order::int64_to_float32_le(a, b)); }
+}
+
+theorem check_int64_to_float64_le(a: int64, b: int64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double) by { apply(click::float_order::int64_to_float64_le(a, b)); }
+}
+
+theorem check_uint64_to_float32_le(a: uint64, b: uint64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float) by { apply(click::float_order::uint64_to_float32_le(a, b)); }
+}
+
+theorem check_uint64_to_float64_le(a: uint64, b: uint64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double) by { apply(click::float_order::uint64_to_float64_le(a, b)); }
+}
 ```
 
 ```expect

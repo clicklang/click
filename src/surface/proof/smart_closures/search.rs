@@ -3835,7 +3835,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseBounds(surfaces)))
+        if let ([source], [surface]) = (requirements, surfaces.as_slice())
+            && let Some(goal) = proof.goal()
+            && let Some(closed) = Self::try_float_bound_link(&proof, source, goal, surface)?
+        {
+            return Ok(Some(closed));
+        }
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known))
     }
 
     pub(super) fn establish_arithmetic_bounds(
@@ -4104,6 +4110,48 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(Some(proof));
         }
         attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known))
+    }
+
+    fn try_selected_float_interval(
+        input: &Proof<'a>,
+        goal: &Proposition,
+        bounds: &[Proposition],
+        introduced_surfaces: &[SyntaxProposition],
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_selected_float_interval");
+        if let Ok(pair_bounds) = bounds.try_into() {
+            if let Some(closed) =
+                Self::try_float_pair_bound(input, goal, pair_bounds, introduced_surfaces)?
+            {
+                return Ok(Some(closed));
+            }
+            if let Some(closed) = Self::try_positive_float_product_bound(
+                input,
+                goal,
+                pair_bounds,
+                introduced_surfaces,
+            )? {
+                return Ok(Some(closed));
+            }
+            if let Some(closed) =
+                Self::try_float_zero_product_bound(input, goal, pair_bounds, introduced_surfaces)?
+            {
+                return Ok(Some(closed));
+            }
+            if let Some(closed) =
+                Self::try_float_square_bound(input, goal, pair_bounds, introduced_surfaces)?
+            {
+                return Ok(Some(closed));
+            }
+        }
+        if let Ok(corners) = bounds.try_into()
+            && let Some(closed) =
+                Self::try_float_corner_bound(input, goal, corners, introduced_surfaces)?
+        {
+            return Ok(Some(closed));
+        }
+        Ok(None)
     }
 
     fn try_float_pair_bound(
@@ -4573,9 +4621,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(closed));
         }
-        if let Some(closed) =
-            Self::try_rounded_int32_to_float32_bound(input, source, goal, source_surface)?
-        {
+        if let Some(closed) = Self::try_rounded_integer_cast(input, source, goal, source_surface)? {
             return Ok(Some(closed));
         }
         Self::try_float_scale_bound(input, source, goal, source_surface)
@@ -4613,32 +4659,21 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             else {
                 return Ok(None);
             };
-            if let Some(closed) =
+            let Some(closed) =
                 scope
                     .driver()
                     .try_float_bound_link(previous_bound, bound, &previous)?
-            {
-                proof = closed.join()?;
-                previous = surface;
-                previous_bound = bound;
-                continue;
-            }
-            let step = ProofStep::CloseBounds(vec![previous]);
-            let Some(closed) = attempt::candidate_outcome(scope.driver().apply_step(step))? else {
+            else {
                 return Ok(None);
             };
             proof = closed.join()?;
             previous = surface;
             previous_bound = bound;
         }
-        if let Some(goal) = proof.goal()
-            && let Some(closed) =
-                Self::try_float_bound_link(&proof, previous_bound, goal, &previous)?
-        {
-            return Ok(Some(closed));
-        }
-        let step = ProofStep::CloseBounds(vec![previous]);
-        attempt::candidate_outcome(proof.driver().apply_step(step))
+        let Some(goal) = proof.goal() else {
+            return Ok(None);
+        };
+        Self::try_float_bound_link(&proof, previous_bound, goal, &previous)
     }
 
     /// Close the small domain conjunction as ordinary checked `have` steps.
@@ -4654,8 +4689,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             float_compound_bound_operand, float_finiteness_source, float_zero_product_premise,
             is_float_bound, positive_divisor_product_guards, promoted_right_shift_bound,
             shift_count_mask_requirements, shifted_one_bounds, signed_max_shift_count_bound,
-            signed_product_guard_candidates, signed_quotient_bridge_requirement,
-            signed_shift_bound_mask_identity,
+            signed_product_guard_candidates, signed_shift_bound_mask_identity,
         };
         let Some(goal) = search_input.goal() else {
             return Ok(None);
@@ -4723,10 +4757,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known));
         }
 
-        let mut candidates = signed_product_guard_candidates(goal).collect::<Vec<_>>();
-        if let Some(guard) = signed_quotient_bridge_requirement(goal) {
-            candidates.push(vec![guard]);
-        }
         'counts: for signed in [false, true] {
             let Some(bounds) = shifted_one_bounds(goal, signed) else {
                 continue;
@@ -4795,58 +4825,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if let Some(closed) = closed {
                     return Ok(Some(closed));
                 }
-                candidates.push(vec![bound]);
             }
         }
         if let Some(bounds) = crate::kernel::search::ProofSearch::select_float_pair_bounds(
             search_input.facts().assumptions(),
             goal,
-        ) {
-            if let Ok(pair_bounds) = bounds.as_slice().try_into()
-                && let Some(closed) = Self::try_float_pair_bound(
-                    search_input,
-                    goal,
-                    pair_bounds,
-                    introduced_surfaces,
-                )?
-            {
-                return Ok(Some(closed));
-            }
-            if let Ok(pair_bounds) = bounds.as_slice().try_into()
-                && let Some(closed) = Self::try_positive_float_product_bound(
-                    search_input,
-                    goal,
-                    pair_bounds,
-                    introduced_surfaces,
-                )?
-            {
-                return Ok(Some(closed));
-            }
-            if let Ok(pair_bounds) = bounds.as_slice().try_into() {
-                if let Some(closed) = Self::try_float_zero_product_bound(
-                    search_input,
-                    goal,
-                    pair_bounds,
-                    introduced_surfaces,
-                )? {
-                    return Ok(Some(closed));
-                }
-                if let Some(closed) = Self::try_float_square_bound(
-                    search_input,
-                    goal,
-                    pair_bounds,
-                    introduced_surfaces,
-                )? {
-                    return Ok(Some(closed));
-                }
-            }
-            if let Ok(corners) = bounds.as_slice().try_into()
-                && let Some(closed) =
-                    Self::try_float_corner_bound(search_input, goal, corners, introduced_surfaces)?
-            {
-                return Ok(Some(closed));
-            }
-            candidates.push(bounds);
+        ) && let Some(closed) =
+            Self::try_selected_float_interval(search_input, goal, &bounds, introduced_surfaces)?
+        {
+            return Ok(Some(closed));
         }
         if let Some(bounds) = crate::kernel::search::ProofSearch::select_float_bound_chain(
             search_input.facts().assumptions(),
@@ -4855,30 +4842,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             Self::try_float_bound_chain(search_input, &bounds, introduced_surfaces)?
         {
             return Ok(Some(closed));
-        }
-        for premises in candidates {
-            check_verification_deadline()?;
-            let surfaces = premises
-                .iter()
-                .map(|premise| {
-                    Self::resolve_solve_premises_unmeasured(
-                        search_input,
-                        std::slice::from_ref(premise),
-                        introduced_surfaces,
-                    )
-                    .and_then(|mut pairs| pairs.pop().map(|(_, surface)| surface))
-                    .or_else(|| search_input.structural_proposition_candidate(premise))
-                })
-                .collect::<Option<Vec<_>>>();
-            let Some(surfaces) = surfaces else {
-                continue;
-            };
-            let step = ProofStep::CloseBounds(surfaces);
-            if let Some(closed) =
-                attempt::candidate_outcome(search_input.driver().apply_step(step))?
-            {
-                return Ok(Some(closed));
-            }
         }
         if let Some(source) =
             float_finiteness_source(goal).or_else(|| float_zero_product_premise(goal))
@@ -14359,15 +14322,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Some(closed);
         }
-        let checked_bounds = || {
-            proof
-                .driver()
-                .apply_step(ProofStep::CloseBounds(surfaces.to_vec()))
-        };
         if crate::kernel::proof::arithmetic_special::checks_signed_addition_bounds(
             goal,
             &restricted,
-        ) && let Ok(closed) = checked_bounds()
+        ) && let Ok(closed) = proof.driver().apply_step(ProofStep::Known)
         {
             return Some(closed);
         }
@@ -14379,13 +14337,26 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if typed_first && let Some(closed) = try_typed_derivation() {
             return Some(closed);
         }
-        if (crate::kernel::proof::arithmetic_special::checks_selected_float_bounds(
-            goal,
-            &restricted,
-        ) || crate::kernel::proof::arithmetic_special::checks_signed_product_guards(
-            goal,
-            &restricted,
-        )) && let Ok(closed) = checked_bounds()
+        if crate::kernel::proof::arithmetic_special::checks_selected_float_bounds(goal, &restricted)
+        {
+            if let [(source, surface)] = premise_pairs.as_slice()
+                && let Ok(Some(closed)) = Self::try_float_bound_link(&proof, source, goal, surface)
+            {
+                return Some(closed);
+            }
+            if let Ok(Some(closed)) =
+                Self::try_selected_float_interval(&proof, goal, &restricted, surfaces)
+            {
+                return Some(closed);
+            }
+            if crate::kernel::proof::arithmetic_special::float_finite_interval(goal).is_some()
+                && let Ok(Some(closed)) = Self::try_float_finite_interval(&proof, goal, surfaces)
+            {
+                return Some(closed);
+            }
+        }
+        if crate::kernel::proof::arithmetic_special::checks_signed_product_guards(goal, &restricted)
+            && let Ok(closed) = proof.driver().apply_step(ProofStep::Known)
         {
             return Some(closed);
         }

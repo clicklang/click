@@ -1080,10 +1080,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 // Any other suffix names the tactic that closed the goal.
                 if matches!(
                     tactic,
-                    ProofTactic::Known
-                        | ProofTactic::Close
-                        | ProofTactic::Solve
-                        | ProofTactic::CloseBounds(_)
+                    ProofTactic::Known | ProofTactic::Close | ProofTactic::Solve
                 ) {
                     // The harmless closer checks nothing: its expansion is
                     // empty.

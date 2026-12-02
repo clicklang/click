@@ -3798,6 +3798,16 @@ fn selected_bounds_and_cross_width_viewability_expand_and_replay() {
             requires x <= 1024u64;
             ensures (x as float) <= float32_from_bits(0x44800000) by close();
         }
+        theorem strict_lower(x: int64) {
+            requires x > -2i64;
+            ensures (x as double) >= float64_from_bits(0xbff0000000000000u64) by close();
+        }
+        theorem cited_cast(x: uint64) {
+            requires x <= 1024u64;
+            ensures (x as float) <= float32_from_bits(0x44800000) by {
+                close() using { x <= 1024u64; };
+            }
+        }
         theorem cross_width(p: int32[]) {
             requires viewable(p[0..1]);
             ensures viewable((p as (uint8 *))[0..4]) by {
@@ -3806,7 +3816,9 @@ fn selected_bounds_and_cross_width_viewability_expand_and_replay() {
         }
     "#;
     for (label, expected) in [
-        ("cast_bound.ensures_0", "close() using bounds"),
+        ("cast_bound.ensures_0", "float_order::uint64_to_float32_le"),
+        ("strict_lower.ensures_0", "float_order::int64_to_float64_le"),
+        ("cited_cast.ensures_0", "float_order::uint64_to_float32_le"),
         ("cross_width.ensures_0", "separation::viewable_restrict"),
     ] {
         let expanded = expand_c_claim_source_by_label(source, &[], label)

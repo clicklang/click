@@ -4708,7 +4708,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 ProofTactic::Known
                                     | ProofTactic::Close
                                     | ProofTactic::Enumerate
-                                    | ProofTactic::CloseBounds(_)
                                     | ProofTactic::ArithmeticUsing(_)
                                     | ProofTactic::Preserve(_)
                             ) | PostExecutionTactic::Both(_)
@@ -4804,8 +4803,7 @@ pub(super) fn finish_ordered_proof<'a>(
                         let proposition_closer = match post_tactic {
                             PostExecutionTactic::SolveUsing(_) => Some("close() using"),
                             PostExecutionTactic::Leaf(
-                                tactic @ (ProofTactic::CloseBounds(_)
-                                | ProofTactic::ArithmeticUsing(_)
+                                tactic @ (ProofTactic::ArithmeticUsing(_)
                                 | ProofTactic::Preserve(_)),
                             ) => Some(tactic_name(tactic)),
                             PostExecutionTactic::Both(_) => Some("all"),
@@ -5400,7 +5398,6 @@ pub(super) fn finish_ordered_proof<'a>(
                                 ProofTactic::Known
                                 | ProofTactic::Close
                                 | ProofTactic::Enumerate
-                                | ProofTactic::CloseBounds(_)
                                 | ProofTactic::ArithmeticUsing(_)
                                 | ProofTactic::Preserve(_),
                             )
@@ -5551,18 +5548,10 @@ pub(super) fn finish_ordered_proof<'a>(
                                         // Same rule for the explicit arithmetic
                                         // closer: its premises are cited against
                                         // a return state this path does not have.
-                                        match closer_step {
-                                            ProofStep::ArithmeticUsing(_) => {
-                                                return Err(ClickError::new(
-                                                    "`arithmetic using` requires a return-state proposition; use `close()` for a divergent path",
-                                                ));
-                                            }
-                                            ProofStep::CloseBounds(_) => {
-                                                return Err(ClickError::new(
-                                                    "`close() using bounds` requires a return-state proposition; use `close()` for a divergent path",
-                                                ));
-                                            }
-                                            _ => {}
+                                        if matches!(closer_step, ProofStep::ArithmeticUsing(_)) {
+                                            return Err(ClickError::new(
+                                                "`arithmetic using` requires a return-state proposition; use `close()` for a divergent path",
+                                            ));
                                         }
                                         record_claim_closure(
                                             &mut outcome_proof,

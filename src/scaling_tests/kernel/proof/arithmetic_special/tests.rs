@@ -256,3 +256,36 @@ fn symbolic_alignment_known_work_ignores_other_recorded_alignments() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn signed_literal_sum_reads_only_the_base_extrema() {
+    use crate::instrumentation::measure_deterministic_work;
+    use crate::kernel::{StoredConditionTerm, Variable, VerificationSession};
+    let _session = VerificationSession::enter();
+    let x = OldMachineTerm::var(Variable(895030));
+    let number = |n: i32| OldMachineTerm::constant(n as u32);
+    let le = |a, b| StoredConditionTerm::signed_less_equal(a, b);
+    let sum = OldMachineTerm::written_binary(
+        MachineIntegerType::Int32,
+        MachineBinaryOp::Add,
+        x.clone(),
+        number(4),
+    );
+    let goal = Proposition::condition_is(le(sum.clone(), number(14)), true);
+    let too_tight = Proposition::condition_is(le(sum, number(13)), true);
+    let mut baseline = None;
+    for size in [0, 32, 128] {
+        let mut facts = PureFactContext::new().assume_condition(le(x.clone(), number(10)), true);
+        for i in 0..size {
+            let unrelated = OldMachineTerm::var(Variable(896000 + i));
+            for term in [x.clone(), unrelated] {
+                facts = facts.assume_condition(le(term, number(20 + i as i32)), true);
+            }
+        }
+        let ((), work) = measure_deterministic_work(|| {
+            assert!(known_signed_addition_bound(&goal, &facts));
+            assert!(!known_signed_addition_bound(&too_tight, &facts));
+        });
+        assert_eq!(work, *baseline.get_or_insert(work), "fact count {size}");
+    }
+}
