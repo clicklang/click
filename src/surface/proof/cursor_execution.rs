@@ -23,7 +23,7 @@ pub(super) fn check_concrete_branch_interface(
     execution: &mut ExecutionProofState,
     proof_context: &ExecutionProofContext<'_>,
     available_pure_facts: &PureFactStore,
-    result: Option<&ProgramValue>,
+    result: Option<FixedStateResult<'_>>,
 ) -> Result<PureFactStore, ClickError> {
     // Lower the resolved proof-local values, but retain their written names
     // for later certificates. Internal pointer values are not source syntax.
@@ -49,7 +49,7 @@ pub(super) fn check_concrete_branch_interface(
                         surface_fact,
                         concrete_facts.assumptions(),
                         parameter_binding,
-                        FixedStateFrame::new(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
+                        FixedStateFrame::from_result(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
                         SpecDefinitions::new(predicate_environment, click_function_environment),
                     )
                     .map_err(|message| {
@@ -87,7 +87,7 @@ pub(super) fn check_concrete_branch_interface(
                     resource,
                     parameter_binding,
                     state,
-                    result.map(FixedStateResult::Native),
+                    result,
                     concrete_facts.assumptions(),
                 )?;
                 let is_observed_core = resource_is_direct_observed_core(
