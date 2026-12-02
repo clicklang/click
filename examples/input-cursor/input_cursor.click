@@ -258,7 +258,9 @@ int32 input_cursor_shared_pipeline(
     ensures right->pos == 0;
     ensures result == data[0];
 } by {
+    have separate(memory(*right), memory(*left)) by close();
     step_until(statement(4).entry);
+    have separate(input_cursor(left), memory(*right)) by close();
     have separate(memory(*right), memory(left->data[0..left->len])) by {
         close() using {
             left->len == length;
@@ -276,6 +278,31 @@ int32 input_cursor_shared_pipeline(
     }
     have left->data == data;
     step();
+    have contains(memory(*right), statement(4).call(input_cursor_init, 0).footprint) by close();
+    have contains(memory(*left), memory(left->pos)) by close();
+    have separate(statement(4).call(input_cursor_init, 0).footprint, memory(left->pos)) by {
+        apply(separation::separate_restrict(memory(*right), memory(*left),
+            statement(4).call(input_cursor_init, 0).footprint, memory(left->pos)));
+    }
+    have left->pos == at(statement(4).entry, left->pos) by {
+        preserve(memory(left->pos), statement(4).call(input_cursor_init, 0));
+    }
+    have contains(memory(*left), memory(left->len)) by close();
+    have separate(statement(4).call(input_cursor_init, 0).footprint, memory(left->len)) by {
+        apply(separation::separate_restrict(memory(*right), memory(*left),
+            statement(4).call(input_cursor_init, 0).footprint, memory(left->len)));
+    }
+    have left->len == at(statement(4).entry, left->len) by {
+        preserve(memory(left->len), statement(4).call(input_cursor_init, 0));
+    }
+    have contains(memory(*left), memory(left->data)) by close();
+    have separate(statement(4).call(input_cursor_init, 0).footprint, memory(left->data)) by {
+        apply(separation::separate_restrict(memory(*right), memory(*left),
+            statement(4).call(input_cursor_init, 0).footprint, memory(left->data)));
+    }
+    have left->data == at(statement(4).entry, left->data) by {
+        preserve(memory(left->data), statement(4).call(input_cursor_init, 0));
+    }
     step();
     have left->pos < left->len by { close(); }
     have right->pos < right->len by {
@@ -287,19 +314,38 @@ int32 input_cursor_shared_pipeline(
     }
     have right->pos == 0;
     have right->data == data;
-    have left->data == data by {
-
-        close();
-    }
+    have left->data == data by { close(); }
     have left->len == length by { close(); }
     step();
+    have contains(input_cursor(left), statement(5).call(input_cursor_take, 0).footprint) by close();
+    have contains(memory(*right), memory(right->pos)) by close();
+    have separate(statement(5).call(input_cursor_take, 0).footprint, memory(right->pos)) by {
+        apply(separation::separate_restrict(input_cursor(left), memory(*right),
+            statement(5).call(input_cursor_take, 0).footprint, memory(right->pos)));
+    }
+    have right->pos == at(statement(5).entry, right->pos) by {
+        preserve(memory(right->pos), statement(5).call(input_cursor_take, 0));
+    }
+    have contains(memory(*right), memory(right->len)) by close();
+    have separate(statement(5).call(input_cursor_take, 0).footprint, memory(right->len)) by {
+        apply(separation::separate_restrict(input_cursor(left), memory(*right),
+            statement(5).call(input_cursor_take, 0).footprint, memory(right->len)));
+    }
+    have right->len == at(statement(5).entry, right->len) by {
+        preserve(memory(right->len), statement(5).call(input_cursor_take, 0));
+    }
+    have contains(memory(*right), memory(right->data)) by close();
+    have separate(statement(5).call(input_cursor_take, 0).footprint, memory(right->data)) by {
+        apply(separation::separate_restrict(input_cursor(left), memory(*right),
+            statement(5).call(input_cursor_take, 0).footprint, memory(right->data)));
+    }
+    have right->data == at(statement(5).entry, right->data) by {
+        preserve(memory(right->data), statement(5).call(input_cursor_take, 0));
+    }
     step();
     have right->len == length by { close(); }
     have left->len == length by { close(); }
-    have right->pos == 0 by {
-
-        close();
-    }
+    have right->pos == 0 by { close(); }
     have 0 < right->len by {
         close() using {
             right->len == length;

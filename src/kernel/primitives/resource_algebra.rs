@@ -2074,6 +2074,20 @@ impl ResourceContext {
     }
 
     pub(crate) fn changed_facts_since(&self, ancestor: &Self) -> Option<BTreeSet<ResourceFact>> {
+        self.changed_facts_matching_since(ancestor, |_| true)
+    }
+
+    pub(crate) fn footprint_facts_since(&self, ancestor: &Self) -> Option<BTreeSet<ResourceFact>> {
+        self.changed_facts_matching_since(ancestor, |kind| {
+            !matches!(kind, ResourceChangeKind::CachedExpansion)
+        })
+    }
+
+    fn changed_facts_matching_since(
+        &self,
+        ancestor: &Self,
+        include: impl Fn(ResourceChangeKind) -> bool,
+    ) -> Option<BTreeSet<ResourceFact>> {
         if !std::sync::Arc::ptr_eq(&self.storage.origin, &ancestor.storage.origin) {
             return None;
         }
@@ -2088,7 +2102,9 @@ impl ResourceContext {
                 return None;
             }
             crate::instrumentation::record_deterministic_work(1);
-            changed.insert(change.fact.clone());
+            if include(change.kind) {
+                changed.insert(change.fact.clone());
+            }
             current = change.parent.as_ref();
         }
         Some(changed)
@@ -3090,7 +3106,10 @@ impl ResourceContext {
                     .history
                     .as_ref()
                     .map_or(1, |change| change.depth + 1),
-                entry_delta: Some((entry, true)),
+                kind: ResourceChangeKind::Entry {
+                    entry,
+                    inserted: true,
+                },
                 fact,
                 parent: self.storage.history.clone(),
             })),
@@ -3371,7 +3390,10 @@ impl ResourceContext {
                     .history
                     .as_ref()
                     .map_or(1, |change| change.depth + 1),
-                entry_delta: Some((entry, false)),
+                kind: ResourceChangeKind::Entry {
+                    entry,
+                    inserted: false,
+                },
                 fact: fact.clone(),
                 parent: self.storage.history.clone(),
             })),
@@ -3489,7 +3511,7 @@ impl ResourceContext {
         for fact in changed_facts {
             history = Some(std::sync::Arc::new(ResourceContextChange {
                 depth: history.as_ref().map_or(1, |change| change.depth + 1),
-                entry_delta: None,
+                kind: ResourceChangeKind::Normalization,
                 fact,
                 parent: history,
             }));
@@ -6561,7 +6583,7 @@ impl ResourceContext {
                     .history
                     .as_ref()
                     .map_or(1, |change| change.depth + 1),
-                entry_delta: None,
+                kind: ResourceChangeKind::CachedExpansion,
                 fact: support.clone(),
                 parent: self.storage.history.clone(),
             })),

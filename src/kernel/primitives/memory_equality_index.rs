@@ -2354,8 +2354,8 @@ impl ResourceContext {
                     break;
                 };
                 crate::instrumentation::record_deterministic_work(1);
-                if let Some((entry, insert)) = change.entry_delta {
-                    changed.push((entry, insert, change.fact.clone()));
+                if let ResourceChangeKind::Entry { entry, inserted } = change.kind {
+                    changed.push((entry, inserted, change.fact.clone()));
                 }
                 cursor = change.parent.as_ref();
             }

@@ -146,6 +146,12 @@ pub(crate) enum SurfaceTerm {
     /// A resource's field whose declared type is a C scalar: the access the
     /// parser resolved, which carries that type, read as a native value.
     ResourceField { access: super::ResourceFieldAccess },
+    /// `count(R(arguments))` of the declared resource `name`: each argument a
+    /// native term, or `None` for a wildcard.
+    ResourceCount {
+        name: String,
+        arguments: Vec<Option<SurfaceTerm>>,
+    },
     /// `to_nat(operand)`: the natural number of an Integer operand.
     ToNat { operand: Box<SurfaceTerm> },
     /// `let name = value in body` of an algebraic body: the value an
@@ -477,6 +483,12 @@ pub(crate) enum SurfaceResource {
         end: Option<SurfaceTerm>,
         element_width: u32,
     },
+    /// A contract segment as the front end resolved it, at the element
+    /// width its declared base gives it.
+    Memory {
+        segment: Box<super::ContractSegment>,
+        element_width: u32,
+    },
     /// A declared resource applied to native arguments.
     Declared {
         kind: super::ResourceKind,
@@ -631,6 +643,12 @@ pub(crate) enum SurfaceProposition<'s> {
         definition: Box<super::PredicateDefinition>,
         arguments: Vec<SurfaceArgument>,
         body: Box<SurfaceProposition<'static>>,
+    },
+    /// `loadable(segment)`: the segment as the front end resolved it, at the
+    /// element width its declared base gives it.
+    Loadable {
+        segment: Box<super::ContractSegment>,
+        element_width: u32,
     },
     /// `held(mutex)` of a native mutex pointer.
     MutexHeld {
@@ -861,6 +879,15 @@ impl<'s> SurfaceProposition<'s> {
                         definition,
                         arguments,
                         body,
+                    });
+                }
+                Frame::Visit(SurfaceProposition::Loadable {
+                    segment,
+                    element_width,
+                }) => {
+                    built.push(SurfaceProposition::Loadable {
+                        segment,
+                        element_width,
                     });
                 }
                 Frame::Visit(SurfaceProposition::LittleEndian) => {
@@ -1821,6 +1848,21 @@ where
                 operand: context_operand,
             },
         ) if selector == context_selector => pair(operand, context_operand),
+        (
+            T::ResourceCount { name, arguments },
+            T::ResourceCount {
+                name: context_name,
+                arguments: context_arguments,
+            },
+        ) if name == context_name && arguments.len() == context_arguments.len() => {
+            for (argument, context_argument) in arguments.iter().zip(context_arguments) {
+                match (argument, context_argument) {
+                    (None, None) => {}
+                    (Some(argument), Some(context)) => pair(argument, context),
+                    _ => return false,
+                }
+            }
+        }
         (
             T::Apply {
                 definition,

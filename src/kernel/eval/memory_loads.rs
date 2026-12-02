@@ -1,5 +1,6 @@
 use super::*;
 use crate::kernel::MachineCastSpelling;
+use crate::kernel::primitives::WrittenWordSlot;
 use crate::kernel::{BooleanOperandView, CompareRelation};
 use crate::kernel::{OffsetTree, OffsetView};
 
@@ -3614,7 +3615,18 @@ fn comparison_form_uncached(proposition: &Proposition) -> Option<Proposition> {
                 .into_iter()
                 .map(|(read, kind)| read.written_scalar(kind)),
         )
-        .filter_map(|read| read_over_write_value(&read).map(|value| (read, value)));
+        .filter_map(|read| {
+            let value = with_read_over_write_operand(&read, |operand| {
+                Some(match operand {
+                    MachineOperandView::Old(word) => WrittenWordSlot::from(word.clone()),
+                    MachineOperandView::Shared(root) => WrittenWordSlot::Produced(
+                        StoredMachineTerm::from_root(root.clone())
+                            .expect("a retained slice count is a machine word"),
+                    ),
+                })
+            })?;
+            Some((read, value))
+        });
     let mut resolved =
         crate::kernel::proof::term_rewrite::TermRewrite::comparison_read_batch_with_algebraic(
             proposition,
@@ -7112,6 +7124,28 @@ mod tests {
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), before);
+
+        let bound = OldMachineTerm::uint64_constant(0);
+        let comparison = Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                MachineIntegerType::UInt64,
+                CompareRelation::Equal,
+                [
+                    read.written_element_count().unwrap().into(),
+                    (&bound).into(),
+                ],
+            ),
+            true,
+        );
+        let Some(Proposition::ConditionIs(resolved, true)) = super::comparison_form(&comparison)
+        else {
+            panic!("the comparison should resolve its stored slice count");
+        };
+        let (_, _, [count, _]) = resolved.producer_view().comparison().unwrap();
+        assert_eq!(
+            count.counted_application().unwrap().payload_id(),
+            calls[0].payload_id()
+        );
     }
 
     #[test]

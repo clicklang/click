@@ -40,24 +40,10 @@ const SOURCE_METADATA: &str = "SOURCE.md";
 /// suite is a meaningful green gate. Run one with `CLICK_EXAMPLE=<name>`, or
 /// all of them with `CLICK_RUN_QUARANTINED=1`. Each entry names the reason;
 /// remove entries as they are fixed (see docs/internals/testing.md).
-const QUARANTINED: &[(&str, &str)] = &[
-    (
-        "bounded-pool",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
-        "concurrency-fork-join",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
-        "input-cursor",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-    (
-        "rust-array-values",
-        "point-named reads: proof needs an explicit step the memory walk supplied",
-    ),
-];
+const QUARANTINED: &[(&str, &str)] = &[(
+    "bounded-pool",
+    "point-named reads: proof needs an explicit step the memory walk supplied",
+)];
 
 /// The hidden prerequisite ratchet (`docs/internals/testing.md`): count the
 /// prerequisites simple statement checking derived by a search the proof does

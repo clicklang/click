@@ -12299,11 +12299,22 @@ pub(crate) enum InstanceConsumption {
     },
 }
 
+/// What a resource-history entry records. Restoring a cached expansion
+/// changes the projection metadata, while leaving its owner's fact in place.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum ResourceChangeKind {
+    Entry {
+        entry: ResourceEntryId,
+        inserted: bool,
+    },
+    Normalization,
+    CachedExpansion,
+}
+
 #[derive(Clone)]
 pub(super) struct ResourceContextChange {
     pub(super) depth: usize,
-    /// Exact occurrence delta for derived indexes; metadata changes use None.
-    pub(super) entry_delta: Option<(ResourceEntryId, bool)>,
+    pub(super) kind: ResourceChangeKind,
     pub(super) fact: ResourceFact,
     pub(super) parent: Option<std::sync::Arc<ResourceContextChange>>,
 }

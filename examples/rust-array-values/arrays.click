@@ -42,6 +42,15 @@ fn repeat_call(value: &mut u32) -> u32 {
     owns value[0..1];
     ensures result == 4u32;
     ensures *value == 5u32;
+} by {
+    // next has incremented *value. The array initializer writes only words.
+    step_until(statement(0).region(7).entry);
+    have *value == 5u32;
+    step();
+    have separate(statement(0).region(7).footprint, memory(*value));
+    have *value == at(statement(0).region(7).entry, *value) by {
+        preserve(memory(*value), statement(0).region(7));
+    }
 }
 fn zero_repeat_call(value: &mut u32) -> usize {
     requires *value == 4u32;
@@ -62,6 +71,15 @@ fn argument_order(value: &mut u32) -> u32 {
     owns value[0..1];
     ensures result == 4u32;
     ensures *value == 5u32;
+} by {
+    // next has incremented *value. The array initializer writes only words.
+    step_until(statement(0).region(17).entry);
+    have *value == 5u32;
+    step();
+    have separate(statement(0).region(17).footprint, memory(*value));
+    have *value == at(statement(0).region(17).entry, *value) by {
+        preserve(memory(*value), statement(0).region(17));
+    }
 }
 fn self_copy() -> u8 { ensures result == 2; }
 fn assignment_order(value: &mut u32) -> u32 {
