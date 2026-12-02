@@ -1,5 +1,6 @@
 //! Borrow the written identity of a predicate operand without exporting it.
 use super::*;
+use crate::kernel::execution_value::storage_keys::ScalarAtom;
 use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
@@ -150,9 +151,13 @@ impl Hash for PredicateWord<'_> {
         match self {
             Self::Native(word) => return word.hash(state),
             Self::Root(root) => {
-                return MachineOperandView::Shared(root)
-                    .written_predicate_operand()
-                    .hash(state);
+                let operand = MachineOperandView::Shared(root);
+                if let Some(leaf) = operand.written_leaf() {
+                    ScalarAtom::written(leaf).hash(state);
+                } else if !root.hash_leaf_binary_as_word(state) {
+                    operand.written_predicate_operand().hash(state);
+                }
+                return;
             }
             Self::Arithmetic(_) => {}
         }

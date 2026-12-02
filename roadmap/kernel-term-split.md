@@ -1343,6 +1343,11 @@ selected written producer. The scalar leaves in a compound operand keep
 their exact tags and bits. Hashing a written arithmetic descriptor preserves
 the native hash with its compatibility output cold.
 
+Machine predicate keys retain their operands' roots. Written leaf hashes and
+the comparison memo use typed operand identities. The recursion guard keeps
+the written carrier so a narrow comparison can still consult its promoted
+form.
+
 Step 21 remains open for the remaining compound word slots, observation inputs
 and machine-keyed maps.
 
