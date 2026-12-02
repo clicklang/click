@@ -27,6 +27,7 @@ fn nested_loop_clauses_bound(current_loop_clauses: &[StructuralClause]) -> bool 
 pub(in crate::surface::proof) fn execute_frontier_local_loop(
     expansion_capture: Option<&mut ExpansionCapture>,
     loop_template: &StructuralClause,
+    resolved_exit_interface: Option<&[ProofAssertion]>,
     proof_locals: &BinderMap<SyntaxTerm>,
     entry_facts: &PureFactStore,
     execution: &mut ExecutionProofState,
@@ -375,6 +376,31 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
         &proof_environment,
         &mut verified_loop_rules,
     )?;
+    if let Some((resolved, written)) =
+        resolved_exit_interface.zip(loop_template.ensuring.as_deref())
+        && !resolved.is_empty()
+    {
+        // Normal exits have already joined. Early returns never enter this
+        // continuation, and forward jumps leave through their own labels.
+        for exit in exit_contexts
+            .iter()
+            .filter(|exit| exit.resume_at_statement.is_none())
+        {
+            let mut successor = execution.clone();
+            successor.core.state = exit.state.clone().into();
+            successor.presentation.recorded_states = exit.recorded_states.clone();
+            check_concrete_branch_interface(
+                "loop ensuring",
+                resolved,
+                written,
+                &mut successor,
+                proof_context,
+                exit.pure_facts.store(),
+                None,
+            )
+            .map_err(|error| error.with_failed_tactic("loop"))?;
+        }
+    }
     let loop_rule = verified_loop_rules
         .pop()
         .ok_or_else(|| {

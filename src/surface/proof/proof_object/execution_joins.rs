@@ -829,7 +829,7 @@ impl<'a> Proof<'a> {
         )
     }
 
-    fn resolve_interface_assertions(
+    pub(in crate::surface::proof) fn resolve_interface_assertions(
         &self,
         written_assertions: &[ProofAssertion],
         context: &ExecutionProofContext<'_>,
@@ -960,6 +960,7 @@ impl<'a> Proof<'a> {
         // `proof_case_condition` when they are the arms of a logical proof split.
         checked_condition_split: Option<CheckedBranchSplit>,
         proof_case_condition: Option<&ProofCaseCondition>,
+        outcomes: Option<(&CheckedCallOutcomeSplit, &CallOutcomeSplitPresentation)>,
         assertions: Vec<ProofAssertion>,
         arms: [CheckedExecutionJoinArm<'_>; 2],
     ) -> Result<CheckedExecutionJoinParts, ClickError> {
@@ -974,9 +975,11 @@ impl<'a> Proof<'a> {
         let assertions = self.resolve_interface_assertions(&written_assertions, context)?;
         // The cases of a proof `if` rejoin where they stand: at the program
         // point both arms reached, not after a C statement.
-        let rejoins_cases = proof_case_condition.is_some();
+        let rejoins_cases = proof_case_condition.is_some() || outcomes.is_some();
         let is_disjunction = proof_case_condition.is_some_and(ProofCaseCondition::is_cases);
-        let interface_name = if is_disjunction {
+        let interface_name = if outcomes.is_some() {
+            "outcomes ensuring"
+        } else if is_disjunction {
             "cases ensuring"
         } else {
             "branch ensuring"
@@ -988,7 +991,9 @@ impl<'a> Proof<'a> {
                 .frontier
                 .at_same_program_point(&arms[1].execution.core.frontier)
         {
-            let split = if is_disjunction {
+            let split = if outcomes.is_some() {
+                "`outcomes`"
+            } else if is_disjunction {
                 "`cases ensuring`"
             } else {
                 "proof `if`"
@@ -1327,6 +1332,7 @@ impl<'a> Proof<'a> {
             None => execution.core.record_interface_proof_case_join(
                 &parent_execution.core,
                 parent_facts,
+                outcomes.map(|(split, _)| split),
                 [
                     (&arms[0].execution.core, arms[0].facts),
                     (&arms[1].execution.core, arms[1].facts),
@@ -1404,17 +1410,26 @@ impl<'a> Proof<'a> {
         let written_ensuring = (proof_case_condition.is_some() || !written_assertions.is_empty())
             .then_some(written_assertions);
         let [then_view, else_view] = arms;
-        let step = match proof_case_condition {
-            Some(condition) => condition.step(
-                written_ensuring,
-                then_view.certificate,
-                else_view.certificate,
-            ),
-            None => ProofStep::Branch {
-                ensuring: written_ensuring.clone(),
-                then_proof: Box::new(then_view.certificate),
-                else_proof: Box::new(else_view.certificate),
-            },
+        let step = if let Some((_, call)) = outcomes {
+            ProofStep::CallOutcomes {
+                ensuring: Some(written_ensuring.unwrap_or_default()),
+                payload_bindings: call.payload_bindings.clone(),
+                returned_proof: Box::new(then_view.certificate),
+                threw_proof: Box::new(else_view.certificate),
+            }
+        } else {
+            match proof_case_condition {
+                Some(condition) => condition.step(
+                    written_ensuring,
+                    then_view.certificate,
+                    else_view.certificate,
+                ),
+                None => ProofStep::Branch {
+                    ensuring: written_ensuring.clone(),
+                    then_proof: Box::new(then_view.certificate),
+                    else_proof: Box::new(else_view.certificate),
+                },
+            }
         };
         Ok(CheckedExecutionJoinParts {
             trace_arm_paths: None,
@@ -1473,6 +1488,7 @@ impl<'a> Proof<'a> {
                     );
                 }
             },
+            None,
             None,
             assertions,
             arms,
@@ -1586,6 +1602,7 @@ impl<'a> Proof<'a> {
             record.execution_start_state.clone(),
             None,
             Some(&record.case_condition),
+            None,
             assertions,
             [then_view, else_view],
         )?;
@@ -2158,6 +2175,7 @@ impl<'a> Proof<'a> {
                     let mut capture = capture.clone();
                     capture.branch_skeleton = Arc::new(if call_outcomes {
                         vec![ProofTactic::CallOutcomes(ProofCallOutcomes {
+                            ensuring: None,
                             payload_bindings: call
                                 .map_or([None, None], |call| call.payload_bindings.clone()),
                             returned_tactics: capture.branch_skeleton.as_ref().clone(),
@@ -2175,6 +2193,7 @@ impl<'a> Proof<'a> {
                     let mut capture = capture.clone();
                     capture.branch_skeleton = Arc::new(if call_outcomes {
                         vec![ProofTactic::CallOutcomes(ProofCallOutcomes {
+                            ensuring: None,
                             payload_bindings: call
                                 .map_or([None, None], |call| call.payload_bindings.clone()),
                             returned_tactics: Vec::new(),
@@ -2243,6 +2262,7 @@ impl<'a> Proof<'a> {
                 };
                 captured.branch_skeleton = Arc::new(if call_outcomes {
                     vec![ProofTactic::CallOutcomes(ProofCallOutcomes {
+                        ensuring: None,
                         payload_bindings: call
                             .map_or([None, None], |call| call.payload_bindings.clone()),
                         returned_tactics: first,
@@ -2314,6 +2334,7 @@ impl<'a> Proof<'a> {
 
         let step = if let Some(call) = call {
             ProofStep::CallOutcomes {
+                ensuring: None,
                 payload_bindings: call.payload_bindings.clone(),
                 returned_proof: Box::new(then_proof),
                 threw_proof: Box::new(else_proof),
@@ -2548,6 +2569,58 @@ impl<'a> Proof<'a> {
             record.execution_start_state.clone(),
             None,
             None,
+            arms,
+        )?;
+        self.resume_parent_after_sibling_join(record, ids, parts)
+    }
+
+    /// Rejoins two live successors of one checked call at their common
+    /// continuation after each has left the scope of its payload binder.
+    pub(in crate::surface::proof) fn join_focused_call_outcomes_interface(
+        &self,
+        record: &ExecutionSplit<'a>,
+        assertions: Vec<ProofAssertion>,
+    ) -> Result<Self, ClickError> {
+        let (CheckedExecutionSplit::CallOutcomes(call_split), Some(presentation)) =
+            (&record.checked_split, &record.call_outcomes)
+        else {
+            return Err(self.step_error("`outcomes` lost its checked call split"));
+        };
+        let [Some(returned), Some(threw)] = record.arm_branches else {
+            return Err(self.step_error("`outcomes` needs both checked call edges"));
+        };
+        let ids = [returned, threw];
+        let [returned_steps, threw_steps] =
+            self.partition_steps_since(&record.marker, record.split, ids)?;
+        let view = |index: usize, name, steps| {
+            self.sibling_execution_arm_view_from_bases(
+                name,
+                record.split,
+                ids[index],
+                steps,
+                record.base_facts[index]
+                    .as_ref()
+                    .expect("checked call arm facts"),
+                &record.parent_facts,
+                &record.parent_execution,
+                None,
+            )
+        };
+        let arms = [
+            view(0, "returned", returned_steps)?,
+            view(1, "threw", threw_steps)?,
+        ];
+        let parts = self.merge_interface_execution_join(
+            &record.parent_facts,
+            &record.parent_execution,
+            record.statement_index,
+            record.continuation_index,
+            &record.continuation_remaining,
+            record.execution_start_state.clone(),
+            None,
+            None,
+            Some((call_split, presentation)),
+            assertions,
             arms,
         )?;
         self.resume_parent_after_sibling_join(record, ids, parts)

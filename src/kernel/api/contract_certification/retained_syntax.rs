@@ -64,7 +64,7 @@ struct Comparison {
     widths_seen: HashSet<(u64, u64)>,
 }
 
-pub(super) fn conditions_equal(left: &OldConditionTerm, right: &OldConditionTerm) -> bool {
+pub(super) fn conditions_equal(left: &StoredConditionTerm, right: &StoredConditionTerm) -> bool {
     Comparison::default().condition(left, right)
 }
 
@@ -123,32 +123,18 @@ impl Comparison {
             _ => false,
         }
     }
-    fn condition(&mut self, left: &OldConditionTerm, right: &OldConditionTerm) -> bool {
-        use OldConditionTerm as C;
+    fn condition(&mut self, left: &StoredConditionTerm, right: &StoredConditionTerm) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        match (left, right) {
-            (
-                C::Compare {
-                    format: a,
-                    relation: ar,
-                    left: al,
-                    right: av,
-                },
-                C::Compare {
-                    format: b,
-                    relation: br,
-                    left: bl,
-                    right: bv,
-                },
-            ) => {
-                a == b
-                    && ar == br
-                    && self.machine(Operand::Old(al), Operand::Old(bl))
-                    && self.machine(Operand::Old(av), Operand::Old(bv))
-            }
-            // Other logical domains retain the existing certification route.
-            _ => false,
-        }
+        let (Some((a, ar, [al, av])), Some((b, br, [bl, bv]))) = (
+            left.written_comparison_operands(),
+            right.written_comparison_operands(),
+        ) else {
+            return false;
+        };
+        a == b
+            && ar == br
+            && self.machine(Operand::Old(al), Operand::Old(bl))
+            && self.machine(Operand::Old(av), Operand::Old(bv))
     }
 
     fn machine(&mut self, left: Operand<'_>, right: Operand<'_>) -> bool {
@@ -188,16 +174,7 @@ impl Comparison {
                     (false, false) => match (a.variable(), b.variable()) {
                         (Some(a), Some(b)) => a == b,
                         (None, None) if a.constant().is_some() => a.constant() == b.constant(),
-                        (None, None)
-                            if let (Some(a), Some(b)) = (a.native_leaf(), b.native_leaf()) =>
-                        {
-                            self.condition(a, b)
-                        }
-                        (None, None) => a
-                            .stored_field()
-                            .try_old_form()
-                            .zip(b.stored_field().try_old_form())
-                            .is_some_and(|(a, b)| self.condition(a, b)),
+                        (None, None) => self.condition(&a.stored_field(), &b.stored_field()),
                         _ => false,
                     },
                     _ => false,
@@ -1110,13 +1087,14 @@ mod tests {
         for condition in [
             crate::kernel::StoredConditionTerm::constant(false),
             crate::kernel::StoredConditionTerm::constant(true),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: Box::new(OldMachineTerm::Variable(Variable(999983))),
-                right: Box::new(OldMachineTerm::constant(4)),
-            }
-            .into(),
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::LessThan,
+                [
+                    &OldMachineTerm::Variable(Variable(999983)),
+                    &OldMachineTerm::constant(4),
+                ],
+            ),
         ] {
             let root = condition.kernel_operand();
             let native = A::Value(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
@@ -1259,20 +1237,30 @@ mod tests {
             },
         )
     }
-    fn condition(argument: KernelTerm) -> OldConditionTerm {
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt8,
-            relation: CompareRelation::LessEqual,
-            left: Box::new(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 48)),
-            right: Box::new(OldMachineTerm::ClickFunctionApplication {
-                name: "strict_digit".into(),
-                arguments: vec![A::SharedMachine(
-                    SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, argument)
-                        .unwrap(),
-                )],
-            }),
-        }
+    fn condition(argument: KernelTerm) -> StoredConditionTerm {
+        condition_with_operator(
+            argument,
+            MachineIntegerType::UInt8,
+            CompareRelation::LessEqual,
+        )
     }
+
+    fn condition_with_operator(
+        argument: KernelTerm,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+    ) -> StoredConditionTerm {
+        let left = OldMachineTerm::literal_word(MachineIntegerType::UInt8, 48);
+        let right = OldMachineTerm::ClickFunctionApplication {
+            name: "strict_digit".into(),
+            arguments: vec![A::SharedMachine(
+                SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, argument)
+                    .unwrap(),
+            )],
+        };
+        StoredConditionTerm::from_written_machine_comparison(format, relation, [&left, &right])
+    }
+
     fn algebraic_call(argument: AlgebraicTerm, name: &str) -> AlgebraicTerm {
         let application = crate::kernel::SharedPureApplication::intern(
             "retained_length".into(),
@@ -1388,16 +1376,13 @@ mod tests {
             &condition(binary(MachineBinaryOp::Subtract))
         ));
         let left = condition(retained_leaf(7));
-        let mut right = left.clone();
-        if let OldConditionTerm::Compare { format, .. } = &mut right {
-            *format = MachineIntegerType::Int8;
+        for (format, relation) in [
+            (MachineIntegerType::Int8, CompareRelation::LessEqual),
+            (MachineIntegerType::UInt8, CompareRelation::LessThan),
+        ] {
+            let right = condition_with_operator(retained_leaf(7), format, relation);
+            assert!(!conditions_equal(&left, &right));
         }
-        assert!(!conditions_equal(&left, &right));
-        let mut right = left.clone();
-        if let OldConditionTerm::Compare { relation, .. } = &mut right {
-            *relation = CompareRelation::LessThan;
-        }
-        assert!(!conditions_equal(&left, &right));
     }
     #[test]
     fn retained_syntax_keeps_states_and_pointer_qualifiers_exact() {

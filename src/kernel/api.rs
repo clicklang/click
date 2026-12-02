@@ -361,10 +361,7 @@ pub fn program_condition_facts_match_for_transport(
         return false;
     }
     let target = target_condition.producer_view();
-    if source_condition.producer_view().overflow().is_some() || target.overflow().is_some() {
-        return assumptions.stored_condition_matches(source_condition, target);
-    }
-    assumptions.condition_matches(source_condition.old_form(), target_condition.old_form())
+    assumptions.stored_condition_matches(source_condition, target)
 }
 
 /// The `transport` rule for one bare condition: `context` states it, it
@@ -381,11 +378,10 @@ fn condition_target_reaches(context: &PureFactContext, target: &Proposition) -> 
         // The order and quantified memory-resolution rules require a comparison.
         return context.has_matching_stored_condition_fact_for_memory_resolution(condition, *value);
     }
-    let written = condition.old_form();
-    contract_certification::condition_holds_by_memory_resolution(context, written, *value)
+    contract_certification::condition_holds_by_memory_resolution(context, condition, *value)
         || contract_certification::condition_holds_by_instantiated_fact(
             context,
-            written,
+            condition,
             *value,
             &|premise| transport_premise_holds(context, premise),
         )

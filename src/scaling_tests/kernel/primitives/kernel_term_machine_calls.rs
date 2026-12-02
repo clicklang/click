@@ -172,7 +172,7 @@ fn pthread_handle_leaf_lookup_is_independent_of_other_handles() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: growing pthread handle equality stars and chains"]
 fn forwarded_handle_lookup_ignores_equality_class_and_context_population() {
-    use crate::kernel::{OldConditionTerm, Proposition, PureFactContext};
+    use crate::kernel::{Proposition, PureFactContext};
     let mut samples = Vec::new();
     for chain in [false, true] {
         for size in [16, 64, 256] {

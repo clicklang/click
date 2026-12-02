@@ -2,7 +2,7 @@
 
 The false guard and loop invariant give the proof a lower and upper bound.
 The `otherwise` block proves equality from those bounds, and the exact
-equality is available to `close()` after the loop. The same proof covers an
+equality satisfies the loop's exit interface and is available after the loop. The same proof covers an
 initially false guard. A post-tested loop checks the block in the state
 reached after executing its body. A short-circuit guard may be false on either
 operand.
@@ -32,7 +32,7 @@ void count_down(int32 n) {
     requires n >= 0;
     ensures true;
 } by {
-    loop {
+    loop ensuring { fact n == 0; } {
         invariant n >= 0;
         decreases n;
         otherwise {

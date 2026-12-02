@@ -9,13 +9,15 @@ fn integer(id: u64) -> IntegerTerm {
     IntegerTerm::var(Variable(id))
 }
 
-fn is_zero(id: u64) -> OldConditionTerm {
-    OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::Equal,
-        left: Box::new(OldMachineTerm::Variable(Variable(id))),
-        right: Box::new(OldMachineTerm::constant(0)),
-    }
+fn is_zero(id: u64) -> crate::kernel::StoredConditionTerm {
+    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::Variable(Variable(id)),
+            &OldMachineTerm::constant(0),
+        ],
+    )
 }
 
 fn successor(id: u64) -> IntegerTerm {
@@ -35,18 +37,16 @@ fn retained_fold_literal_machine_guards_match_native_rewrites() {
             ))
         };
         let guards = [
-            StoredConditionTerm::from(OldConditionTerm::Compare {
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
-                relation: CompareRelation::Equal,
-                left: literal(0),
-                right: literal(0),
-            }),
-            StoredConditionTerm::from(OldConditionTerm::Compare {
+                CompareRelation::Equal,
+                [&literal(0), &literal(0)],
+            ),
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
-                relation: CompareRelation::LessThan,
-                left: literal(1),
-                right: literal(0),
-            }),
+                CompareRelation::LessThan,
+                [&literal(1), &literal(0)],
+            ),
             StoredConditionTerm::written_overflow(
                 format,
                 OverflowOperation::Add,
@@ -100,10 +100,10 @@ fn integer_conditional_is_built_only_when_undecided_with_distinct_arms() {
         integer(2)
     );
     assert_eq!(
-        IntegerTerm::if_then_else(is_zero(7), successor(1), successor(1)),
+        IntegerTerm::if_then_else_stored(is_zero(7), successor(1), successor(1)),
         successor(1)
     );
-    let conditional = IntegerTerm::if_then_else(is_zero(7), successor(1), integer(2));
+    let conditional = IntegerTerm::if_then_else_stored(is_zero(7), successor(1), integer(2));
     let IntegerTerm::If {
         then_term,
         else_term,
@@ -117,7 +117,7 @@ fn integer_conditional_is_built_only_when_undecided_with_distinct_arms() {
     assert_eq!(*else_term, SharedIntegerTerm::from(integer(2)));
     assert_eq!(
         SharedIntegerTerm::from(conditional.clone()),
-        SharedIntegerTerm::from(IntegerTerm::if_then_else(
+        SharedIntegerTerm::from(IntegerTerm::if_then_else_stored(
             is_zero(7),
             successor(1),
             integer(2)
@@ -126,13 +126,13 @@ fn integer_conditional_is_built_only_when_undecided_with_distinct_arms() {
     // Its condition is part of its identity.
     assert_ne!(
         conditional,
-        IntegerTerm::if_then_else(is_zero(8), successor(1), integer(2))
+        IntegerTerm::if_then_else_stored(is_zero(8), successor(1), integer(2))
     );
 }
 
 #[test]
 fn integer_conditional_is_one_arm_once_a_rewrite_decides_its_condition() {
-    let conditional = IntegerTerm::if_then_else(is_zero(7), successor(1), integer(2));
+    let conditional = IntegerTerm::if_then_else_stored(is_zero(7), successor(1), integer(2));
     let variable = OldMachineTerm::Variable(Variable(7));
     let (zero, one) = (OldMachineTerm::constant(0), OldMachineTerm::constant(1));
     assert_eq!(
@@ -144,14 +144,18 @@ fn integer_conditional_is_one_arm_once_a_rewrite_decides_its_condition() {
         integer(2)
     );
     // A known condition decides it, as it decides a machine conditional.
-    let known = HashMap::from([(is_zero(7), false)]);
+    let known = ConditionFacts::default().with_inserted(is_zero(7), false);
     assert_eq!(
-        TermRewrite::for_conditions(&known).integer(&conditional),
+        TermRewrite::empty()
+            .with_machine_citations(&known)
+            .integer(&conditional),
         integer(2)
     );
-    let unrelated = HashMap::from([(is_zero(8), true)]);
+    let unrelated = ConditionFacts::default().with_inserted(is_zero(8), true);
     assert_eq!(
-        TermRewrite::for_conditions(&unrelated).integer(&conditional),
+        TermRewrite::empty()
+            .with_machine_citations(&unrelated)
+            .integer(&conditional),
         conditional
     );
 }
@@ -160,7 +164,7 @@ fn integer_conditional_is_one_arm_once_a_rewrite_decides_its_condition() {
 fn an_exact_integer_rewrite_that_makes_the_arms_equal_leaves_one_arm() {
     // `rewrite(x, y)` on `if c { x } else { y }` leaves `y`, as the
     // machine rewrite does, so `normalize` sees `y == y`.
-    let conditional = IntegerTerm::if_then_else(is_zero(7), integer(1), integer(2));
+    let conditional = IntegerTerm::if_then_else_stored(is_zero(7), integer(1), integer(2));
     let (from, to) = (
         SharedIntegerTerm::from(integer(1)),
         SharedIntegerTerm::from(integer(2)),
@@ -181,17 +185,17 @@ fn an_exact_integer_rewrite_that_makes_the_arms_equal_leaves_one_arm() {
 
 #[test]
 fn integer_conditionals_are_alpha_equivalent_exactly_when_their_parts_are() {
-    let left = SharedIntegerTerm::from(IntegerTerm::if_then_else(
+    let left = SharedIntegerTerm::from(IntegerTerm::if_then_else_stored(
         is_zero(7),
         successor(1),
         integer(2),
     ));
-    let same = SharedIntegerTerm::from(IntegerTerm::if_then_else(
+    let same = SharedIntegerTerm::from(IntegerTerm::if_then_else_stored(
         is_zero(7),
         successor(1),
         integer(2),
     ));
-    let swapped = SharedIntegerTerm::from(IntegerTerm::if_then_else(
+    let swapped = SharedIntegerTerm::from(IntegerTerm::if_then_else_stored(
         is_zero(7),
         integer(2),
         successor(1),

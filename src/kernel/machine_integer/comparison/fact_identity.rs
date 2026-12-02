@@ -114,7 +114,7 @@ pub(in crate::kernel) fn fact_operand_identity_with<'a>(
 mod tests {
     use super::*;
     use crate::kernel::primitives::ComparisonSide;
-    use crate::kernel::{MachineBinaryOp, OldConditionTerm, OldMachineTerm, Variable};
+    use crate::kernel::{MachineBinaryOp, OldMachineTerm, Variable};
 
     #[test]
     fn written_equality_keeps_closed_arithmetic_while_fact_matching_reads_its_bits() {
@@ -125,12 +125,11 @@ mod tests {
             right: Box::new(OldMachineTerm::constant(3)),
         };
         let variable = OldMachineTerm::Variable(Variable(994713));
-        let condition = OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt32,
-            relation: CompareRelation::Equal,
-            left: Box::new(operand.clone()),
-            right: Box::new(variable.clone()),
-        };
+        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt32,
+            CompareRelation::Equal,
+            [&operand, &variable],
+        );
         let (format, _, left, _) = condition.comparison_fact().unwrap();
         assert_eq!(format, MachineIntegerType::Int32);
         assert_eq!(left, ComparisonSide::Term(&operand));

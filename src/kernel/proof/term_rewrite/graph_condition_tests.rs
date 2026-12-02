@@ -48,7 +48,6 @@ fn cited_graph_decides_stored_pointer_equations_at_either_polarity() {
                 positive.add_offset_equality(a, b);
             }
             OldConditionTerm::PointerEqual(a, b) => positive.add_pointer_equality(a, b),
-            _ => unreachable!(),
         }
         let empty = EqualityGraph::default();
         let mut negative = EqualityGraph::default();
@@ -218,7 +217,8 @@ fn check_binder_bodies(scalar: bool) {
         &OldMachineTerm::Variable(Variable(51)),
         &OldMachineTerm::Variable(Variable(52)),
     );
-    let cited = HashMap::from([(guard().old_form().clone(), true)]);
+    let cited = HashMap::from([(guard(), true)]);
+    let native = HashMap::new();
     let empty = HashMap::new();
     let machine_fold = OldMachineTerm::RangeFold {
         start: Box::new(OldMachineTerm::constant(0)),
@@ -289,10 +289,9 @@ fn check_binder_bodies(scalar: bool) {
     );
     // Both cited facts and graph facts are from the enclosing scope.
     for conditions in [&empty, &cited] {
-        for mut rewrite in [
-            TermRewrite::for_conditions(conditions),
-            TermRewrite::for_conditions_with_graph(conditions, &graph),
-        ] {
+        for graph in [None, Some(&graph)] {
+            let mut rewrite = TermRewrite::for_decided_guards(&native, conditions);
+            rewrite.equality_graph = graph;
             assert_eq!(rewrite.bits(&machine_fold), machine_fold);
             assert_eq!(rewrite.integer(&integer_fold), integer_fold);
             assert_eq!(rewrite.bits(&machine_match), machine_match);
@@ -317,20 +316,18 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
     let mut rewrite = TermRewrite::for_conditions_with_graph(&empty, &context.equality_graph);
     assert_eq!(
         rewrite
-            .condition(StoredConditionTerm::int32_equal(a.clone(), b.clone()).old_form())
+            .rewrite_written_field(&StoredConditionTerm::int32_equal(a.clone(), b.clone()))
             .operand_view()
             .constant(),
         Some(true)
     );
     for condition in [
         StoredConditionTerm::int32_equal(b.clone(), c),
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: Box::new(a.clone()),
-            right: Box::new(b.clone()),
-        }
-        .into(),
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [&a, &b],
+        ),
         crate::kernel::IntegerComparisonOperator::Equal
             .written(
                 IntegerTerm::from_machine(MachineIntegerType::Int32, a)

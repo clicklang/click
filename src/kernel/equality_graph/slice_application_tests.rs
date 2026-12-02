@@ -82,20 +82,25 @@ fn unfolding_a_slice_application_joins_both_components() {
     let application = slice_of("bytes_of", 956_020);
     let body = wide(956_021, 956_022);
     let mut graph = EqualityGraph::default();
-    assert!(!graph.are_uint64_equal(application.len().unwrap(), &count(956_022)));
+    assert!(!graph.are_uint64_equal(
+        application.shared().element_count_operand().unwrap(),
+        &count(956_022)
+    ));
     graph.add_pointer_equality(&application, &body);
-    assert!(graph.are_uint64_equal(application.len().unwrap(), &count(956_022)));
+    assert!(graph.are_uint64_equal(
+        application.shared().element_count_operand().unwrap(),
+        &count(956_022)
+    ));
     assert!(graph.are_equal(application.address(), body.address()));
     assert!(graph.knows_condition(&complete_equal(&application, &body), true));
 
     let condition = OldConditionTerm::pointer_equal(application.clone(), body.clone());
     assert!(condition.producer_view().pointer_values().is_some());
     let context = PureFactContext::new().assume_condition_field(condition, true);
-    assert!(
-        context
-            .equality_graph
-            .are_uint64_equal(application.len().unwrap(), &count(956_022))
-    );
+    assert!(context.equality_graph.are_uint64_equal(
+        application.shared().element_count_operand().unwrap(),
+        &count(956_022)
+    ));
     // Another application's count is untouched.
     assert!(
         !context

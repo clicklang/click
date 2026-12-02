@@ -1470,8 +1470,8 @@ fn return_exchange_keeps_the_published_body_state() {
 fn return_instance_guard_and_body_cannot_use_sibling_assumptions() {
     use crate::kernel::{
         AlgebraicSchemas, AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue,
-        AlgebraicValueType, AlgebraicVariantType, OldConditionTerm, ResourceFieldSchema,
-        ResourceFieldType, ResourceInstance, ResourceMatchArm, ResourceMatchBody, Term, Variable,
+        AlgebraicValueType, AlgebraicVariantType, ResourceFieldSchema, ResourceFieldType,
+        ResourceInstance, ResourceMatchArm, ResourceMatchBody, Term, Variable,
     };
     let variants: std::sync::Arc<[AlgebraicVariantType]> = vec![
         AlgebraicVariantType {
@@ -2187,12 +2187,11 @@ fn a_summarized_loop_matches_only_a_less_annotated_source_loop() {
         }
     }
     let clause = Proposition::condition_is(
-        crate::kernel::OldConditionTerm::Compare {
-            format: crate::kernel::MachineIntegerType::Int32,
-            relation: crate::kernel::CompareRelation::GreaterEqual,
-            left: Box::new(OldMachineTerm::constant(0)),
-            right: Box::new(OldMachineTerm::constant(0)),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            crate::kernel::MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::GreaterEqual,
+            [&OldMachineTerm::constant(0), &OldMachineTerm::constant(0)],
+        ),
         true,
     );
     let body = ProgramStatement::Skip;
@@ -2359,7 +2358,7 @@ fn checked_branch_join_accepts_empty_arms_only_at_the_artifact_tail() {
 
 #[test]
 fn branch_split_obligations_require_evidence_on_each_named_arm() {
-    use crate::kernel::{OldConditionTerm, ProofObligation};
+    use crate::kernel::ProofObligation;
     let state = ExecutionState::new();
     let condition = ProgramExpression::value(int32(1));
     let x = OldMachineTerm::Variable(Variable(930_000));
@@ -2505,7 +2504,6 @@ fn interface_logical_read_does_not_establish_validity() {
 
 #[test]
 fn interface_assertion_requires_an_available_proof_not_derivability() {
-    use crate::kernel::OldConditionTerm;
     let term = OldMachineTerm::Variable(Variable(949_000));
     let state = ExecutionState::new().with_local("x", ProgramValue::Int32(term.clone()));
     let spec = SpecProposition::Comparison {
@@ -2967,9 +2965,7 @@ fn opened_contract_entry_selects_premises_before_body_execution() {
 #[test]
 fn branch_interface_comparisons_retain_exact_shared_source_authority() {
     use crate::kernel::machine_integer::comparison::condition_for_operand_views;
-    use crate::kernel::{
-        KernelTermExport, KernelTermImport, MachineBinaryOp, MachineOperandView, OldConditionTerm,
-    };
+    use crate::kernel::{KernelTermExport, KernelTermImport, MachineBinaryOp, MachineOperandView};
     for format in [
         MachineIntegerType::Int32,
         MachineIntegerType::UInt32,

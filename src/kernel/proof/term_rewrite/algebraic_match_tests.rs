@@ -251,12 +251,14 @@ fn algebraic_match_normalization_substitutes_integer_fields() {
 
 #[test]
 fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
-    let condition = OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::Equal,
-        left: Box::new(OldMachineTerm::Variable(Variable(7))),
-        right: Box::new(OldMachineTerm::constant(0)),
-    };
+    let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::Variable(Variable(7)),
+            &OldMachineTerm::constant(0),
+        ],
+    );
     // The smart constructor never builds a decided or branch-equal conditional.
     assert_eq!(
         AlgebraicTerm::if_then_else_stored(
@@ -267,10 +269,10 @@ fn algebraic_conditional_is_one_branch_once_its_condition_is_decided() {
         empty()
     );
     assert_eq!(
-        AlgebraicTerm::if_then_else(condition.clone(), var(1), var(1)),
+        AlgebraicTerm::if_then_else_stored(condition.clone(), var(1), var(1)),
         var(1)
     );
-    let conditional = AlgebraicTerm::if_then_else(condition, empty(), pair(var(1), var(2)));
+    let conditional = AlgebraicTerm::if_then_else_stored(condition, empty(), pair(var(1), var(2)));
     assert!(matches!(conditional.node, AlgebraicTermNode::If { .. }));
     // Substituting the compared variable decides the condition, and the
     // rewrite leaves the selected branch.

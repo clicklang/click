@@ -3327,6 +3327,7 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::Choose(_)
             | ProofTactic::Solve
             | ProofTactic::ImplicitSolve
+            | ProofTactic::Finish
             | ProofTactic::SolveUsing(_) => {}
             ProofTactic::IntroBlock { body, .. } => {
                 validate_pure_theorem_tactics(theorem_name, body)?;
@@ -3358,7 +3359,6 @@ fn validate_pure_theorem_tactics(
                 validate_pure_theorem_proof(theorem_name, &proof_have.proof)?;
             }
             ProofTactic::Branch(_)
-            | ProofTactic::Finish
             | ProofTactic::CallOutcomes(_)
             | ProofTactic::Loop(_)
             | ProofTactic::Open(_)

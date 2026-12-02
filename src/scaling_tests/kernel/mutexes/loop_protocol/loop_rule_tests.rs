@@ -40,7 +40,7 @@ fn loop_guard_projection_uses_indexed_definition_lookup() {
         let (mutex, condition) = projection.unwrap();
         assert_eq!(mutex, address());
         assert_eq!(
-            crate::kernel::loops::condition_is_decided(&PureFactContext::new(), &condition),
+            crate::kernel::loops::stored_condition_is_decided(&PureFactContext::new(), &condition),
             Some(false)
         );
         samples.push(work);

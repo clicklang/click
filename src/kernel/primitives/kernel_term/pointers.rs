@@ -7,6 +7,7 @@ mod written;
 pub(crate) use rewrite::{PointerRewrite, PointerRewriteError};
 pub(in crate::kernel) use written::ArrayObject;
 use written::MachineComponent;
+pub(in crate::kernel) use written::PointerMetadata;
 pub use written::{Pointer, SubobjectBounds};
 
 /// A pointer's bounds as the kernel reads them: the start address and the
@@ -664,6 +665,45 @@ mod tests {
         assert!(format!("{a:?}").contains("metadata"));
     }
 
+    #[test]
+    fn counted_pointer_keys_keep_written_order_hash_and_debug_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let thin = element_source();
+        let application = |id| {
+            SharedPureApplication::intern(
+                "bytes_of".into(),
+                vec![PureFunctionArgument::Value(ProgramValue::Int32(count(id)))],
+            )
+        };
+        let calls = [
+            application(1000102),
+            application(1000102),
+            application(1000103),
+        ];
+        assert_ne!(calls[0].payload_id(), calls[1].payload_id());
+        let slices = calls
+            .each_ref()
+            .map(|call| thin.clone().with_application_count(call));
+        let words = calls.map(OldMachineTerm::PureApplicationCount);
+        let variable = count(1000104);
+        let scalar = thin.clone().with_element_count(variable.clone());
+        let exports = KernelTermExport::machine_export_count();
+        for (slice, word) in slices.iter().zip(&words) {
+            let metadata = slice.metadata().unwrap();
+            assert_eq!(hash_of(&metadata), hash_of(word));
+            assert_eq!(format!("{metadata:?}"), format!("ElementCount({word:?})"));
+            assert_eq!(scalar.cmp(slice), variable.cmp(word));
+            for (other, written) in slices.iter().zip(&words) {
+                assert_eq!(slice.cmp(other), word.cmp(written));
+                assert_eq!(slice == other, word == written);
+                if slice == other {
+                    assert_eq!(hash_of(slice), hash_of(other));
+                }
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
     /// `s.as_ptr()` and `s.len()` are components of the value: read from it
     /// without any fact, and the thin part is the pointer it was built from.
     #[test]
@@ -671,7 +711,10 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let thin = element_source();
         let wide = thin.clone().with_element_count(count(1000104));
-        assert_eq!(wide.len(), Some(&count(1000104)));
+        assert_eq!(
+            wide.shared().element_count_operand().unwrap().variable(),
+            Some(&Variable(1000104))
+        );
         assert_eq!(
             wide.metadata(),
             Some(PointerMetadata::ElementCount(&count(1000104)))
@@ -725,7 +768,14 @@ mod tests {
                 &OldMachineTerm::Variable(to),
             )
         });
-        assert_eq!(substituted.len(), Some(&count(to.0)));
+        assert_eq!(
+            substituted
+                .shared()
+                .element_count_operand()
+                .unwrap()
+                .variable(),
+            Some(&Variable(to.0))
+        );
         assert_eq!(substituted.as_ptr(), wide.as_ptr());
         let mut thin_calls = 0;
         let thin = complete_source().map_pointers(Address::clone, |term| {
@@ -747,7 +797,14 @@ mod tests {
             wide
         );
         let respelled = wide.map_addresses(Address::clone, |_| count(to.0));
-        assert_eq!(respelled.len(), Some(&count(to.0)));
+        assert_eq!(
+            respelled
+                .shared()
+                .element_count_operand()
+                .unwrap()
+                .variable(),
+            Some(&Variable(to.0))
+        );
         assert_eq!(respelled.as_ptr(), wide.as_ptr());
         assert_eq!(respelled.program_type(), wide.program_type());
         let mut thin_respellings = 0;

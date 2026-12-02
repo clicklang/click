@@ -98,12 +98,21 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                         IntegerTerm::Machine(operand.clone()),
                         IntegerTerm::from_machine(ty, right.clone()).unwrap(),
                     );
-                    assert!(!facts.equality_graph.knows_condition(query.old_form(), true));
-                    assert!(
-                        !facts
-                            .equality_graph
-                            .knows_condition(query.old_form(), false)
-                    );
+                    let (op, operands) =
+                        crate::kernel::machine_integer::comparison::written_integer_comparison(
+                            query.producer_view(),
+                        )
+                        .unwrap();
+                    assert!(!facts.equality_graph.knows_integer_comparison(
+                        op,
+                        operands.each_ref(),
+                        true
+                    ));
+                    assert!(!facts.equality_graph.knows_integer_comparison(
+                        op,
+                        operands.each_ref(),
+                        false
+                    ));
                     assert!(!operand.has_boxed_operand());
                     let alias = OldMachineTerm::Variable(Variable(998000 + level));
                     let child = facts
@@ -126,7 +135,11 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                         Some(true)
                     );
                     assert!(!operand.has_boxed_operand());
-                    assert!(!facts.equality_graph.knows_condition(query.old_form(), true));
+                    assert!(!facts.equality_graph.knows_integer_comparison(
+                        op,
+                        operands.each_ref(),
+                        true
+                    ));
                     assert!(!operand.has_boxed_operand());
                 }
             });

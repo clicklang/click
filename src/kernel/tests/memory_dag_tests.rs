@@ -1802,19 +1802,15 @@ fn conditions_equal_modulo_proven_states_needs_frame_evidence() {
 
     // Same state: the two forms are literally one condition.
     assert!(
-        PureFactContext::new().conditions_equal_modulo_proven_states(
-            condition(&before).old_form(),
-            condition(&before).old_form()
-        )
+        PureFactContext::new()
+            .stored_conditions_equal_modulo_proven_states(&condition(&before), &condition(&before))
     );
 
     // A call havoc stands between the states and nothing frames the load,
     // so the later form is a different fact, not another form.
     assert!(
-        !PureFactContext::new().conditions_equal_modulo_proven_states(
-            condition(&before).old_form(),
-            condition(&after).old_form()
-        ),
+        !PureFactContext::new()
+            .stored_conditions_equal_modulo_proven_states(&condition(&before), &condition(&after)),
         "an unframed call havoc must not be matched away"
     );
 

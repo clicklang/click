@@ -208,7 +208,6 @@ pub(crate) use kernel_term::{
 };
 pub(in crate::kernel) use kernel_term::{WrittenWordSlot, wrap_exact_machine_value};
 // Prepared rewrite interface for the following scoped consumers.
-pub(in crate::kernel) use kernel_term::ArrayObject;
 pub use kernel_term::{
     Address, AddressOffset, AddressParts, KernelCallArgument, KernelFloatType,
     KernelImportedScalar, KernelIntegerOperator, KernelMachineLiteral, KernelNativeDescriptor,
@@ -219,6 +218,7 @@ pub use kernel_term::{
 pub(crate) use kernel_term::{
     AddressBlock, KernelMemoryRead, PointerRewrite, PointerRewriteError, SharedAddressBase,
 };
+pub(in crate::kernel) use kernel_term::{ArrayObject, PointerMetadata};
 pub(crate) use kernel_term::{
     KernelAddressOffset, KernelArrayObject, KernelMatchArm, OffsetTree, OffsetView,
     PointerMetadataKey, SharedAddress, SharedAddressOffset, SharedPointer,
@@ -1081,7 +1081,10 @@ impl LoadKind {
         match self {
             // A slice read's count is the stored slice's count.
             Self::SliceCount => match value {
-                ProgramValue::Pointer(stored) => stored.len().cloned().map(ProgramValue::UInt64),
+                ProgramValue::Pointer(stored) => stored
+                    .written_element_count()
+                    .cloned()
+                    .map(ProgramValue::UInt64),
                 _ => None,
             },
             Self::Int8 => ProgramType::Int8.read_cell(value),
@@ -1465,7 +1468,7 @@ pub enum MachineUnaryOp {
     BitwiseNot,
 }
 
-/// The relation of a machine comparison ([`OldConditionTerm::Compare`]).
+/// The written relation of a machine comparison.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
 pub enum CompareRelation {
     LessThan,
@@ -1485,28 +1488,9 @@ pub enum OverflowOperation {
     ShiftLeft,
 }
 
-/// Equality, hashing and order compare a condition's identity
-/// ([`ConditionIdentity`]): a 32-bit equality is one fact whichever
-/// signedness it is filed at (rule K6), so `Compare { UInt32, Equal }` and
-/// `Compare { Int32, Equal }` over the same words are equal, hash alike and
-/// order as equal. The `uint32` format is kept for presentation.
+/// Compatibility representation for algebraic, floating-point and pointer predicates.
 #[derive(Clone, Debug)]
 pub enum OldConditionTerm {
-    /// `left REL right`, both operands read at `format`. A format of 8 to 32
-    /// bits compares 32-bit words, 64 bits 64-bit words and 128 bits 128-bit
-    /// words. Equality reads no sign, so an equality is filed at the signed
-    /// format of its width, except that an equality of `uint32` values is
-    /// filed at `uint32` for presentation; it is the same fact as at `int32`
-    /// (rule K6, [`CompareRelation::fact_format`]). A narrow value's word is its canonical extension,
-    /// which the `int32` order compares exactly, so a narrow comparison is
-    /// filed at `int32` (`design/machine-integers.md`, "One condition
-    /// family").
-    Compare {
-        format: MachineIntegerType,
-        relation: CompareRelation,
-        left: Box<OldMachineTerm>,
-        right: Box<OldMachineTerm>,
-    },
     AddressOffsetEqual(Box<AddressOffset>, Box<AddressOffset>),
     AddressEqual(Box<Address>, Box<Address>),
     /// Specification pointer equality includes the designated object and bounds.
@@ -1677,7 +1661,7 @@ impl<'a> ConditionIdentity<'a> {
 }
 
 /// A comparison side as its fact identity reads it
-/// ([`OldConditionTerm::comparison_fact`]): a term, or the value of a
+/// ([`comparison_identity`]): a term, or the value of a
 /// constant of the comparison's identity format (an 8- or 16-bit format, or
 /// `int32` for a 32-bit equality's constant of either spelling).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -1767,12 +1751,6 @@ impl OldConditionTerm {
     fn identity(&self) -> ConditionIdentity<'_> {
         use ConditionIdentity as I;
         match self {
-            Self::Compare {
-                format,
-                relation,
-                left,
-                right,
-            } => I::comparison(*format, *relation, left, right),
             Self::AddressOffsetEqual(left, right) => I::AddressOffsetEqual(left, right),
             Self::AddressEqual(left, right) => I::AddressEqual(left, right),
             Self::PointerEqual(left, right) => I::PointerEqual(left, right),
@@ -1780,7 +1758,8 @@ impl OldConditionTerm {
     }
 }
 
-impl OldConditionTerm {
+#[cfg(test)]
+impl StoredConditionTerm {
     /// A machine comparison as its fact identity reads it: its identity
     /// format, relation and sides ([`comparison_identity`]). A native 8- or
     /// 16-bit comparison and the `int32` comparison of its operands'
@@ -1794,21 +1773,12 @@ impl OldConditionTerm {
         ComparisonSide<'_>,
         ComparisonSide<'_>,
     )> {
-        let Self::Compare {
-            format,
-            relation,
-            left,
-            right,
-        } = self
-        else {
-            return None;
-        };
-        let (format, left, right) = comparison_identity(*format, *relation, left, right);
-        Some((format, *relation, left, right))
+        let (format, relation, [left, right]) = self.written_comparison_operands()?;
+        let (format, left, right) = comparison_identity(format, relation, left, right);
+        Some((format, relation, left, right))
     }
 
-    /// [`OldConditionTerm::as_bitvector_comparison`] at the condition's fact
-    /// identity: the comparison a structural fact key files. A promoted
+    /// The machine comparison filed by a structural fact key. A promoted
     /// comparison of widenings from one narrow format reads as the native
     /// comparison of their operands (a constant as that format's native
     /// constant), so both spellings of one fact share a key. The only
@@ -1820,21 +1790,12 @@ impl OldConditionTerm {
         std::borrow::Cow<'_, OldMachineTerm>,
         std::borrow::Cow<'_, OldMachineTerm>,
     )> {
-        if let Some((format, relation, left, right)) = self.comparison_fact() {
-            return Some((
-                crate::kernel::primitives::BitvectorComparisonOp::Compare(format, relation),
-                left.term(format),
-                right.term(format),
-            ));
-        }
-        self.as_bitvector_comparison()
-            .map(|(operator, left, right)| {
-                (
-                    operator,
-                    std::borrow::Cow::Borrowed(left),
-                    std::borrow::Cow::Borrowed(right),
-                )
-            })
+        let (format, relation, left, right) = self.comparison_fact()?;
+        Some((
+            BitvectorComparisonOp::Compare(format, relation),
+            left.term(format),
+            right.term(format),
+        ))
     }
 }
 
@@ -1863,18 +1824,6 @@ impl Ord for OldConditionTerm {
         self.identity().cmp(&other.identity())
     }
 }
-
-/// Matches an old machine comparison at any format.
-macro_rules! binary_bitvector_condition {
-    ($left:pat, $right:pat) => {
-        $crate::kernel::OldConditionTerm::Compare {
-            left: $left,
-            right: $right,
-            ..
-        }
-    };
-}
-pub(crate) use binary_bitvector_condition;
 
 /// Matches the machine operation `$left op $right` at one format, as
 /// `binary_term!(Int32, Add, left, right)`, or with `..` in place of the
@@ -2653,14 +2602,15 @@ impl Pointer {
         if !matches!(self.address().offset.view(), OffsetView::Constant(0)) {
             return None;
         }
-        let count = self.shared().element_count_operand()?;
-        if count.read_kind() != Some(LoadKind::SliceCount) {
-            return None;
-        }
-        let OldMachineTerm::MemoryLoad(_, read, LoadKind::SliceCount) = self.len()? else {
+        let (point, cell, LoadKind::SliceCount) = self
+            .shared()
+            .element_count_operand()?
+            .written_read_parts()?
+        else {
             return None;
         };
-        (read.load() == load
+        (point.read_key() == load.point().read_key()
+            && cell == load.cell()
             && *self == Self::slice_read(load.point().clone(), load.cell(), self.program_type()))
         .then_some(load)
     }
@@ -2871,31 +2821,38 @@ impl Pointer {
         let provenance = map(self.provenance());
         let array = self.array_object().map(map);
         let mut result = self.clone().with_address(address);
-        if provenance != *self.provenance() {
+        if !provenance
+            .shared()
+            .same_written_producer(self.provenance().shared())
+        {
             result = result.with_provenance(provenance);
         }
         result.with_array_object(array)
     }
 
-    pub(in crate::kernel) fn try_map_pointers(
+    pub(in crate::kernel) fn try_map_address_fields(
         &self,
         mut map: impl FnMut(&Address) -> Option<Address>,
-        count: impl FnOnce(&OldMachineTerm) -> Option<OldMachineTerm>,
     ) -> Option<Self> {
         let pointer = map(self.address())?;
         let provenance = map(self.provenance())?;
         let array = self.array_object().try_map(map)?;
-        let count = match self.len() {
-            Some(source) => Some(count(source)?),
-            None => None,
-        };
-        let result = self
-            .clone()
-            .with_address(pointer)
-            .with_provenance(provenance)
-            .with_array_object(array);
-        Some(match count {
-            Some(count) => result.with_replaced_element_count(count),
+        Some(
+            self.clone()
+                .with_address(pointer)
+                .with_provenance(provenance)
+                .with_array_object(array),
+        )
+    }
+
+    pub(in crate::kernel) fn try_map_pointers(
+        &self,
+        map: impl FnMut(&Address) -> Option<Address>,
+        count: impl FnOnce(&OldMachineTerm) -> Option<OldMachineTerm>,
+    ) -> Option<Self> {
+        let result = self.try_map_address_fields(map)?;
+        Some(match self.written_element_count() {
+            Some(source) => result.with_replaced_element_count(count(source)?),
             None => result,
         })
     }
@@ -2903,7 +2860,7 @@ impl Pointer {
     /// The same value with its element count mapped; a thin pointer is
     /// returned unchanged without calling `count`.
     fn map_element_count(self, count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm) -> Self {
-        let Some(source) = self.len() else {
+        let Some(source) = self.written_element_count() else {
             return self;
         };
         let mapped = count(source);
@@ -2924,12 +2881,6 @@ impl Pointer {
         &self,
     ) -> impl Iterator<Item = MachineOperandView<'_>> {
         self.shared().element_count_operand().into_iter()
-    }
-
-    /// Every numeric term a wide pointer's metadata holds, for variable
-    /// collection beside [`Self::pointers`]: empty for a thin pointer.
-    pub(crate) fn metadata_terms(&self) -> impl Iterator<Item = &OldMachineTerm> {
-        self.len().into_iter()
     }
 
     /// Re-spell physical addresses without changing the value's origin.

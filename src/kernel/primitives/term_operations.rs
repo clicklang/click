@@ -2805,15 +2805,6 @@ impl OldConditionTerm {
         match self {
             Self::PointerEqual(left, right) => (left == right).then_some(true),
 
-            Self::Compare {
-                relation,
-                left,
-                right,
-                ..
-            } => (left == right).then_some(!matches!(
-                relation,
-                CompareRelation::LessThan | CompareRelation::GreaterThan
-            )),
             Self::AddressOffsetEqual(left, right) => (left == right).then_some(true),
             Self::AddressEqual(left, right) => (left == right).then_some(true),
         }
@@ -3197,48 +3188,13 @@ impl OldConditionTerm {
         }
     }
 
-    /// The same relation with its operands swapped, for looking up a stored
-    /// fact in either orientation. Symmetric relations flip to their mirror
-    /// image; other conditions are returned unchanged.
-    pub(crate) fn flipped_machine_comparison(&self) -> Self {
-        match self {
-            Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => Self::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::Equal,
-                left: right.clone(),
-                right: left.clone(),
-            },
-            Self::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left,
-                right,
-            } => Self::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::Equal,
-                left: right.clone(),
-                right: left.clone(),
-            },
-            other => other.clone(),
-        }
-    }
-
     #[cfg(test)]
     pub(crate) fn flipped(&self) -> Self {
-        if let Some(pair) = WrittenPointerEquality::from_condition(self) {
-            return pair
-                .stored()
-                .mirrored_pointer_equality()
-                .expect("pointer equality")
-                .old_form()
-                .clone();
+        match self {
+            Self::AddressEqual(a, b) => Self::AddressEqual(b.clone(), a.clone()),
+            Self::PointerEqual(a, b) => Self::PointerEqual(b.clone(), a.clone()),
+            Self::AddressOffsetEqual(a, b) => Self::AddressOffsetEqual(b.clone(), a.clone()),
         }
-        self.flipped_machine_comparison()
     }
 
     /// `address(pointer) & (alignment - 1) == 0`: the low address bits are
@@ -3255,19 +3211,6 @@ impl OldConditionTerm {
 
     /// Recognizes the alignment shape in either operand order and with any
     /// constant spelling of the mask and the zero.
-    pub(crate) fn as_pointer_alignment(&self) -> Option<(&Address, u64)> {
-        if let Self::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } = self
-        {
-            return word64_alignment([left.as_ref(), right.as_ref()].map(MachineOperandView::Old));
-        }
-        None
-    }
-
     pub(in crate::kernel) fn address_offset_equal(
         left: AddressOffset,
         right: AddressOffset,
@@ -5512,37 +5455,24 @@ pub(crate) fn mirrored_equality(proposition: &Proposition) -> Option<Proposition
         let reversed = op.written_lookup(&right, &left);
         return Some(Proposition::condition_is(reversed, *value));
     }
-    if let Some(root) = condition.root()
-        && !matches!(
-            root.node(),
-            KernelTermNode::IntegerCompare { .. }
-                | KernelTermNode::AlgebraicEqual { .. }
-                | KernelTermNode::BoolCompare { .. }
-        )
-    {
-        return None;
+    if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
+        return (relation == CompareRelation::Equal
+            && matches!(
+                format,
+                MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64
+            ))
+        .then(|| {
+            Proposition::condition_is(
+                StoredConditionTerm::from_written_machine_comparison(
+                    format,
+                    relation,
+                    [right, left],
+                ),
+                *value,
+            )
+        });
     }
-    if condition.producer_view().overflow().is_some() {
-        return None;
-    }
-    let mirrored = match condition.old_form() {
-        OldConditionTerm::Compare {
-            format:
-                format @ (MachineIntegerType::Int32
-                | MachineIntegerType::UInt32
-                | MachineIntegerType::Int64),
-            relation: CompareRelation::Equal,
-            left,
-            right,
-        } => OldConditionTerm::Compare {
-            format: *format,
-            relation: CompareRelation::Equal,
-            left: right.clone(),
-            right: left.clone(),
-        },
-        _ => return None,
-    };
-    Some(Proposition::condition_is(mirrored, *value))
+    None
 }
 
 /// The one availability rule for a premise a `using` list names, over the
@@ -5647,18 +5577,16 @@ mod integer_equality_citation_tests {
             MachineIntegerType::Int64,
             MachineIntegerType::UInt64,
         ] {
-            let condition = OldConditionTerm::Compare {
+            let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
-                relation: CompareRelation::LessThan,
-                left: Box::new(
-                    crate::kernel::machine_integer::range::constant_word(format, &0.into())
+                CompareRelation::LessThan,
+                [
+                    &crate::kernel::machine_integer::range::constant_word(format, &0.into())
                         .unwrap(),
-                ),
-                right: Box::new(
-                    crate::kernel::machine_integer::range::constant_word(format, &2.into())
+                    &crate::kernel::machine_integer::range::constant_word(format, &2.into())
                         .unwrap(),
-                ),
-            };
+                ],
+            );
             assert!(listed_premise_holds(
                 &Proposition::condition_is(condition.clone(), true),
                 |_| false
@@ -5909,12 +5837,11 @@ mod format_range_premise_tests {
 
     fn holds(relation: CompareRelation, left: OldMachineTerm, bound: i32) -> bool {
         holds_by_format_range(&Proposition::condition_is(
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
+            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                MachineIntegerType::Int32,
                 relation,
-                left: Box::new(left),
-                right: Box::new(OldMachineTerm::constant(bound as u32)),
-            },
+                [&left, &OldMachineTerm::constant(bound as u32)],
+            ),
             true,
         ))
     }

@@ -330,7 +330,7 @@ fn extension_constant_readings_keep_native_literal_requirements() {
 #[test]
 fn widened_index_order_keeps_its_common_format_with_separate_bounds() {
     let _session = crate::kernel::VerificationSession::enter();
-    use crate::kernel::machine_integer::comparison::comparison_view;
+
     use MachineIntegerType as T;
     let i = OldMachineTerm::Variable(Variable(993120));
     let n = OldMachineTerm::Variable(Variable(993121));

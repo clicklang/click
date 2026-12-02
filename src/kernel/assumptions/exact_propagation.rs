@@ -6,8 +6,6 @@
 //! already fired. Thus maintenance is amortized over admitted syntax and
 //! produced facts; queries never traverse clauses or dependency buckets.
 
-#[cfg(test)]
-use super::OldConditionTerm;
 use super::{Proposition, PureFactContext};
 use crate::kernel::SharedIntegerTerm;
 use crate::kernel::proof::PersistentSequence;

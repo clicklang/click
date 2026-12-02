@@ -61,11 +61,14 @@ fn mathematical_operation(
         ));
     }
     let source = view.read_source()?;
-    let resolved = crate::kernel::eval::read_over_write_value(&source)?;
-    let (operation, left, right) = representation::word_operation(ty, &resolved)?;
-    let left = IntegerTerm::from_machine(ty, left.clone())?;
-    let right = IntegerTerm::from_machine(ty, right.clone())?;
-    Some((operation, ty, operation.exact(left, right)))
+    crate::kernel::eval::with_read_over_write_operand(&source, |resolved| {
+        let (operation, [left, right]) = representation::view_operation(ty, resolved)?;
+        Some((
+            operation,
+            ty,
+            operation.exact(left.observe(ty)?, right.observe(ty)?),
+        ))
+    })
 }
 
 /// Whether `stated` is the exact value `value` of an operation

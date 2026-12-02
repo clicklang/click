@@ -1746,6 +1746,8 @@ enum ReadSelection {
     /// identity.
     Legacy(LegacyPlace),
     Exact,
+    /// Selected for one cell by its last possible write on the observation path.
+    CellVersion,
     Entry,
     CallOutput,
     IndexedCell,
@@ -2175,7 +2177,7 @@ impl ProgramPoint {
         Some(Self {
             memory: PointMemory::OfPoint,
             path: PathLink(Some(version), IndexedView::Recorded),
-            read: ReadSelection::Exact,
+            read: ReadSelection::CellVersion,
         })
     }
 
@@ -2235,7 +2237,12 @@ impl ProgramPoint {
     }
 
     pub(crate) fn is_exact_read(&self) -> bool {
-        matches!(self.read, ReadSelection::Exact) && self.id().is_some()
+        matches!(self.read, ReadSelection::Exact | ReadSelection::CellVersion)
+            && self.id().is_some()
+    }
+
+    pub(in crate::kernel) fn is_cell_version(&self) -> bool {
+        matches!(self.read, ReadSelection::CellVersion)
     }
 
     /// Skip the recorded suffix that is already known to leave the entire

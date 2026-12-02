@@ -8,7 +8,7 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
 fn balanced_unit_sum_domain_uses_only_indexed_related_bounds() {
-    use crate::kernel::{OldConditionTerm, StoredConditionTerm};
+    use crate::kernel::StoredConditionTerm;
     let a = OldMachineTerm::Variable(Variable(200));
     let b = OldMachineTerm::Variable(Variable(201));
     let one = OldMachineTerm::constant(1);
@@ -797,7 +797,6 @@ fn interface_abstraction_work_scales_with_unrelated_locals_and_memory() {
 
 #[test]
 fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
-    use crate::kernel::OldConditionTerm;
     let x = OldMachineTerm::Variable(Variable(910_000));
     let strong = Proposition::condition_is(
         StoredConditionTerm::signed_greater_than(x.clone(), OldMachineTerm::constant(0)),
@@ -808,12 +807,11 @@ fn branch_fact_availability_is_exact_and_independent_of_ambient_history() {
         true,
     );
     let reflexive = Proposition::condition_is(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: Box::new(x.clone()),
-            right: Box::new(x),
-        },
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&x, &x],
+        ),
         true,
     );
     let mut samples = Vec::new();

@@ -162,12 +162,11 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                         // The existing signed rewrite folds closed comparisons.
                         crate::kernel::StoredConditionTerm::constant(true)
                     } else {
-                        OldConditionTerm::Compare {
+                        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             format,
-                            relation: CompareRelation::LessEqual,
-                            left: Box::new(OldMachineTerm::constant(3)),
-                            right: Box::new(OldMachineTerm::constant(100)),
-                        }
+                            CompareRelation::LessEqual,
+                            [&OldMachineTerm::constant(3), &OldMachineTerm::constant(100)],
+                        )
                         .into()
                     },
                     true
@@ -212,12 +211,14 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                         if format == MachineIntegerType::Int32 {
                             crate::kernel::StoredConditionTerm::constant(i <= 100)
                         } else {
-                            OldConditionTerm::Compare {
+                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                                 format,
-                                relation: CompareRelation::LessEqual,
-                                left: Box::new(OldMachineTerm::constant(i as u32)),
-                                right: Box::new(OldMachineTerm::constant(100)),
-                            }
+                                CompareRelation::LessEqual,
+                                [
+                                    &OldMachineTerm::constant(i as u32),
+                                    &OldMachineTerm::constant(100),
+                                ],
+                            )
                             .into()
                         },
                         true

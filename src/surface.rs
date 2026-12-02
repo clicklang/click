@@ -2266,6 +2266,7 @@ impl std::fmt::Debug for StructuralClause {
             .field("initialize_proof", &data.initialize_proof)
             .field("preserve_proof", &data.preserve_proof)
             .field("otherwise_proof", &data.otherwise_proof)
+            .field("ensuring", &data.ensuring)
             .finish()
     }
 }
@@ -2293,6 +2294,7 @@ pub struct StructuralClauseData {
     initialize_proof: Option<SourceProof>,
     preserve_proof: Option<SourceProof>,
     otherwise_proof: Option<SourceProof>,
+    ensuring: Option<Vec<ProofAssertion>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -7665,6 +7667,7 @@ pub struct ProofBranch {
 /// Explicit proof arms for the checked edge of one potentially throwing call.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ProofCallOutcomes {
+    pub ensuring: Option<Vec<ProofAssertion>>,
     /// Optional proof names for the returned and thrown payloads, in that order.
     pub payload_bindings: [Option<String>; 2],
     pub returned_tactics: Vec<ProofTactic>,

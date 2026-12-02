@@ -593,6 +593,12 @@ impl AnnotationLowerer<'_> {
                         arguments,
                     })
                 }
+                // As the Syntax lowering applies a user predicate whose
+                // parameters are C values.
+                SurfaceProposition::UserPredicate {
+                    definition,
+                    arguments,
+                } => lowered.push(self.lower_user_predicate(definition, arguments, environment)?),
                 // As the Syntax lowering reads a termination atom.
                 SurfaceProposition::TerminationAtom { predicate } => {
                     lowered.push(SpecProposition::Predicate {
@@ -3144,8 +3150,59 @@ impl Elaborator<'_> {
                 left: self.native_operand(left, typing)?,
                 right: self.native_operand(right, typing)?,
             }),
-            _ => None,
+            _ => self.user_predicate(name, arguments, typing),
         }
+    }
+
+    /// A user predicate applied to its arguments, as lowering applies it
+    /// when every parameter is a C value: an array reference, viewed as
+    /// the parameter's own elements when its elements are of the other
+    /// signedness, or a native value. A predicate with any other parameter
+    /// is inlined by lowering, and stays `Untyped`, as does a call lowering
+    /// refuses: the wrong number of arguments, or incompatible elements.
+    fn user_predicate(
+        &self,
+        name: &str,
+        arguments: &[SyntaxTerm],
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<SurfaceProposition<'static>> {
+        let definition = self.definitions.predicates.get(name)?;
+        if definition.parameters().len() != arguments.len() {
+            return None;
+        }
+        let definition = self
+            .instantiate_predicate_for_call(definition, arguments, typing)
+            .ok()?;
+        let arguments = definition
+            .parameters()
+            .iter()
+            .zip(arguments)
+            .map(|(parameter, argument)| match parameter.click_type() {
+                ClickType::Program(_) | ClickType::CObjectPointer { .. }
+                    if crate::surface::parameter_is_click_array_ref(parameter) =>
+                {
+                    let expected =
+                        crate::surface::click_array_element_type(parameter.interface_type())?;
+                    let array = self.surface_array_ref(argument, typing)?;
+                    crate::surface::validation::array_ref_elements_compatible(
+                        array.element_type,
+                        expected,
+                    )
+                    .then(|| crate::surface::SurfaceArgument::ArrayRef {
+                        view: (array.element_type != expected).then_some(expected),
+                        array,
+                    })
+                }
+                ClickType::Program(_) | ClickType::CObjectPointer { .. } => Some(
+                    crate::surface::SurfaceArgument::Native(self.native_operand(argument, typing)?),
+                ),
+                _ => None,
+            })
+            .collect::<Option<Vec<_>>>()?;
+        Some(SurfaceProposition::UserPredicate {
+            definition: Box::new(definition),
+            arguments,
+        })
     }
 
     /// The contract predicate `name` of a function pointer of `signature`

@@ -277,12 +277,14 @@ mod tests {
             ] {
                 values.push(ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
                     MachineIntegerType::UInt8,
-                    crate::kernel::StoredConditionTerm::from(OldConditionTerm::Compare {
+                    crate::kernel::StoredConditionTerm::written_machine_comparison(
                         format,
-                        relation: CompareRelation::Equal,
-                        left: Box::new(word.clone()),
-                        right: Box::new(zero),
-                    })
+                        CompareRelation::Equal,
+                        [
+                            crate::kernel::MachineOperandView::Old(&word),
+                            crate::kernel::MachineOperandView::Old(&zero),
+                        ],
+                    )
                     .negated(),
                 )));
             }

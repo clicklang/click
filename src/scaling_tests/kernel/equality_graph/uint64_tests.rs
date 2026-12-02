@@ -72,7 +72,7 @@ fn wide_congruence_queries_do_not_scan_unrelated_equalities() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn range_values_and_constants_resolve_long_wide_equality_chains() {
-    use crate::kernel::{OldConditionTerm, PureFactContext};
+    use crate::kernel::PureFactContext;
     for size in [16u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
         let var = |i| OldMachineTerm::Variable(Variable(950_000 + i));

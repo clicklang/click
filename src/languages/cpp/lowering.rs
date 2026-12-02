@@ -1793,6 +1793,12 @@ impl LoweringContext<'_> {
                 let handler =
                     self.lower_sequence_with_lifetimes(handler, plan, state, unwind_base)?;
                 state.restore(mark);
+                // The runtime creates the by-value catch binding at handler
+                // entry. Its automatic storage ends on normal fallthrough.
+                let handler = program_seq(
+                    handler,
+                    program_end_automatic_lifetimes(vec![binding.name.clone().into()]),
+                );
                 Ok(program_try_catch_int32(
                     try_body,
                     binding.name.clone(),

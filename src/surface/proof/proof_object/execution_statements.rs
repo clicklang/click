@@ -2041,12 +2041,18 @@ impl<'a> Proof<'a> {
         // this frontier; the re-annotation resolves that scope's locals
         // before lowering them, as a `have` goal at this point would.
         let proof_locals = self.proof_local_values();
+        let resolved_exit_interface = loop_clause
+            .ensuring
+            .as_deref()
+            .map(|assertions| self.resolve_interface_assertions(assertions, context))
+            .transpose()?;
         let trace_lineage = self.trace_lineage(context.claim_label);
         let (expanded_loop, added) =
             crate::surface::proof_trace::with_loop_parent_lineage(trace_lineage, || {
                 execute_frontier_local_loop(
                     expansion_capture.as_deref_mut(),
                     loop_clause,
+                    resolved_exit_interface.as_deref(),
                     &proof_locals,
                     self.facts(),
                     &mut execution,

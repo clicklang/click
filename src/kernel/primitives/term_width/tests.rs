@@ -97,21 +97,19 @@ fn a_value_tag_and_its_term_agree_on_the_carrier() {
 fn a_comparison_takes_operands_of_the_width_it_names() {
     let wide = OldMachineTerm::int64_constant(1);
     assert!(
-        condition_width_mismatch(&OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::Equal,
-            left: boxed(wide.clone()),
-            right: boxed(OldMachineTerm::Variable(Variable(5)))
-        })
+        stored_condition_width_mismatch(&StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::Equal,
+            [&wide, &OldMachineTerm::Variable(Variable(5))]
+        ))
         .is_none()
     );
     assert_eq!(
-        condition_width_mismatch(&OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::Equal,
-            left: boxed(OldMachineTerm::constant(1)),
-            right: boxed(wide)
-        }),
+        stored_condition_width_mismatch(&StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [&OldMachineTerm::constant(1), &wide]
+        )),
         Some(WidthMismatch {
             site: "32-bit comparison",
             expected: CarrierWidth::Bits32,
@@ -124,31 +122,35 @@ fn a_comparison_takes_operands_of_the_width_it_names() {
 fn a_condition_reports_each_variable_at_the_width_it_is_used() {
     let n = Variable(11);
     let i = Variable(12);
-    let below = OldConditionTerm::Compare {
-        format: MachineIntegerType::UInt64,
-        relation: CompareRelation::LessThan,
-        left: boxed(OldMachineTerm::Variable(i)),
-        right: boxed(OldMachineTerm::Variable(n)),
-    };
+    let below = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::UInt64,
+        CompareRelation::LessThan,
+        [
+            &boxed(OldMachineTerm::Variable(i)),
+            &OldMachineTerm::Variable(n),
+        ],
+    );
     assert_eq!(
         condition_variable_widths(&below),
         Ok(vec![(n, CarrierWidth::Bits64), (i, CarrierWidth::Bits64)])
     );
     // One variable at two widths within one condition.
-    let mixed = OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::Equal,
-        left: boxed(OldMachineTerm::Variable(n)),
-        right: boxed(OldMachineTerm::legacy_cast(
-            MachineCastSpelling::UInt32From64,
-            boxed(OldMachineTerm::Binary {
-                format: MachineIntegerType::UInt64,
-                op: MachineBinaryOp::Add,
-                left: boxed(OldMachineTerm::Variable(n)),
-                right: boxed(OldMachineTerm::uint64_constant(1)),
-            }),
-        )),
-    };
+    let mixed = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [
+            &OldMachineTerm::Variable(n),
+            &OldMachineTerm::legacy_cast(
+                MachineCastSpelling::UInt32From64,
+                boxed(OldMachineTerm::Binary {
+                    format: MachineIntegerType::UInt64,
+                    op: MachineBinaryOp::Add,
+                    left: boxed(OldMachineTerm::Variable(n)),
+                    right: boxed(OldMachineTerm::uint64_constant(1)),
+                }),
+            ),
+        ],
+    );
     assert_eq!(
         condition_variable_widths(&mixed),
         Err(variable_conflict(
@@ -165,23 +167,24 @@ fn a_condition_reports_each_variable_at_the_width_it_is_used() {
 )]
 fn one_fact_context_keeps_a_variable_at_one_width() {
     let n = OldMachineTerm::Variable(Variable(13));
-    let facts = PureFactContext::new().assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: boxed(n.clone()),
-            right: boxed(OldMachineTerm::uint64_constant(10)),
-        },
+    let facts = PureFactContext::new().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt64,
+            CompareRelation::LessThan,
+            [
+                &boxed(n.clone()),
+                &boxed(OldMachineTerm::uint64_constant(10)),
+            ],
+        ),
         true,
     );
     // The same variable in a 32-bit comparison of the same context.
-    let _ = facts.assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: boxed(n),
-            right: boxed(OldMachineTerm::constant(5)),
-        },
+    let _ = facts.assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [&boxed(n), &boxed(OldMachineTerm::constant(5))],
+        ),
         true,
     );
 }
@@ -189,22 +192,23 @@ fn one_fact_context_keeps_a_variable_at_one_width() {
 #[test]
 fn separate_fact_contexts_may_use_one_variable_number_at_different_widths() {
     let n = OldMachineTerm::Variable(Variable(14));
-    let _wide = PureFactContext::new().assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::UInt64,
-            relation: CompareRelation::LessThan,
-            left: boxed(n.clone()),
-            right: boxed(OldMachineTerm::uint64_constant(10)),
-        },
+    let _wide = PureFactContext::new().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::UInt64,
+            CompareRelation::LessThan,
+            [
+                &boxed(n.clone()),
+                &boxed(OldMachineTerm::uint64_constant(10)),
+            ],
+        ),
         true,
     );
-    let _narrow = PureFactContext::new().assume_condition(
-        OldConditionTerm::Compare {
-            format: MachineIntegerType::Int32,
-            relation: CompareRelation::LessThan,
-            left: boxed(n),
-            right: boxed(OldMachineTerm::constant(5)),
-        },
+    let _narrow = PureFactContext::new().assume_condition_field(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [&boxed(n), &boxed(OldMachineTerm::constant(5))],
+        ),
         true,
     );
 }
@@ -347,12 +351,11 @@ fn a_format_carrying_operator_at_a_format_without_such_nodes_is_refused() {
         }
         // The refusal reaches a condition that reads the node, so the
         // per-context audit of an assumed fact rejects it too.
-        let condition = OldConditionTerm::Compare {
-            format: MachineIntegerType::Int64,
-            relation: CompareRelation::LessThan,
-            left: boxed(binary),
-            right: boxed(OldMachineTerm::int64_constant(0)),
-        };
+        let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int64,
+            CompareRelation::LessThan,
+            [&boxed(binary), &boxed(OldMachineTerm::int64_constant(0))],
+        );
         assert!(condition_variable_widths(&condition).is_err(), "{format:?}");
     }
     for format in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {

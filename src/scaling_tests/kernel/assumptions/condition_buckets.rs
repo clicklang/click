@@ -299,13 +299,12 @@ fn excluded_runs_keep_widths_separate() {
         (1, 3)
     );
     let mut index = checked_scalar_facts::CheckedScalarFacts::default();
-    let wide = OldConditionTerm::Compare {
-        format: MachineIntegerType::Int64,
-        relation: CompareRelation::Equal,
-        left: x.clone().into(),
-        right: OldMachineTerm::int64_constant(0).into(),
-    };
-    index.adjust(&StoredConditionTerm::from_native_input(wide), false);
+    let wide = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+        MachineIntegerType::Int64,
+        CompareRelation::Equal,
+        [&x, &OldMachineTerm::int64_constant(0)],
+    );
+    index.adjust(&wide, false);
     assert_eq!(
         index.past_exclusions(crate::kernel::MachineOperandView::Old(&x), 0, 3),
         (0, 3)

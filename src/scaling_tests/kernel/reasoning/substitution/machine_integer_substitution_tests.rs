@@ -68,11 +68,9 @@ fn machine_operator_chains_cost_the_same_per_node_at_every_format() {
             chain,
             target,
         );
-        let substituted = substitute_bitvector_variable_in_condition(
-            equality.old_form(),
-            Variable(151_000),
-            &OldMachineTerm::constant(1),
-        );
+        let substituted =
+            BitvectorSubstitution::new(Variable(151_000), &OldMachineTerm::constant(1))
+                .stored_condition(&equality);
         assert_ne!(substituted, equality);
         crate::instrumentation::measure_deterministic_work(|| {
             let context = crate::kernel::PureFactContext::new()

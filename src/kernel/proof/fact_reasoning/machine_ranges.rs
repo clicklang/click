@@ -218,7 +218,7 @@ impl Check {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{OldConditionTerm, OldMachineTerm};
+    use crate::kernel::OldMachineTerm;
 
     #[test]
     fn masked_unsigned_ranges_skip_the_masked_operand() {
@@ -238,23 +238,27 @@ mod tests {
             for _ in 0..size {
                 input = binary(Op::Add, input, literal(1));
             }
-            let equality = |mask, offset| OldConditionTerm::Compare {
-                format: ty,
-                relation: CompareRelation::Equal,
-                left: Box::new(binary(
-                    Op::Add,
-                    binary(Op::BitwiseAnd, input.clone(), literal(mask)),
-                    literal(offset),
-                )),
-                right: Box::new(literal(0)),
+            let equality = |mask, offset| {
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    ty,
+                    CompareRelation::Equal,
+                    [
+                        &binary(
+                            Op::Add,
+                            binary(Op::BitwiseAnd, input.clone(), literal(mask)),
+                            literal(offset),
+                        ),
+                        &literal(0),
+                    ],
+                )
             };
             let goal = equality(7, 1);
             let wrapped = equality(1 << 31, 1 << 31);
             let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-                comparison_value(BooleanOperandView::Native(&goal))
+                comparison_value(goal.producer_view())
             });
             assert_eq!(answer, Some(false));
-            assert_eq!(comparison_value(BooleanOperandView::Native(&wrapped)), None);
+            assert_eq!(comparison_value(wrapped.producer_view()), None);
             work
         });
         assert_eq!(samples, [samples[0]; 3]);
@@ -277,19 +281,21 @@ mod tests {
                 signed(0),
             ),
         ] {
-            let condition = OldConditionTerm::Compare {
+            let condition = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 format,
-                relation: CompareRelation::GreaterEqual,
-                left: Box::new(OldMachineTerm::Binary {
-                    format,
-                    op,
-                    left: Box::new(left),
-                    right: Box::new(right),
-                }),
-                right: Box::new(bound),
-            };
+                CompareRelation::GreaterEqual,
+                [
+                    &OldMachineTerm::Binary {
+                        format,
+                        op,
+                        left: Box::new(left),
+                        right: Box::new(right),
+                    },
+                    &bound,
+                ],
+            );
             assert_eq!(
-                comparison_value(BooleanOperandView::Native(&condition)),
+                comparison_value(condition.producer_view()),
                 None,
                 "{condition:?}"
             );

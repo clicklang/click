@@ -74,31 +74,32 @@ mod tests {
         };
         for (condition, right) in [
             (
-                StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int64,
-                    relation: CompareRelation::LessThan,
-                    left: Box::new(OldMachineTerm::cast_node(
-                        MachineCastSpelling::Int64FromUInt32,
-                        MachineIntegerType::UInt32,
-                        MachineIntegerType::Int64,
-                        shifted.clone(),
-                    )),
-                    right: Box::new(OldMachineTerm::cast_node(
-                        MachineCastSpelling::Generic,
-                        MachineIntegerType::UInt32,
-                        MachineIntegerType::Int64,
-                        shifted.clone(),
-                    )),
-                }),
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int64,
+                    CompareRelation::LessThan,
+                    [
+                        &OldMachineTerm::cast_node(
+                            MachineCastSpelling::Int64FromUInt32,
+                            MachineIntegerType::UInt32,
+                            MachineIntegerType::Int64,
+                            shifted.clone(),
+                        ),
+                        &OldMachineTerm::cast_node(
+                            MachineCastSpelling::Generic,
+                            MachineIntegerType::UInt32,
+                            MachineIntegerType::Int64,
+                            shifted.clone(),
+                        ),
+                    ],
+                ),
                 right.clone(),
             ),
             (
-                StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: Box::new(shifted.clone()),
-                    right: Box::new(inverted.clone()),
-                }),
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [&shifted, &inverted],
+                ),
                 right.clone(),
             ),
             (
@@ -110,12 +111,11 @@ mod tests {
                 right.clone(),
             ),
             (
-                StoredConditionTerm::from_native_input(OldConditionTerm::Compare {
-                    format: MachineIntegerType::Int32,
-                    relation: CompareRelation::LessThan,
-                    left: Box::new(word.clone()),
-                    right: Box::new(limit.clone()),
-                }),
+                crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                    MachineIntegerType::Int32,
+                    CompareRelation::LessThan,
+                    [&word, &limit],
+                ),
                 right.clone(),
             ),
             (

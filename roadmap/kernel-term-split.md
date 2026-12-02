@@ -740,11 +740,13 @@ when the total improves. For a scaling failure, measure the traversal before
 changing it. Record the commit, recovered cases, new failures and remaining
 failures for each batch.
 
-### Step 6 remaining work
+### Step 6 machine comparisons and overflow
 
-The constructor migration is in place. These checkpoints track the remaining
-callers of the old comparison and overflow predicates. Each can span several
-PRs.
+Machine comparisons and overflow tests now use stored Boolean predicates in
+the kernel and Surface. The last deletion removes the native comparison
+variant, its import and export arms, and the traversal macro that matched
+its operands. Proof readers take the two operands in written order and retain
+the cited condition, its truth value and the program point of each read.
 
 | Checkpoint | Change | Exit condition |
 | --- | --- | --- |
@@ -759,7 +761,7 @@ Step 6 has removed the old overflow constructors. The premise index and
 comparison readers use stored operands, and checking signed overflow now
 folds literal operands through the shared operator. Signed definedness proofs,
 source-range capability checks and diagnostics also read stored predicates.
-Both old predicate variants, `Compare` and `Overflows`, still have callers in checking and replay.
+At that checkpoint both native variants still had callers in checking and replay.
 [PR 4799](https://github.com/clicklang/click/pull/4799) · [PR 4803](https://github.com/clicklang/click/pull/4803) · [PR 4805](https://github.com/clicklang/click/pull/4805)
 
 The equality and difference graphs read the written machine comparison in
@@ -783,7 +785,7 @@ evaluation. Symbolic comparisons still used the old predicate at this milestone.
 Symbolic signed 32-bit orders now use `KernelTermNode::BoolCompare`.
 Checking, fact lookup, path evidence and replay retain the original written
 premise and its signed relation. Closed arithmetic still evaluates at its
-written width. The old `Compare` and `Overflows` variants remain in step 6.
+written width. Both native variants still existed at that checkpoint.
 [PR 4815](https://github.com/clicklang/click/pull/4815)
 
 All ten machine integer formats now use `StoredConditionTerm::machine_compare`.
@@ -1033,6 +1035,10 @@ Capture analysis visits a conditional's stored guard and both arms in comparison
 and scaled pointer indices. Source-rewrite replay compares and rewrites the
 written conversion operands. [PR 4983](https://github.com/clicklang/click/pull/4983)
 
+The equality graph reads a stored cast at its declared destination and keeps it
+opaque at other observed widths. Fresh-variable selection visits matches inside
+conditional arms. [PR 4990](https://github.com/clicklang/click/pull/4990)
+
 Machine consumers can retain an exact result through
 `StoredMachineTerm::from_root` and `into_value`.
 [PR 4944](https://github.com/clicklang/click/pull/4944)
@@ -1043,6 +1049,7 @@ Steps 13 and 14 still depend on the native machine export boundary.
 to return a native `ProgramValue`. That output contract requires the exporter to
 rebuild `Cast`, `IntegerToMachine`, `BoolCast`, and `If` as
 `OldMachineTerm` variants. The last arm recursively exports both branches.
+The native word slots for literals and thread handles retain their producers.
 The Boolean side of a typed cast or conditional already has a stored guard.
 
 | Step | Change | Exit condition |
@@ -1188,11 +1195,24 @@ construction read the retained count. Naming a slice checks the written
 producers of both its data and count. Logical pointer equality still compares
 application identity.
 
-Step 18 still has a written count reader. `Pointer::len` returns
-`Option<&OldMachineTerm>`. For a pure slice application it reaches
-`PointerMetadata::from_kernel`, then `MachineComponent::try_written`, then
-`KernelTermExport::machine`. That exporter must currently construct
-`OldMachineTerm::PureApplicationCount` for the typed count.
+A pointer's length projection returns the stored UInt64 root. Address-only
+rewrites and frame transport keep a counted application in place. Scalar
+substitution maps its written arguments even when the slice data has a
+different producer. Pointer ordering and hashing read a counted application's
+logical identity while retaining its arguments for written diagnostics.
+A fold obligation whose accumulator occurs through a
+slice count retains the Integer binder.
+
+Explicit native outputs still need the old count constructor.
+`LoadKind::SliceCount.read_cell` returns a native `ProgramValue::UInt64` and
+uses `Pointer::written_element_count`. A native `read_over_write_value` also
+requests `KernelTermExport::machine` for a stored application's count.
+The arithmetic identity reader inspects the selected operand directly.
+Rewrite carrier collection reads the count's application arguments and a
+machine fold's four children and two binders. Comparing stored predicates
+in `rewriting_a_count_rewrites_its_application` can still reach
+`written_predicate_operand`, which requests the written machine operand
+through `KernelTermExport::condition_machine_operand`.
 
 ### Step 19 remaining machine export
 

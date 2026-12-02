@@ -455,21 +455,23 @@ fn fact(condition: impl Into<crate::kernel::StoredConditionTerm>) -> Proposition
 }
 
 fn le(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
-    fact(OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::LessEqual,
-        left: Box::new(left),
-        right: Box::new(right),
-    })
+    fact(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessEqual,
+            [&left, &right],
+        ),
+    )
 }
 
 fn lt(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {
-    fact(OldConditionTerm::Compare {
-        format: MachineIntegerType::Int32,
-        relation: CompareRelation::LessThan,
-        left: Box::new(left),
-        right: Box::new(right),
-    })
+    fact(
+        crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+            MachineIntegerType::Int32,
+            CompareRelation::LessThan,
+            [&left, &right],
+        ),
+    )
 }
 
 fn context(facts: &[Proposition]) -> PureFactContext {

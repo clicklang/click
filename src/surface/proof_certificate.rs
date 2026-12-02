@@ -167,6 +167,7 @@ pub enum ProofStep {
         else_proof: Box<ProofCertificate>,
     },
     CallOutcomes {
+        ensuring: Option<Vec<ProofAssertion>>,
         payload_bindings: [Option<String>; 2],
         returned_proof: Box<ProofCertificate>,
         threw_proof: Box<ProofCertificate>,
@@ -185,6 +186,7 @@ pub struct CertificateStructuralClause {
     pub(super) initialize_proof: Option<Box<ProofCertificate>>,
     pub(super) preserve_proof: Option<Box<ProofCertificate>>,
     pub(super) otherwise_proof: Option<Box<ProofCertificate>>,
+    pub(super) ensuring: Option<Vec<ProofAssertion>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -682,6 +684,7 @@ impl ProofStep {
                 )),
             },
             ProofTactic::CallOutcomes(proof_outcomes) => Self::CallOutcomes {
+                ensuring: proof_outcomes.ensuring.clone(),
                 payload_bindings: proof_outcomes.payload_bindings.clone(),
                 returned_proof: Box::new(ProofCertificate::from_validated_steps(
                     proof_outcomes
@@ -703,6 +706,7 @@ impl ProofStep {
                 label: clause.label.clone(),
                 decreases: clause.decreases.clone(),
                 diverges: clause.diverges,
+                ensuring: clause.ensuring.clone(),
                 resources: clause.resources.clone(),
                 items: clause
                     .items
@@ -1060,10 +1064,12 @@ impl ProofStep {
                 else_tactics: else_proof.to_proof_tactics(),
             }),
             Self::CallOutcomes {
+                ensuring,
                 payload_bindings,
                 returned_proof,
                 threw_proof,
             } => ProofTactic::CallOutcomes(ProofCallOutcomes {
+                ensuring: ensuring.clone(),
                 payload_bindings: payload_bindings.clone(),
                 returned_tactics: returned_proof.to_proof_tactics(),
                 threw_tactics: threw_proof.to_proof_tactics(),
@@ -1073,6 +1079,7 @@ impl ProofStep {
                 label: clause.label.clone(),
                 decreases: clause.decreases.clone(),
                 diverges: clause.diverges,
+                ensuring: clause.ensuring.clone(),
                 resources: clause.resources.clone(),
                 items: clause
                     .items

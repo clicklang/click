@@ -1477,6 +1477,7 @@ fn expand_declared_resource_structural_clause(
         .into_iter()
         .map(|resource| expand_declared_resource_clause(resource, resource_definitions))
         .collect::<Result<Vec<_>, _>>()?;
+    clause.ensuring = expand_declared_join_interface(clause.ensuring.take(), resource_definitions)?;
     clause.initialize_proof = clause
         .initialize_proof
         .take()
@@ -1675,6 +1676,7 @@ fn expand_declared_resource_tactic(
         | ProofTactic::Match(_)
         | ProofTactic::Cases(_)
         | ProofTactic::Branch(_)
+        | ProofTactic::CallOutcomes(_)
         | ProofTactic::Loop(_)) => {
             expand_declared_resource_tactic_with_nested_proofs(tactic, resource_definitions)
         }
@@ -2201,6 +2203,19 @@ fn expand_declared_resource_tactic_with_nested_proofs(
                 then_tactics,
                 else_tactics,
             }))
+        }
+        ProofTactic::CallOutcomes(mut outcomes) => {
+            outcomes.ensuring =
+                expand_declared_join_interface(outcomes.ensuring, resource_definitions)?;
+            let alternatives = resource_definitions.begin_alternatives();
+            outcomes.returned_tactics = resource_definitions.arm(&alternatives, || {
+                expand_declared_resource_script(outcomes.returned_tactics, resource_definitions)
+            })?;
+            outcomes.threw_tactics = resource_definitions.arm(&alternatives, || {
+                expand_declared_resource_script(outcomes.threw_tactics, resource_definitions)
+            })?;
+            resource_definitions.finish_alternatives(alternatives);
+            Ok(ProofTactic::CallOutcomes(outcomes))
         }
         ProofTactic::Loop(clause) => Ok(ProofTactic::Loop(
             expand_declared_resource_structural_clause(clause, resource_definitions)?,

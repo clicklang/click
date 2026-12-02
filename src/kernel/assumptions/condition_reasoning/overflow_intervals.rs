@@ -2399,7 +2399,11 @@ mod tests {
         );
     }
 
-    fn boxed_masked_order_reference(condition: &OldConditionTerm) -> Option<bool> {
+    fn boxed_masked_order_reference(
+        relation: CompareRelation,
+        left: &OldMachineTerm,
+        right: &OldMachineTerm,
+    ) -> Option<bool> {
         fn range(term: &OldMachineTerm) -> Option<(i64, i64)> {
             if let Some(value) = term.as_const() {
                 let value = value as i32 as i64;
@@ -2411,32 +2415,12 @@ mod tests {
             let mask = a.as_const().or_else(|| b.as_const())?;
             (mask <= i32::MAX as u32).then_some((0, mask as i64))
         }
-        let (left, right, strict) = match condition {
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessThan,
-                left: a,
-                right: b,
-            } => (a, b, true),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::LessEqual,
-                left: a,
-                right: b,
-            } => (a, b, false),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterThan,
-                left: a,
-                right: b,
-            } => (b, a, true),
-            OldConditionTerm::Compare {
-                format: MachineIntegerType::Int32,
-                relation: CompareRelation::GreaterEqual,
-                left: a,
-                right: b,
-            } => (b, a, false),
-            _ => return None,
+        let (left, right, strict) = match relation {
+            CompareRelation::LessThan => (left, right, true),
+            CompareRelation::LessEqual => (left, right, false),
+            CompareRelation::GreaterThan => (right, left, true),
+            CompareRelation::GreaterEqual => (right, left, false),
+            CompareRelation::Equal => return None,
         };
         let ((llo, lhi), (rlo, rhi)) = (range(left)?, range(right)?);
         if if strict { lhi < rlo } else { lhi <= rlo } {
@@ -2470,17 +2454,15 @@ mod tests {
                         (masked.clone(), OldMachineTerm::constant(bound)),
                         (OldMachineTerm::constant(bound), masked.clone()),
                     ] {
-                        let query = OldConditionTerm::Compare {
-                            format: MachineIntegerType::Int32,
-                            relation,
-                            left: Box::new(left),
-                            right: Box::new(right),
-                        };
+                        let query =
+                            crate::kernel::StoredConditionTerm::from_written_machine_comparison(
+                                MachineIntegerType::Int32,
+                                relation,
+                                [&left, &right],
+                            );
                         assert_eq!(
-                            context.decide_masked_order(crate::kernel::BooleanOperandView::Native(
-                                &query
-                            )),
-                            boxed_masked_order_reference(&query)
+                            context.decide_masked_order(query.producer_view()),
+                            boxed_masked_order_reference(relation, &left, &right)
                         );
                     }
                 }
@@ -2570,23 +2552,15 @@ mod shared_widened_query_tests {
 
         pub(crate) fn reference_decide_widened_sum_bound(
             &self,
-            condition: &OldConditionTerm,
+            left: &OldMachineTerm,
+            right: &OldMachineTerm,
         ) -> Option<bool> {
-            let OldConditionTerm::Compare {
-                format: MachineIntegerType::Int64,
-                relation: CompareRelation::LessEqual,
-                left,
-                right,
-            } = condition
-            else {
-                return None;
-            };
             let OldMachineTerm::Binary {
                 format: MachineIntegerType::Int64,
                 op: MachineBinaryOp::Add,
                 left: a,
                 right: b,
-            } = left.as_ref()
+            } = left
             else {
                 return None;
             };
@@ -2663,12 +2637,12 @@ mod shared_widened_query_tests {
                         sum.clone(),
                         OldMachineTerm::int64_constant(bound),
                     );
-                    let written = written.old_form();
-                    let expected = context.reference_decide_widened_sum_bound(written);
+                    let expected = context.reference_decide_widened_sum_bound(
+                        &sum,
+                        &OldMachineTerm::int64_constant(bound),
+                    );
                     assert_eq!(
-                        context.decide_widened_sum_bound(
-                            crate::kernel::BooleanOperandView::Native(written)
-                        ),
+                        context.decide_widened_sum_bound(written.producer_view()),
                         expected
                     );
                     let machine =

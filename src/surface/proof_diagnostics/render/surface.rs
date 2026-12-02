@@ -1063,7 +1063,6 @@ impl Printer<'_> {
                     if polarity { "==" } else { "!=" }
                 )));
             }
-            _ => None,
         }
     }
 
@@ -1550,7 +1549,7 @@ impl Printer<'_> {
                 index, byte_width, ..
             } => {
                 let value = self
-                    .bitvector(index.structural_value(), None, depth + 1)
+                    .bitvector_operand(index.operand_view_preserving_casts(), None, depth + 1)
                     .map_or_else(|| "…".into(), |value| operand(value, MULTIPLY));
                 if byte_width == 1 {
                     value
@@ -2259,7 +2258,11 @@ impl Printer<'_> {
                     spelled(format!("{} + {}", operand(data, ADD), bytes / width), ADD)
                 }
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                    let index = self.bitvector(index.structural_value(), None, depth + 1)?;
+                    let index = self.bitvector_operand(
+                        index.operand_view_preserving_casts(),
+                        None,
+                        depth + 1,
+                    )?;
                     spelled(
                         format!("{} + {}", operand(data, ADD), operand(index, MULTIPLY)),
                         ADD,
@@ -2319,7 +2322,11 @@ impl Printer<'_> {
             return Some(match pointer.offset.view() {
                 OffsetView::Constant(0) => call,
                 OffsetView::Int32Scaled { index, .. } | OffsetView::Int64Scaled { index, .. } => {
-                    let index = self.bitvector(index.structural_value(), None, depth + 1)?;
+                    let index = self.bitvector_operand(
+                        index.operand_view_preserving_casts(),
+                        None,
+                        depth + 1,
+                    )?;
                     spelled(
                         format!("{} + {}", operand(call, ADD), operand(index, MULTIPLY)),
                         ADD,
@@ -2609,7 +2616,7 @@ impl Printer<'_> {
             | OffsetView::Int64Scaled {
                 index, byte_width, ..
             } if byte_width == width && width > 0 => {
-                self.bitvector(index.structural_value(), None, depth + 1)
+                self.bitvector_operand(index.operand_view_preserving_casts(), None, depth + 1)
             }
             _ => None,
         };
@@ -3716,6 +3723,27 @@ mod tests {
                 .expect("source conditional")
                 .text;
             assert_eq!(text, expected);
+            let observed = crate::kernel::SharedMachineIntegerTerm::from_shared(
+                M::Int32,
+                root.with_machine_observation_type(M::Int32),
+            )
+            .unwrap();
+            let offset = AddressOffset::int32_scaled(observed.clone(), 4);
+            let exports = crate::kernel::KernelTermExport::machine_export_count();
+            let rendered = printer(&mut labels, Mode::Source).offset(&offset, 0);
+            assert!(rendered.contains(expected), "{rendered}");
+            assert!(rendered.ends_with(" * 4"), "{rendered}");
+            let pointer = Address::new(crate::kernel::AddressBase::ExternalArgument, offset);
+            let legend = labels.legend_pointer(&pointer);
+            assert!(
+                legend.contains("int32(") && legend.contains(" * 4 bytes"),
+                "{legend}"
+            );
+            assert_eq!(
+                crate::kernel::KernelTermExport::machine_export_count(),
+                exports
+            );
+            assert!(!observed.has_boxed_operand());
         }
     }
 

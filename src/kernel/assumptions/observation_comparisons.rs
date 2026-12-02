@@ -718,7 +718,7 @@ mod compound_observation_lookup_tests {
                     );
                     Proposition::condition_is(
                         if shared {
-                            retained_arithmetic_comparison(native.old_form()).unwrap()
+                            retained_arithmetic_comparison(native.producer_view()).unwrap()
                         } else {
                             native
                         },
@@ -860,7 +860,7 @@ mod compound_observation_lookup_tests {
                 );
                 let parent = PureFactContext::new();
                 let mut child = parent.clone();
-                let source_root = KernelTermImport::default().condition(native.old_form());
+                let source_root = native.kernel_operand();
                 let stored =
                     crate::kernel::StoredConditionTerm::from_root(source_root.clone()).unwrap();
                 child.adjust_signed_order_bound(&stored, truth);
@@ -1033,42 +1033,16 @@ impl PureFactContext {
         if view.overflow().is_some() {
             return self.exact_overflow_as_written(field);
         }
-        if view.is_integer_comparison() {
+        if view.is_integer_comparison() || view.comparison().is_some() {
             for truth in [true, false] {
                 if let Some(source) = self.selected_comparison_source(view, truth) {
                     record_implicit_consulted_premises(self, source);
                     return Some(truth);
                 }
             }
-            return self.exact_stored_condition_value(field);
+            return self.exact_written_condition_value(field);
         }
-        if matches!(view, BooleanOperandView::Shared(_))
-            && view.comparison().is_some()
-            && let Some(value) = self.exact_stored_condition_value(field)
-        {
-            return Some(value);
-        }
-        self.selected_comparison_value(field.try_old_form()?)
-    }
-
-    /// Read a selected comparison (a rewrite guard or range check), retaining its exact
-    /// supporting premise. General condition decision keeps its own lookup.
-    pub(in crate::kernel) fn selected_comparison_value(
-        &self,
-        condition: &OldConditionTerm,
-    ) -> Option<bool> {
-        if matches!(condition, OldConditionTerm::Compare { .. }) {
-            return self.exact_condition_value(condition);
-        }
-        for truth in [true, false] {
-            if let Some(source) =
-                self.selected_comparison_source(BooleanOperandView::Native(condition), truth)
-            {
-                record_implicit_consulted_premises(self, source);
-                return Some(truth);
-            }
-        }
-        self.exact_condition_value(condition)
+        self.exact_condition_value(field.try_old_form()?)
     }
 
     /// Select an exact comparison premise from indexes already maintained by

@@ -109,9 +109,7 @@ fn check_changing_context_prefixes(bounded: bool) {
 
 #[test]
 fn growing_shared_order_sources_are_indexed_without_exporting_prefixes() {
-    use crate::kernel::machine_integer::comparison::{
-        comparison_view, condition_for_operand_views,
-    };
+    use crate::kernel::machine_integer::comparison::condition_for_operand_views;
     let mut samples = Vec::new();
     for size in [32, 64, 128] {
         let _session = crate::kernel::VerificationSession::enter();
