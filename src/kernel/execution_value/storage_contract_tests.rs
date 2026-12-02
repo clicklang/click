@@ -112,6 +112,16 @@ fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_l
         let exports = KernelTermExport::machine_export_count();
         assert_eq!(stored.storage_key(), &ProgramStorageKey::native(&original));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+        let cell = StoredMemoryValue::from(original.clone());
+        assert_eq!(hash(&cell), hash(&original));
+        let StoredProgramPayload::Machine {
+            output: cell_output,
+            ..
+        } = &cell.0.value
+        else {
+            panic!("stored binary cell");
+        };
+        assert!(cell_output.get().is_none());
         assert!(output.get().is_none());
         assert_eq!(stored.old_form(), &original);
     }
