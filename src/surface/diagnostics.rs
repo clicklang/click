@@ -1022,7 +1022,11 @@ pub(super) fn describe_missing_resource_fact(
                 .iter()
                 .map(|hole| format!(
                     "`{}`",
-                    describe_bitvector_with_context(hole.old_form(), parameter_binding)
+                    describe_machine_word(
+                        hole.operand_view(),
+                        MachineIntegerType::Int32,
+                        parameter_binding
+                    )
                 ))
                 .collect::<Vec<_>>()
                 .join(", ")
@@ -2230,27 +2234,30 @@ pub(in crate::surface) fn describe_iterated_memory(
 ) -> String {
     let index = OldMachineTerm::Variable(crate::kernel::Variable(u64::MAX - 7));
     // Iterated ownership's element_range constructs signed int32 bounds.
+    let word = |term| describe_machine_word(term, MachineIntegerType::Int32, parameter_binding);
+    let (lower, upper) = iterated.retained_bounds();
     let element = iterated.element_range(&index);
+    let (start, end) = element.retained_bounds();
     let spelled_index = describe_bitvector_with_context(&index, parameter_binding);
     let element = format!(
         "{}[{}..{}]",
         describe_pointer(element.base(), parameter_binding),
-        describe_bitvector_with_context(element.start(), parameter_binding),
-        describe_bitvector_with_context(element.end(), parameter_binding)
+        word(start.operand_view()),
+        word(end.operand_view())
     )
     .replace(&spelled_index, "k");
     let guard_base = describe_pointer(iterated.guard().base(), parameter_binding);
     let mut text = format!(
         "forall k in {}..{} where {}[k] {} {}: {} (the iterated clause of `{}`)",
-        describe_bitvector_with_context(iterated.lower(), parameter_binding),
-        describe_bitvector_with_context(iterated.upper(), parameter_binding),
+        word(lower.operand_view()),
+        word(upper.operand_view()),
         guard_base,
         if iterated.guard().holds_when_equal() {
             "=="
         } else {
             "!="
         },
-        describe_bitvector_with_context(iterated.guard().value(), parameter_binding),
+        word(iterated.guard().value_operand()),
         element,
         iterated.owner()
     );
@@ -2260,7 +2267,7 @@ pub(in crate::surface) fn describe_iterated_memory(
             iterated
                 .holes()
                 .iter()
-                .map(|hole| describe_bitvector_with_context(hole.old_form(), parameter_binding))
+                .map(|hole| word(hole.operand_view()))
                 .collect::<Vec<_>>()
                 .join(", ")
         ));
@@ -2723,12 +2730,21 @@ pub(super) fn describe_memory_range(
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
     // A wide range is spelled from its base and its own 64-bit bounds.
-    if let Some((start, end)) = range.wide_bounds() {
+    let (start, end) = range.retained_bounds();
+    if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
         return format!(
             "{}[{}..{}]",
             describe_pointer(range.base(), parameter_binding),
-            describe_bitvector_with_context(start, parameter_binding),
-            describe_bitvector_with_context(end, parameter_binding)
+            describe_machine_word(
+                start.operand_view(),
+                MachineIntegerType::UInt64,
+                parameter_binding
+            ),
+            describe_machine_word(
+                end.operand_view(),
+                MachineIntegerType::UInt64,
+                parameter_binding
+            )
         );
     }
     if let Some(place) = describe_struct_place_range(range, parameter_binding) {
@@ -2840,8 +2856,16 @@ pub(super) fn describe_memory_range(
     format!(
         "{}[{}..{}]",
         base,
-        describe_bitvector_with_context(range.start(), parameter_binding),
-        describe_bitvector_with_context(range.end(), parameter_binding)
+        describe_machine_word(
+            start.operand_view(),
+            MachineIntegerType::Int32,
+            parameter_binding
+        ),
+        describe_machine_word(
+            end.operand_view(),
+            MachineIntegerType::Int32,
+            parameter_binding
+        )
     )
 }
 
@@ -7683,7 +7707,9 @@ fn describe_untyped_array_field_read(base: &SyntaxTerm, index: &SyntaxTerm) -> O
         }),
         Box::new(ProgramExpression::Multiply(
             Box::new(index),
-            Box::new(ProgramExpression::value(int32(element_type.byte_width()))),
+            Box::new(crate::kernel::program_expression::int32_literal(
+                element_type.byte_width(),
+            )),
         )),
     );
     Some(describe_program_expression(&ProgramExpression::TypedLoad {

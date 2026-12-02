@@ -70,24 +70,26 @@ impl IntegerSuffix {
 
     /// The least and greatest values of the type.
     pub(super) fn range(self) -> (i128, i128) {
-        let (signed, width) = self.signed_width();
-        if signed {
+        let format = self.machine_type().format();
+        let width = format.bits();
+        if format.is_signed() {
             (-(1i128 << (width - 1)), (1i128 << (width - 1)) - 1)
         } else {
             (0, (1i128 << width) - 1)
         }
     }
 
-    fn signed_width(self) -> (bool, u32) {
+    fn machine_type(self) -> crate::kernel::MachineIntegerType {
+        use crate::kernel::MachineIntegerType as M;
         match self {
-            Self::I8 => (true, 8),
-            Self::I16 => (true, 16),
-            Self::I32 => (true, 32),
-            Self::I64 | Self::Isize => (true, 64),
-            Self::U8 => (false, 8),
-            Self::U16 => (false, 16),
-            Self::U32 => (false, 32),
-            Self::U64 | Self::Usize => (false, 64),
+            Self::I8 => M::Int8,
+            Self::I16 => M::Int16,
+            Self::I32 => M::Int32,
+            Self::I64 | Self::Isize => M::Int64,
+            Self::U8 => M::UInt8,
+            Self::U16 => M::UInt16,
+            Self::U32 => M::UInt32,
+            Self::U64 | Self::Usize => M::UInt64,
         }
     }
 }
@@ -156,9 +158,13 @@ impl IntegerLiteral {
         )
     }
 
-    pub(super) fn native_value(&self, negative: bool) -> Result<ProgramValue, String> {
+    pub(super) fn checked_constant(
+        &self,
+        negative: bool,
+    ) -> Result<crate::kernel::MachineIntegerConstant, String> {
         let suffix = self.suffix.expect("typed literal");
-        let (signed, width) = suffix.signed_width();
+        let format = suffix.machine_type().format();
+        let (signed, width) = (format.is_signed(), format.bits());
         if negative && !signed {
             return Err(format!(
                 "cannot negate a `{}` integer literal",
@@ -188,28 +194,19 @@ impl IntegerLiteral {
         } else {
             value
         };
-        let narrow = OldMachineTerm::constant(bits as u32);
-        Ok(match suffix {
-            IntegerSuffix::I8 => crate::kernel::int8(narrow),
-            IntegerSuffix::I16 => crate::kernel::int16(narrow),
-            IntegerSuffix::I32 => ProgramValue::Int32(narrow),
-            IntegerSuffix::U8 => crate::kernel::uint8(narrow),
-            IntegerSuffix::U16 => crate::kernel::uint16(narrow),
-            IntegerSuffix::U32 => crate::kernel::uint32(narrow),
-            IntegerSuffix::I64 | IntegerSuffix::Isize => {
-                ProgramValue::Int64(OldMachineTerm::int64_constant(bits as i64))
-            }
-            IntegerSuffix::U64 | IntegerSuffix::Usize => {
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(bits))
-            }
-        })
+        Ok(crate::kernel::MachineIntegerConstant::from_term_bits(
+            format,
+            u128::from(bits) & format.mask(),
+        ))
     }
 
     pub(super) fn contract_expression(&self, negative: bool) -> Result<SyntaxTerm, String> {
         if self.suffix.is_some() {
-            return Ok(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                self.native_value(negative)?,
-            )));
+            return Ok(SyntaxTerm::ProgramExpression(
+                crate::kernel::program_expression::checked_integer_literal(
+                    self.checked_constant(negative)?,
+                ),
+            ));
         }
         let expression = SyntaxTerm::IntegerLiteral(self.digits.clone());
         Ok(if negative {
@@ -221,7 +218,10 @@ impl IntegerLiteral {
 
     pub(super) fn program_expression(&self, negative: bool) -> Result<CExpression, String> {
         let value = if self.suffix.is_some() {
-            self.native_value(negative)?
+            let constant = self.checked_constant(negative)?;
+            crate::kernel::MachineIntegerType::of_format(constant.format())
+                .constant_value(constant)
+                .expect("checked literal at its own format")
         } else {
             let magnitude = self
                 .digits
@@ -366,6 +366,27 @@ mod tests {
                 .unwrap(),
             CExpression::Int32Literal(i32::MIN as u32)
         );
+        for (source, format, bits) in [
+            (
+                "0xff_ffu16",
+                crate::kernel::MachineIntegerType::UInt16,
+                65535,
+            ),
+            ("-0x80i8", crate::kernel::MachineIntegerType::Int8, 128),
+            ("0x10usize", crate::kernel::MachineIntegerType::UInt64, 16),
+        ] {
+            let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) =
+                parser(source).parse_contract_expression().unwrap()
+            else {
+                panic!("typed literal: {source}")
+            };
+            let root = value.root().expect("literal producer");
+            assert_eq!(
+                crate::kernel::MachineOperandView::Shared(root).written_leaf(),
+                Some(crate::kernel::WrittenMachineLeaf::Literal(format, bits))
+            );
+            assert!(!root.has_cached_machine_leaf());
+        }
         let expression = parser("0xff_ffu16").parse_ensure_expression().unwrap();
         assert!(matches!(
             expression,

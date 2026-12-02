@@ -159,6 +159,10 @@ impl IteratedMemory {
         self.element_width
     }
 
+    pub(crate) fn retained_bounds(&self) -> (&StoredMachineTerm, &StoredMachineTerm) {
+        (&self.lower, &self.upper)
+    }
+
     pub fn lower(&self) -> &OldMachineTerm {
         self.lower.old_form()
     }
@@ -354,6 +358,10 @@ impl IteratedGuard {
 
     pub fn holds_when_equal(&self) -> bool {
         self.holds_when_equal
+    }
+
+    pub(crate) fn value_operand(&self) -> MachineOperandView<'_> {
+        self.value.operand_view()
     }
 
     pub fn value(&self) -> &OldMachineTerm {

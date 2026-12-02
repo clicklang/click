@@ -217,7 +217,7 @@ fn nested_state_propositions_lower_with_small_frames_and_linear_visits() {
                     )),
                 },
                 operator: ComparisonOperator::Equal,
-                right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(7))),
+                right: SyntaxTerm::ProgramExpression(crate::kernel::program_expression::int32_literal(7)),
             };
             for depth in [4, 8, 16, 32] {
                 let mut proposition = atom();
@@ -644,7 +644,7 @@ fn an_exact_read_marks_only_its_outermost_read() {
         BTreeSet::new(),
         BTreeMap::new(),
     );
-    let zero = || Box::new(ProgramExpression::value(int32(0)));
+    let zero = || Box::new(crate::kernel::program_expression::int32_literal(0));
     // `pp[0]` and `pp[0][0]`, as C places.
     let inner =
         ProgramExpression::Index(Box::new(ProgramExpression::Variable("pp".into())), zero());

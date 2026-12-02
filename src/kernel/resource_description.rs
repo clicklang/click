@@ -194,13 +194,10 @@ impl ResourceDescription {
     pub fn with_population_arity(self, arity: usize) -> Result<Self, &'static str> {
         if arity < 2
             || self.arguments().len() != 1
-            || !matches!(
-                self.arguments()
-                    .get(0)
-                    .expect("argument index")
-                    .into_native(),
-                AlgebraicValue::Program(super::ProgramValue::Pointer(_))
-            )
+            || !self
+                .arguments()
+                .program_value(0)
+                .is_some_and(|value| value.pointer().is_some())
             || !self.resource_arguments().is_empty()
         {
             return Err("population authority supports R(anchor, _, ...) scopes");
@@ -260,6 +257,39 @@ mod tests {
     use crate::kernel::{ProgramType, ResourceFieldType, Variable, int32};
     use std::collections::BTreeSet;
     use std::hash::{Hash, Hasher};
+
+    #[test]
+    fn population_anchor_refuses_a_retained_machine_value_without_export() {
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, MachineBinaryOp, MachineIntegerType, StoredResourceField,
+            VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let operand = KernelTerm::variable(
+            crate::kernel::KernelType::Program(ProgramType::Int32),
+            Variable(938211),
+        );
+        let root = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [operand, KernelTerm::machine_word(format, 1)],
+        );
+        let field = StoredResourceField::from_program(root.clone().into());
+        let arguments = ResourceArguments::from_stored([field]);
+        let exports = KernelTermExport::machine_export_count();
+        let description = ResourceDescription::new(
+            "pool".into(),
+            arguments,
+            ResourceFieldSchema::new(vec![]).unwrap(),
+        );
+        assert_eq!(
+            description.with_population_arity(2).unwrap_err(),
+            "population authority supports R(anchor, _, ...) scopes"
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_machine_leaf());
+    }
 
     fn instance(identity: u64, family: &str, argument: u32, observed: u32) -> ResourceInstance {
         ResourceInstance::new(

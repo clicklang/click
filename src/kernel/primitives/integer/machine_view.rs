@@ -626,6 +626,7 @@ pub(crate) struct MachineMatchView<'a> {
 }
 pub(crate) struct MachineMatchArmView<'a> {
     pub(crate) variant: &'a str,
+    pub(crate) binding_names: &'a crate::kernel::BindingNames,
     pub(crate) bindings: std::borrow::Cow<'a, [AlgebraicValue]>,
     pub(crate) body: MachineOperandView<'a>,
 }
@@ -659,6 +660,16 @@ impl<'a> MachineOperandView<'a> {
             WrittenMachineLeaf::ThreadHandle(id) => Some(id),
             _ => None,
         }
+    }
+
+    pub(crate) fn names_slice_load(self, load: &Load) -> bool {
+        self.written_read_point()
+            .is_some_and(|(point, address, kind)| {
+                kind == LoadKind::SliceCount
+                    && point.read_key() == load.point().read_key()
+                    && point.written_read_key() == load.point().written_read_key()
+                    && address.shared().same_written_producer(load.cell().shared())
+            })
     }
 
     /// Only inspect the selected producer. Untagged calls and conditionals expose
@@ -812,6 +823,7 @@ impl<'a> MachineOperandView<'a> {
                         .iter()
                         .map(|arm| MachineMatchArmView {
                             variant: &arm.variant,
+                            binding_names: &arm.binding_names,
                             bindings: Cow::Borrowed(&arm.bindings),
                             body: Self::Old(&arm.body),
                         })
@@ -835,6 +847,7 @@ impl<'a> MachineOperandView<'a> {
                     .map(|(arm, body)| {
                         Some(MachineMatchArmView {
                             variant: &arm.variant,
+                            binding_names: &arm.binding_names,
                             bindings: Cow::Owned(arm.export_bindings(&mut export).ok()?),
                             body: Self::Shared(body),
                         })
@@ -1335,6 +1348,37 @@ impl<'a> MachineOperandView<'a> {
             },
             Self::Old(value) if is_machine_constant(value) => Some(value.clone()),
             _ => None,
+        }
+    }
+
+    /// Compare with the written endpoint constructed by the int32 segment
+    /// lowering, including its ordinary add-one reductions.
+    pub(crate) fn is_int32_successor_of(self, start: Self) -> bool {
+        let format = MachineIntegerType::Int32;
+        match start {
+            Self::Old(start) => {
+                let end = OldMachineTerm::add(start.clone(), OldMachineTerm::constant(1));
+                crate::kernel::machine_operand_syntax_cmp(self, MachineOperandView::Old(&end))
+                    .is_eq()
+            }
+            Self::Shared(start) => {
+                let children = [start.clone(), KernelTerm::machine_word(format, 1)];
+                let sum = KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Add,
+                    children.clone(),
+                );
+                let expected =
+                    crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
+                        &sum, &children,
+                    )
+                    .expect("int32 addition has a normalized result");
+                crate::kernel::machine_operand_syntax_cmp(
+                    self,
+                    MachineOperandView::Shared(&expected),
+                )
+                .is_eq()
+            }
         }
     }
 

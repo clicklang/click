@@ -109,12 +109,18 @@ fn symbolic_byte_read_consumer_refuses_ambiguous_suppliers_without_search() {
         let (((), work), persistent) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {
                 assert!(crate::kernel::resource_context_has_symbolic_range_read(
-                    &resources, &alias, &n, &facts,
+                    &resources,
+                    &alias,
+                    (&n).into(),
+                    &facts,
                 ));
                 // m <= n can validate a selected supplier, but cannot choose
                 // one by testing every range in an ambiguous start bucket.
                 assert!(!crate::kernel::resource_context_has_symbolic_range_read(
-                    &resources, &alias, &m, &facts,
+                    &resources,
+                    &alias,
+                    (&m).into(),
+                    &facts,
                 ));
             })
         });

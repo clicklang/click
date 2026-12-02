@@ -5120,8 +5120,8 @@ impl RecordedStates {
         let state = self
             .get(&ProgramPointSelector::ProgramPoint(point))
             .ok_or("`.allocation` names an allocation this proof has not executed yet")?;
-        let result_value = state.locals().get_native(&local);
-        let Some(ProgramValue::Pointer(result)) = result_value.as_deref() else {
+        let result_value = state.locals().get(&local);
+        let Some(result) = result_value.and_then(|value| value.pointer()) else {
             return Err("allocation result was not recorded at its exit".to_string());
         };
         state
@@ -5509,10 +5509,7 @@ impl RecordedStates {
             return;
         };
         let result = |state: &ExecutionState| {
-            let native = state.locals().get_native(local)?;
-            let ProgramValue::Pointer(value) = native.as_ref() else {
-                return None;
-            };
+            let value = state.locals().get(local)?.pointer()?;
             state
                 .memory()
                 .fresh_allocation_identity(value)

@@ -593,6 +593,9 @@ mod tests {
                 MemoryRange::new_with_element_width(base.clone(), 0u32.into(), n.clone(), width);
             let bytes = crate::kernel::memory_range_byte_count(0u32.into(), n.clone(), width);
             let smaller = crate::kernel::memory_range_byte_count(0u32.into(), k.clone(), width);
+            let captured = crate::kernel::KernelTermImport::default()
+                .machine(crate::kernel::MachineIntegerType::Int32, &bytes);
+            let captured = crate::kernel::MachineOperandView::Shared(&captured);
             for held in [
                 ResourceFact::view_memory(range.clone()),
                 ResourceFact::own_memory(range.clone()),
@@ -601,25 +604,34 @@ mod tests {
                     ResourceContext::new_with_equalities(&empty).unchecked_with_fact(held);
                 assert!(
                     crate::kernel::resource_context_has_symbolic_range_read(
-                        &resources, &alias, &bytes, &equal,
+                        &resources, &alias, captured, &equal,
                     ),
                     "exact byte footprint at width {width}"
                 );
                 assert!(
                     !crate::kernel::resource_context_has_symbolic_range_read(
-                        &resources, &alias, &bytes, &empty,
+                        &resources,
+                        &alias,
+                        (&bytes).into(),
+                        &empty,
                     ),
                     "sibling without alias evidence"
                 );
                 assert!(
                     crate::kernel::resource_context_has_symbolic_range_read(
-                        &resources, &alias, &smaller, &bounded,
+                        &resources,
+                        &alias,
+                        (&smaller).into(),
+                        &bounded,
                     ),
                     "selected supplier's bounds at width {width}"
                 );
                 assert!(
                     !crate::kernel::resource_context_has_symbolic_range_read(
-                        &resources, &alias, &smaller, &equal,
+                        &resources,
+                        &alias,
+                        (&smaller).into(),
+                        &equal,
                     ),
                     "missing bounds at width {width}"
                 );
@@ -629,7 +641,7 @@ mod tests {
             );
             assert!(
                 !crate::kernel::resource_context_has_symbolic_range_read(
-                    &zero, &alias, &bytes, &equal,
+                    &zero, &alias, captured, &equal,
                 ),
                 "zero quantity is not read authority"
             );

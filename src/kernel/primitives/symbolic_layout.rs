@@ -393,12 +393,26 @@ impl SymbolicLayoutName {
                 .any(|(_, extent)| matches!(extent, AccessExtent::Bytes(bytes) if *bytes > 0))
     }
 
+    pub(crate) fn size_expression(self) -> super::ProgramExpression {
+        crate::kernel::ProgramExpression::value(
+            crate::kernel::program_expression::layout_query_value(
+                self.entry().size_term.to_string(),
+            ),
+        )
+    }
+
     /// `sizeof(name)`.
     pub fn size_term(self) -> OldMachineTerm {
         OldMachineTerm::PureFunctionApplication {
             name: self.entry().size_term.to_string(),
             arguments: Vec::new(),
         }
+    }
+
+    pub(crate) fn offset_spec_expression(self, field: u32) -> super::SpecExpression {
+        super::SpecExpression::value(crate::kernel::program_expression::layout_query_value(
+            self.entry().offset_terms[field as usize].to_string(),
+        ))
     }
 
     /// `offsetof(name, field)`.

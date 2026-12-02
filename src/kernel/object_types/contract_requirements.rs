@@ -1,7 +1,7 @@
 //! Declaration-only nominal requirements. This never examines a C body or proof.
 use super::*;
 use crate::kernel::spec::walk::{SpecNode, Visit, WalkBudget, walk_spec};
-use crate::kernel::{bits32_constant, uint64_constant};
+use crate::kernel::uint64_constant;
 
 type Origins = Option<Arc<Origin>>;
 enum Origin {
