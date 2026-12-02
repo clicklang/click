@@ -86,10 +86,7 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
 #[test]
 fn stored_binary_values_keep_the_operation_format_and_the_written_bits_of_each_leaf() {
     let _session = VerificationSession::enter();
-    let literal = OldMachineTerm::Constant {
-        format: MachineIntegerType::UInt8,
-        bits: 0x101,
-    };
+    let literal = OldMachineTerm::literal_word(MachineIntegerType::UInt8, 0x101);
     let variable = OldMachineTerm::Variable(Variable(997551));
     for [left, right] in [[literal.clone(), variable.clone()], [variable, literal]] {
         let word = OldMachineTerm::Binary {
