@@ -11363,8 +11363,8 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
             .with_application_count(&application);
     let mut labels = crate::surface::proof_diagnostics::render::MemoryStateLabels::default();
     labels.fallback_slice_name(&slice, Some("before".into()), "buffer".into());
-    let text = crate::surface::proof_diagnostics::render::render_program_value_labeled(
-        &ProgramValue::Pointer(slice.clone()),
+    let text = crate::surface::proof_diagnostics::render::source_stored_value(
+        &ProgramValue::Pointer(slice.clone()).into(),
         &mut labels,
     );
     assert!(

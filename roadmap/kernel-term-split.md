@@ -1338,6 +1338,20 @@ points sharing a memory, load kind and cold native output.
 [Proof outcomes](https://github.com/clicklang/click/pull/5047),
 [combined floating-read checks](https://github.com/clicklang/click/pull/5039#issuecomment-7337373198)
 
+A recorded population count takes its value from the evaluation at the named
+state after checking the path's obligations. A function-pointer load trace takes
+the produced local from the accepted step and retains the address evaluated in
+its entry state. Specification subobjects retain a selected pointer read while
+replacing the bounds. Wide pointer arithmetic reports its thin-pointer
+requirement before reading the slice count.
+
+Accepted index arithmetic in `evaluate_spec_pointer_offset_paths_in` still
+passes the index to `eval::pointer_index_term`, which promotes it into a
+written word. Narrow indices then pass through `canonicalized_offset_index_term`
+before `Address::offset_by_typed_elements` builds the address. Replacing
+this interface must keep narrow signed promotion, wide unsigned scaling and
+the scalar read versions selected for a narrow index.
+
 The slice-entry span and coverage expose two downstream dependencies.
 Filing the slice local reaches the native pointer through `held_address_base`.
 Indexing its comparison reaches the written operands through

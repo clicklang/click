@@ -1848,8 +1848,8 @@ fn trace_function_pointer_load(
     let StatementOutcome::Normal(after) = outcome else {
         return None;
     };
-    let value = after.scalar_local_value(name)?;
-    let (address, _) = crate::kernel::program_evaluate_speprogram_expression_at_state(
+    let value = after.retained_scalar_local_value(name)?;
+    let path = crate::kernel::evaluate_speprogram_expression_path(
         state,
         &crate::kernel::SpecExpression::ProgramExpression(pointer.as_ref().clone()),
         None,
@@ -1858,8 +1858,8 @@ fn trace_function_pointer_load(
     .ok()?;
     Some(crate::surface::proof_trace::TraceLoad {
         target: name.to_string(),
-        value,
-        address,
+        value: value.into(),
+        address: path.value.into(),
         memory: crate::kernel::intern_memory_ref(state.memory()),
     })
 }

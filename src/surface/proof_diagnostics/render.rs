@@ -1693,14 +1693,6 @@ pub(in crate::surface) fn render_machine_word(
     surface::source_machine_word(word, format, &mut MemoryStateLabels::naming(binding))
 }
 
-/// One C value in source syntax, under the report's labels.
-pub(crate) fn render_program_value_labeled(
-    value: &crate::kernel::ProgramValue,
-    labels: &mut MemoryStateLabels,
-) -> String {
-    surface::source_value(value, labels)
-}
-
 /// Render `left operator right` under one set of labels, so two distinct
 /// unnamed values on the two sides are told apart and one value read on both
 /// sides keeps one name. Rendering each side on its own restarts the labels

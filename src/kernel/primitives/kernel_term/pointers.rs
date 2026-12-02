@@ -93,7 +93,6 @@ impl KernelArrayObject {
     pub(crate) fn with_owner(&self, owner: Option<SharedAddress>) -> Self {
         Self::from_parts(self.is_known(), self.bounds().cloned(), owner)
     }
-    #[cfg(test)]
     pub(crate) fn with_bounds(&self, bounds: Option<KernelSubobjectBounds>) -> Self {
         Self::from_parts(true, bounds, self.owner().cloned())
     }
@@ -224,6 +223,13 @@ impl SharedPointer {
         written::check_retyping(old.program_type, program_type);
         let mut value = old.clone();
         value.program_type = program_type;
+        Self::new(value)
+    }
+    pub(in crate::kernel) fn with_subobject_width(&self, width: u32) -> Self {
+        let mut value = self.node().clone();
+        let bounds =
+            KernelSubobjectBounds::new(value.address.clone(), KernelTerm::int32_literal(width));
+        value.array = value.array.with_bounds(Some(bounds));
         Self::new(value)
     }
     /// Whether an existing source binding retains this complete payload.
