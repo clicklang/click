@@ -529,6 +529,8 @@ impl StoredMemoryValue {
                             | KernelTermNode::IntegerToMachine { .. }
                             | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::FloatRead(_)
+                            | KernelTermNode::FloatCall(_)
+                            | KernelTermNode::FloatConvert { .. }
                     )
             }
             StoredProgramPayload::PointerInteger { .. } => true,
@@ -1704,6 +1706,9 @@ impl StoredProgramPayload {
         let ExecutionValue::Native(value) = value else {
             return Self::Value(value);
         };
+        if FloatOperandView::from_value(&value).is_some() {
+            return Self::new(value.into());
+        }
         let value = match value {
             ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
             value => value,
@@ -1751,6 +1756,17 @@ impl StoredProgramPayload {
                 }
                 OldMachineTerm::RetainedLiteral(_) | OldMachineTerm::RetainedVariable(_) => {
                     KernelTermImport::default().float(format, word)
+                }
+                OldMachineTerm::ClickFunctionApplication { .. }
+                | OldMachineTerm::AlgebraicMatch { .. } => {
+                    KernelTermImport::for_exact_field_inputs().float(format, word)
+                }
+                OldMachineTerm::PureFunctionApplication { .. }
+                    if FloatOperandView::Native(format, word)
+                        .conversion()
+                        .is_some() =>
+                {
+                    KernelTermImport::for_exact_field_inputs().float(format, word)
                 }
                 _ => return Self::Value(native.into()),
             };

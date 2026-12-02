@@ -1256,6 +1256,12 @@ binding declarations. A sibling memory branch can advance without changing the
 binding names that another branch raises from an equal memory key.
 [PR 5059](https://github.com/clicklang/click/pull/5059)
 
+Stored floating calls, matches and recognized conversions use retained
+producers in locals and memory cells. Equal keys keep each branch's argument
+or operand read points. Captured machine calls also build their keys from
+their selected argument slots and keep the complete written call cold until
+explicit output is requested.
+
 A native arithmetic lookup uses the retained typed import to check a
 fingerprint match. Signed and unsigned probes reuse the same written syntax
 within one verification session.

@@ -273,6 +273,19 @@ impl ArgumentKey {
     }
 }
 impl ScalarStorageKey {
+    pub(super) fn captured_call(application: &SharedPureApplication) -> Self {
+        let keys = (0..application.arity())
+            .map(|index| {
+                if let Some(value) = application.written_scalar_argument(index) {
+                    ArgumentKey::Program(value.storage_key().clone())
+                } else {
+                    ArgumentKey::native(application.argument(index))
+                }
+            })
+            .collect();
+        Self::new(ScalarShape::Call(application.name().into(), keys))
+    }
+
     pub(super) fn written_rank(&self) -> u8 {
         self.0.shape.rank()
     }

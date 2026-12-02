@@ -1183,6 +1183,13 @@ impl Interner {
 }
 
 impl KernelTerm {
+    pub(in crate::kernel) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
+        match self.0.machine_leaf.0.get()? {
+            MachineLeaf::Application(application) => Some(application),
+            _ => None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn downgrade(&self) -> WeakKernelTerm {
         WeakKernelTerm(Arc::downgrade(&self.0))
