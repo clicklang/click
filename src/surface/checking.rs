@@ -385,7 +385,7 @@ pub(super) fn evaluate_witness_tactic_value(
     assumptions: &PureFactContext,
     spec_definitions: SpecDefinitions<'_>,
     recorded_states: &RecordedStates,
-) -> Result<ProgramValue, ClickError> {
+) -> Result<crate::kernel::ExecutionValue, ClickError> {
     let mut active_functions = BTreeSet::new();
     let value = evaluate_contract_expression_with_environment(
         contract_environment.values,
@@ -408,7 +408,7 @@ pub(super) fn evaluate_witness_tactic_value(
 }
 
 pub(super) fn apply_witness_tactic(
-    witness_value: ProgramValue,
+    witness_value: crate::kernel::ExecutionValue,
     goal: Proposition,
     claim_label: &str,
     path_index: usize,
@@ -425,120 +425,52 @@ pub(super) fn apply_witness_tactic(
             "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: goal is not an existential proposition"
         )));
     };
-    let expected = match &sort {
-        sort if sort.machine_integer_type().is_some() => {
-            Some(sort.machine_integer_type().unwrap().program_type())
-        }
-        Sort::ProgramPointer(interface_type) | Sort::ProgramObjectPointer(interface_type, _) => {
-            Some(*interface_type)
-        }
-        _ => None,
-    };
-    if let Some(expected) = expected
-        && !expected.accepts(&witness_value)
-    {
-        let actual = match witness_value.numeric_value() {
-            ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-            ProgramValue::Parameter(_) => witness_value.program_type(),
-            ProgramValue::Void => ProgramType::Void,
-            ProgramValue::Bool(_) => ProgramType::Bool,
-            ProgramValue::Int8(_) => ProgramType::Int8,
-            ProgramValue::Int16(_) => ProgramType::Int16,
-            ProgramValue::Int32(_) => ProgramType::Int32,
-            ProgramValue::UInt8(_) => ProgramType::UInt8,
-            ProgramValue::UInt16(_) => ProgramType::UInt16,
-            ProgramValue::UInt32(_) => ProgramType::UInt32,
-            ProgramValue::Int64(_) => ProgramType::Int64,
-            ProgramValue::UInt64(_) => ProgramType::UInt64,
-            ProgramValue::Int128(_) => ProgramType::Int128,
-            ProgramValue::UInt128(_) => ProgramType::UInt128,
-            ProgramValue::Float32(_) => ProgramType::Float32,
-            ProgramValue::Float64(_) => ProgramType::Float64,
-            ProgramValue::Pointer(pointer) => pointer.program_type(),
-        };
-        return Err(ClickError::new(format!(
+    let wrong_type = |expected, actual| {
+        ClickError::new(format!(
             "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: witness `{}` has the wrong type: expected {}, got {}",
             name,
             describe_interface_type(super::generics::interface_type_from_program_type(expected)),
             describe_interface_type(super::generics::interface_type_from_program_type(actual)),
-        )));
-    }
-
-    if let Sort::ProgramObjectPointer(ty, class) = &sort
-        && !crate::kernel::AlgebraicValueType::ObjectPointer(*ty, class.clone())
-            .accepts_program_value(&witness_value)
-    {
-        return Err(ClickError::new(
-            "pointer witness lacks the required original object class",
+        ))
+    };
+    if let Some(format) = sort.machine_integer_type() {
+        let numeric = crate::kernel::RetainedProgramValue::from(witness_value).numeric_value();
+        let expected = format.program_type();
+        let actual = numeric.program_type();
+        let Some((carrier, word)) = numeric.value().written_machine() else {
+            return Err(wrong_type(expected, actual));
+        };
+        if carrier != format || format.format().bits() == 128 && !format.accepts_wide_operand(word)
+        {
+            return Err(wrong_type(expected, actual));
+        }
+        let witness = crate::kernel::StoredMachineTerm::from_value(numeric.into_value())
+            .expect("checked machine witness");
+        return Ok(substitute_int32_variable_in_proposition(
+            &body, *var, witness,
         ));
     }
-    let result = match (sort, witness_value) {
-        (sort, value) if sort.machine_integer_type().is_some() => {
-            let value = match value {
-                crate::kernel::integer_c_value!(v) => v,
-                _ => unreachable!("witness type was checked above"),
-            };
-            substitute_int32_variable_in_proposition(&body, *var, value)
+    if let Sort::ProgramPointer(expected) | Sort::ProgramObjectPointer(expected, _) = &sort {
+        let Some(pointer) = witness_value.pointer() else {
+            return Err(wrong_type(*expected, witness_value.program_type()));
+        };
+        let value = ProgramValue::Pointer(pointer.clone());
+        if !expected.accepts(&value) {
+            return Err(wrong_type(*expected, pointer.program_type()));
         }
-        (
-            Sort::ProgramPointer(expected) | Sort::ProgramObjectPointer(expected, _),
-            ProgramValue::Pointer(pointer),
-        ) if expected.accepts(&ProgramValue::Pointer(pointer.clone())) => {
-            crate::kernel::substitute_pointer_value_in_proposition(&body, *var, &pointer)
-                .map_err(ClickError::new)?
+        if let Sort::ProgramObjectPointer(ty, class) = &sort
+            && !crate::kernel::AlgebraicValueType::ObjectPointer(*ty, class.clone())
+                .accepts_program_value(&value)
+        {
+            return Err(ClickError::new(
+                "pointer witness lacks the required original object class",
+            ));
         }
-        _ => {
-            return Err(ClickError::new(format!(
-                "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: unsupported existential witness sort for `{}`",
-                name
-            )));
-        }
-    };
-    Ok(result)
-}
-
-#[allow(clippy::too_many_arguments)]
-pub(super) fn comparison_condition(
-    actual: OldMachineTerm,
-    operator: ComparisonOperator,
-    expected: OldMachineTerm,
-    unsigned: bool,
-) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
-    match operator {
-        ComparisonOperator::Equal => Some((bitvector32_equal(actual, expected), true)),
-        ComparisonOperator::NotEqual => Some((bitvector32_equal(actual, expected), false)),
-        ComparisonOperator::LessThan => Some((
-            if unsigned {
-                StoredConditionTerm::unsigned_less_than(actual, expected)
-            } else {
-                signed_less_than(actual, expected)
-            },
-            true,
-        )),
-        ComparisonOperator::LessEqual => Some((
-            if unsigned {
-                StoredConditionTerm::unsigned_less_equal(actual, expected)
-            } else {
-                signed_less_equal(actual, expected)
-            },
-            true,
-        )),
-        ComparisonOperator::GreaterThan => Some((
-            if unsigned {
-                StoredConditionTerm::unsigned_greater_than(actual, expected)
-            } else {
-                signed_greater_than(actual, expected)
-            },
-            true,
-        )),
-        ComparisonOperator::GreaterEqual => Some((
-            if unsigned {
-                StoredConditionTerm::unsigned_greater_equal(actual, expected)
-            } else {
-                signed_greater_equal(actual, expected)
-            },
-            true,
-        )),
-        ComparisonOperator::In => None,
+        return crate::kernel::substitute_pointer_value_in_proposition(&body, *var, pointer)
+            .map_err(ClickError::new);
     }
+    Err(ClickError::new(format!(
+        "`witness` failed for `{claim_label}` path {path_index}, tactic {tactic_index}: unsupported existential witness sort for `{}`",
+        name
+    )))
 }

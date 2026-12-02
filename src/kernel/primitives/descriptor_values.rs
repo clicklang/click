@@ -346,6 +346,13 @@ impl StoredProgramValue {
         self.0.producer_root()
     }
 
+    pub(crate) fn pointer(&self) -> Option<&Pointer> {
+        if MachineIntegerType::from_program_type(self.program_type()).is_some() {
+            return None;
+        }
+        self.value().pointer()
+    }
+
     pub(crate) fn machine_literal(&self) -> Option<MachineIntegerConstant> {
         if let Some(leaf) = self.0.written_machine_leaf() {
             let WrittenMachineLeaf::Literal(format, bits) = leaf else {

@@ -2963,10 +2963,10 @@ fn synthesize_surface_atomic_proposition(
         // Type evidence about a pointer is `is_a<T>(p)`. Its class is the one
         // the pointer's evidence carries, and names this exact fact.
         if crate::kernel::is_object_type_predicate_name(name) {
-            let [argument] = kernel_arguments.as_slice() else {
+            let [Term::ProgramValue(argument)] = kernel_arguments.as_slice() else {
                 return None;
             };
-            let Some(ProgramValue::Pointer(pointer)) = argument.program_value_native() else {
+            let Some(pointer) = argument.pointer() else {
                 return None;
             };
             let class = pointer.object_class()?;
@@ -2991,16 +2991,10 @@ fn synthesize_surface_atomic_proposition(
         while index < kernel_arguments.len() {
             match &kernel_arguments[index] {
                 Term::ArrayReadPoint(point) => {
-                    let Some(term_source_0 @ Term::ProgramValue(_)) =
-                        kernel_arguments.get(index + 1)
-                    else {
+                    let Term::ProgramValue(value) = kernel_arguments.get(index + 1)? else {
                         return None;
                     };
-                    let (Some(ProgramValue::Pointer(pointer)),) =
-                        (term_source_0.program_value_native(),)
-                    else {
-                        return None;
-                    };
+                    let pointer = value.pointer()?;
                     call_arguments.push(synthesize_at_read_origin(point, state, |selected| {
                         synthesize_surface_pointer_expression(
                             pointer,
@@ -3011,38 +3005,33 @@ fn synthesize_surface_atomic_proposition(
                     })?);
                     index += 2;
                 }
-                term_source_0 @ Term::ProgramValue(_)
-                    if let Some(ProgramValue::Pointer(pointer)) =
-                        term_source_0.program_value_native() =>
-                {
-                    call_arguments.push(synthesize_surface_pointer_expression(
-                        pointer,
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )?);
-                    index += 1;
-                }
-                term_source_0 @ Term::ProgramValue(_)
-                    if let Some(
-                        ProgramValue::Int8(value)
-                        | ProgramValue::UInt8(value)
-                        | ProgramValue::Int16(value)
-                        | ProgramValue::UInt16(value)
-                        | ProgramValue::Int32(value)
-                        | ProgramValue::UInt32(value)
-                        | ProgramValue::Int64(value)
-                        | ProgramValue::UInt64(value)
-                        | ProgramValue::Int128(value)
-                        | ProgramValue::UInt128(value),
-                    ) = term_source_0.program_value_native() =>
-                {
-                    call_arguments.push(synthesize_surface_bitvector(
-                        value,
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )?);
+                Term::ProgramValue(value) => {
+                    let expression = if let Some(pointer) = value.pointer() {
+                        synthesize_surface_pointer_expression(
+                            pointer,
+                            parameter_binding,
+                            state,
+                            bound_variables,
+                        )?
+                    } else {
+                        MachineIntegerType::from_program_type(value.program_type())?;
+                        if let Some(root) = value.producer_root() {
+                            raise_kernel_term(&root, parameter_binding, state, bound_variables)?
+                        } else {
+                            let (_, MachineOperandView::Old(word)) =
+                                value.value().written_machine()?
+                            else {
+                                return None;
+                            };
+                            synthesize_surface_bitvector(
+                                word,
+                                parameter_binding,
+                                state,
+                                bound_variables,
+                            )?
+                        }
+                    };
+                    call_arguments.push(expression);
                     index += 1;
                 }
                 _ => return None,

@@ -3130,9 +3130,8 @@ fn describe_assembly_body_fact_source(
         .bindings
         .iter()
         .filter_map(|(name, value)| {
-            let value = crate::surface::proof_diagnostics::render::render_program_value_labeled(
-                value, labels,
-            );
+            let value =
+                crate::surface::proof_diagnostics::render::source_stored_value(value, labels);
             (value != *name).then(|| format!("{name} = {value}"))
         })
         .collect::<Vec<_>>();
@@ -9294,6 +9293,29 @@ mod assembly_fact_tests {
     use super::*;
 
     #[test]
+    fn refused_assembly_names_the_captured_machine_binding() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let root = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::UInt32),
+            "assembly_count".into(),
+            vec![],
+        );
+        let source = crate::kernel::ResourceBodyFactSource {
+            spelling: "count == 0u32".into(),
+            bindings: vec![("count".into(), ExecutionValue::Shared(root.clone()).into())],
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let text = describe_assembly_body_fact_source(
+            &source,
+            &mut crate::surface::proof_diagnostics::render::MemoryStateLabels::ambient(),
+        );
+        assert!(text.contains("count = assembly_count()"), "{text}");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
     fn a_folded_false_body_fact_keeps_its_clause_and_call_bindings() {
         let parsed = syntax::parse_function("void caller(int32* actual) {}").unwrap();
         let pointer = ProgramValue::pointer(Address::symbolic(Variable(985_410)));
@@ -9310,7 +9332,7 @@ mod assembly_fact_tests {
             )),
             source: Some(Box::new(crate::kernel::ResourceBodyFactSource {
                 spelling: "*formal == 0".into(),
-                bindings: vec![("formal".into(), pointer)],
+                bindings: vec![("formal".into(), pointer.into())],
             })),
         };
         let full = describe_unestablished_assembly_fact(&error, &[], &[], binding, &[]).unwrap();

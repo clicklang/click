@@ -6828,7 +6828,9 @@ pub fn checked_owned_resource_count_lower_bound(
     if !state.resources().satisfies_fact(owned, assumptions) {
         return None;
     }
-    let quantity = owned.owned_quantity_term()?;
+    let ResourceFact::Own(_, quantity) = owned else {
+        return None;
+    };
     let (name, arguments) = match owned.resource() {
         Resource::Footprint(_) | Resource::Parameter(_) | Resource::Emp | Resource::Star(_) => {
             return None;
@@ -6848,14 +6850,8 @@ pub fn checked_owned_resource_count_lower_bound(
     };
     let mut checked_facts = assumptions.clone();
     let count = {
-        let arguments = arguments
-            .iter()
-            .map(|argument| match argument {
-                crate::kernel::ResourceFieldValue::Program(value) => {
-                    Some(Some(SpecExpression::value(value.clone())))
-                }
-                _ => None,
-            })
+        let arguments = (0..arguments.len())
+            .map(|index| Some(Some(SpecExpression::value(arguments.program_value(index)?))))
             .collect::<Option<Vec<_>>>()?;
         let expression = SpecExpression::CountedResourceCount {
             name: name.clone(),
@@ -6880,20 +6876,16 @@ pub fn checked_owned_resource_count_lower_bound(
         for fact in &path.facts {
             checked_facts = checked_facts.assume_proposition(fact.proposition().clone());
         }
-        let native = path.value.native();
-        let ProgramValue::Int32(value) = native.as_ref() else {
+        let (MachineIntegerType::Int32, count) = path.value.written_machine()? else {
             return None;
         };
-        value.clone()
+        KernelTerm::retained_machine_operand(MachineIntegerType::Int32, count)
     };
     let conclusion = Proposition::condition_is(
         crate::kernel::machine_integer::comparison::stored_logical_comparison(
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
-            [
-                MachineOperandView::Old(quantity),
-                MachineOperandView::Old(&count),
-            ],
+            [quantity.operand_view(), MachineOperandView::Shared(&count)],
             false,
         ),
         true,
@@ -6902,7 +6894,18 @@ pub fn checked_owned_resource_count_lower_bound(
         && !PureFactContext::settles_exactly(&checked_facts, &conclusion)
     {
         let reversed = Proposition::condition_is(
-            StoredConditionTerm::signed_int32_at_least(&count, quantity),
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::GreaterEqual,
+                [
+                    count,
+                    KernelTerm::retained_machine_operand(
+                        MachineIntegerType::Int32,
+                        quantity.operand_view(),
+                    ),
+                ],
+            ))
+            .expect("signed count bound"),
             true,
         );
         if !checked_facts.proves_exact(&reversed) {
@@ -6913,16 +6916,25 @@ pub fn checked_owned_resource_count_lower_bound(
 }
 
 pub(super) fn owned_quantity_nonnegative_claim(owned: &ResourceFact) -> Option<Proposition> {
-    let quantity = owned.owned_quantity_term()?;
-    let condition = crate::kernel::machine_integer::comparison::stored_logical_comparison(
-        MachineIntegerType::Int32,
-        CompareRelation::LessEqual,
-        [
-            MachineOperandView::Old(&OldMachineTerm::constant(0)),
-            MachineOperandView::Old(quantity),
-        ],
-        false,
-    );
+    let ResourceFact::Own(_, quantity) = owned else {
+        return None;
+    };
+    let zero = OldMachineTerm::constant(0);
+    let operands = [MachineOperandView::Old(&zero), quantity.operand_view()];
+    let format = MachineIntegerType::Int32;
+    let relation = CompareRelation::LessEqual;
+    // A checked call is opaque to the signed order. Keep that exact call
+    // in the fact a proof replays, including its written arguments.
+    let condition = if quantity
+        .root()
+        .is_some_and(|root| matches!(root.node(), KernelTermNode::Call { .. }))
+    {
+        StoredConditionTerm::written_machine_comparison(format, relation, operands)
+    } else {
+        crate::kernel::machine_integer::comparison::stored_logical_comparison(
+            format, relation, operands, false,
+        )
+    };
     Some(Proposition::condition_is(condition, true))
 }
 
@@ -7057,6 +7069,15 @@ pub fn prove_population_member_count_zero(
     arguments: &[ProgramValue],
     assumptions: &PureFactContext,
 ) -> Option<Theorem> {
+    population_member_count_zero(state, name, arguments, assumptions)
+}
+
+pub(crate) fn population_member_count_zero(
+    state: &ExecutionState,
+    name: &str,
+    arguments: &[impl crate::kernel::functions::ContractArgumentValue],
+    assumptions: &PureFactContext,
+) -> Option<Theorem> {
     if arguments.len() < 2 {
         return None;
     }
@@ -7080,32 +7101,35 @@ pub fn prove_population_member_count_zero(
         }) {
             return None;
         }
-        let native = path.value.native();
-        let ProgramValue::Int32(value) = native.as_ref() else {
+        let (MachineIntegerType::Int32, operand) = path.value.written_machine()? else {
             return None;
         };
-        Some(value.clone())
+        Some(
+            crate::kernel::machine_integer::comparison::stored_logical_comparison(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    operand,
+                    MachineOperandView::Shared(&KernelTerm::int32_literal(0)),
+                ],
+                false,
+            ),
+        )
     };
     let member = count(
         arguments
             .iter()
-            .map(|argument| Some(SpecExpression::value(argument.clone())))
+            .map(|argument| Some(SpecExpression::value(argument.execution_value())))
             .collect(),
     )?;
     let total = count(
-        std::iter::once(Some(SpecExpression::value(arguments[0].clone())))
+        std::iter::once(Some(SpecExpression::value(arguments[0].execution_value())))
             .chain(arguments[1..].iter().map(|_| None))
             .collect(),
     )?;
     Some(implication(
-        [Proposition::condition_is(
-            StoredConditionTerm::int32_equal(total, OldMachineTerm::constant(0)),
-            true,
-        )],
-        Proposition::condition_is(
-            StoredConditionTerm::int32_equal(member, OldMachineTerm::constant(0)),
-            true,
-        ),
+        [Proposition::condition_is(total, true)],
+        Proposition::condition_is(member, true),
     ))
 }
 
@@ -9098,6 +9122,33 @@ mod retained_fold_law_tests {
 mod retained_lowering_result_tests {
     use super::*;
     use crate::kernel::{ExecutionValue, KernelTermExport, KernelType, VerificationSession};
+
+    #[test]
+    fn owned_quantity_claim_keeps_its_captured_count() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let count = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::Int32),
+            "captured_quantity".into(),
+            vec![],
+        );
+        let quantity = StoredMachineTerm::from_root(count.clone()).unwrap();
+        let owned = ResourceFact::own_quantity_stored(
+            ResourceFact::own_token("ticket".into(), vec![])
+                .resource()
+                .clone(),
+            quantity,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let claim = owned_quantity_nonnegative_claim(&owned).expect("owned count");
+        let Proposition::ConditionIs(condition, true) = claim else {
+            panic!("nonnegative claim")
+        };
+        assert!(matches!(condition.operand_view().comparison(),
+            Some((MachineIntegerType::Int32, CompareRelation::LessEqual, [_, MachineOperandView::Shared(root)])) if root == &count));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!count.has_cached_native_argument());
+        assert!(owned_quantity_nonnegative_claim(&ResourceFact::View(Resource::Emp)).is_none());
+    }
 
     #[test]
     fn common_lowering_result_keeps_typed_root_and_scoped_obligations() {
