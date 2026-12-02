@@ -501,12 +501,19 @@ pub(super) fn common_variables(
                         leaf_variables.insert(*variable);
                     }
                 }
-                KernelType::Program(_) => collect_machine_leaf(
-                    &OldMachineTerm::Variable(*variable),
-                    mode,
-                    &mut leaf_variables,
-                    &mut SeenTerms::default(),
-                ),
+                KernelType::Program(_) => match mode {
+                    FoldVariableRead::ExpressionFree => {
+                        collect_machine_variable(variable, &mut leaf_variables);
+                    }
+                    FoldVariableRead::MachineCapture => collect_machine_capture_variable(
+                        variable,
+                        &mut leaf_variables,
+                        &mut SeenTerms::default(),
+                    ),
+                    FoldVariableRead::IntegerFree
+                    | FoldVariableRead::IntegerBinders
+                    | FoldVariableRead::MachineBinders => {}
+                },
                 KernelType::Algebraic(_) => {
                     if mode == FoldVariableRead::ExpressionFree && collecting_connection_variables()
                     {
@@ -832,6 +839,7 @@ mod tests {
             4,
             &observed.program_point(),
         );
+        let typed_load = KernelTerm::variable(KernelType::Program(ProgramType::Int32), load);
         let native = [
             OldMachineTerm::Variable(load),
             OldMachineTerm::read_named(
@@ -903,6 +911,19 @@ mod tests {
                         assert!(!expected.contains(&state));
                     } else {
                         assert!(expected.is_empty());
+                    }
+                    if registered {
+                        let from_variable = variables_in_scope(connections, frame, |variables| {
+                            variables.extend(
+                                common_variables(&typed_load, mode, &mut Default::default())
+                                    .iter()
+                                    .copied(),
+                            );
+                        });
+                        assert_eq!(
+                            from_variable, expected,
+                            "typed registered load, mode={mode:?}"
+                        );
                     }
                     let actual = condition_variables_in_scope(
                         BooleanOperandView::Shared(root),

@@ -3913,6 +3913,19 @@ fn collect_machine_capture_variables_seen(
     }
 }
 
+fn collect_machine_capture_variable(
+    variable: &Variable,
+    variables: &mut BTreeSet<Variable>,
+    seen: &mut SeenTerms,
+) {
+    variables.insert(*variable);
+    if crate::kernel::is_load_variable(variable)
+        && let Some((_, pointer)) = crate::kernel::eval::registered_load_for_variable(variable)
+    {
+        collect_pointer_capture_variables(&pointer, variables, seen);
+    }
+}
+
 fn collect_bitvector_capture_variables_seen(
     term: &OldMachineTerm,
     variables: &mut BTreeSet<Variable>,
@@ -3925,13 +3938,7 @@ fn collect_bitvector_capture_variables_seen(
         OldMachineTerm::SharedLeaf(_) => {}
         OldMachineTerm::RetainedLiteral(_) => {}
         OldMachineTerm::Variable(variable) => {
-            variables.insert(*variable);
-            if crate::kernel::is_load_variable(variable)
-                && let Some((_, pointer)) =
-                    crate::kernel::eval::registered_load_for_variable(variable)
-            {
-                collect_pointer_capture_variables(&pointer, variables, integer_seen);
-            }
+            collect_machine_capture_variable(variable, variables, integer_seen);
         }
         OldMachineTerm::FloatArithmetic(operation) => {
             for operand in operation.written_operands() {

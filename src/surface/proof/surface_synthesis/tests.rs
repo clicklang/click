@@ -9988,6 +9988,114 @@ fn call_capture_names_the_selected_result_at_its_declared_type() {
 }
 
 #[test]
+fn floating_call_capture_names_only_the_selected_read() {
+    use crate::kernel::{
+        ExecutionValue, KernelFloatType, KernelTerm, KernelTermNode, LocalBindingId,
+        LocalFunctionId, RetainedProgramValue, SpecPoint, StoredExecutionValue,
+    };
+    use crate::languages::interface::ImportedFunction;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    for (format, interface) in [
+        (KernelFloatType::Float32, InterfaceType::Float32),
+        (KernelFloatType::Float64, InterfaceType::Float64),
+    ] {
+        let ty = format.program_type();
+        let capture = LocalBindingId::temporary(LocalFunctionId::new(None, "f".into()), 0);
+        capture.initialize_program_type(ty);
+        let capture = crate::kernel::BindingName::from(capture);
+        let (call, result) = crate::kernel::program_call_value(0, "get", Vec::new());
+        let function = ImportedFunction::external(interface, "f".into(), Vec::new())
+            .with_prelowered_kernel_function(crate::kernel::program_function(
+                ty,
+                "f",
+                Vec::new(),
+                crate::kernel::program_seq(call, crate::kernel::program_assign(&capture, result)),
+            ));
+        let layout = crate::surface::lowering::SourceExecutionLayout::for_function(&function)
+            .expect("call capture layout");
+        let mut points = RecordedStates::new().with_source_layout(layout);
+        let first = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("floating-capture-cell", 8));
+        let second = first.clone().begin_function_entry_memory();
+        assert_eq!(first.memory(), second.memory());
+        let cell = Address::new(
+            AddressBase::Concrete("floating-capture-cell".into()),
+            AddressOffset::constant(0),
+        );
+        let read = SpecExpression::MemoryLoad {
+            point: SpecPoint::Current,
+            pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
+                cell.clone(),
+                ty.pointer_to().unwrap(),
+            ))),
+            value_type: ty,
+            exact: true,
+        };
+        let [selected, other] = [&first, &second].map(|state| {
+            let (value, _) = crate::kernel::evaluate_checked_resource_value(
+                state,
+                &read,
+                None,
+                &PureFactContext::new(),
+            )
+            .expect("exact checked float read");
+            value.shared().expect("retained read").clone()
+        });
+        assert_ne!(selected, other);
+        let KernelTermNode::FloatRead(descriptor) = selected.node() else {
+            panic!("a floating read");
+        };
+        let (point, _) = descriptor.parts();
+        let stored = |root| StoredExecutionValue::from(ExecutionValue::Shared(root));
+        let captured = stored(selected.clone());
+        let wrong_point = stored(other.clone());
+        let wrong_cell = stored(KernelTerm::float_read(
+            format,
+            point.clone(),
+            Address::null().shared().clone(),
+        ));
+        let wrong_kind = match format {
+            KernelFloatType::Float32 => crate::kernel::LoadKind::Float64,
+            KernelFloatType::Float64 => crate::kernel::LoadKind::Float32,
+        };
+        let wrong_kind = StoredExecutionValue::from(format.value(OldMachineTerm::read_named(
+            point.clone(),
+            cell.clone(),
+            wrong_kind,
+        )));
+        let expected = SyntaxTerm::RegionResult(CodeRegionRef::Path(vec![SourcePathStep::Call(
+            "get".into(),
+            0,
+        )]));
+
+        for recorded in [
+            RetainedProgramValue::from(ExecutionValue::Shared(selected.clone())),
+            RetainedProgramValue::from(format.value(OldMachineTerm::read_named(
+                point.clone(),
+                cell,
+                format.load_kind(),
+            ))),
+        ] {
+            points.record_retained_call_result(0, Some(recorded));
+            assert_eq!(
+                points.call_capture_expression(&capture, &captured, None),
+                Some(expected.clone())
+            );
+            for other in [&wrong_point, &wrong_cell, &wrong_kind] {
+                assert!(
+                    points
+                        .call_capture_expression(&capture, other, None)
+                        .is_none()
+                );
+            }
+            assert!(!selected.has_cached_native_argument());
+            assert!(!other.has_cached_native_argument());
+        }
+    }
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
 fn widening_casts_in_conditionals_round_trip_after_rewrite() {

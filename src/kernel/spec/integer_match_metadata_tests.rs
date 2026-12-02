@@ -93,3 +93,50 @@ fn binder_elimination_leaves_a_free_identity_alone() {
         Some(IntegerTerm::add(field, IntegerTerm::var(havocked))),
     );
 }
+
+#[test]
+fn wide_match_binder_substitution_preserves_signed_and_unsigned_fields() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let binder = Variable::match_binder(0);
+    for (format, other) in [
+        (MachineIntegerType::Int128, MachineIntegerType::UInt128),
+        (MachineIntegerType::UInt128, MachineIntegerType::Int128),
+    ] {
+        let arm = KernelMatchArm {
+            variant: "Case".into(),
+            bindings: vec![KernelTerm::variable(
+                KernelType::Program(format.program_type()),
+                binder,
+            )],
+            binding_names: Default::default(),
+        };
+        let bindings = arm
+            .export_bindings(&mut KernelTermExport::default())
+            .unwrap();
+        let variable = OldMachineTerm::var(binder);
+        assert_eq!(
+            bindings,
+            [AlgebraicValue::Program(
+                ProgramValue::from_bitvector_term(format.program_type(), variable.clone()).unwrap()
+            )]
+        );
+        let body = IntegerTerm::from_machine(format, variable).unwrap();
+        let field = |ty: MachineIntegerType| {
+            let word = OldMachineTerm::literal_word(ty, 1u128 << 127);
+            AlgebraicValue::Program(
+                ProgramValue::from_bitvector_term(ty.program_type(), word).unwrap(),
+            )
+        };
+        let high_bit = num_bigint::BigInt::from(1u8) << 127u32;
+        let expected = if format == MachineIntegerType::Int128 {
+            -high_bit
+        } else {
+            high_bit
+        };
+        assert_eq!(
+            rewrite_integer_match_typed_fields(body.clone(), &bindings, &[field(format)]),
+            Some(IntegerTerm::constant(expected)),
+        );
+        assert!(rewrite_integer_match_typed_fields(body, &bindings, &[field(other)]).is_none());
+    }
+}

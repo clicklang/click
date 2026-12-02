@@ -480,15 +480,13 @@ impl BodyChecker<'_> {
         }
     }
 
-    fn bitvector(&self, term: &OldMachineTerm, scope: Scope) -> Result<(), FoldReadDecline> {
-        match term {
-            word if MachineOperandView::from(word).written_word32().is_some() => Ok(()),
-            OldMachineTerm::Variable(variable)
-                if scope == Scope::Body && *variable == self.item =>
-            {
-                Ok(())
-            }
-            _ => Err(Self::unsupported("an evaluated machine term")),
+    fn bitvector(&self, word: &OldMachineTerm, scope: Scope) -> Result<(), FoldReadDecline> {
+        if MachineOperandView::from(word).written_word32().is_some()
+            || (scope == Scope::Body && word.written_variable() == Some(&self.item))
+        {
+            Ok(())
+        } else {
+            Err(Self::unsupported("an evaluated machine term"))
         }
     }
 
