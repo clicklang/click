@@ -3732,10 +3732,22 @@ pub(in crate::surface) fn contract_segment_element_width_with_binding(
     binding: ParameterBinding<'_>,
     segment: &ContractSegment,
 ) -> u32 {
+    contract_segment_element_width_with_binding_and_result(binding, segment, None)
+}
+
+pub(in crate::surface) fn contract_segment_element_width_with_binding_and_result(
+    binding: ParameterBinding<'_>,
+    segment: &ContractSegment,
+    result_type: Option<ProgramType>,
+) -> u32 {
     let Some(index) = binding.index else {
-        return contract_segment_element_width(binding.parameters, segment);
+        return contract_segment_element_width_for_result_type(
+            binding.parameters,
+            segment,
+            result_type,
+        );
     };
-    contract_segment_element_width_with_parameter(segment, None, &|name| {
+    contract_segment_element_width_with_parameter(segment, result_type, &|name| {
         binding
             .parameters
             .get(index.position(name.source_name())?)

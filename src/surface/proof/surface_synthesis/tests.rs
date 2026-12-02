@@ -6,6 +6,46 @@ use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::surface::tests::raw_machine_comparison;
 
 #[test]
+fn loadable_byte_displacement_raises_through_its_bound_pointer() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let definition = Variable(1_083_335);
+    let base = Address::symbolic(definition).with_offset(AddressOffset::constant(8));
+    let bytes = OldMachineTerm::constant(8);
+    let state = ExecutionState::new();
+    let bindings = BTreeMap::from([
+        (definition, SurfaceBinder::from("payload")),
+        (Variable(1_083_336), SurfaceBinder::from("other")),
+    ]);
+    let synthesize = || {
+        synthesize_zero_based_loadable_segment(
+            &base,
+            MachineOperandView::Old(&bytes),
+            ParameterBinding::default(),
+            &state,
+            &BTreeMap::new(),
+        )
+    };
+    assert!(synthesize().is_none());
+    let Some(SyntaxProposition::Loadable { segment }) =
+        with_proof_binder_names(bindings.into(), synthesize)
+    else {
+        panic!("a loadable span over the match payload");
+    };
+    let ProgramExpression::Cast { expression, .. } = segment.base else {
+        panic!("the range's element pointer type");
+    };
+    assert_eq!(
+        *expression,
+        ProgramExpression::PointerOffsetBytes {
+            pointer: Box::new(ProgramExpression::Variable("payload".into())),
+            bytes: 8.into(),
+        }
+    );
+    assert_eq!(segment.start, ProgramExpression::value(int32(0)));
+    assert_eq!(segment.end, ProgramExpression::value(int32(2)));
+}
+
+#[test]
 fn separation_names_loaded_pointer_fields_at_their_declared_type() {
     use crate::kernel::{MemoryRange, Pointer, Resource};
     for scalar in ["uint8", "uint16", "int32", "uint64"] {
@@ -2414,6 +2454,11 @@ fn load_defining_equation_uses_saved_state() {
         ),
         true,
     );
+    let Proposition::ConditionIs(condition, true) = &requirement else {
+        unreachable!("the stored defining equation");
+    };
+    let root = condition.operand_view().root();
+    assert!(!root.has_cached_machine_leaf());
     let selector = ProgramPointSelector::Mark("saved_load_epoch".into());
     let spelled = synthesize_surface_proposition_at_entry_post_and_state(
         &requirement,
@@ -2423,6 +2468,7 @@ fn load_defining_equation_uses_saved_state() {
         Some((&retained_state, &selector)),
     )
     .expect("the explicitly saved load state must be spellable");
+    assert!(!root.has_cached_machine_leaf());
     let SyntaxProposition::At {
         selector: actual,
         proposition,

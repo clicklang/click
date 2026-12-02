@@ -5145,6 +5145,7 @@ pub(super) fn iterated_template_for_resource(
     action: &str,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
+    result: Option<FixedStateResult<'_>>,
     claim_label: &str,
     tactic_index: usize,
     assumptions: &PureFactContext,
@@ -5177,7 +5178,7 @@ pub(super) fn iterated_template_for_resource(
                 definition.name()
             ))
         })?;
-    lower_iterated_clause_at_current_locals(&clause, parameter_binding, state, assumptions)
+    lower_iterated_clause_at_current_locals(&clause, parameter_binding, state, result, assumptions)
 }
 
 fn composite_resource_law_definition<'a>(

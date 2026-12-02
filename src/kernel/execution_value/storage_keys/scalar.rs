@@ -306,11 +306,15 @@ impl ScalarStorageKey {
         )
     }
 
+    pub(in crate::kernel) fn for_written_call(name: &str, slots: &[WrittenWordSlot]) -> Self {
+        Self::new(Self::written_call_shape(name, slots))
+    }
+
     pub(in crate::kernel) fn for_written_slot(slot: &WrittenWordSlot) -> Self {
         match slot {
             WrittenWordSlot::Call(call) => {
                 let (name, slots) = call.parts();
-                Self::new(Self::written_call_shape(name, slots))
+                Self::for_written_call(name, slots)
             }
             WrittenWordSlot::MixedCall(call) => {
                 let (name, slots) = call.parts();
@@ -1010,7 +1014,11 @@ impl ScalarStorageKey {
             node if let Some((name, slots)) = node.written_word_slots() => {
                 Self::written_call_shape(name, slots)
             }
-            KernelTermNode::ImportedScalar(input) => return Self::native(input.value()),
+            KernelTermNode::ImportedScalar(input) => {
+                return input
+                    .stored_word_key()
+                    .unwrap_or_else(|| Self::native(input.value()));
+            }
             _ => {
                 if let Some(view) = float {
                     return Self::native(view.old_form().expect("float atom key"));

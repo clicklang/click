@@ -1292,7 +1292,8 @@ fn numeric_byte_geometry_ignores_unrelated_address_classes() {
 /// queried pointer's read history to discover the empty owner index.
 #[test]
 fn an_unrelated_view_does_not_walk_pointer_read_history() {
-    let mut samples = Vec::new();
+    let mut retained_work = Vec::new();
+    let mut coverage_work = Vec::new();
     for size in [4u32, 8, 16, 32] {
         let _session = crate::kernel::VerificationSession::enter();
         let context = PureFactContext::new();
@@ -1318,17 +1319,31 @@ fn an_unrelated_view_does_not_walk_pointer_read_history() {
         );
         let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
         context.register_pointer_read(&pointer, &retained_state, &field);
-        let ranges = ResourceContext::new_with_equalities(&context)
-            .unchecked_with_fact(ResourceFact::view_memory(memory_range(field, 0, 2)));
+        let ranges = ResourceContext::new_with_equalities(&context).unchecked_with_facts(
+            (0..size).map(|index| view_memory_fact(field.clone(), index, index + 1)),
+        );
+        let child = own_memory_fact(pointer.clone(), 0, 1);
+        let (covered, work) = crate::instrumentation::measure_deterministic_work(|| {
+            ranges.covers_exact_owned_piece(&child, &context)
+        });
+        assert!(!covered);
+        coverage_work.push(work);
+        assert!(ranges.covers_exact_owned_piece(&own_memory_fact(pointer.clone(), 1, 1), &context));
         let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
             context.kept_read_range_holding_access(&ranges, || None, &pointer, 4)
         });
         assert!(found.is_none());
-        samples.push(work);
+        retained_work.push(work);
     }
     assert!(
-        samples.iter().all(|work| *work <= 16),
-        "an unrelated view walks the read history: {samples:?}"
+        retained_work.iter().all(|work| *work <= 16),
+        "an unrelated view walks the read history: {retained_work:?}"
+    );
+    assert!(
+        coverage_work
+            .iter()
+            .all(|work| *work <= coverage_work[0] + 4),
+        "an exact owned piece lookup walks the history or the views: {coverage_work:?}"
     );
 }
 

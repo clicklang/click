@@ -399,7 +399,34 @@ impl ExecutionProofCore {
         {
             return Err("resource observation was checked in a different state".into());
         }
-        let after = &observation.after_state;
+        self.retain_return_resource_exchange(index, outcome, &observation.after_state, facts)
+    }
+
+    /// Apply the same checked ownership operation used at a live frontier
+    /// to the selected return presentation. Carry its resource delta to the
+    /// execution publication without applying the operation a second time.
+    pub(crate) fn record_return_iterated_step(
+        &mut self,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        facts: &PureFactStore,
+        step: &crate::kernel::IteratedStep,
+    ) -> Result<ExecutionState, String> {
+        if outcome.is_exceptional || !self.has_return_producer(index, &outcome.identity) {
+            return Err("iterated ownership requires a checked return outcome".into());
+        }
+        let after = crate::kernel::apply_iterated_step(&outcome.state, step, facts.assumptions())?;
+        self.retain_return_resource_exchange(index, outcome, &after, facts)?;
+        Ok(after)
+    }
+
+    fn retain_return_resource_exchange(
+        &mut self,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        after: &ExecutionState,
+        facts: &PureFactStore,
+    ) -> Result<(), String> {
         self.flush_return_propositions(index)?;
         let mut producer = self
             .return_producers
@@ -423,11 +450,11 @@ impl ExecutionProofCore {
         retained.enclosing_frame_holds_locals = before.enclosing_frame_holds_locals;
         let state = match &mut producer.completion {
             StatementOutcome::Return { state, .. } | StatementOutcome::Normal(state) => state,
-            _ => return Err("resource observation requires a returning path".into()),
+            _ => return Err("resource exchange requires a returning path".into()),
         };
         **state = retained.clone();
         let FunctionOutcome::Return { state, .. } = &mut producer.visible else {
-            return Err("resource observation requires a visible return".into());
+            return Err("resource exchange requires a visible return".into());
         };
         **state = after.clone();
         trace.retained = Some(Arc::new(retained));

@@ -553,7 +553,8 @@ impl OldMachineTerm {
     /// The read is named by `memory` itself, the legacy naming: its callers
     /// are the reads still to move to a point version
     /// (`design/point-named-reads.md`).
-    #[cfg_attr(test, track_caller)]
+    #[cfg(test)]
+    #[track_caller]
     pub fn memory_read(
         memory: crate::kernel::SharedMemory,
         pointer: crate::kernel::Address,
