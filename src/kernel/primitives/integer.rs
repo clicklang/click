@@ -919,11 +919,9 @@ impl SharedMachineIntegerTerm {
     /// A direct read compares arena identity before any native address data.
     pub(crate) fn with_mapped_index(&self, mapped: OldMachineTerm) -> Self {
         if let Some(root) = self.shared_operand() {
-            let unchanged = if let Some(OldMachineTerm::MemoryLoad(memory, address, kind)) =
-                root.machine_read_leaf()
-            {
-                matches!(&mapped, OldMachineTerm::MemoryLoad(other, pointer, other_kind)
-                    if memory.shared_memory().arena_id() == other.shared_memory().arena_id() && address.address() == pointer.address() && kind == other_kind)
+            let producer = MachineOperandView::Shared(root);
+            let unchanged = if producer.read_kind().is_some() {
+                producer.same_written_cell(MachineOperandView::Old(&mapped))
             } else {
                 !root.has_machine_reads()
                     && !root.has_machine_conversions()

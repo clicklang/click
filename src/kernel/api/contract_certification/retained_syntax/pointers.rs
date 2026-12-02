@@ -166,7 +166,7 @@ impl<'a> Value<'a> {
     }
     fn count(self) -> Option<Operand<'a>> {
         match self {
-            Self::Native(value) => value.len().map(Operand::Old),
+            Self::Native(value) => value.shared().element_count_operand(),
             Self::Shared(value) => value.len().map(Operand::Shared),
         }
     }

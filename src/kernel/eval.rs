@@ -166,12 +166,12 @@ pub(crate) use memory_loads::record_load_variable_defining_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::recorded_load_access_width;
 pub(crate) use memory_loads::registered_load_bytes_for_variable;
+pub(in crate::kernel) use memory_loads::registered_load_cell_for_variable;
 pub(crate) use memory_loads::registered_load_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::registered_load_origin_for_variable;
 #[cfg(test)]
 pub(crate) use memory_loads::scalar_read_for_exact_cell;
-pub(in crate::kernel) use memory_loads::scalar_read_origin_for_cell;
 pub(in crate::kernel) use memory_loads::select_graph_scalar_reads;
 pub(in crate::kernel) use memory_loads::symbolic_load_value_unrecorded;
 pub(in crate::kernel) use memory_loads::term_mentions_a_memory_load;
@@ -182,6 +182,9 @@ pub(crate) use memory_loads::{
     LoadRegistryState, begin_load_origin_epoch, capture_load_variable_registry,
     clear_load_canonicalization_caches, clear_load_variable_registry,
     restore_load_variable_registry,
+};
+pub(in crate::kernel) use memory_loads::{
+    RewrittenScalarRead, scalar_read_origin_for_cell, select_exact_scalar_cell,
 };
 pub(crate) use memory_loads::{
     ScalarReadObservation, is_selected_scalar_read, latest_scalar_read_observation,

@@ -139,6 +139,34 @@ fn shared_conversion_collectors_visit_common_integer_payloads_once() {
 }
 
 #[test]
+fn count_argument_scope_shares_integer_inputs_across_written_arguments() {
+    let mut samples = Vec::new();
+    for size in [8, 32, 128] {
+        let _session = VerificationSession::enter();
+        let variable = Variable(990407);
+        let mut common: SharedIntegerTerm = IntegerTerm::var(variable).into();
+        for _ in 0..size {
+            common = IntegerTerm::Add(common.clone(), common).into();
+        }
+        let arguments = vec![PureFunctionArgument::Integer(common); size];
+        let application = SharedPureApplication::intern("scope_bytes".into(), arguments);
+        let count = KernelTerm::application_count(&application);
+        let before = KernelTermExport::machine_export_count();
+        let mut variables = BTreeSet::new();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            collect_bitvector_integer_variables(MachineOperandView::Shared(&count), &mut variables);
+        });
+        assert_eq!(variables, BTreeSet::from([variable]));
+        assert!(!count.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        samples.push(work);
+    }
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= pair[0] * 5, "{samples:?}");
+    }
+}
+
+#[test]
 fn pointer_index_collectors_keep_cold_dags_shared() {
     use crate::kernel::{KernelTerm, KernelType};
     for ty in [

@@ -110,13 +110,15 @@ fn normalizes_context_free_reduced(goal: &Proposition) -> bool {
             return value == expected;
         }
     } else if let Proposition::ConditionIs(condition, expected) = goal
-        && condition.producer_view().comparison().is_some()
+        && let Some((format, relation, operands)) = condition.written_comparison_operands()
         && let Some(value) = computation::known_int32_match_comparison_value(
             condition.producer_view(),
         )
         .or_else(|| {
             computation::machine_affine_equality(
-                condition.try_old_form()?,
+                format,
+                relation,
+                operands,
                 crate::kernel::eval::canonical_term,
             )
         })
@@ -3789,35 +3791,31 @@ impl<'a> OriginsUnchanged<'a> {
             let read = crate::kernel::eval::scalar_read_observation(
                 crate::kernel::MachineOperandView::Old(term),
             )?;
-            Some(crate::kernel::OldMachineTerm::read_named(
-                read.origin?.for_legacy_read(),
-                read.pointer,
+            Some((
+                crate::kernel::KernelMemoryRead::at(read.origin?.for_legacy_read(), &read.pointer),
                 read.kind,
             ))
         };
-        let (Some(left_load), Some(right_load)) = (origin(left), origin(right)) else {
-            return false;
-        };
-        let (
-            OldMachineTerm::MemoryLoad(_, left_pointer, left_kind),
-            OldMachineTerm::MemoryLoad(_, right_pointer, right_kind),
-        ) = (&left_load, &right_load)
+        let (Some((left_load, left_kind)), Some((right_load, right_kind))) =
+            (origin(left), origin(right))
         else {
             return false;
         };
-        // Retain the selected, checked alias/state path when different
-        // pointer spellings identify this cell. The read kind is preserved.
+        let (_, left_pointer) = left_load.parts();
+        let (_, right_pointer) = right_load.parts();
+        // A checked alias path can relate different bases. For one address,
+        // hand the selected native reads to the explicit memory witness.
         left_kind == right_kind
-            && ((left_pointer.base != right_pointer.base
+            && ((left_pointer.atom() != right_pointer.atom()
                 && crate::kernel::memory_history::checked_origin_load_equality(
                     left,
                     right,
                     self.assumptions,
                 ))
-                || left_pointer.address() == right_pointer.address()
+                || left_pointer == right_pointer
                     && crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                        &left_load,
-                        &right_load,
+                        &left_load.written_scalar(left_kind),
+                        &right_load.written_scalar(right_kind),
                         self.assumptions,
                     ))
     }

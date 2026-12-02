@@ -106,12 +106,10 @@ pub(super) fn collect_equality_capture_variables(
     if let KernelTermNode::AddressEqual { arguments, .. } = root.node() {
         return collect_addresses(arguments, FoldVariableRead::MachineCapture, variables);
     }
-    // The checked predicate query reads the carrier leaves of scaled indices.
-    // The proposition dependency query separately computes a fold's free set.
     visit_equality_inputs(root, |input| match input {
         EqualityInput::Base(base) => collect_address_base_capture_variables(base, variables, seen),
-        EqualityInput::Index(index) => collect_scaled_index_capture_variables(
-            &SharedAddressOffset::exact_index(index),
+        EqualityInput::Index(index) => collect_machine_operand_capture_variables(
+            SharedAddressOffset::exact_index(index).operand_view(),
             variables,
             seen,
         ),

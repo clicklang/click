@@ -167,3 +167,37 @@ fn normalize_machine_choice_only_visits_selected_distinct_arms() {
         assert!(*visit2 <= *visit1 + 16 * (d2 - d1), "{samples:?}");
     }
 }
+
+#[test]
+fn normalizing_nested_machine_folds_visits_shared_seeds_and_bodies_once() {
+    use crate::kernel::{KernelFold, KernelFoldIndex, KernelTermExport, KernelType, ProgramType};
+    let _session = crate::kernel::VerificationSession::enter();
+    let start = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(983301));
+    let end = KernelTerm::int32_literal(5);
+    let mut samples = Vec::new();
+    for depth in [4, 8, 16] {
+        let mut shared = KernelTerm::int32_literal(7);
+        for level in 0..depth {
+            shared = KernelFold::new(
+                KernelFoldIndex::Int32,
+                Variable(983310 + 2 * level),
+                Variable(983311 + 2 * level),
+                [start.clone(), end.clone(), shared.clone(), shared],
+            )
+            .unwrap()
+            .into_term();
+        }
+        let field = StoredMachineTerm::from_root(shared.clone()).unwrap();
+        let before = KernelTermExport::machine_export_count();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            normalize_stored_bitvector(&field)
+        });
+        assert_eq!(result.root(), Some(&shared));
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        samples.push(work);
+    }
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 2 * pair[0] + 4),
+        "{samples:?}"
+    );
+}
