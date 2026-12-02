@@ -807,10 +807,7 @@ impl OldMachineTerm {
 
     /// The bits of a root 32-bit constant, either spelling.
     fn word_constant(&self) -> Option<u32> {
-        match self {
-            bits32_constant!(value) => Some(constant_u32(*value)),
-            _ => None,
-        }
+        MachineOperandView::from(self).written_word32()
     }
 
     /// The 32-bit operator node `left op right` at `format`, unfolded.
@@ -965,19 +962,19 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn divide(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_divide_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_divide_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         Divide,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
-            (_, int32_constant!(1)) => left,
+            (_, Some(1)) => left,
             _ => binary_node!(Int32, Divide, Box::new(left), Box::new(right)),
         }
     }
@@ -1002,15 +999,15 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn remainder(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_remainder_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_remainder_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         Remainder,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
@@ -1037,15 +1034,15 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn shift_left(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_signed_shift_left_const(constant_u32(*left), constant_u32(*right)) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_signed_shift_left_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         ShiftLeft,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
@@ -1055,41 +1052,36 @@ impl OldMachineTerm {
 
     pub(in crate::kernel) fn unsigned_shift_left(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_shift_count_const(constant_u32(*right)) {
-                    Some(count) => Self::constant(constant_u32(*left).wrapping_shl(count)),
-                    None => binary_node!(
-                        Int32,
-                        ShiftLeft,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
-                    ),
-                }
-            }
-            (_, int32_constant!(0)) => left,
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => match checked_shift_count_const(right_bits) {
+                Some(count) => Self::constant(left_bits.wrapping_shl(count)),
+                None => binary_node!(
+                    Int32,
+                    ShiftLeft,
+                    Box::new(Self::constant(left_bits)),
+                    Box::new(Self::constant(right_bits)),
+                ),
+            },
+            (_, Some(0)) => left,
             _ => binary_node!(Int32, ShiftLeft, Box::new(left), Box::new(right)),
         }
     }
 
     pub(in crate::kernel) fn arithmetic_shift_right(left: Self, right: Self) -> Self {
         let (left, right) = (left.into_word32(), right.into_word32());
-        match (&left, &right) {
-            (int32_constant!(left), int32_constant!(right)) => {
-                match checked_arithmetic_shift_right_const(
-                    constant_u32(*left),
-                    constant_u32(*right),
-                ) {
+        match (left.word_constant(), right.word_constant()) {
+            (Some(left_bits), Some(right_bits)) => {
+                match checked_arithmetic_shift_right_const(left_bits, right_bits) {
                     Some(value) => Self::constant(value),
                     None => binary_node!(
                         Int32,
                         ShiftRight,
-                        Box::new(Self::constant(constant_u32(*left))),
-                        Box::new(Self::constant(constant_u32(*right))),
+                        Box::new(Self::constant(left_bits)),
+                        Box::new(Self::constant(right_bits)),
                     ),
                 }
             }
-            (_, int32_constant!(0)) => left,
+            (_, Some(0)) => left,
             _ => binary_node!(Int32, ShiftRight, Box::new(left), Box::new(right)),
         }
     }
