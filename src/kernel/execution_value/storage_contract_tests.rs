@@ -1085,6 +1085,7 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
             .into_iter()
             .zip(&inputs)
             .map(|(exact, value)| {
+                let local = StoredExecutionValue::from(value.clone());
                 let cell = StoredMemoryValue::from(value.clone());
                 let Some(KernelTermNode::FloatCall(call)) =
                     cell.value().shared().map(KernelTerm::node)
@@ -1095,6 +1096,7 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
                     panic!("retained float argument");
                 };
                 assert_eq!(read.parts().0.is_exact_read(), exact);
+                assert_eq!(local.shared(), cell.value().shared());
                 cell
             })
             .collect::<Vec<_>>();

@@ -1710,6 +1710,9 @@ impl StoredProgramPayload {
         let ExecutionValue::Native(value) = value else {
             return Self::Value(value);
         };
+        if FloatOperandView::from_value(&value).is_some() {
+            return Self::new(value.into());
+        }
         let value = match value {
             ProgramValue::PointerInteger(word) => return Self::pointer_integer(word),
             value => value,
