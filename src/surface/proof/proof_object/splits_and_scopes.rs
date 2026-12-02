@@ -928,6 +928,54 @@ impl<'a> Proof<'a> {
         })
     }
 
+    pub(in crate::surface::proof) fn join_proposition_branch(
+        &self,
+        root: &Self,
+        marker: &ProofCheckpoint<'a>,
+        split: SplitId,
+        ids: [BranchId; 2],
+        common: impl IntoIterator<Item = (Proposition, SyntaxProposition)>,
+        step: impl FnOnce(ProofCertificate, ProofCertificate) -> ProofStep,
+    ) -> Result<Self, ClickError> {
+        let common = common
+            .into_iter()
+            .filter(|(fact, surface)| root.join_fact_in_scope(fact, surface))
+            .collect::<Vec<_>>();
+        let state = self
+            .state
+            .join_proposition_split(
+                &root.state,
+                split,
+                ids,
+                common.iter().map(|(fact, _)| fact.clone()).collect(),
+            )
+            .map_err(|message| root.step_error(message))?;
+        let mut locals = state.locals().clone();
+        locals.next_choice_variable = locals
+            .next_choice_variable
+            .max(self.state.locals().next_choice_variable);
+        let mut joined =
+            self.retain_focused_branch_join(state.with_locals(locals), marker, split, ids, step)?;
+        for (fact, surface) in common {
+            joined = joined.with_local_surface_fact(&surface, &fact)?;
+        }
+        Ok(joined)
+    }
+
+    pub(super) fn join_fact_in_scope(
+        &self,
+        fact: &Proposition,
+        surface: &SyntaxProposition,
+    ) -> bool {
+        !self.facts().contains_top_level(fact)
+            && !fact.is_kernel_authority()
+            && self
+                .lower_proposition_spelling(surface)
+                .is_ok_and(|lowered| {
+                    crate::kernel::proof::propositions_are_alpha_equal(&lowered, fact)
+                })
+    }
+
     /// Joins a completed in-`Proof` case split: both recorded sibling goals
     /// must be discharged, the derivation must pass through the split's
     /// exact marker, and the retained certificate embeds each arm's steps
@@ -1009,6 +1057,17 @@ impl<'a> Proof<'a> {
                     self.step_error(format!("cannot join: invalid split identity {split:?}"))
                 }
             })?;
+        self.retain_focused_branch_join(state, marker, split, ids, step)
+    }
+
+    fn retain_focused_branch_join(
+        &self,
+        state: KernelProofHandle,
+        marker: &ProofCheckpoint<'a>,
+        split: SplitId,
+        ids: [BranchId; 2],
+        step: impl FnOnce(ProofCertificate, ProofCertificate) -> ProofStep,
+    ) -> Result<Self, ClickError> {
         let [left_steps, right_steps] = self.partition_steps_since(marker, split, ids)?;
         let parent = marker.node.parent.clone().ok_or_else(|| {
             self.step_error("cannot join `cases`: the split marker lost its root")

@@ -114,9 +114,9 @@ when the default misses or when a proof must not search.
   supplies numeric addresses without transferring object identity or bounds.
 - **Case splits: `if`, `cases`, `match`, `branch`.** `if P` splits on any
   proposition. `cases` checks that its written alternatives cover the path.
-  `match` splits on constructors and `branch` follows a C `if`. In execution
-  proofs, proof `if`, `cases`, and `match` use `ensuring` to establish a
-  shared continuation. With a bare split each live arm finishes its own path.
+  `match` splits on constructors and `branch` follows a C `if`. Arms that
+  reach a common program point can rejoin and carry their common facts.
+  An `ensuring` interface adds obligations at the join.
 
 ## Automation and search
 
@@ -2990,8 +2990,9 @@ simple work or expandable automation from its body.
 **Core.** Split reasoning into contexts containing `P` and `not P`.
 In a proposition proof, `ensuring { ... } then` gives both arms the listed
 facts to prove. The continuation can use those facts and any other facts
-proved by both arms. A bare split whose arms only establish facts also
-rejoins. In a function proof, arms that reach the same live
+proved by both arms. A bare split rejoins the arms that still owe the
+enclosing proposition. An arm that finishes the proposition leaves the
+join. In a function proof, arms that reach the same live
 program point rejoin. Their common facts survive, and Click checks the
 continuation once. With `ensuring { ... } then`, each joining arm also
 establishes the interface.
@@ -3042,8 +3043,9 @@ a proposition you choose, since `P or not P` always holds.
 
 Each arm assumes its own disjunct. In a proposition proof, an
 `ensuring` interface lists the facts every arm establishes. The continuation
-keeps those and the facts the arms already share. In an execution proof the
-interface can also name owned resources and views. The arms can execute
+keeps those and the facts the arms already share. Bare proposition cases
+rejoin the arms that still owe the enclosing proposition. In an execution
+proof the interface can also name owned resources and views. The arms can execute
 different steps, then must reach a common program point and establish the
 interface. The continuation runs once. An empty interface `ensuring {}`
 requests a join with zero additional assertions. After function exit, a join
