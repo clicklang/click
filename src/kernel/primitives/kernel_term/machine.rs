@@ -498,6 +498,32 @@ impl KernelTerm {
         )
     }
 
+    /// Admit a plain arithmetic operator by its written shape to the
+    /// sign-independent word equality index. Subsequent numeric readers can
+    /// reuse this exact root without importing the same operator again.
+    pub(in crate::kernel) fn plain_word32_evidence(&self) -> Option<SharedMachineIntegerTerm> {
+        let KernelType::Program(program) = self.ty() else {
+            return None;
+        };
+        let source = MachineIntegerType::from_program_type(*program)?;
+        if source.format().bits() != 32 || self.plain_word_depth()? <= 1 {
+            return None;
+        }
+        let format = MachineIntegerType::Int32;
+        let root = Self::intern(
+            KernelType::Program(format.program_type()),
+            self.node().clone(),
+        );
+        if source != format {
+            MACHINE_OBSERVATION_READINGS.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                cache.insert((self.id(), format), root.clone());
+                cache.insert((root.id(), source), self.clone());
+            });
+        }
+        SharedMachineIntegerTerm::arithmetic_observation(format, root)
+    }
+
     /// Change only the observation's numeric interpretation. The underlying
     /// word node and its format-tagged operations remain exactly as written.
     pub(crate) fn with_machine_observation_type(&self, format: MachineIntegerType) -> Self {
