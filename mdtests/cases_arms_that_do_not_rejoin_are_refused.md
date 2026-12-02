@@ -1,7 +1,8 @@
-# Bare `cases` refuses a written continuation
+# A bare cases join needs the next C condition established
 
-The arms both stop before the first C statement. A proof with a shared
-continuation must request a join with `ensuring`.
+The arms both stop before the first C statement. Their assumptions differ,
+so the continuation needs a common fact before `step()` can decide the C
+condition.
 
 ```c filename=cases_arms_that_do_not_rejoin_are_refused.c
 int32 f(int32 x) {
@@ -28,5 +29,5 @@ int32 f(int32 x) {
 ```
 
 ```expect
-fail: a proof `cases` without `ensuring` finishes its proof in each arm
+fail: could not prove that the next C `if` condition
 ```

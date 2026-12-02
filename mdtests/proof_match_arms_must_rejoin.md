@@ -1,8 +1,7 @@
-# Continuing after a terminal match requires an interface
+# A bare match join cannot provide a resource held by one arm
 
-The proof writes a shared `step()` after a bare match. A bare match requires
-each constructor arm to finish the proof, so the checker points to the match
-and asks for an interface or for the suffix to be written in the arms.
+The first arm unfolds the cell. The other arm leaves it folded. The
+continuation cannot use the cell to meet the function's ownership claim.
 
 ```c filename=proof_match_arms_must_rejoin.c
 struct cell { int32 value; };
@@ -56,5 +55,5 @@ int32 peek(struct cell* node) {
 ```
 
 ```expect
-fail: a proof `match` without `ensuring` finishes its proof in each arm
+fail: missing resource fact `owns cell(node)`
 ```
