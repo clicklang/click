@@ -937,6 +937,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
+            | SurfaceTerm::AlgebraicVariable { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
@@ -1330,6 +1331,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicApply { .. }
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
+            | SurfaceTerm::AlgebraicVariable { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
@@ -1507,6 +1509,18 @@ impl AnnotationLowerer<'_> {
             return self.lower_surface_algebraic(body, &body_environment);
         }
         // As the Syntax lowering reads a name among the algebraic bindings.
+        // As the Syntax lowering reads a resolved algebraic variable.
+        if let SurfaceTerm::AlgebraicVariable {
+            name,
+            algebraic_type,
+            binder_index,
+        } = term
+        {
+            if let Some(value) = environment.algebraic_values.get(name) {
+                return Ok(value.clone());
+            }
+            return self.symbolic_algebraic_variable(name, algebraic_type, *binder_index);
+        }
         if let SurfaceTerm::AlgebraicName { name, .. } = term {
             return environment
                 .algebraic_values
@@ -3788,6 +3802,19 @@ impl Elaborator<'_> {
             );
         }
         // A resource field the parser typed as algebraic.
+        // A variable the parser resolved carries its binder and type.
+        if let SyntaxTerm::AlgebraicVariable {
+            name,
+            algebraic_type,
+            binder_index,
+        } = term
+        {
+            return SurfaceTerm::AlgebraicVariable {
+                name,
+                algebraic_type,
+                binder_index,
+            };
+        }
         if let SyntaxTerm::ResourceField(access) = &term
             && matches!(access.click_type, Some(ClickType::Algebraic(_)))
         {
