@@ -213,11 +213,13 @@ fn decisions_hold_in_every_model_and_are_complete() {
         if let Some(value) = condition.producer_view().constant() {
             return value;
         }
-        let [(_, ref lower, ref upper, strict)] = condition_orders(condition.old_form(), true)[..]
+        let [(_, lower, upper, strict)] = condition_orders(condition.producer_view(), true)[..]
         else {
             unreachable!("{condition:?}")
         };
-        let (lower, upper) = (value(lower, model), value(upper, model));
+        let lower = lower.retain(MachineIntegerType::Int32);
+        let upper = upper.retain(MachineIntegerType::Int32);
+        let (lower, upper) = (value(lower.value(), model), value(upper.value(), model));
         if strict {
             lower < upper
         } else {

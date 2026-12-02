@@ -44,7 +44,7 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
             }
             let read = |memory: &SymbolicMemory, pointer: &Address, kind| {
                 OldMachineTerm::Variable(crate::kernel::eval::load_variable_for_exact_cell(
-                    &crate::kernel::intern_memory(memory.clone()),
+                    &crate::kernel::ProgramPoint::starting_at(memory),
                     pointer,
                     kind,
                     1,
@@ -54,11 +54,11 @@ fn pointer_rewrite_integer_reads_preserves_state_kind_and_scales() {
             // origin is needed when the equality exposes the alias address.
             let source =
                 OldMachineTerm::Variable(crate::kernel::load_variable_for_cell_with_origin(
-                    &crate::kernel::intern_memory(SymbolicMemory::new()),
+                    &crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
                     &p,
                     LoadKind::UInt8,
                     1,
-                    &crate::kernel::intern_memory(memory.clone()),
+                    &crate::kernel::ProgramPoint::starting_at(&memory),
                 ));
             let target = read(&memory, &q, LoadKind::UInt8);
             let later = memory.clone().store(q.clone(), crate::kernel::uint8(99));

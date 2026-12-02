@@ -253,7 +253,10 @@ fn a_recorded_address_fact_is_found_through_its_word_class_without_scanning() {
                 .equality_graph
                 .wide_equation_endpoints_equal_to(crate::kernel::MachineOperandView::Old(&read))
         });
-        assert!(endpoints.contains(&recorded), "{endpoints:?}");
+        assert!(
+            endpoints.contains(&MachineAtom::uint64(recorded)),
+            "{endpoints:?}"
+        );
         if let Some(previous) = previous {
             assert_eq!(
                 work, previous,
