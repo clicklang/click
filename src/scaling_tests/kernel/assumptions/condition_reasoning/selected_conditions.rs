@@ -4,7 +4,7 @@
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
 fn exact_memory_condition_matches_ignore_other_facts() {
-    let var = |id| OldMachineTerm::Variable(Variable(id));
+    let var = |id| OldMachineTerm::var(Variable(id));
     let condition = |kind, left, right| match kind {
         0 => crate::kernel::IntegerComparisonOperator::Equal
             .written(
@@ -69,9 +69,8 @@ fn symmetric_memory_condition_matches_ignore_other_facts() {
                 let mut samples = Vec::new();
                 for size in [8u64, 16, 32] {
                     let _session = crate::kernel::VerificationSession::enter();
-                    let term = |id| {
-                        OldMachineTerm::add(OldMachineTerm::Variable(Variable(id)), 1u32.into())
-                    };
+                    let term =
+                        |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
                     let condition = |left, right, relation| {
                         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                             format,
@@ -129,8 +128,7 @@ fn equivalent_equality_spellings_use_bounded_lookups() {
         let mut samples = Vec::new();
         for size in [8u64, 16, 32] {
             let _session = crate::kernel::VerificationSession::enter();
-            let word =
-                |id| OldMachineTerm::add(OldMachineTerm::Variable(Variable(id)), 1u32.into());
+            let word = |id| OldMachineTerm::add(OldMachineTerm::var(Variable(id)), 1u32.into());
             let comparison = |format, left, right| {
                 crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                     format,
@@ -203,8 +201,8 @@ fn memory_condition_matching_does_not_walk_alias_classes() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let left = |id| OldMachineTerm::Variable(Variable(990_000 + id));
-            let right = |id| OldMachineTerm::Variable(Variable(991_000 + id));
+            let left = |id| OldMachineTerm::var(Variable(990_000 + id));
+            let right = |id| OldMachineTerm::var(Variable(991_000 + id));
             let mut facts = PureFactContext::new();
             for id in 1..size {
                 facts = facts
@@ -246,7 +244,7 @@ fn memory_condition_matching_does_not_walk_alias_classes() {
 
 #[test]
 fn aliased_memory_condition_matches_ignore_unrelated_facts() {
-    let var = |id| OldMachineTerm::Variable(Variable(id));
+    let var = |id| OldMachineTerm::var(Variable(id));
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -290,7 +288,7 @@ fn aliased_memory_condition_matches_ignore_unrelated_facts() {
 
 #[test]
 fn unsigned_memory_condition_matches_ignore_unrelated_facts() {
-    let var = |id| OldMachineTerm::Variable(Variable(id));
+    let var = |id| OldMachineTerm::var(Variable(id));
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
@@ -341,13 +339,13 @@ fn compound_load_condition_hits_and_misses_ignore_other_facts() {
             let mut samples = Vec::new();
             for size in [8u64, 32, 128] {
                 let _session = crate::kernel::VerificationSession::enter();
-                let var = |id| OldMachineTerm::Variable(Variable(id));
+                let var = |id| OldMachineTerm::var(Variable(id));
                 let raw = OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
                     Box::new(Address::symbolic(Variable(997_000))),
                     crate::kernel::LoadKind::Int32,
                 );
-                let named = OldMachineTerm::Variable(
+                let named = OldMachineTerm::var(
                     crate::kernel::eval::load_variable_for_term(&raw).unwrap().0,
                 );
                 let compound = |term| OldMachineTerm::add(term, 1u32.into());
@@ -398,7 +396,7 @@ fn ordinary_condition_misses_do_not_walk_aliases_or_variable_buckets() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let var = |id| OldMachineTerm::Variable(Variable(930_000 + id));
+            let var = |id| OldMachineTerm::var(Variable(930_000 + id));
             let mut context = PureFactContext::new();
             for id in 1..=size {
                 let condition = if aliases {
@@ -494,7 +492,7 @@ fn retained_transport_reuses_growing_prefixes_across_context_changes() {
                 );
                 context = context.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(994000 + step)),
+                        OldMachineTerm::var(Variable(994000 + step)),
                         OldMachineTerm::constant(7),
                     ),
                     true,
@@ -530,10 +528,7 @@ fn conditional_transport_reuses_shared_arms_and_requires_selected_equality() {
         }
         let empty = PureFactContext::new();
         let facts = empty.clone().assume_condition_field(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(a),
-                OldMachineTerm::Variable(b),
-            ),
+            StoredConditionTerm::int32_equal(OldMachineTerm::var(a), OldMachineTerm::var(b)),
             true,
         );
         let exports = KernelTermExport::machine_export_count();

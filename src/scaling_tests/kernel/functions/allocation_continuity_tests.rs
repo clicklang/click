@@ -187,7 +187,7 @@ fn consuming_call_does_not_expand_unrelated_folded_allocations() {
 fn allocation_size_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::Variable(Variable(id));
+        let var = |id| OldMachineTerm::var(Variable(id));
         let offset = |value| OldMachineTerm::add(value, OldMachineTerm::constant(1));
         let base = external_pointer(930_020);
         let input_size = offset(var(0));
@@ -228,7 +228,7 @@ fn allocation_size_graph_queries_scale_without_fact_index() {
 fn uint64_allocation_size_graph_queries_scale_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::Variable(Variable(id));
+        let var = |id| OldMachineTerm::var(Variable(id));
         let allocation_size = |value| {
             AllocationSize::new(
                 OldMachineTerm::uint64_add(value, OldMachineTerm::uint64_constant(1)),

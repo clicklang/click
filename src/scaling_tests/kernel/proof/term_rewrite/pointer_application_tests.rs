@@ -56,7 +56,7 @@ fn pure_pointer_legacy_scalar_substitution_visits_the_shared_dag_once() {
         let mut input = call(
             "scalar",
             vec![PureFunctionArgument::Value(ProgramValue::Int32(
-                OldMachineTerm::Variable(variable),
+                OldMachineTerm::var(variable),
             ))],
         );
         let mut expected = call(
@@ -175,7 +175,7 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
                 Pointer::new(
                     Address::new(
                         AddressBase::ExternalArgument,
-                        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 1),
+                        AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 1),
                     ),
                     ProgramType::UInt8Pointer,
                 )
@@ -193,10 +193,7 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
             let delta = (0..size).fold(AddressOffset::constant(0), |offset, index| {
                 AddressOffset::add(
                     offset,
-                    AddressOffset::scale_int32(
-                        OldMachineTerm::Variable(Variable(920_000 + index)),
-                        1,
-                    ),
+                    AddressOffset::scale_int32(OldMachineTerm::var(Variable(920_000 + index)), 1),
                 )
             });
             let input =
@@ -238,7 +235,7 @@ fn displaced_full_pointer_rewrite_scales_with_the_selected_offset() {
 
 #[test]
 fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
-    let word = OldMachineTerm::Variable(Variable(912));
+    let word = OldMachineTerm::var(Variable(912));
     let replacement = OldMachineTerm::uint64_constant(1);
     let mut costs = Vec::new();
     for depth in [8, 16, 32] {
@@ -285,7 +282,7 @@ fn integer_address_rewrite_visits_a_shared_pointer_dag_once() {
 
 #[test]
 fn integer_address_rewrite_ignores_unrelated_interned_applications() {
-    let word = OldMachineTerm::Variable(Variable(913));
+    let word = OldMachineTerm::var(Variable(913));
     let replacement = OldMachineTerm::uint64_constant(1);
     let mut costs = Vec::new();
     let mut repeated_costs = Vec::new();

@@ -1316,6 +1316,9 @@ pub(super) fn copy_aggregate_fields_from(
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
 ) -> SymbolicMemory {
+    // Scalar fields are read from the input to the copy. Stores to earlier
+    // destination fields are internal to this transition and have no read site.
+    let source_memory = memory.clone();
     for field in layout.fields() {
         if let ProgramType::UInt32Array(count) = field.program_type() {
             let source_field = source.offset_by_layout(field.offset());
@@ -1480,7 +1483,7 @@ pub(super) fn copy_aggregate_fields_from(
                             .unwrap_or_else(|| {
                                 crate::kernel::canonical_form_of_load_at(
                                     &ProgramPoint::read_at(
-                                        &crate::kernel::intern_memory(memory.clone()),
+                                        &crate::kernel::intern_memory_ref(&source_memory),
                                         site,
                                     ),
                                     source_field,

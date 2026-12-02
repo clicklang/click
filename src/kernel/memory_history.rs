@@ -9244,6 +9244,11 @@ mod common_boolean_transport_tests {
             transport_framed_atomic_condition(&source.clone().into(), &after, None),
             Some(source.into())
         );
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        // The native-word transport entry point accepts an explicitly written count.
         let count = slice.written_element_count().expect("a slice has a count");
         assert_eq!(
             transport_framed_atomic_bitvector(count, &after, None).as_ref(),

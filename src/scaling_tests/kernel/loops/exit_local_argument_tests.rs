@@ -84,7 +84,7 @@ fn exit_argument_checks_reuse_the_checked_path_context() {
     let fact = |id, value| {
         Proposition::condition_is(
             StoredConditionTerm::int32_equal(
-                OldMachineTerm::Variable(Variable(id)),
+                OldMachineTerm::var(Variable(id)),
                 OldMachineTerm::constant(value),
             ),
             true,

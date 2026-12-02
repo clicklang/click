@@ -24,7 +24,7 @@ fn logical_cached_pointer_read_carries_its_current_cell_equation() {
             memory = memory.store(Address::symbolic(Variable(956_000 + i)), int32(7));
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(958_000 + i)),
+                    OldMachineTerm::var(Variable(958_000 + i)),
                     OldMachineTerm::constant(7),
                 ),
                 true,
@@ -215,7 +215,7 @@ fn naming_a_load_after_a_call_is_flat_in_its_address_read_depth() {
             array = read(&array);
         }
         let element =
-            |index: u64| array.offset_by_elements(OldMachineTerm::Variable(Variable(index)), 4);
+            |index: u64| array.offset_by_elements(OldMachineTerm::var(Variable(index)), 4);
         let range = |start: Address| {
             MemoryRange::new(
                 start,
@@ -381,7 +381,7 @@ fn wide_observations_preserve_width_scope_and_selected_query_scaling() {
     };
     let first = load(&base, &pointer, LoadKind::Bits64);
     let (word, _) = load_variable_for_term(&first).unwrap();
-    let word_term = OldMachineTerm::Variable(word);
+    let word_term = OldMachineTerm::var(word);
     let second_memory = intern_memory(base.memory().clone().store(
         Address::new("observation:unrelated".into(), AddressOffset::constant(0)),
         ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
@@ -427,7 +427,7 @@ fn wide_observations_preserve_width_scope_and_selected_query_scaling() {
     assert!(
         !crate::kernel::memory_history::wide_read_has_recorded_value(
             &word_term,
-            &OldMachineTerm::Variable(narrow_word),
+            &OldMachineTerm::var(narrow_word),
             &facts,
         )
     );
@@ -522,7 +522,7 @@ fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
         for index in 0..count {
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(960_000 + index)),
+                    OldMachineTerm::var(Variable(960_000 + index)),
                     OldMachineTerm::constant(index as u32),
                 ),
                 true,
@@ -614,7 +614,7 @@ fn logical_read_alias_samples(sizes: &[u64]) -> Vec<(usize, usize)> {
     let _session = crate::kernel::VerificationSession::enter();
     let owner = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int64(OldMachineTerm::Variable(Variable(95_000)), 1, false),
+        AddressOffset::scale_int64(OldMachineTerm::var(Variable(95_000)), 1, false),
     );
     let alias = Address::symbolic(Variable(95_001));
     let empty = PureFactContext::new();
@@ -774,7 +774,7 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
     let owner = Address::symbolic(Variable(95_300));
     let alias = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(95_301)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_301)), 4),
     );
     let field = owner.offset_by_bytes(8);
     let queried = alias.offset_by_bytes(8);
@@ -807,9 +807,12 @@ fn logical_scalar_read_meets_model_cell_through_later_external_alias() {
         };
         // A read of a stored cell is compared through the read-over-write
         // authority: it names its version, not the stored value.
-        ExpressionOutcome::Value(crate::kernel::eval::read_over_write_program_value(
-            value.numeric_value(),
-        ))
+        ExpressionOutcome::Value(
+            crate::kernel::eval::read_over_write_execution_value(
+                value.numeric_value().clone().into(),
+            )
+            .into_native(),
+        )
     };
     // The read keeps its own term (lowering is fact-stable); the alias makes
     // it equal to the explicitly recorded value in the context's equality graph.
@@ -911,7 +914,7 @@ fn pointer_read_premises_register_definitions_before_transitive_queries() {
     let retained_state = intern_memory_ref(&memory);
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(95_600)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_600)), 4),
     );
     let parent = Address::symbolic(Variable(95_601));
     let successor = Address::symbolic(Variable(95_602));
@@ -1003,7 +1006,7 @@ fn seeded_pointer_cells_retain_their_typed_load_definition() {
     let retained_state = intern_memory_ref(&memory);
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(95_400)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_400)), 4),
     );
     let alias = Address::symbolic(Variable(95_401));
     let address = base.offset_by_bytes(16);
@@ -1164,7 +1167,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
     let alias = Address::symbolic(Variable(95_510));
     let address = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(95_511)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(95_511)), 4),
     );
     let stored = Address::symbolic(Variable(95_512));
     let replacement = Address::symbolic(Variable(95_513));
@@ -1209,7 +1212,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
             context = context.assume_proposition(equality);
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(97_000 + index)),
+                    OldMachineTerm::var(Variable(97_000 + index)),
                     OldMachineTerm::constant(7),
                 ),
                 true,
@@ -1487,11 +1490,11 @@ fn cached_raw_pointer_names_ignore_unrelated_read_definitions() {
         }
         let a = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(940_091)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_091)), 4),
         );
         let b = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(940_092)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(940_092)), 4),
         );
         let field_a = a.clone().offset_by_bytes(8);
         let field_b = b.clone().offset_by_bytes(8);
@@ -1551,7 +1554,7 @@ fn opaque_word_call_frame(size: u32) -> (SymbolicMemory, PureFactContext, Addres
     let input = |name| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(name)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(name)), 4),
         )
     };
     let word = input(989_700);
@@ -1629,7 +1632,7 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
         // measuring its earlier carrier search: this regression targets the
         // subsequent domain query of the already-produced complete value.
         let value = complete_loaded_word(
-            ProgramValue::UInt64(OldMachineTerm::Variable(Variable(989_705))),
+            ProgramValue::UInt64(OldMachineTerm::var(Variable(989_705))),
             &memory,
             &crate::kernel::ProgramPoint::starting_at(&memory),
             &word,
@@ -1913,7 +1916,7 @@ fn scalar_projection_congruence_scales_with_selected_versions() {
         for i in 0..unrelated {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(947_000 + i)),
+                    OldMachineTerm::var(Variable(947_000 + i)),
                     (i as u32).into(),
                 ),
                 true,
@@ -1994,7 +1997,7 @@ fn symbolic_logical_wide_reads_do_not_scan_ambient_cells_or_facts() {
             memory = memory.store(Address::symbolic(Variable(990_000 + i)), int32(7));
             context = context.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(992_000 + i)),
+                    OldMachineTerm::var(Variable(992_000 + i)),
                     7u32.into(),
                 ),
                 true,

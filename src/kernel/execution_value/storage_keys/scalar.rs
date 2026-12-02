@@ -84,6 +84,19 @@ impl ScalarAtom {
         }
     }
 
+    pub(in crate::kernel) fn native(word: &OldMachineTerm) -> Option<Self> {
+        if let Some(leaf) = MachineOperandView::from(word).written_leaf() {
+            return Some(Self::written(leaf));
+        }
+        Some(match word {
+            OldMachineTerm::MemoryLoad(_, cell, kind) => Self::Read(cell.load().clone(), *kind),
+            OldMachineTerm::PureApplicationCount(application) => {
+                Self::ApplicationCount(application.identity())
+            }
+            _ => return None,
+        })
+    }
+
     fn literal(literal: &KernelMachineLiteral) -> Self {
         let (format, bits) = literal.written_bits();
         Self::Constant(format, bits)

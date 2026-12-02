@@ -45,7 +45,7 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         for index in 0..size {
             facts = facts.with_fact(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(992_100 + index)),
+                    OldMachineTerm::var(Variable(992_100 + index)),
                     OldMachineTerm::constant(7),
                 ),
                 true,

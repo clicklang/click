@@ -36,15 +36,15 @@ fn symbolic_ternary_lowering_ignores_unrelated_facts_and_retains_its_guard() {
     let mut results = Vec::new();
     for (size, flag_is_zero) in [(0, None), (16, Some(true)), (256, Some(false))] {
         let _session = crate::kernel::VerificationSession::enter();
-        let flag = OldMachineTerm::Variable(Variable(1017210));
-        let y = OldMachineTerm::Variable(Variable(1017211));
+        let flag = OldMachineTerm::var(Variable(1017210));
+        let y = OldMachineTerm::var(Variable(1017211));
         let state = ExecutionState::new()
             .with_local("flag", crate::kernel::int32(flag.clone()))
             .with_local("y", crate::kernel::int32(y));
         let mut facts = (0..size).fold(PureFactContext::new(), |facts, index| {
             facts.assume_proposition(Proposition::condition_is(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(1017300 + index)),
+                    OldMachineTerm::var(Variable(1017300 + index)),
                     OldMachineTerm::constant(1),
                 ),
                 true,

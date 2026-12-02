@@ -14,7 +14,7 @@ fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
             MachineIntegerType::Int32,
             CompareRelation::LessEqual,
             [
-                &OldMachineTerm::Variable(Variable(950_000)),
+                &OldMachineTerm::var(Variable(950_000)),
                 &OldMachineTerm::constant(20),
             ],
         ),
@@ -36,7 +36,7 @@ fn false_disjunct_does_not_scan_unrelated_context_before_available_bound() {
                     MachineIntegerType::Int32,
                     CompareRelation::LessEqual,
                     [
-                        &OldMachineTerm::Variable(Variable(960_000 + index)),
+                        &OldMachineTerm::var(Variable(960_000 + index)),
                         &OldMachineTerm::constant(100),
                     ],
                 ),

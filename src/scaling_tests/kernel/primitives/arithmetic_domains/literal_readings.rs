@@ -7,13 +7,13 @@ fn signed_literal_domain_reading_ignores_unrelated_terms_and_parents() {
             MachineIntegerType::Int64,
             &OldMachineTerm::uint64_constant(u64::MAX - 6),
         );
-        let variable = OldMachineTerm::Variable(Variable(1_991_000));
+        let variable = OldMachineTerm::var(Variable(1_991_000));
         let mut parent = literal.clone();
         let mut unrelated = Vec::new();
         for index in 0..size {
             unrelated.push(KernelTermImport::default().machine(
                 MachineIntegerType::Int64,
-                &OldMachineTerm::Variable(Variable(1_992_000 + index)),
+                &OldMachineTerm::var(Variable(1_992_000 + index)),
             ));
             parent = KernelTerm::machine_binary_shared(
                 MachineIntegerType::Int64,

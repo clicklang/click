@@ -52,12 +52,10 @@ fn logical_fields_are_bounded_and_do_not_grant_pointer_access() {
         let (values, work) =
             crate::instrumentation::measure_deterministic_work(|| evaluate(&projection));
         assert_eq!(values.len(), 1);
-        assert_eq!(
-            crate::kernel::eval::read_over_write_program_value(
-                &values[0].value.clone().into_native()
-            ),
-            int32(7)
-        );
+        let resolved =
+            crate::kernel::eval::read_over_write_execution_value(values[0].value.clone());
+        assert_eq!(resolved.program_type(), ProgramType::Int32);
+        assert!(resolved.matches_written_integer(&OldMachineTerm::constant(7)));
         assert!(values[0].obligations.is_empty());
         samples.push(work);
         let ordinary = SpecExpression::MemoryLoad {

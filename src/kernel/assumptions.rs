@@ -15,6 +15,7 @@ use super::primitives::{AtomicConditionKey, BitvectorComparisonOp, WrittenCondit
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::difference_graph::DifferenceGraph;
+use crate::kernel::primitives::PointerMetadata;
 use crate::kernel::{
     BooleanOperandView, CompareRelation, OverflowOperation, StoredConditionTerm,
     WrittenPointerEquality,
@@ -2510,6 +2511,13 @@ fn operand_fingerprint(root: MachineOperandView<'_>, policy: OperandFingerprintP
                 // This selector observes only the kind. Exporting its address
                 // would add cold-cache work to an otherwise fixed root query.
                 kind.hash(&mut hash);
+            } else if let MachineOperandView::Shared(root) = value
+                && let KernelTermNode::ApplicationCount(count) = root.node()
+            {
+                crate::kernel::execution_value::storage_keys::ScalarAtom::ApplicationCount(
+                    count.application.identity(),
+                )
+                .hash(&mut hash);
             } else {
                 let leaf = value
                     .literal()
@@ -2821,8 +2829,10 @@ fn collect_condition_atom_load_keys(
             for pointer in left.pointers().chain(right.pointers()) {
                 collect_pointer_offset_memory_load_keys(&pointer.offset, keys);
             }
-            for count in left.metadata_terms().chain(right.metadata_terms()) {
-                collect_bitvector_memory_load_keys(count, keys);
+            for pointer in [left, right] {
+                if let Some(PointerMetadata::ElementCount(word)) = pointer.metadata() {
+                    collect_bitvector_memory_load_keys(word, keys);
+                }
             }
         }
 
@@ -3149,9 +3159,22 @@ fn collect_condition_atom_memory_loads(
                     seen_integers,
                 )?;
             }
-            for count in left.metadata_terms().chain(right.metadata_terms()) {
-                let width = Some(MachineIntegerType::UInt64.carrier_bytes());
-                collect_bitvector_memory_loads(count, current_memory, loads, width, seen_integers)?;
+            for count in left.metadata().into_iter().chain(right.metadata()) {
+                match count {
+                    PointerMetadata::ElementCount(word) => {
+                        let width = Some(MachineIntegerType::UInt64.carrier_bytes());
+                        collect_bitvector_memory_loads(
+                            word,
+                            current_memory,
+                            loads,
+                            width,
+                            seen_integers,
+                        )?;
+                    }
+                    PointerMetadata::ApplicationCount(_) => {
+                        return Err("opaque Click function may hide a current memory load".into());
+                    }
+                }
             }
             Ok(())
         }

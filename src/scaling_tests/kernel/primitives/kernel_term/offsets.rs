@@ -248,7 +248,7 @@ fn written_offsets_compare_and_order_without_walking_shared_prefixes() {
             prefix = AddressOffset::raw_add(
                 prefix,
                 AddressOffset::scaled_int32_node(
-                    OldMachineTerm::Variable(Variable(998401 + i as u64)),
+                    OldMachineTerm::var(Variable(998401 + i as u64)),
                     4,
                 ),
             );

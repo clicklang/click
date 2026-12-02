@@ -47,7 +47,7 @@ fn conditional_state_keys_reuse_growing_shared_arms() {
             for index in 0..size {
                 let guard = crate::kernel::KernelTermImport::default().stored_condition(
                     &StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(998222 + index as u64)),
+                        OldMachineTerm::var(Variable(998222 + index as u64)),
                         OldMachineTerm::constant(0),
                     ),
                 );

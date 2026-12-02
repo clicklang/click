@@ -11,7 +11,7 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
         let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(128));
         let possible_write = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_880_301)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_301)), 4),
         );
         let stored = Address::symbolic(Variable(9_880_302));
         let mut memory = SymbolicMemory::new();
@@ -50,7 +50,7 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
         let wide_address = field.offset_by_bytes(32);
         let write_alias = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_880_303)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_303)), 4),
         );
         context = context.assume_condition_field(
             OldConditionTerm::address_equal(write_alias.clone(), wide_address.clone()),
@@ -221,7 +221,7 @@ fn sibling_pointer_reads_stop_before_unrelated_shared_history() {
         for index in 0..size {
             producer.register_pointer_read_definition(
                 &field.with_offset(AddressOffset::scale_int32(
-                    OldMachineTerm::Variable(Variable(9_930_000 + index)),
+                    OldMachineTerm::var(Variable(9_930_000 + index)),
                     4,
                 )),
                 &left,
@@ -391,7 +391,7 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
             );
             facts = facts.assume_condition_field(
                 StoredConditionTerm::int32_equal(
-                    OldMachineTerm::Variable(Variable(9_891_000 + index)),
+                    OldMachineTerm::var(Variable(9_891_000 + index)),
                     OldMachineTerm::constant(3),
                 ),
                 true,

@@ -14,7 +14,7 @@ fn shared_bound_consumers_preserve_dag_operands() {
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(995000 + i)),
+                        OldMachineTerm::var(Variable(995000 + i)),
                         OldMachineTerm::constant(7),
                     ),
                     true,
@@ -25,8 +25,8 @@ fn shared_bound_consumers_preserve_dag_operands() {
             let observe = |term| IntegerTerm::from_machine(ty, term).unwrap();
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
                 for level in 0..size {
-                    let x = OldMachineTerm::Variable(Variable(996000 + level * 2));
-                    let y = OldMachineTerm::Variable(Variable(996001 + level * 2));
+                    let x = OldMachineTerm::var(Variable(996000 + level * 2));
+                    let y = OldMachineTerm::var(Variable(996001 + level * 2));
                     root = KernelTerm::machine_binary_shared(
                         ty,
                         MachineBinaryOp::Add,
@@ -77,7 +77,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::signed_less_equal(
-                        OldMachineTerm::Variable(Variable(997000 + i)),
+                        OldMachineTerm::var(Variable(997000 + i)),
                         OldMachineTerm::constant(7),
                     ),
                     true,
@@ -85,7 +85,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
             }
             let mut root =
                 KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(994401));
-            let right = OldMachineTerm::Variable(Variable(994402));
+            let right = OldMachineTerm::var(Variable(994402));
             let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
                 for level in 0..size {
                     root = KernelTerm::machine_binary_shared(
@@ -114,7 +114,7 @@ fn shared_comparison_class_queries_do_not_export_dag_prefixes() {
                         false
                     ));
                     assert!(!operand.has_boxed_operand());
-                    let alias = OldMachineTerm::Variable(Variable(998000 + level));
+                    let alias = OldMachineTerm::var(Variable(998000 + level));
                     let child = facts
                         .clone()
                         .assume_condition_field(
@@ -183,8 +183,8 @@ fn shared_exact_order_walk_visits_dag_endpoints_once() {
             for i in 0..ambient {
                 facts = facts.assume_condition_field(
                     StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(Variable(998000 + i * 2)),
-                        OldMachineTerm::Variable(Variable(998001 + i * 2)),
+                        OldMachineTerm::var(Variable(998000 + i * 2)),
+                        OldMachineTerm::var(Variable(998001 + i * 2)),
                     ),
                     true,
                 );
@@ -250,7 +250,7 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
     let mut costs = Vec::new();
     for size in [16, 1024, 1_000_000] {
         let var = Variable(9_200_100);
-        let index = OldMachineTerm::Variable(var);
+        let index = OldMachineTerm::var(var);
         let guard = Proposition::And(
             Box::new(Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(0u32.into(), index.clone()),
@@ -287,11 +287,8 @@ fn initialized_range_order_collection_does_not_enumerate_elements() {
             assert!(
                 !context.proposition_proves_condition(
                     &source,
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::Variable(var),
-                        7u32.into()
-                    )
-                    .producer_view(),
+                    StoredConditionTerm::signed_less_than(OldMachineTerm::var(var), 7u32.into())
+                        .producer_view(),
                     true,
                 )
             );

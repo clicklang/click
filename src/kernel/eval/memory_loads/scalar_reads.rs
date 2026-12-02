@@ -190,7 +190,11 @@ impl ScalarReadComparisonIdentity {
         let point = if selected.read_version_id().is_some() {
             selected.clone()
         } else {
-            ProgramPoint::read_at(selected.shared_memory(), site)
+            ProgramPoint::read_at(selected.shared_memory(), site).for_unchanged_cell(
+                site,
+                address,
+                self.kind.byte_width(),
+            )
         };
         crate::kernel::KernelMemoryRead::at(point, address)
     }

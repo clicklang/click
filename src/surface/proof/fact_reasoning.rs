@@ -317,10 +317,14 @@ pub(in crate::surface) fn asserted_condition<'s>(
     proposition: &Proposition,
     statement: &'s ProgramStatement,
 ) -> Option<&'s ProgramExpression> {
-    if !matches!(
-        proposition,
-        Proposition::Equal(Term::ProgramValue(_), Term::ProgramValue(one)) if one.old_form() == &int32(1)
-    ) {
+    let Proposition::Equal(Term::ProgramValue(_), Term::ProgramValue(one)) = proposition else {
+        return None;
+    };
+    if one
+        .machine_word(crate::kernel::MachineIntegerType::Int32)?
+        .literal()
+        != Some(OldMachineTerm::constant(1))
+    {
         return None;
     }
     let mut pending = vec![statement];

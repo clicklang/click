@@ -1150,10 +1150,11 @@ impl BitvectorDepth {
         // Integers have their own synthesis frames, as they do for written words.
         let children: &[_] = match root.node() {
             N::MachineIf { arguments } => &arguments[1..],
-            N::MachineCast { operand, .. } | N::MachineUnary { operand, .. } => {
-                std::slice::from_ref(operand)
-            }
-            N::MachineBinary { arguments, .. } => arguments,
+            N::MachineCast { operand, .. }
+            | N::MachineUnary { operand, .. }
+            | N::FloatConvert { operand, .. }
+            | N::FloatNegate { operand } => std::slice::from_ref(operand),
+            N::MachineBinary { arguments, .. } | N::FloatBinary { arguments, .. } => arguments,
             N::Fold(fold) => &fold.arguments,
             N::MachineWordCall { arguments, .. } => arguments,
             N::BoolCast { .. }
@@ -1165,22 +1166,21 @@ impl BitvectorDepth {
             | N::Call { .. }
             | N::Match(_) => &[],
             _ => {
-                // Inspect the exact written word for other operand families.
-                let deepest = if let Some((_, address, _)) =
-                    MachineOperandView::Shared(root).written_read_parts()
-                {
-                    self.scaled_index_depth(&address.offset, depth)?
-                } else if let N::IntegerAddress { address, .. } = root.node() {
-                    self.scaled_index_depth(address.offset(), depth)?
-                } else if let Some(word) = root
-                    .retained_machine_input()
-                    .or_else(|| root.written_machine_input())
-                {
-                    self.written_depth(word, depth)?
-                } else {
-                    let word = crate::kernel::KernelTermExport::machine(root)
-                        .expect("stored index operand");
-                    self.written_depth(&word, depth)?
+                let deepest = match root.node() {
+                    N::MemoryLoad { address, .. } | N::IntegerAddress { address, .. } => {
+                        self.scaled_index_depth(address.offset(), depth)?
+                    }
+                    N::FloatRead(read) => {
+                        self.scaled_index_depth(read.parts().1.offset(), depth)?
+                    }
+                    N::MachineObservation { operand, .. } => self.shared_depth(operand, depth)?,
+                    _ => match root
+                        .retained_machine_input()
+                        .or_else(|| root.written_machine_input())
+                    {
+                        Some(word) => self.written_depth(word, depth)?,
+                        None => depth,
+                    },
                 };
                 self.heights.insert(root.id(), deepest - depth);
                 return Some(deepest);
@@ -1208,11 +1208,11 @@ impl BitvectorDepth {
                     pending.push((left, depth + 1));
                     pending.push((right, depth + 1));
                 }
-                OldMachineTerm::FloatArithmetic(operation) => pending.extend(
-                    operation
-                        .written_operands()
-                        .map(|operand| (operand, depth + 1)),
-                ),
+                OldMachineTerm::FloatArithmetic(operation) => {
+                    for child in operation.operands() {
+                        deepest = deepest.max(self.shared_depth(child, depth + 1)?);
+                    }
+                }
                 crate::kernel::unary_machine_term!(value) => {
                     pending.push((value, depth + 1));
                 }
@@ -8498,6 +8498,7 @@ fn synthesize_surface_pointer(
     {
         return Some(expression);
     }
+    let mut unspellable_index: Option<(Address, u32)> = None;
     if let Some(expression) = state
         .locals()
         .pointer_objects_in_block(&pointer.base)
@@ -8542,6 +8543,13 @@ fn synthesize_surface_pointer(
                     .then_some(name);
                 }
             };
+            // Raising the displacement does not depend on the local name. Reuse a
+            // failed attempt only for the same address handle and stride.
+            if unspellable_index.as_ref().is_some_and(|(address, width)| {
+                *width == element_width && address.shared().same_handle(base.address().shared())
+            }) {
+                return None;
+            }
             let Some(index) = synthesis_element_index(pointer, base, element_width) else {
                 let bytes = pointer
                     .element_index_from_base_with_width(base, 1)?
@@ -8551,17 +8559,21 @@ fn synthesize_surface_pointer(
                     bytes: bytes.into(),
                 });
             };
-            let base = name;
             if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-                return Some(base);
+                return Some(name);
             }
-            let index = contract_expression_to_program_expression(&pointer_indices::raise(
+            let Some(index) = pointer_indices::raise(
                 index.operand_view(),
                 parameter_binding,
                 state,
                 bound_variables,
-            )?)?;
-            Some(ProgramExpression::Add(Box::new(base), Box::new(index)))
+            )
+            .as_ref()
+            .and_then(contract_expression_to_program_expression) else {
+                unspellable_index = Some((base.address().clone(), element_width));
+                return None;
+            };
+            Some(ProgramExpression::Add(Box::new(name), Box::new(index)))
         })
     {
         return Some(expression);

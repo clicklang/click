@@ -5,13 +5,13 @@ fn rust_shifts_are_fact_stable_and_do_not_scan_ambient_facts() {
     let mut samples = Vec::new();
     for size in [32u64, 128, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(699_000));
-        let n = OldMachineTerm::Variable(Variable(699_001));
+        let x = OldMachineTerm::var(Variable(699_000));
+        let n = OldMachineTerm::var(Variable(699_001));
         let mut base = PureFactContext::new();
         for index in 0..size {
             base = base.assume_condition_field(
                 StoredConditionTerm::signed_less_than(
-                    OldMachineTerm::Variable(Variable(700_000 + index)),
+                    OldMachineTerm::var(Variable(700_000 + index)),
                     1000u32.into(),
                 ),
                 true,

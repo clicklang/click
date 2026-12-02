@@ -72,7 +72,7 @@ fn shared_scalar_sources_keep_identity_and_branch_locality() {
 
 #[test]
 fn scalar_sources_preserve_truth_and_format() {
-    let term = OldMachineTerm::Variable(Variable(991702));
+    let term = OldMachineTerm::var(Variable(991702));
     let view = MachineOperandView::Old(&term);
     let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
         MachineIntegerType::Int32,
@@ -94,7 +94,7 @@ fn scalar_sources_preserve_truth_and_format() {
 
 #[test]
 fn shared_scalar_premise_selection_keeps_written_truth() {
-    let x = OldMachineTerm::Variable(Variable(991703));
+    let x = OldMachineTerm::var(Variable(991703));
     let observed = IntegerTerm::Machine(SharedMachineIntegerTerm::intern(
         MachineIntegerType::Int32,
         x,

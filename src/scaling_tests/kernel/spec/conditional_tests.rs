@@ -128,9 +128,7 @@ fn closed_comparison_conditionals_ignore_unrelated_facts() {
                 ));
             }
             let expression = closed_comparison_if(
-                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::Variable(Variable(
-                    999710,
-                )))),
+                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(999710)))),
                 SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(3))),
                 operator,
                 truth,
@@ -215,7 +213,7 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
             let _session = VerificationSession::enter();
             let value =
                 |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
-            let guard_value = OldMachineTerm::Variable(Variable(999750));
+            let guard_value = OldMachineTerm::var(Variable(999750));
             let guard = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 if relation == CompareRelation::Equal {
                     MachineIntegerType::Int64
@@ -350,7 +348,7 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
         let mut expected = None;
         for size in [0, 16, 64, 256] {
             let _session = VerificationSession::enter();
-            let variable = OldMachineTerm::Variable(Variable(999900));
+            let variable = OldMachineTerm::var(Variable(999900));
             let value = || SpecExpression::value(ProgramValue::UInt64(variable.clone()));
             let three =
                 || SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(3)));
@@ -425,9 +423,8 @@ fn nested_reflexive_conditionals_lower_with_linear_work() {
             let _session = VerificationSession::enter();
             let value =
                 |n| SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::uint64_constant(n)));
-            let guard_value = SpecExpression::value(ProgramValue::UInt64(
-                OldMachineTerm::Variable(Variable(999960)),
-            ));
+            let guard_value =
+                SpecExpression::value(ProgramValue::UInt64(OldMachineTerm::var(Variable(999960))));
             let mut layer = (1..=size).map(|n| value(n as u64)).collect::<Vec<_>>();
             // Grow the explicit source, keeping nesting logarithmic.
             while layer.len() > 1 {
@@ -476,7 +473,7 @@ fn bitwise_arm_comparison(
     let word = |n: u64| {
         value(crate::kernel::machine_integer::range::constant_word(format, &n.into()).unwrap())
     };
-    let left = Box::new(value(OldMachineTerm::Variable(Variable(1_010_000 + index))));
+    let left = Box::new(value(OldMachineTerm::var(Variable(1_010_000 + index))));
     let right = Box::new(word(7));
     let arm = match operator {
         MachineBinaryOp::BitwiseAnd => SpecExpression::BitwiseAnd(left, right),
@@ -546,7 +543,7 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        &OldMachineTerm::Variable(Variable(1_010_000)),
+                                        &OldMachineTerm::var(Variable(1_010_000)),
                                         &crate::kernel::machine_integer::range::constant_word(
                                             format,
                                             &0.into(),
@@ -651,7 +648,7 @@ fn bitwise_guard_comparison(
     };
     let bitwise = (**then_branch).clone();
     let variable = SpecExpression::value(
-        format.value_from_term(OldMachineTerm::Variable(Variable(1_040_000 + index))),
+        format.value_from_term(OldMachineTerm::var(Variable(1_040_000 + index))),
     );
     **condition = SpecProposition::Comparison {
         left: bitwise,
@@ -723,7 +720,7 @@ fn bitwise_guard_comparisons_ignore_ambient_truth_and_operand_aliases() {
                                     },
                                     CompareRelation::Equal,
                                     [
-                                        &OldMachineTerm::Variable(Variable(1_010_000)),
+                                        &OldMachineTerm::var(Variable(1_010_000)),
                                         &crate::kernel::machine_integer::range::constant_word(
                                             format,
                                             &0.into(),

@@ -41,7 +41,7 @@ fn cast_identity_reads_interned_integer_operands_without_walking_their_dags() {
 fn unsigned_widening_identity_work_scales_with_operand_payload() {
     let mut samples = Vec::new();
     for size in [4, 16, 64, 96] {
-        let mut value = OldMachineTerm::Variable(crate::kernel::Variable(994_111));
+        let mut value = OldMachineTerm::var(crate::kernel::Variable(994_111));
         for _ in 0..size {
             value = binary_node!(
                 Int32,
@@ -230,7 +230,7 @@ fn symbolic_alignment_known_work_ignores_other_recorded_alignments() {
         )
     };
     let premise = at(base.clone(), AddressOffset::constant(0), 8);
-    let i = OldMachineTerm::Variable(crate::kernel::Variable(899_012));
+    let i = OldMachineTerm::var(crate::kernel::Variable(899_012));
     let goals = [8, 4].map(|width| {
         at(
             base.clone(),

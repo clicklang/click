@@ -92,7 +92,6 @@ pub(super) fn fingerprint(root: FloatOperandView<'_>, policy: OperandFingerprint
                         root.node(),
                         KernelTermNode::ImportedScalar(_)
                             | KernelTermNode::MachineObservationInput { .. }
-                            | KernelTermNode::ApplicationCount(_)
                             | KernelTermNode::WrittenMachine(_)
                     ) {
                     operand_fingerprint(MachineOperandView::Old(legacy_numeric(root)), policy)
@@ -279,10 +278,10 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             // These are opaque to the native memory-key walker too.
             KernelTermNode::FloatCall(_)
             | KernelTermNode::Match(_)
-            | KernelTermNode::IntegerToMachine { .. } => {}
+            | KernelTermNode::IntegerToMachine { .. }
+            | KernelTermNode::ApplicationCount(_) => {}
             KernelTermNode::ImportedScalar(_)
             | KernelTermNode::MachineObservationInput { .. }
-            | KernelTermNode::ApplicationCount(_)
             | KernelTermNode::WrittenMachine(_) => {
                 let native = legacy_numeric(root);
                 collect_bitvector_memory_load_keys(native, keys);
@@ -410,6 +409,43 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn float_conversion_of_a_slice_count_preserves_its_lookup_keys() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = SharedPureApplication::intern(
+            "slice".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                OldMachineTerm::Variable(Variable(999985)),
+            ))],
+        );
+        let native = OldMachineTerm::opaque_conversion(
+            "c_float32_to_int32",
+            OldMachineTerm::opaque_conversion(
+                "c_uint64_to_float32",
+                OldMachineTerm::PureApplicationCount(call),
+            ),
+        );
+        let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        for policy in [
+            OperandFingerprintPolicy::MemoryBlind,
+            OperandFingerprintPolicy::MemoryState(false),
+            OperandFingerprintPolicy::MemoryState(true),
+        ] {
+            assert_eq!(
+                operand_fingerprint(MachineOperandView::Shared(&root), policy),
+                operand_fingerprint(MachineOperandView::Old(&native), policy)
+            );
+        }
+        let mut keys = BTreeSet::new();
+        collect_load_keys(&root, &mut keys);
+        assert!(keys.is_empty());
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
     }
 
     #[test]

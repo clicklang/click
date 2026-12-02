@@ -768,7 +768,7 @@ fn distribution_check_is_one_local_step_and_never_expands_a_polynomial() {
 fn integer_normalization_uses_intrinsic_widenings_with_linear_work() {
     use crate::kernel::{MachineCastSpelling, MachineIntegerType as Ty};
     fn observation(variable: u64, destination: Ty) -> IntegerTerm {
-        let value = OldMachineTerm::Variable(Variable(variable));
+        let value = OldMachineTerm::var(Variable(variable));
         let value = if destination == Ty::UInt8 {
             value
         } else {

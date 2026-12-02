@@ -66,10 +66,10 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
         for index in 0..size {
             state = state.with_local(
                 format!("a_{index:04}"),
-                crate::kernel::bool_value(OldMachineTerm::Variable(Variable(2000 + index as u64))),
+                crate::kernel::bool_value(OldMachineTerm::var(Variable(2000 + index as u64))),
             );
         }
-        let value = crate::kernel::bool_value(OldMachineTerm::Variable(Variable(9000)));
+        let value = crate::kernel::bool_value(OldMachineTerm::var(Variable(9000)));
         let ProgramValue::Bool(term) = &value else {
             unreachable!()
         };
@@ -470,7 +470,7 @@ fn common_arithmetic_names_ignore_unrelated_locals_without_exports() {
         let native = OldMachineTerm::logical_machine_binary(
             MachineIntegerType::Int32,
             MachineBinaryOp::Add,
-            OldMachineTerm::Variable(Variable(993410)),
+            OldMachineTerm::var(Variable(993410)),
             OldMachineTerm::constant(1),
         );
         let root = KernelTermImport::default().machine(MachineIntegerType::Int32, &native);
@@ -478,7 +478,7 @@ fn common_arithmetic_names_ignore_unrelated_locals_without_exports() {
         for index in 0..size {
             state = state.with_local(
                 format!("noise_{index}"),
-                ProgramValue::Int32(OldMachineTerm::Variable(Variable(994000 + index))),
+                ProgramValue::Int32(OldMachineTerm::var(Variable(994000 + index))),
             );
         }
         let exports = KernelTermExport::machine_export_count();
@@ -502,15 +502,15 @@ fn nested_fold_surface_raising_scales_without_ambient_local_scan() {
     for unrelated in [0, 64, 256] {
         for size in [3, 9, 27] {
             let _session = crate::kernel::VerificationSession::enter();
-            let n = OldMachineTerm::Variable(Variable(720000));
+            let n = OldMachineTerm::var(Variable(720000));
             let mut state = ExecutionState::new().with_local("n", ProgramValue::Int32(n.clone()));
             for i in 0..unrelated {
                 state = state.with_local(
                     format!("unused_{i}"),
-                    ProgramValue::Int32(OldMachineTerm::Variable(Variable(730000 + i))),
+                    ProgramValue::Int32(OldMachineTerm::var(Variable(730000 + i))),
                 );
             }
-            let mut term = OldMachineTerm::Variable(Variable(720001));
+            let mut term = OldMachineTerm::var(Variable(720001));
             for _ in 0..size {
                 term = OldMachineTerm::RangeFold {
                     start: Box::new(OldMachineTerm::constant(0)),
@@ -607,12 +607,12 @@ fn nested_fold_match_call_surface_work_ignores_unrelated_locals() {
     for unrelated in [0, 64, 256] {
         for depth in [3, 9, 27] {
             let _session = crate::kernel::VerificationSession::enter();
-            let n = OldMachineTerm::Variable(Variable(992000));
+            let n = OldMachineTerm::var(Variable(992000));
             let mut state = ExecutionState::new().with_local("n", ProgramValue::Int32(n.clone()));
             for i in 0..unrelated {
                 state = state.with_local(
                     format!("unused_{i}"),
-                    ProgramValue::Int32(OldMachineTerm::Variable(Variable(993000 + i))),
+                    ProgramValue::Int32(OldMachineTerm::var(Variable(993000 + i))),
                 );
             }
             let mut import = KernelTermImport::default();
@@ -845,7 +845,7 @@ fn shared_overflow_spelling_does_not_export_growing_operands() {
     for size in [8, 32, 64] {
         let _session = crate::kernel::VerificationSession::enter();
         let variable = Variable(999987);
-        let mut operand = OldMachineTerm::Variable(variable);
+        let mut operand = OldMachineTerm::var(variable);
         for _ in 0..size {
             operand = OldMachineTerm::logical_machine_binary(
                 MachineIntegerType::Int32,
@@ -859,8 +859,7 @@ fn shared_overflow_spelling_does_not_export_growing_operands() {
         let root = KernelTerm::boolean_overflow_raw(
             format,
             OverflowOperation::Add,
-            [&operand, &OldMachineTerm::Variable(variable)]
-                .map(|word| import.machine(format, word)),
+            [&operand, &OldMachineTerm::var(variable)].map(|word| import.machine(format, word)),
         );
         let names = (BTreeMap::<_, String>::from([(variable, "x".into())]))
             .into_iter()
@@ -887,7 +886,7 @@ fn pointer_comparison_spelling_does_not_export_bounds_payloads() {
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(999990));
-        let mut width = OldMachineTerm::Variable(Variable(999991));
+        let mut width = OldMachineTerm::var(Variable(999991));
         for _ in 0..size {
             width = OldMachineTerm::logical_machine_binary(
                 MachineIntegerType::Int32,
@@ -1052,6 +1051,38 @@ fn pthread_handle_names_ignore_unrelated_live_and_recorded_handles() {
         samples.iter().all(|work| *work <= samples[0] + 32),
         "{samples:?}"
     );
+}
+
+#[test]
+fn the_depth_check_visits_a_repeated_scaled_index_in_linear_work() {
+    use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, SharedMachineIntegerTerm};
+    let _session = crate::kernel::VerificationSession::enter();
+    for depth in [4, 16, 32, 64] {
+        let format = MachineIntegerType::Int32;
+        let mut root = KernelTerm::int32_literal(1);
+        for _ in 0..depth {
+            root = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [root.clone(), root],
+            );
+        }
+        let index = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+        let offset = AddressOffset::int32_scaled(index.clone(), 4);
+        let exports = KernelTermExport::machine_export_count();
+        let (exceeded, work) = crate::instrumentation::measure_deterministic_work(|| {
+            BitvectorDepth::default()
+                .scaled_index_depth(&offset, 0)
+                .is_none()
+        });
+        assert!(!exceeded);
+        assert!(
+            work >= depth && work <= 6 * depth + 8,
+            "depth {depth}: {work} units"
+        );
+        assert!(!index.has_boxed_operand());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 }
 
 #[test]

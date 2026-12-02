@@ -68,7 +68,7 @@ fn scoped_obligation_probing_scales_with_requirements_not_ambient_facts() {
                 raw_machine_comparison(
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
-                    &OldMachineTerm::Variable(Variable(780_000 + i)),
+                    &OldMachineTerm::var(Variable(780_000 + i)),
                     &1000u32.into(),
                 ),
                 true,
@@ -80,7 +80,7 @@ fn scoped_obligation_probing_scales_with_requirements_not_ambient_facts() {
                     raw_machine_comparison(
                         MachineIntegerType::Int32,
                         CompareRelation::LessThan,
-                        &OldMachineTerm::Variable(Variable(785_000 + i)),
+                        &OldMachineTerm::var(Variable(785_000 + i)),
                         &OldMachineTerm::constant(i as u32),
                     ),
                     true,
@@ -113,7 +113,7 @@ fn scoped_obligation_probing_scales_with_requirements_not_ambient_facts() {
                             raw_machine_comparison(
                                 MachineIntegerType::Int32,
                                 CompareRelation::LessThan,
-                                &OldMachineTerm::Variable(Variable(790_000 + i)),
+                                &OldMachineTerm::var(Variable(790_000 + i)),
                                 &255u32.into(),
                             ),
                             true,

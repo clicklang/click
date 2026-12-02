@@ -6,8 +6,8 @@ fn retained_contract_result_storage_and_exit_memory_skip_expression_prefixes() {
     for size in [16, 64, 256] {
         let _session = crate::kernel::VerificationSession::enter();
         let format = MachineIntegerType::UInt32;
-        let mut root = KernelTermImport::default()
-            .machine(format, &OldMachineTerm::Variable(Variable(998340)));
+        let mut root =
+            KernelTermImport::default().machine(format, &OldMachineTerm::var(Variable(998340)));
         let three =
             KernelTermImport::default().machine(format, &OldMachineTerm::uint32_constant(3));
         for _ in 0..size {

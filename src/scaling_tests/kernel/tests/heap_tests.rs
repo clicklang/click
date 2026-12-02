@@ -113,7 +113,7 @@ fn read_validity_lookup_ignores_unrelated_cells() {
 fn unknown_read_validity_does_not_resolve_unrelated_cells() {
     let target = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(770)), 4),
+        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(770)), 4),
     );
     let mut samples = Vec::new();
     for count in [0, 16, 64, 256] {

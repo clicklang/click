@@ -42,7 +42,7 @@ pub(in crate::kernel) use machine::wrap_exact as wrap_exact_machine_value;
 use num_bigint::BigInt;
 pub use offsets::AddressOffset;
 pub(crate) use offsets::{KernelAddressOffset, OffsetTree, OffsetView, SharedAddressOffset};
-pub(in crate::kernel) use pointers::ArrayObject;
+pub(in crate::kernel) use pointers::{ArrayObject, PointerMetadata};
 pub(crate) use pointers::{
     KernelArrayObject, KernelMemberArray, KernelPointerMetadata, KernelSubobjectBounds,
     PointerMetadataKey, PointerRewrite, PointerRewriteError, SharedPointer,
@@ -1685,7 +1685,7 @@ impl KernelTerm {
     pub(crate) fn checked_call(ty: KernelType, name: String, arguments: Vec<Self>) -> Self {
         Self::intern(ty, KernelTermNode::Call { name, arguments })
     }
-    pub(in crate::kernel) fn machine_word_call(
+    pub(crate) fn machine_word_call(
         format: MachineIntegerType,
         name: String,
         arguments: Vec<Self>,

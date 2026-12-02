@@ -47,7 +47,7 @@ fn specialized_normalization_uses_only_selected_inputs_as_related_and_unrelated_
 
 #[test]
 fn shifted_one_uses_one_cited_bound_as_related_and_unrelated_bounds_grow() {
-    let word = |index| OldMachineTerm::Variable(crate::kernel::Variable(index));
+    let word = |index| OldMachineTerm::var(crate::kernel::Variable(index));
     let count = word(879001);
     let bound = |value, limit| {
         Proposition::condition_is(

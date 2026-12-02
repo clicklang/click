@@ -3,7 +3,7 @@ fn strict_upper_bound_queries_do_not_scan_condition_side_buckets() {
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::Variable(Variable(940_000 + id));
+        let var = |id| OldMachineTerm::var(Variable(940_000 + id));
         let mut facts = PureFactContext::new();
         for index in 1..=size {
             facts = facts.assume_condition_field(
@@ -31,7 +31,7 @@ fn constant_interval_queries_do_not_scan_symbolic_side_bounds() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let var = |id| OldMachineTerm::Variable(Variable(950_000 + id));
+            let var = |id| OldMachineTerm::var(Variable(950_000 + id));
             let order = |a, b| {
                 if unsigned {
                     StoredConditionTerm::unsigned_less_equal(a, b)
@@ -69,7 +69,7 @@ fn constant_interval_queries_do_not_scan_symbolic_side_bounds() {
 #[test]
 fn direct_order_extrema_preserve_truth_formats_and_branch_isolation() {
     let _session = crate::kernel::VerificationSession::enter();
-    let x = OldMachineTerm::Variable(Variable(951_000));
+    let x = OldMachineTerm::var(Variable(951_000));
     let upper = StoredConditionTerm::signed_greater_equal(x.clone(), 100u32.into());
     let lower = StoredConditionTerm::signed_less_than(x.clone(), 10u32.into());
     let parent = PureFactContext::new()
@@ -89,7 +89,7 @@ fn growing_constant_bound_buckets_keep_extrema_and_update_cost_indexed() {
     let mut samples = Vec::new();
     for size in [8u32, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(952_000));
+        let x = OldMachineTerm::var(Variable(952_000));
         let mut facts = PureFactContext::new();
         for bound in 1..=size {
             facts = facts.assume_condition_field(
@@ -129,7 +129,7 @@ fn equality_queries_do_not_scan_shared_endpoint_buckets() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let var = |id| OldMachineTerm::Variable(Variable(970_000 + id));
+            let var = |id| OldMachineTerm::var(Variable(970_000 + id));
             let mut facts = PureFactContext::new();
             for index in 1..=size {
                 facts = facts.assume_condition_field(
@@ -167,7 +167,7 @@ fn interval_queries_do_not_walk_symbolic_order_components() {
         let mut samples = Vec::new();
         for size in [8u64, 32, 128] {
             let _session = crate::kernel::VerificationSession::enter();
-            let var = |id| OldMachineTerm::Variable(Variable(971_000 + id));
+            let var = |id| OldMachineTerm::var(Variable(971_000 + id));
             let mut facts = PureFactContext::new().assume_condition_field(
                 StoredConditionTerm::signed_less_equal(0u32.into(), var(0)),
                 true,
@@ -204,7 +204,7 @@ fn equality_class_hits_and_anchored_misses_stay_indexed() {
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::Variable(Variable(972_000 + id));
+        let var = |id| OldMachineTerm::var(Variable(972_000 + id));
         let mut facts = PureFactContext::new();
         for index in 1..=size {
             facts = facts
@@ -245,7 +245,7 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
     let mut samples = Vec::new();
     for size in [8u32, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let x = OldMachineTerm::Variable(Variable(973_000));
+        let x = OldMachineTerm::var(Variable(973_000));
         let mut halves = PureFactContext::new()
             .assume_condition_field(
                 StoredConditionTerm::signed_less_equal(0u32.into(), x.clone()),
@@ -288,7 +288,7 @@ fn contiguous_exclusion_queries_skip_runs_and_preserve_branches() {
 #[test]
 fn excluded_runs_keep_widths_separate() {
     let _session = crate::kernel::VerificationSession::enter();
-    let x = OldMachineTerm::Variable(Variable(974_000));
+    let x = OldMachineTerm::var(Variable(974_000));
     let forward = StoredConditionTerm::int32_equal(x.clone(), 0u32.into());
     let reverse = StoredConditionTerm::int32_equal(0u32.into(), x.clone());
     let mut index = checked_scalar_facts::CheckedScalarFacts::default();
@@ -316,7 +316,7 @@ fn constant_equality_evidence_does_not_enumerate_symbolic_bounds() {
     let mut samples = Vec::new();
     for size in [8u64, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
-        let var = |id| OldMachineTerm::Variable(Variable(975_000 + id));
+        let var = |id| OldMachineTerm::var(Variable(975_000 + id));
         let mut facts = PureFactContext::new();
         for index in 1..=size {
             facts = facts.assume_condition_field(

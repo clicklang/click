@@ -111,6 +111,30 @@ impl ExecutionValue {
         }
     }
 
+    /// The defining cell of an undisplaced pointer read at an outcome boundary.
+    pub(crate) fn pointer_read_cell(&self) -> Option<KernelMemoryRead> {
+        let pointer = self.shared_pointer()?;
+        if pointer.element_count_operand().is_some() {
+            return None;
+        }
+        if let Some(KernelTermNode::PointerRead { point, address, .. }) =
+            self.shared().map(KernelTerm::node)
+        {
+            return Some(KernelMemoryRead::new(point.clone(), address.clone()));
+        }
+        let address = pointer.node().address.written().ok()?;
+        match (&address.base, address.offset.view()) {
+            (AddressBase::Load(_) | AddressBase::FunctionSymbolic(_), OffsetView::Constant(0)) => {
+                crate::kernel::equality_graph::logical_pointer_read_cell(address)
+            }
+            (AddressBase::ExternalArgument, OffsetView::Int32Scaled { index, .. }) => {
+                let read = crate::kernel::scalar_read_observation(index.operand_view())?;
+                Some(KernelMemoryRead::at(read.point, &read.pointer))
+            }
+            _ => None,
+        }
+    }
+
     pub(in crate::kernel) fn slice_length(&self) -> Option<Self> {
         Some(match self.shared_pointer()?.element_count_operand()? {
             MachineOperandView::Shared(root) => Self::Shared(root.clone()),

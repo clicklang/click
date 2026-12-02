@@ -12,11 +12,11 @@ fn integer_address_queries_ignore_unrelated_equations_and_reuse_definitions() {
         let mut graph = EqualityGraph::default();
         for i in 0..size {
             graph.add_uint64_equality(
-                &OldMachineTerm::Variable(Variable(i)),
-                &OldMachineTerm::Variable(Variable(i + 10_000)),
+                &OldMachineTerm::var(Variable(i)),
+                &OldMachineTerm::var(Variable(i + 10_000)),
             );
         }
-        let bits = OldMachineTerm::Variable(Variable(960_004));
+        let bits = OldMachineTerm::var(Variable(960_004));
         let decoded = Address::from_integer_address(bits.clone());
         assert!(graph.are_uint64_equal(&raw_address(&decoded), &bits));
         let (((), work), maps) = crate::persistent::measure_persistent_work(|| {
@@ -43,13 +43,13 @@ fn wide_congruence_queries_do_not_scan_unrelated_equalities() {
         let _session = VerificationSession::enter();
         let p = Address::symbolic(Variable(940_001));
         let q = Address::symbolic(Variable(940_002));
-        let a = OldMachineTerm::Variable(Variable(940_003));
-        let b = OldMachineTerm::Variable(Variable(940_004));
+        let a = OldMachineTerm::var(Variable(940_003));
+        let b = OldMachineTerm::var(Variable(940_004));
         let mut graph = EqualityGraph::default();
         for i in 0..size {
             graph.add_uint64_equality(
-                &OldMachineTerm::Variable(Variable(i)),
-                &OldMachineTerm::Variable(Variable(i + 10_000)),
+                &OldMachineTerm::var(Variable(i)),
+                &OldMachineTerm::var(Variable(i + 10_000)),
             );
         }
         graph.add_uint64_equality(&a, &packed(&b, &p));
@@ -75,7 +75,7 @@ fn range_values_and_constants_resolve_long_wide_equality_chains() {
     use crate::kernel::PureFactContext;
     for size in [16u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
-        let var = |i| OldMachineTerm::Variable(Variable(950_000 + i));
+        let var = |i| OldMachineTerm::var(Variable(950_000 + i));
         let mut facts = PureFactContext::new();
         let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 0..size {
@@ -197,7 +197,7 @@ fn a_recorded_address_fact_is_found_through_its_word_class_without_scanning() {
     let mut previous = None;
     for size in [16_u64, 64, 256, 1024] {
         let _session = VerificationSession::enter();
-        let word = |i: u64| OldMachineTerm::Variable(Variable(975_000 + i));
+        let word = |i: u64| OldMachineTerm::var(Variable(975_000 + i));
         let mut context = PureFactContext::new();
         for i in 0..size {
             context = context.assume_proposition(fact(word(i), word(i + 2_000)));
@@ -237,7 +237,7 @@ fn shared_wide_endpoint_queries_reuse_growing_prefixes() {
     for size in [16, 64, 256] {
         let _session = VerificationSession::enter();
         let ty = MachineIntegerType::UInt64;
-        let name = OldMachineTerm::Variable(Variable(984101));
+        let name = OldMachineTerm::var(Variable(984101));
         let mut root = KernelTermImport::default()
             .machine_arithmetic(ty, &name)
             .unwrap();
@@ -357,13 +357,13 @@ fn machine_observation_round_trip_ignores_unrelated_equalities() {
         let mut graph = EqualityGraph::default();
         for index in 0..size {
             graph.add_uint64_equality(
-                &OldMachineTerm::Variable(Variable(980000 + index)),
-                &OldMachineTerm::Variable(Variable(981000 + index)),
+                &OldMachineTerm::var(Variable(980000 + index)),
+                &OldMachineTerm::var(Variable(981000 + index)),
             );
         }
         let source = OldMachineTerm::PureFunctionApplication {
             name: "opaque_round_trip_scaling".into(),
-            arguments: vec![OldMachineTerm::Variable(Variable(989831))],
+            arguments: vec![OldMachineTerm::var(Variable(989831))],
         };
         let converted = OldMachineTerm::IntegerToMachine {
             destination: MachineIntegerType::UInt64,
@@ -375,9 +375,7 @@ fn machine_observation_round_trip_ignores_unrelated_equalities() {
         };
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             assert!(graph.are_uint64_equal(&converted, &source));
-            assert!(
-                !graph.are_uint64_equal(&converted, &OldMachineTerm::Variable(Variable(989832)))
-            );
+            assert!(!graph.are_uint64_equal(&converted, &OldMachineTerm::var(Variable(989832))));
         });
         samples.push(work);
     }

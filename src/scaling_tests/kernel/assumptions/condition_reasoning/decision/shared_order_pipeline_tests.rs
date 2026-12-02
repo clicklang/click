@@ -60,7 +60,7 @@ fn check_zero_prefixes(unresolved: bool, cancellation: bool) {
                 };
                 context = context.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(997640 + n as u64)),
+                        OldMachineTerm::var(Variable(997640 + n as u64)),
                         (n as u32).into(),
                     ),
                     true,

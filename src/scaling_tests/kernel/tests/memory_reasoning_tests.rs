@@ -12,7 +12,7 @@ fn checked_loadability_ignores_unrelated_free_history() {
     let external = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::Variable(Variable(id)), 4),
+            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(id)), 4),
         )
     };
     let heap = |id| Address::new(AddressBase::Heap(id), AddressOffset::constant(0));
@@ -161,7 +161,7 @@ fn unaddressable_scalar_owners_do_not_restate_observable_memory_frames() {
 fn memory_range_endpoint_graph_matching_scales_without_fact_index() {
     for size in [16u64, 64, 256, 512] {
         let _session = crate::kernel::VerificationSession::enter();
-        let variable = |id| OldMachineTerm::Variable(Variable(42_000 + id));
+        let variable = |id| OldMachineTerm::var(Variable(42_000 + id));
         let mut assumptions = PureFactContext::new();
         for index in 0..size {
             assumptions = assumptions.assume_condition_field(
@@ -348,7 +348,7 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
     let parameter = |id| {
         Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(id)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(id)), 4),
         )
     };
     let write_base = parameter(95_001);
@@ -474,7 +474,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = SymbolicMemory::new();
     let base = Address::symbolic(Variable(9_319_000));
-    let index = OldMachineTerm::Variable(Variable(9_319_001));
+    let index = OldMachineTerm::var(Variable(9_319_001));
     let count = |length| {
         binary_node!(
             Int32,
@@ -512,7 +512,7 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
             for offset in 0..size {
                 context = context.assume_condition_field(
                     StoredConditionTerm::int32_equal(
-                        OldMachineTerm::Variable(Variable(9_319_100 + offset)),
+                        OldMachineTerm::var(Variable(9_319_100 + offset)),
                         OldMachineTerm::constant(offset as u32),
                     ),
                     true,
@@ -572,8 +572,8 @@ fn shifted_constant_view_spans_match_without_ambient_search() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
-    let native = OldMachineTerm::Variable(Variable(983_110));
-    let alias = OldMachineTerm::Variable(Variable(983_111));
+    let native = OldMachineTerm::var(Variable(983_110));
+    let alias = OldMachineTerm::var(Variable(983_111));
     let last = |n| OldMachineTerm::uint64_subtract(n, OldMachineTerm::uint64_constant(1));
     let wide = |n| AddressOffset::scaled_int64_node(n, 4, true);
     let projected = OldMachineTerm::uint32_from_64(last(native.clone()));
@@ -620,7 +620,7 @@ fn bounded_unsigned_native_indices_project_only_with_full_width_evidence() {
         for i in 0..count {
             facts = facts.assume_condition_field(
                 StoredConditionTerm::uint64_less_equal(
-                    OldMachineTerm::Variable(Variable(984_000 + i)),
+                    OldMachineTerm::var(Variable(984_000 + i)),
                     OldMachineTerm::uint64_constant(7),
                 ),
                 true,
@@ -1059,9 +1059,9 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
 
     let base = Address::new(
         AddressBase::ExternalArgument,
-        AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(99_700)), 4),
+        AddressOffset::scale_int32(OldMachineTerm::var(Variable(99_700)), 4),
     );
-    let index = OldMachineTerm::Variable(Variable(99_701));
+    let index = OldMachineTerm::var(Variable(99_701));
     let write = base.offset_by_bytes(12);
     let read = base.offset_by_int32_elements(index.clone());
     let mut samples = Vec::new();
@@ -1092,7 +1092,7 @@ fn one_owned_member_does_not_trigger_store_alias_reasoning() {
                     MachineIntegerType::Int32,
                     CompareRelation::LessThan,
                     [
-                        &OldMachineTerm::Variable(Variable(100_000 + unrelated)),
+                        &OldMachineTerm::var(Variable(100_000 + unrelated)),
                         &1000.into(),
                     ],
                 ),
@@ -1128,7 +1128,7 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let base = Address::new(
             AddressBase::ExternalArgument,
-            AddressOffset::scale_int32(OldMachineTerm::Variable(Variable(9_893_000)), 4),
+            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_893_000)), 4),
         );
         let outer = MemoryRange::new(base.clone(), 0u32.into(), 6u32.into());
         let inner = MemoryRange::new(base, 2u32.into(), 4u32.into());
@@ -1136,17 +1136,11 @@ fn fixed_overlapping_ranges_ignore_unrelated_separation_facts() {
         for index in 0..size {
             let a = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(
-                    OldMachineTerm::Variable(Variable(9_894_000 + index * 2)),
-                    4,
-                ),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_000 + index * 2)), 4),
             );
             let b = Address::new(
                 AddressBase::ExternalArgument,
-                AddressOffset::scale_int32(
-                    OldMachineTerm::Variable(Variable(9_894_001 + index * 2)),
-                    4,
-                ),
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_894_001 + index * 2)), 4),
             );
             facts = facts.assume_proposition(Proposition::ResourceSeparate {
                 left: Box::new(Resource::Memory(MemoryRange::new(

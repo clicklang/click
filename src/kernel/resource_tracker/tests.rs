@@ -1527,8 +1527,8 @@ fn complete_pointer_conditions_keep_read_order() {
     for pointer in left.pointers().chain(right.pointers()) {
         collect_pointer_reads(pointer, &mut ordered);
     }
-    for count in left.metadata_terms().chain(right.metadata_terms()) {
-        collect_bitvector_reads(count, &mut ordered);
+    for count in left.metadata_operands().chain(right.metadata_operands()) {
+        collect_operand_reads(count, &mut ordered);
     }
     assert_eq!(expected, ordered);
     assert_eq!(actual, expected);
