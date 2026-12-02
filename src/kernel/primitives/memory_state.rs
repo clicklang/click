@@ -7310,7 +7310,7 @@ impl SymbolicMemory {
             }
             self = prepared;
         }
-        self.retains_written_cells |= value.contains_machine_match();
+        self.retains_written_cells |= value.keeps_written_machine_producer();
         std::sync::Arc::make_mut(&mut self.cells).insert_retained(pointer.clone(), value.clone());
         if !self.heap.initialized.partial_map().is_empty() {
             Arc::make_mut(&mut self.heap)

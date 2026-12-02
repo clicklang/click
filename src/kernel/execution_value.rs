@@ -501,10 +501,31 @@ impl StoredMemoryValue {
             || (self.0.observed == other.0.observed
                 && matches!((self.0.value.root(), other.0.value.root()), (Some(a), Some(b)) if a == b))
     }
-    pub(in crate::kernel) fn contains_machine_match(&self) -> bool {
-        self.0.value.root().is_some_and(|root| {
-            matches!(root.node(), KernelTermNode::Match(_)) || root.has_machine_matches()
-        })
+    pub(in crate::kernel) fn keeps_written_machine_producer(&self) -> bool {
+        match &self.0.value {
+            StoredProgramPayload::Machine { written, .. } => {
+                matches!(
+                    written,
+                    WrittenMachineProducer::Read(_)
+                        | WrittenMachineProducer::Address(..)
+                        | WrittenMachineProducer::MixedCall(_)
+                        | WrittenMachineProducer::IntegerConversion(..)
+                )
+            }
+            StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
+                root.has_machine_reads()
+                    || root.has_machine_control_terms()
+                    || matches!(
+                        root.node(),
+                        KernelTermNode::Match(_)
+                            | KernelTermNode::IntegerAddress { .. }
+                            | KernelTermNode::IntegerToMachine { .. }
+                            | KernelTermNode::ApplicationCount(_)
+                            | KernelTermNode::FloatRead(_)
+                    )
+            }
+            StoredProgramPayload::Value(ExecutionValue::Native(_)) => false,
+        }
     }
 
     /// A cell holding `value` as an observation: what reading the cell gives,

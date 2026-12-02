@@ -1524,6 +1524,9 @@ impl KernelTerm {
         ) {
             return SharedMachineIntegerTerm::from_selected_read_root(*format, operand.clone());
         }
+        if matches!(operand.node(), KernelTermNode::IntegerAddress { .. }) {
+            return SharedMachineIntegerTerm::from_selected_address_root(*format, operand);
+        }
         SharedMachineIntegerTerm::from_shared(*format, operand.clone()).or_else(|| {
             Some(SharedMachineIntegerTerm::intern(
                 *format,
