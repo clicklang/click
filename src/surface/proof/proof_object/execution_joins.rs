@@ -902,7 +902,7 @@ impl<'a> Proof<'a> {
         let result = match obligation {
             Obligation::FunctionOutcome(goal) => {
                 execution.core.state = goal.data.core.state.clone();
-                Some(goal.data.core.result.native())
+                Some(FixedStateResult::Retained(&goal.data.core.result))
             }
             Obligation::Frontier(_) if self.is_at_function_exit() => {
                 let written = Arc::from(written);
@@ -923,7 +923,7 @@ impl<'a> Proof<'a> {
             &mut execution,
             context,
             self.facts(),
-            result.as_deref(),
+            result,
         )
         .map_err(|error| self.attach_step_diagnostic(error))?;
         execution.core.state = frontier_state;

@@ -1467,6 +1467,25 @@ impl RetainedProgramValue {
         self.0.value.root()
     }
 
+    /// Recover a captured root or construct the exact descriptor the input names.
+    /// A declared variable may name a read elsewhere and still denotes that variable here.
+    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
+        match &self.0.value {
+            StoredProgramPayload::Value(value) => value.shared().cloned(),
+            StoredProgramPayload::Machine {
+                carrier, written, ..
+            } => match written {
+                WrittenMachineProducer::Leaf(leaf) => {
+                    KernelTerm::from_written_leaf(*carrier, *leaf)
+                }
+                WrittenMachineProducer::Read(read) => read.producer(*carrier),
+                WrittenMachineProducer::Address(address, class) => Some(
+                    KernelTerm::numeric_address_term(*carrier, address, class.clone()),
+                ),
+            },
+        }
+    }
+
     pub(in crate::kernel) fn written_machine_leaf(&self) -> Option<WrittenMachineLeaf> {
         self.0.value.written_leaf()
     }

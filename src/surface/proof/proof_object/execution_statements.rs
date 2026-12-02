@@ -981,14 +981,10 @@ impl<'a> Proof<'a> {
             Some((name, target)) => {
                 let state = &checked.execution.core.state;
                 let value = match target {
-                    FrontierResult::Local(target) => state
-                        .locals()
-                        .get(target)
-                        .map(|value| value.clone().into_native()),
-                    FrontierResult::Retained(step) => state
-                        .step_result(*step)
-                        .map(|value| value.clone().into_native()),
+                    FrontierResult::Local(target) => state.locals().get(target),
+                    FrontierResult::Retained(step) => state.step_result(*step),
                 }
+                .cloned()
                 .ok_or_else(|| {
                     self.step_error(format!(
                         "`let {{ result: {name} }} = step(...)` found no retained result"
