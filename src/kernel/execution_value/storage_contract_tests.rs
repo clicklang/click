@@ -27,7 +27,7 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
     let [signed, unsigned] = destinations.map(|destination| {
         let original = make(destination);
         let stored = RetainedProgramValue::from(original.clone());
-        let root = stored.root().expect("stored typed conversion");
+        let root = stored.producer_root().expect("stored typed conversion");
         let KernelTermNode::IntegerToMachine {
             operand: selected,
             destination: written,

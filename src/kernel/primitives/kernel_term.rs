@@ -1290,7 +1290,12 @@ impl KernelTerm {
             .key
             .0
             .machine_constant
-            .get_or_init(|| machine::native_constant_reading(self.written_machine_input()?))
+            .get_or_init(|| {
+                let word = self
+                    .retained_machine_input()
+                    .or_else(|| self.written_machine_input())?;
+                machine::native_constant_reading(word)
+            })
             .as_ref()
     }
 

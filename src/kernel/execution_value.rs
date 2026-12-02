@@ -1290,6 +1290,7 @@ enum WrittenMachineProducer {
     Read(WrittenMachineRead),
     Address(Box<Address>, AddressObjectClass),
     MixedCall(SharedPureApplication),
+    IntegerConversion(SharedIntegerTerm, MachineIntegerType),
 }
 
 impl WrittenMachineProducer {
@@ -1306,6 +1307,10 @@ impl WrittenMachineProducer {
                 .retained_machine_leaf()
                 .expect("thread handle"),
             Self::MixedCall(call) => call.native_call().clone(),
+            Self::IntegerConversion(value, destination) => OldMachineTerm::IntegerToMachine {
+                value: value.clone(),
+                destination: *destination,
+            },
             Self::Read(read) => read.clone().into_word(),
             Self::Address(address, class) => {
                 OldMachineTerm::IntegerAddress(address.clone(), class.clone())
@@ -1324,6 +1329,9 @@ impl WrittenMachineProducer {
             }
             Self::Address(address, _) => ScalarStorageKey::integer_address(address),
             Self::MixedCall(call) => ScalarStorageKey::mixed_call(call),
+            Self::IntegerConversion(value, destination) => {
+                ScalarStorageKey::integer_conversion(value, *destination)
+            }
         }
     }
 }
@@ -1364,9 +1372,7 @@ impl StoredProgramPayload {
                 WrittenMachineRead::from_word(read).expect("matched read"),
             ),
             OldMachineTerm::IntegerToMachine { value, destination } => {
-                let root = KernelTerm::integer_to_machine(destination, value.root().clone())
-                    .expect("stored Integer operand");
-                return Self::Value(root.with_machine_observation_type(carrier).into());
+                WrittenMachineProducer::IntegerConversion(value, destination)
             }
             OldMachineTerm::IntegerAddress(address, class) => {
                 WrittenMachineProducer::Address(address, class)
@@ -1513,6 +1519,11 @@ impl RetainedProgramValue {
                 // A common numeric call can erase the written value envelope.
                 // The selected application slots supply the exact output.
                 WrittenMachineProducer::MixedCall(_) => None,
+                WrittenMachineProducer::IntegerConversion(value, destination) => {
+                    KernelTerm::integer_to_machine(*destination, value.root().clone())
+                        .ok()
+                        .map(|root| root.with_machine_observation_type(*carrier))
+                }
                 WrittenMachineProducer::Address(address, class) => Some(
                     KernelTerm::numeric_address_term(*carrier, address, class.clone()),
                 ),

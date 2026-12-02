@@ -223,7 +223,7 @@ impl ScalarStorageKey {
             }
             WrittenWordSlot::Address(address, _, _) => Self::integer_address(address),
             WrittenWordSlot::IntegerConversion(value, destination, _) => {
-                Self::new(ScalarShape::IntegerConversion(value.clone(), *destination))
+                Self::integer_conversion(value, *destination)
             }
             WrittenWordSlot::FloatArithmetic(operation, _) => operation.storage_key().clone(),
             WrittenWordSlot::Produced(producer) => producer.storage_key().clone(),
@@ -272,6 +272,13 @@ impl ScalarStorageKey {
             })
             .collect();
         Self::new(ScalarShape::Call(application.name().to_owned(), slots))
+    }
+
+    pub(in crate::kernel) fn integer_conversion(
+        value: &SharedIntegerTerm,
+        destination: MachineIntegerType,
+    ) -> Self {
+        Self::new(ScalarShape::IntegerConversion(value.clone(), destination))
     }
 
     pub(in crate::kernel) fn integer_address(address: &Address) -> Self {
