@@ -79,6 +79,9 @@ fn same_division_guard_operand(
     right: crate::kernel::MachineOperandView<'_>,
 ) -> bool {
     use crate::kernel::{KernelTermImport, MachineOperandView as V};
+    if crate::kernel::machine_operand_syntax_cmp(left, right).is_eq() {
+        return true;
+    }
     match (left, right) {
         (V::Old(a), V::Old(b)) => a == b,
         (V::Shared(a), V::Shared(b)) => {

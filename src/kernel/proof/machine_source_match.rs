@@ -172,6 +172,9 @@ impl<'a> MachineSourceMatcher<'a> {
                     name.clone(),
                     arguments.iter().map(|arg| self.nodes[&arg.id()]).collect(),
                 ),
+                KernelTermNode::IntegerAddress { .. } => {
+                    Shape::Native(term.machine_conversion_leaf()?.clone())
+                }
                 KernelTermNode::Call { .. } => Shape::Application(term.machine_call_identity()?),
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::ApplicationCount(_)
@@ -179,9 +182,12 @@ impl<'a> MachineSourceMatcher<'a> {
                     let value = term
                         .machine_conversion_leaf()
                         .expect("retained native machine leaf");
-                    if let OldMachineTerm::If { .. } = value {
-                        // A written word may retain a conditional as an exact field
-                        // while the selected goal stores its guard and arms directly.
+                    if matches!(
+                        value,
+                        OldMachineTerm::If { .. } | OldMachineTerm::Cast { .. }
+                    ) {
+                        // A written operand and a selected goal can store the same
+                        // guard, arms or cast input on opposite sides of this boundary.
                         let KernelType::Program(ty) = term.ty() else {
                             return None;
                         };
