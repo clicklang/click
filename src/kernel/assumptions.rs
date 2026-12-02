@@ -1899,6 +1899,63 @@ fn admitting_and_rebuilding_a_read_order_preserve_its_stored_predicate() {
 }
 
 #[test]
+fn checked_equality_queries_keep_the_selected_read_in_sibling_premises() {
+    let format = MachineIntegerType::Int32;
+    for order in [[0, 1], [1, 0]] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = crate::kernel::ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(982_931));
+        let points = [
+            point.clone().for_exact_read(),
+            point.for_indexed_cell_read(),
+        ];
+        let reads =
+            points.map(|point| OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32));
+        let word = OldMachineTerm::Variable(Variable(982_932));
+        let facts = reads.each_ref().map(|read| {
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                CompareRelation::Equal,
+                [read, &word].map(MachineOperandView::Old),
+            )
+        });
+        let parent = PureFactContext::new();
+        let branches = order.map(|i| {
+            parent
+                .clone()
+                .assume_condition_field(facts[i].clone(), true)
+        });
+        let typed =
+            crate::kernel::KernelTermImport::for_exact_field_inputs().machine(format, &word);
+        for (i, branch) in order.into_iter().zip(branches).rev() {
+            for key in [
+                MachineOperandView::Old(&word),
+                MachineOperandView::Shared(&typed),
+            ] {
+                assert!(
+                    parent
+                        .checked_scalar_facts
+                        .singleton_equality(key)
+                        .is_none()
+                );
+                let source = branch
+                    .checked_scalar_facts
+                    .singleton_equality(key)
+                    .expect("one admitted equality");
+                assert_eq!(source.root(), facts[i].root());
+                let (_, _, sides) = source.operand_view().comparison().unwrap();
+                assert_eq!(
+                    sides[0].written_read_point().unwrap().0.is_exact_read(),
+                    i == 0
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn stored_read_equality_keeps_its_anchored_premise() {
     let _session = crate::kernel::VerificationSession::enter();
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
