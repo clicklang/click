@@ -268,11 +268,16 @@ impl TermRewrite<'_> {
                     }
                 }
                 KernelTermNode::Variable(variable) => {
-                    let rewritten = self.bits(&OldMachineTerm::Variable(*variable));
-                    KernelTerm::retained_machine_operand(
-                        format,
-                        MachineOperandView::Old(&rewritten),
-                    )
+                    let rewritten = self.bits(&OldMachineTerm::var(*variable));
+                    if rewritten.written_variable() == Some(variable) {
+                        // Re-importing an untouched declaration can select its registered load.
+                        term.clone()
+                    } else {
+                        KernelTerm::retained_machine_operand(
+                            format,
+                            MachineOperandView::Old(&rewritten),
+                        )
+                    }
                 }
                 KernelTermNode::MemoryLoad { .. } | KernelTermNode::IntegerAddress { .. } => {
                     let view = MachineOperandView::Shared(&term);

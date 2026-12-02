@@ -1126,7 +1126,12 @@ type CacheProtectionIndex =
 fn cache_protection_nodes(
     range: &MemoryRange,
 ) -> Option<(Address, Vec<ResourceMemoryIntervalNode>)> {
-    let (origin, start, end) = super::primitives::constant_memory_coordinates(range)?;
+    cache_nodes_at(super::primitives::constant_memory_coordinates(range)?)
+}
+
+fn cache_nodes_at(
+    (origin, start, end): (Address, i128, i128),
+) -> Option<(Address, Vec<ResourceMemoryIntervalNode>)> {
     let nodes = super::primitives::memory_interval_nodes_for_coordinates(
         &origin.base,
         i64::try_from(start).ok()?,
@@ -6728,13 +6733,32 @@ impl BorrowLedger {
     /// Unlike the write barrier, this optional retention query does not search
     /// other coordinate origins, and it asks only whether an interval bucket is occupied.
     pub(crate) fn has_indexed_memory_overlap(&self, range: &MemoryRange) -> bool {
+        self.cache_overlaps(|| cache_protection_nodes(range))
+    }
+
+    /// Query a cached cell directly in the physical interval index.
+    pub(in crate::kernel) fn protects_cell_bytes(&self, pointer: &Address, width: u32) -> bool {
+        self.cache_overlaps(|| {
+            let width = i32::try_from(width).ok()?;
+            cache_nodes_at(super::primitives::translated_byte_coordinates(
+                pointer,
+                0,
+                i128::from(width),
+            )?)
+        })
+    }
+
+    fn cache_overlaps(
+        &self,
+        nodes: impl FnOnce() -> Option<(Address, Vec<ResourceMemoryIntervalNode>)>,
+    ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
         if self.storage.data.cache_memory_index.is_empty()
             && self.storage.data.cache_memory_subtree.is_empty()
         {
             return false;
         }
-        let Some((origin, nodes)) = cache_protection_nodes(range) else {
+        let Some((origin, nodes)) = nodes() else {
             return false;
         };
         let root = ResourceMemoryIntervalNode {

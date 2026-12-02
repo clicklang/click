@@ -1934,6 +1934,24 @@ Box<T>) -> T` once, with no written proof, `unboxed(boxed(x)) == x` at `u32`,
 and the same round trip at the zero-sized `Marker`. It refuses a generic claim
 that `sizeof(T) > 0`, and a free of a box the callee does not own.
 
+What a value owns is its type's resource applied to it, `T(v)`, and a box
+owns its value's: `type Box<T>` holds `owns T(*self);`, and `Box::new(x)`
+consumes `T(x)` and produces `T(*result)`. For a scalar, a `Copy` type
+parameter, or a crate struct, `T(v)` is nothing and is not written; a crate
+struct's own type resource is later work. For a box, `Box<u32>(v)`. For an
+unbounded type parameter it is an opaque resource named by the parameter,
+`T(x)`, which only contracts move: a by-value parameter `x: T` consumes
+`T(x)` from its caller, and a result `-> T` produces `T(result)`, with no
+clause written. Click names a type parameter by its name, so a name is `Copy`
+in every function of a sidecar or in none.
+[`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.click)
+verifies `fn boxed<T>(x: T) -> Box<T>` for an unbounded `T`, the box holding
+`T(x)`, and refuses a contract that also keeps `T(x)` for the caller. A box of
+a box, `Box<Box<u32>>`, is a `uint32**`, and `Box::new` of one moves the inner
+box's resource into the outer box; moving it back out of the outer box and
+`unboxed<T>` for an unbounded `T` need reads of one pointer cell at different
+points to name one pointer, which the read-naming work brings.
+
 A function contract may also state clauses under a condition, `if c {
 produces ...; allocates(result, n); consumes ...; }`. A condition that
 compares numbers alone, or compares with 0 the size of a symbolic layout with

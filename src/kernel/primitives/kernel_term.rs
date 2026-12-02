@@ -501,7 +501,7 @@ pub struct KernelCallArgument {
 
 impl KernelCallArgument {
     pub fn value(&self) -> &PureFunctionArgument {
-        &self.application.arguments()[self.index]
+        self.application.argument(self.index)
     }
 }
 
@@ -670,6 +670,11 @@ impl PartialEq for NodeKey {
                             address: q,
                         },
                     ) => m.read_key() == n.read_key() && a == b && p == q,
+                    (
+                        KernelTermNode::ArrayReference { point: a, pointer: p, element_type: x },
+                        KernelTermNode::ArrayReference { point: b, pointer: q, element_type: y },
+                    ) => a.as_ref().map(ProgramPoint::written_read_key)
+                        == b.as_ref().map(ProgramPoint::written_read_key) && p == q && x == y,
                     (KernelTermNode::Match(a), KernelTermNode::Match(b)) => {
                         a == b && a.arms.iter().zip(&b.arms).all(|(a, b)| {
                             a.binding_names.spellings().eq(b.binding_names.spellings())
@@ -693,6 +698,12 @@ impl NodeKey {
         | KernelTermNode::PointerRead { point, .. } = &node
         {
             point.read_key().hash(&mut hash);
+        }
+        if let KernelTermNode::ArrayReference { point, .. } = &node {
+            point
+                .as_ref()
+                .map(ProgramPoint::written_read_key)
+                .hash(&mut hash);
         }
         if let KernelTermNode::Match(matched) = &node {
             for arm in &matched.arms {
@@ -1152,6 +1163,15 @@ impl KernelTerm {
             .argument_leaf
             .get_or_init(|| {
                 let value = match self.node() {
+                    KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+                        if let KernelType::Program(ty) = self.ty()
+                            && let Some(carrier) = MachineIntegerType::from_program_type(*ty) =>
+                    {
+                        machine::wrap_exact(
+                            carrier,
+                            self.written_machine_atom().expect("scalar leaf"),
+                        )
+                    }
                     KernelTermNode::MachineObservationInput {
                         format,
                         observation,
@@ -1745,6 +1765,9 @@ impl KernelTerm {
         format: MachineIntegerType,
         value: OldMachineTerm,
     ) -> Self {
+        if let Some(root) = Self::from_written_machine_leaf(format, &value) {
+            return root;
+        }
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::WrittenMachine(KernelWrittenMachine::expression(format, value)),
@@ -1913,6 +1936,22 @@ impl KernelTerm {
                 | KernelTermNode::ObservedArgument(_)
                 | KernelTermNode::ImportedScalar(_)
         )
+    }
+
+    /// The selected C machine argument, including its exact result carrier.
+    pub(in crate::kernel) fn written_machine_slot(
+        &self,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
+        let slot = match self.node() {
+            KernelTermNode::CallArgument(argument)
+            | KernelTermNode::ImportedScalar(KernelImportedScalar {
+                source: ImportedScalarSource::Call { argument, .. },
+                ..
+            }) => argument,
+            KernelTermNode::ObservedArgument(argument) => return argument.0.written_machine_slot(),
+            _ => return None,
+        };
+        slot.application.written_machine_argument(slot.index)
     }
 
     /// Borrow an explicitly written argument or a still-native input.
@@ -2092,11 +2131,8 @@ impl KernelTermImport {
                 })
             }
             IntegerTerm::PureFunctionApplication(application) => {
-                let arguments = application
-                    .arguments()
-                    .iter()
-                    .enumerate()
-                    .map(|(index, _)| {
+                let arguments = (0..application.arity())
+                    .map(|index| {
                         application.common_argument(index).unwrap_or_else(|| {
                             KernelTerm::written_call_argument(application, index)
                         })

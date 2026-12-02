@@ -3,9 +3,7 @@
 use super::*;
 use crate::kernel::OldMachineTerm;
 use crate::kernel::assumptions::record_implicit_consulted_premises;
-use crate::kernel::{
-    MachineCastSpelling as Cast, MachineOperandView as V, Proposition, PureFactContext,
-};
+use crate::kernel::{MachineCastSpelling as Cast, MachineOperandView as V, PureFactContext};
 use crate::kernel::{constant_i64, constant_u64, int64_constant, uint64_constant};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -158,39 +156,11 @@ impl EqualityGraph {
                 value = evaluate(context, inner, active, memo).map(|a| !a);
             }
             if value.is_none() {
-                match term {
-                    V::Old(term) => {
-                        if let Some(neighbors) = context
-                            .equality_graph
-                            .admitted
-                            .bitvector64_equality_facts
-                            .get(&crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey::for_format(MachineIntegerType::UInt64, crate::kernel::MachineOperandView::Old(term)))
-                        {
-                            for (equal, fact) in neighbors.iter() {
-                                value = evaluate(context, V::Old(equal), active, memo);
-                                if value.is_some() {
-                                    record_implicit_consulted_premises(
-                                        context,
-                                        &Proposition::condition_is(fact.clone(), true),
-                                    );
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    V::Shared(_) => {
-                        for (equal, source) in context
-                            .equality_graph
-                            .admitted
-                            .wide_constant_sources
-                            .neighbors(term)
-                        {
-                            value = evaluate(context, equal, active, memo);
-                            if value.is_some() {
-                                record_implicit_consulted_premises(context, source);
-                                break;
-                            }
-                        }
+                for (equal, source) in context.equality_graph.wide_constant_neighbors(term) {
+                    value = evaluate(context, equal, active, memo);
+                    if value.is_some() {
+                        record_implicit_consulted_premises(context, source);
+                        break;
                     }
                 }
             }
@@ -219,6 +189,7 @@ impl EqualityGraph {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::Proposition;
     use crate::kernel::assumptions::{
         capture_implicit_consulted_premises, collect_consulted_premises,
     };

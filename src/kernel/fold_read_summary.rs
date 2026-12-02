@@ -52,7 +52,6 @@
 
 #[cfg(test)]
 use crate::kernel::MachineIntegerType;
-use crate::kernel::{bits32_constant, constant_u32};
 
 use super::primitives::*;
 
@@ -483,7 +482,7 @@ impl BodyChecker<'_> {
 
     fn bitvector(&self, term: &OldMachineTerm, scope: Scope) -> Result<(), FoldReadDecline> {
         match term {
-            bits32_constant!(_) => Ok(()),
+            word if MachineOperandView::from(word).written_word32().is_some() => Ok(()),
             OldMachineTerm::Variable(variable)
                 if scope == Scope::Body && *variable == self.item =>
             {

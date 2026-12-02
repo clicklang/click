@@ -336,6 +336,9 @@ impl ProgramStorageKey {
     }
 
     pub(super) fn shared(root: &KernelTerm) -> Self {
+        if let Some(producer) = root.written_machine_slot() {
+            return producer.storage_key().clone();
+        }
         if let Some(PureFunctionArgument::Value(value)) = root.written_argument() {
             return Self::native(value);
         }
@@ -480,8 +483,8 @@ pub(in crate::kernel) use algebraic::AlgebraicStorageKey;
 pub(in crate::kernel) use algebraic::for_root as algebraic_for_root;
 
 mod scalar;
-pub(in crate::kernel) use scalar::ScalarAtom;
 pub(crate) use scalar::ScalarStorageKey;
+pub(in crate::kernel) use scalar::{ArgumentKey, ArrayArgumentKey, ArrayReadStateKey, ScalarAtom};
 
 thread_local! {
     // Syntax is immutable across state restores, but a fresh verification must

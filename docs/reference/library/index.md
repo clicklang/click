@@ -8426,10 +8426,13 @@ allocation limit is smaller and aborts rather than returns.
 type Box<T> {
     owns allocation(self, sizeof(T));
     owns *self;
+    owns T(*self);
 }
 fn Box::new<T>(x: T) -> Box<T> {
     allocates(result, sizeof(T));
+    consumes T(x);
     produces *result;
+    produces T(*result);
     ensures result != 0;
     ensures aligned(result, alignof(T));
     ensures *result == x;
@@ -8440,9 +8443,12 @@ fn Box::drop<T>(b: Box<T>) {
 }
 ```
 
-**Meaning:** A box owns its allocation, `sizeof(T)` bytes, and the value in
-it: its [type resource](../rust.md#type-resources), `Box<R>(b)`, holds
-both. `Box::new(x)` moves `x` into an allocation the call creates
+**Meaning:** A box owns its allocation, `sizeof(T)` bytes, the value in
+it, and what that value owns, `T(*self)`: its [type
+resource](../rust.md#type-resources), `Box<R>(b)`, holds all three.
+`Box::new(x)` consumes what `x` owns, `T(x)`, and the box holds it.
+`T(v)` is nothing for a scalar, a `Copy` type parameter, or a crate struct;
+an unbounded type parameter's is the opaque resource `T` ([Boxes](../rust.md#boxes)). `Box::new(x)` moves `x` into an allocation the call creates
 ([fresh allocations](../language/c.md#fresh-allocations)); allocation
 failure aborts, so it returns only a non-null box. `Box::drop(b)` is
 `<Box<T> as Drop>::drop`, which the compiler calls after the contents'
@@ -8458,7 +8464,7 @@ these for `Box::new` and for each box's drop, at the boxed struct
 
 **Kind:** Rust core model. Each declaration is an explicit verification assumption, reported as `Rust core`.
 
-**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/boxes/boxed.rs) in `charon_boxes_allocate_read_write_and_free_their_struct`, [`design/charon-trial/recursive-drop`](https://github.com/clicklang/click/blob/master/design/charon-trial/recursive-drop/list.rs) in `charon_recursive_drop_frees_every_node`, [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.rs) in `charon_generic_stack_verifies_once_for_every_type`, [`design/charon-trial/zero-sized-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/zero-sized-boxes/marker.rs) in `charon_zero_sized_boxes_own_a_zero_byte_allocation`, and [`design/charon-trial/generic-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-boxes/boxes.rs) in `charon_generic_boxes_verify_once_for_every_type`.
+**Verified use:** [`tests/rust_import.rs`](https://github.com/clicklang/click/blob/master/tests/rust_import.rs) verifies [`design/charon-trial/boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/boxes/boxed.rs) in `charon_boxes_allocate_read_write_and_free_their_struct`, [`design/charon-trial/recursive-drop`](https://github.com/clicklang/click/blob/master/design/charon-trial/recursive-drop/list.rs) in `charon_recursive_drop_frees_every_node`, [`design/charon-trial/generic-stack`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-stack/stack.rs) in `charon_generic_stack_verifies_once_for_every_type`, [`design/charon-trial/zero-sized-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/zero-sized-boxes/marker.rs) in `charon_zero_sized_boxes_own_a_zero_byte_allocation`, and [`design/charon-trial/generic-boxes`](https://github.com/clicklang/click/blob/master/design/charon-trial/generic-boxes/boxes.rs) in `charon_generic_boxes_verify_once_for_every_type`, and [`design/charon-trial/owned-generics`](https://github.com/clicklang/click/blob/master/design/charon-trial/owned-generics/owned.rs) in `charon_owned_generics_move_what_a_value_owns`.
 
 ### `slice::swap<T>`
 

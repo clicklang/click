@@ -1918,6 +1918,53 @@ fn checked_member_exchange_conserves_exact_authority_total() {
 }
 
 #[test]
+fn a_cached_symbolic_transfer_requires_the_quantity_equality_in_each_branch() {
+    let owned = OldMachineTerm::Variable(Variable(998902));
+    let requested = OldMachineTerm::Variable(Variable(998903));
+    let block = AddressBase::Heap(998901);
+    let description = member_description(block.clone());
+    let bounds = PureFactContext::new()
+        .assume_condition_field(
+            StoredConditionTerm::signed_int32_at_least(&owned, &0u32.into()),
+            true,
+        )
+        .assume_condition_field(
+            StoredConditionTerm::signed_int32_at_least(&(i32::MAX as u32).into(), &owned),
+            true,
+        );
+    let equal = bounds.clone().assume_condition_field(
+        StoredConditionTerm::int32_equal(owned.clone(), requested.clone()),
+        true,
+    );
+    for allowed_first in [false, true] {
+        let entry = CreationEvents::new()
+            .created(block.clone())
+            .establish(&block, "reference")
+            .unwrap();
+        let (born, _) = entry
+            .checked_member_exchange_quantity(&block, &description, true, &owned, &bounds)
+            .unwrap();
+        let child = born.enter_call();
+        for allowed in [allowed_first, !allowed_first, allowed_first] {
+            let facts = if allowed { &equal } else { &bounds };
+            let result = child.transfer_call_fact_quantity(
+                &born,
+                &child,
+                &description,
+                false,
+                &requested,
+                facts,
+            );
+            if allowed {
+                assert!(result.is_ok());
+            } else {
+                assert_eq!(result.unwrap_err(), CreationRefusal::MissingMembers);
+            }
+        }
+    }
+}
+
+#[test]
 fn checked_member_exchange_requires_exact_field_free_anchor_and_holder() {
     let block = AddressBase::Heap(940_106);
     let established = CreationEvents::new()

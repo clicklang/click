@@ -4030,6 +4030,11 @@ fn collect_machine_bound_variables(
     operand: MachineOperandView<'_>,
     variables: &mut BTreeSet<Variable>,
 ) {
+    // A written value or variable introduces no binder. Binders live on
+    // enclosing quantifiers, matches and folds.
+    if operand.written_leaf().is_some() {
+        return;
+    }
     match operand {
         MachineOperandView::Old(word) => collect_bitvector_bound_variables(word, variables),
         MachineOperandView::Shared(root) => collect_shared_bound_variables(root, variables),
@@ -6443,7 +6448,12 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition<'a>(
     let mut retained_rewrite = None;
     let mut machine_results = std::collections::HashMap::new();
     let mut map_machine = |argument: &KernelTerm, format: MachineIntegerType| {
-        if matches!(replacement, MachineOperandView::Shared(_)) {
+        // Opening a binder with a written leaf substitutes through the state of
+        // a read as well as its address. The checked expression rewrite keeps
+        // the state opaque, so use the state-aware traversal for those leaves.
+        if matches!(replacement, MachineOperandView::Shared(_))
+            && replacement.written_leaf().is_none()
+        {
             let rewrite = retained_rewrite.get_or_insert_with(|| {
                 let mut rewrite =
                     crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, replacement);

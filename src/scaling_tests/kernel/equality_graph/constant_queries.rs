@@ -63,3 +63,45 @@ fn shared_wide_constant_capture_scales_with_dag_and_selected_sources() {
         assert!(lw * small <= sw * large * 2, "{samples:?}");
     }
 }
+
+#[test]
+fn wide_citation_lookup_visits_only_the_selected_numeric_bucket() {
+    let mut samples = Vec::new();
+    for unrelated in [0, 32, 128] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = MachineIntegerType::Int64;
+        let endpoint =
+            |id| KernelTerm::variable(KernelType::Program(ty.program_type()), Variable(id));
+        let selected = endpoint(982_913);
+        let equality = |root: &KernelTerm, bits| {
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                ty,
+                CompareRelation::Equal,
+                [root.clone(), KernelTerm::machine_word(ty, bits)],
+            ))
+            .unwrap()
+        };
+        let premise = equality(&selected, 17);
+        let mut facts = PureFactContext::new().assume_condition_field(premise.clone(), true);
+        for i in 0..unrelated {
+            facts =
+                facts.assume_condition_field(equality(&endpoint(983_000 + i), u128::from(i)), true);
+        }
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let mut entries = facts
+                .equality_graph
+                .wide_constant_neighbors(V::Shared(&selected));
+            let (neighbor, source) = entries.next().expect("selected wide equality");
+            assert_eq!(neighbor.int64_constant(), Some(17));
+            assert!(
+                matches!(source, Proposition::ConditionIs(condition, true) if condition.root() == premise.root())
+            );
+            assert!(entries.next().is_none());
+        });
+        samples.push(work);
+    }
+    assert!(
+        samples[1..].iter().all(|work| *work <= samples[0] + 16),
+        "{samples:?}"
+    );
+}

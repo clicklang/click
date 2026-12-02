@@ -1,10 +1,11 @@
 //! Exact wide equality premises indexed by shallow operand identity.
+use super::admitted::{WideCitation, WideCitations};
 use crate::kernel::assumptions::checked_scalar_facts::ScalarOperandKey as Key;
 use crate::kernel::assumptions::{parameter_alias_bucket, parameter_partition_variable};
 use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
 use crate::kernel::{
-    Address, AddressBase, MachineIntegerType, MachineOperandView, OldMachineTerm, Proposition,
-    StoredConditionTerm, Variable,
+    Address, AddressBase, MachineIntegerType, MachineOperandView, Proposition, StoredConditionTerm,
+    Variable,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentComponents, PersistentMap, PersistentSet};
@@ -43,15 +44,15 @@ struct NumericAddressForest {
 impl NumericAddressConnectivity {
     pub(in crate::kernel) fn record(
         &mut self,
-        endpoints: [(&Key, &OldMachineTerm); 2],
+        endpoints: [(&Key, Option<&Address>); 2],
         has_pointer_alias: impl Fn(&Address) -> bool,
     ) {
-        let [left, right] = endpoints.map(|(key, term)| {
+        let [left, right] = endpoints.map(|(key, address)| {
             if let Some(variable) = key.operand_view().variable() {
                 self.record_raw_coordinate_equality(*variable);
             }
             let (operand, _) = Self::node(&mut self.operands, &mut self.next_id, key);
-            if let Some(address) = term.address_pointer() {
+            if let Some(address) = address {
                 let bucket = parameter_alias_bucket(address);
                 let objects = if Self::can_be_owner(&bucket) {
                     &mut self.owner_forest.objects
@@ -354,7 +355,7 @@ impl NumericAddressOwners {
 
 #[derive(Clone, Debug, Default)]
 pub(in crate::kernel) struct WideEqualitySources {
-    endpoints: PersistentMap<Key, PersistentMap<Key, PersistentSet<Proposition>>>,
+    endpoints: PersistentMap<Key, WideCitations>,
 }
 
 impl WideEqualitySources {
@@ -363,46 +364,37 @@ impl WideEqualitySources {
         condition: &StoredConditionTerm,
         truth: bool,
         source: &Proposition,
-    ) -> Option<[Key; 2]> {
-        let view = comparison_field_view(condition.producer_view(), truth)?;
+    ) {
+        let Some(view) = comparison_field_view(condition.producer_view(), truth) else {
+            return;
+        };
         if view.relation != Relation::Equal || view.format.format().bits() != 64 {
-            return None;
+            return;
         }
-        let [left, right] = view
+        let keys = view
             .operands
+            .each_ref()
             .map(|operand| Key::for_format(MachineIntegerType::UInt64, operand.operand_view()));
-        for (own, other) in [(&left, &right), (&right, &left)] {
-            let mut neighbors = self.endpoints.get(own).cloned().unwrap_or_default();
-            let sources = neighbors.get(other).cloned().unwrap_or_default();
-            let sources = sources.with_value(source.clone());
-            if sources.is_empty() {
-                neighbors.remove(other);
-            } else {
-                neighbors.insert(other.clone(), sources);
-            }
-            if neighbors.is_empty() {
-                self.endpoints.remove(own);
-            } else {
-                self.endpoints.insert(own.clone(), neighbors);
-            }
+        let operands = view
+            .operands
+            .each_ref()
+            .map(|operand| operand.operand_view());
+        let citations = WideCitation::directions(view.format, operands, source);
+        for (side, citation) in citations.into_iter().enumerate() {
+            let mut neighbors = self.endpoints.get(&keys[side]).cloned().unwrap_or_default();
+            neighbors.insert(&keys[1 - side], citation);
+            self.endpoints.insert(keys[side].clone(), neighbors);
         }
-        Some([left, right])
     }
 
-    pub(in crate::kernel) fn neighbors(
-        &self,
-        operand: MachineOperandView<'_>,
-    ) -> impl Iterator<Item = (MachineOperandView<'_>, &Proposition)> {
+    pub(in crate::kernel) fn normalized_neighbors<'a>(
+        &'a self,
+        key: &Key,
+    ) -> impl Iterator<Item = (MachineOperandView<'a>, &'a Proposition)> + use<'a> {
         self.endpoints
-            .get(&Key::for_format(MachineIntegerType::UInt64, operand))
+            .get(key)
             .into_iter()
-            .flat_map(|neighbors| neighbors.iter())
-            .filter_map(|(other, sources)| {
-                sources
-                    .iter()
-                    .next()
-                    .map(|source| (other.operand_view(), source))
-            })
+            .flat_map(WideCitations::neighbors)
     }
 
     pub(in crate::kernel) fn shares_root_with(&self, other: &Self) -> bool {

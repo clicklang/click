@@ -118,14 +118,46 @@ pub(crate) struct PureApplicationIdentity {
 
 struct SharedPureApplicationNode {
     identity: Arc<PureApplicationIdentity>,
-    call: OldMachineTerm,
+    name: String,
+    slots: Option<Vec<ApplicationSlot>>,
+    arguments: OnceLock<Vec<PureFunctionArgument>>,
+    native_output: OnceLock<OldMachineTerm>,
     common_arguments: Mutex<Option<PreparedApplicationArguments>>,
+}
+
+enum ApplicationSlot {
+    Machine {
+        producer: crate::kernel::RetainedProgramValue,
+        output: OnceLock<PureFunctionArgument>,
+    },
+    Input(PureFunctionArgument),
+}
+
+impl ApplicationSlot {
+    fn new(argument: PureFunctionArgument) -> Self {
+        match argument {
+            PureFunctionArgument::Value(value @ integer_c_value!(_)) => Self::Machine {
+                producer: value.into(),
+                output: OnceLock::new(),
+            },
+            other => Self::Input(other),
+        }
+    }
+
+    fn written(&self) -> &PureFunctionArgument {
+        match self {
+            Self::Machine { producer, output } => {
+                output.get_or_init(|| PureFunctionArgument::Value(producer.old_form().clone()))
+            }
+            Self::Input(argument) => argument,
+        }
+    }
 }
 
 struct PreparedApplicationArguments {
     thread: std::thread::ThreadId,
     generation: u64,
-    values: Vec<Option<KernelTerm>>,
+    values: HashMap<usize, Option<KernelTerm>>,
 }
 
 #[derive(Clone, Eq, PartialEq, Hash)]
@@ -133,6 +165,7 @@ enum PureApplicationArgumentKey {
     Machine(SharedMachineIntegerTerm),
     Other(PureFunctionArgument),
     BooleanCall(Arc<PureApplicationIdentity>),
+    Array(crate::kernel::execution_value::storage_keys::ArrayArgumentKey),
 }
 
 impl PureApplicationArgumentKey {
@@ -144,6 +177,20 @@ impl PureApplicationArgumentKey {
             && let Some(identity) = value.operand_view().call_identity()
         {
             return Self::BooleanCall(identity);
+        }
+        if let PureFunctionArgument::ArrayRef {
+            point,
+            pointer,
+            element_type,
+        } = argument
+        {
+            return Self::Array(
+                crate::kernel::execution_value::storage_keys::ArrayArgumentKey::native(
+                    point.as_ref(),
+                    pointer,
+                    *element_type,
+                ),
+            );
         }
         match argument.machine_identity() {
             Some(value) => Self::Machine(value),
@@ -264,9 +311,28 @@ impl SharedPureApplication {
         // Semantic identity is interned separately from the exact payload.
         // A caller never receives a previous producer's native/shared reading,
         // and repeated readings do not accumulate a bucket of payload versions.
+        // A descriptor-only application can borrow the supplied argument vector
+        // as its complete written call. Only native machine slots need splitting
+        // into a lookup key and a replayable producer.
+        let native_output = OnceLock::new();
+        let slots = if arguments
+            .iter()
+            .any(|argument| matches!(argument, PureFunctionArgument::Value(integer_c_value!(_))))
+        {
+            Some(arguments.into_iter().map(ApplicationSlot::new).collect())
+        } else {
+            native_output.get_or_init(|| OldMachineTerm::ClickFunctionApplication {
+                name: name.clone(),
+                arguments,
+            });
+            None
+        };
         SharedPureApplication(Arc::new(SharedPureApplicationNode {
             identity,
-            call: OldMachineTerm::ClickFunctionApplication { name, arguments },
+            name,
+            slots,
+            arguments: OnceLock::new(),
+            native_output,
             common_arguments: Mutex::new(None),
         }))
     }
@@ -286,23 +352,23 @@ impl SharedPureApplication {
             .as_ref()
             .is_none_or(|old| old.thread != thread || old.generation != generation)
         {
-            let mut import = crate::kernel::KernelTermImport::default();
-            let arguments = self
-                .arguments()
-                .iter()
-                .map(|argument| {
-                    import
-                        .structural_argument(argument)
-                        .filter(|root| !root.requires_native_argument_input())
-                })
-                .collect();
             *cached = Some(PreparedApplicationArguments {
                 thread,
                 generation,
-                values: arguments,
+                values: HashMap::new(),
             });
         }
-        cached.as_ref().unwrap().values[index].clone()
+        cached
+            .as_mut()
+            .unwrap()
+            .values
+            .entry(index)
+            .or_insert_with(|| {
+                KernelTermImport::default()
+                    .structural_argument(self.argument(index))
+                    .filter(|root| !root.requires_native_argument_input())
+            })
+            .clone()
     }
     pub(crate) fn intern(name: String, arguments: Vec<PureFunctionArgument>) -> Self {
         let identity = Self::identity_for(&name, &arguments);
@@ -393,19 +459,55 @@ impl SharedPureApplication {
         Arc::as_ptr(&self.0) as usize
     }
     pub(crate) fn name(&self) -> &str {
-        let OldMachineTerm::ClickFunctionApplication { name, .. } = &self.0.call else {
-            unreachable!("application payload")
-        };
-        name
+        &self.0.name
+    }
+    pub(crate) fn arity(&self) -> usize {
+        match &self.0.slots {
+            Some(slots) => slots.len(),
+            None => self.supplied_arguments().len(),
+        }
+    }
+    pub(in crate::kernel) fn written_machine_argument(
+        &self,
+        index: usize,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
+        match &self.0.slots.as_ref()?[index] {
+            ApplicationSlot::Machine { producer, .. } => Some(producer),
+            ApplicationSlot::Input(_) => None,
+        }
+    }
+
+    pub(crate) fn argument(&self, index: usize) -> &PureFunctionArgument {
+        match &self.0.slots {
+            Some(slots) => slots[index].written(),
+            None => &self.supplied_arguments()[index],
+        }
+    }
+    fn supplied_arguments(&self) -> &[PureFunctionArgument] {
+        match self.0.native_output.get() {
+            Some(OldMachineTerm::ClickFunctionApplication { arguments, .. }) => arguments,
+            _ => unreachable!("descriptor-only application owns its supplied call"),
+        }
     }
     pub(crate) fn arguments(&self) -> &[PureFunctionArgument] {
-        let OldMachineTerm::ClickFunctionApplication { arguments, .. } = &self.0.call else {
-            unreachable!("application payload")
+        let Some(slots) = &self.0.slots else {
+            return self.supplied_arguments();
         };
-        arguments
+        self.0.arguments.get_or_init(|| {
+            crate::instrumentation::record_deterministic_work(slots.len());
+            slots.iter().map(|slot| slot.written().clone()).collect()
+        })
     }
+    /// Compatibility output for callers that still borrow a complete machine
+    /// word. Reading the name, slots, or identity does not construct this output.
     pub(crate) fn native_call(&self) -> &OldMachineTerm {
-        &self.0.call
+        self.0.native_output.get_or_init(|| {
+            crate::instrumentation::record_deterministic_work(self.arity() + 1);
+            OldMachineTerm::ClickFunctionApplication {
+                name: self.0.name.clone(),
+                arguments: self.arguments().to_vec(),
+            }
+        })
     }
 }
 
@@ -2625,6 +2727,72 @@ mod tests {
             .expect("conditional observation")
         };
         assert_eq!(observe(stored), observe(native));
+    }
+
+    #[test]
+    fn equal_array_slot_keys_keep_each_calls_read_selection() {
+        for first_exact in [true, false] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let state = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+            let point = state.program_point();
+            let pointer = ProgramValue::Pointer(Pointer::new(
+                Address::symbolic(Variable(998854)),
+                ProgramType::Int32Pointer,
+            ));
+            let make = |exact| {
+                let at = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                let argument = PureFunctionArgument::ArrayRef {
+                    point: Some(at),
+                    pointer: pointer.clone(),
+                    element_type: ProgramType::Int32,
+                };
+                let application =
+                    SharedPureApplication::intern("selected_read".into(), vec![argument]);
+                let slot = application.common_argument(0).unwrap();
+                let root = KernelTermImport::for_exact_field_inputs()
+                    .machine_call(MachineIntegerType::Int32, &application);
+                let branch = state
+                    .clone()
+                    .with_retained_local("result", crate::kernel::ExecutionValue::Shared(root));
+                (application, slot, branch)
+            };
+            let first = make(first_exact);
+            let second = make(!first_exact);
+            assert_eq!(first.0, second.0);
+            assert_ne!(first.1, second.1);
+            assert_eq!(
+                KernelTerm::observe_pointer_argument(&first.1),
+                KernelTerm::observe_pointer_argument(&second.1)
+            );
+            for ((application, slot, branch), exact) in
+                [(first, first_exact), (second, !first_exact)]
+            {
+                let raised = branch.locals.get("result").unwrap().clone().into_native();
+                let ProgramValue::Int32(OldMachineTerm::ClickFunctionApplication {
+                    arguments, ..
+                }) = raised
+                else {
+                    panic!("machine call")
+                };
+                for argument in [
+                    &arguments[0],
+                    application.argument(0),
+                    &KernelTermExport::default().argument(&slot).unwrap(),
+                ] {
+                    let PureFunctionArgument::ArrayRef {
+                        point: Some(at), ..
+                    } = argument
+                    else {
+                        panic!("array argument")
+                    };
+                    assert_eq!(at.is_exact_read(), exact);
+                }
+            }
+        }
     }
 
     #[test]

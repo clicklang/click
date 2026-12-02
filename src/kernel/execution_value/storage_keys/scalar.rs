@@ -33,6 +33,8 @@ enum ScalarShape {
     Application(String, Vec<ScalarStorageKey>),
     Call(String, Vec<ArgumentKey>),
 }
+const WORD_BINARY_RANK: u8 = 2;
+
 /// The discriminants also preserve the native atom hash used in memory content
 /// identity. Reads and counts own their lookup identity alone.
 #[repr(isize)]
@@ -43,6 +45,34 @@ pub(in crate::kernel) enum ScalarAtom {
     Read(Load, LoadKind) = 9,
     ThreadHandle(ThreadHandleId) = 18,
     ApplicationCount(Arc<PureApplicationIdentity>) = 19,
+}
+
+impl KernelTerm {
+    /// Hash the native discriminant, operator, format and children in declaration
+    /// order when both operands are written leaves. Resource quantity addition
+    /// produces this shape before the fact enters the content index.
+    pub(in crate::kernel) fn hash_leaf_binary_as_word(&self, state: &mut impl Hasher) -> bool {
+        let KernelTermNode::MachineBinary {
+            format,
+            operator,
+            arguments,
+        } = self.node()
+        else {
+            return false;
+        };
+        let [Some(left), Some(right)] = arguments
+            .each_ref()
+            .map(|child| crate::kernel::MachineOperandView::Shared(child).written_leaf())
+        else {
+            return false;
+        };
+        isize::from(WORD_BINARY_RANK).hash(state);
+        operator.hash(state);
+        format.hash(state);
+        ScalarAtom::written(left).hash(state);
+        ScalarAtom::written(right).hash(state);
+        true
+    }
 }
 
 impl ScalarAtom {
@@ -77,16 +107,56 @@ struct MatchArmKey {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
-pub(super) enum ArgumentKey {
+pub(in crate::kernel) enum ArgumentKey {
     Program(ProgramStorageKey),
     SharedMachine(SharedMachineIntegerTerm),
     Integer(SharedIntegerTerm),
     Algebraic(AlgebraicStorageKey),
     /// An array argument; its read state is none for an array read at no state.
-    Array(Option<ProgramPoint>, ProgramStorageKey, ProgramType),
+    Array(ArrayArgumentKey),
 }
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) struct ArrayArgumentKey {
+    state: Option<ArrayReadStateKey>,
+    pointer: ProgramStorageKey,
+    element_type: ProgramType,
+}
+
+impl ArrayArgumentKey {
+    pub(in crate::kernel) fn native(
+        point: Option<&ProgramPoint>,
+        pointer: &ProgramValue,
+        element_type: ProgramType,
+    ) -> Self {
+        Self {
+            state: point.map(ArrayReadStateKey::of),
+            pointer: ProgramStorageKey::native(pointer),
+            element_type,
+        }
+    }
+}
+
+/// Memory-named reads compare by memory contents across arenas. A selected
+/// version is named by its read key and does not need the producer's path.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) enum ArrayReadStateKey {
+    Memory(SharedMemory),
+    Selected(crate::kernel::program_point::ReadKey),
+}
+
+impl ArrayReadStateKey {
+    pub(in crate::kernel) fn of(point: &ProgramPoint) -> Self {
+        if point.read_version_id().is_some() {
+            Self::Selected(point.read_key())
+        } else {
+            Self::Memory(point.shared_memory().clone())
+        }
+    }
+}
+
 impl ArgumentKey {
-    pub(super) fn native(value: &PureFunctionArgument) -> Self {
+    pub(in crate::kernel) fn native(value: &PureFunctionArgument) -> Self {
         match value {
             PureFunctionArgument::Value(value) => Self::Program(ProgramStorageKey::native(value)),
             PureFunctionArgument::SharedMachine(value) => Self::SharedMachine(value.clone()),
@@ -98,15 +168,18 @@ impl ArgumentKey {
                 point,
                 pointer,
                 element_type,
-            } => Self::Array(
-                point.clone(),
-                ProgramStorageKey::native(pointer),
+            } => Self::Array(ArrayArgumentKey::native(
+                point.as_ref(),
+                pointer,
                 *element_type,
-            ),
+            )),
         }
     }
 
     pub(super) fn shared(root: &KernelTerm) -> Self {
+        if let Some(producer) = root.written_machine_slot() {
+            return Self::Program(producer.storage_key().clone());
+        }
         if let Some(value) = root.written_argument() {
             return Self::native(value);
         }
@@ -116,11 +189,11 @@ impl ArgumentKey {
                 point,
                 pointer,
                 element_type,
-            } => Self::Array(
-                point.clone(),
-                ProgramStorageKey::shared(pointer),
-                *element_type,
-            ),
+            } => Self::Array(ArrayArgumentKey {
+                state: point.as_ref().map(ArrayReadStateKey::of),
+                pointer: ProgramStorageKey::shared(pointer),
+                element_type: *element_type,
+            }),
             _ => match root.ty() {
                 KernelType::Integer => Self::Integer(SharedIntegerTerm::from_root(root.clone())),
                 KernelType::Algebraic(_) => Self::Algebraic(algebraic_for_root(root)),
@@ -290,18 +363,7 @@ impl ScalarStorageKey {
                     ))));
                 }
                 Task::Term(OldMachineTerm::SharedLeaf(leaf)) => {
-                    let atom = match leaf.written() {
-                        crate::kernel::WrittenMachineLeaf::Literal(format, bits) => {
-                            ScalarAtom::Constant(format, bits)
-                        }
-                        crate::kernel::WrittenMachineLeaf::Variable(var) => {
-                            ScalarAtom::Variable(var)
-                        }
-                        crate::kernel::WrittenMachineLeaf::ThreadHandle(id) => {
-                            ScalarAtom::ThreadHandle(id)
-                        }
-                    };
-                    values.push(Self::new(ScalarShape::Atom(atom)));
+                    values.push(Self::written_leaf(leaf.written()));
                 }
                 Task::Term(OldMachineTerm::MemoryLoad(_, cell, kind)) => {
                     values.push(Self::new(ScalarShape::Atom(ScalarAtom::Read(
@@ -392,6 +454,12 @@ impl ScalarStorageKey {
         values.pop().expect("scalar key")
     }
     pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
+        if let Some(producer) = root.written_machine_slot() {
+            let ProgramStorageKey::Scalar(_, key) = producer.storage_key() else {
+                unreachable!("machine argument carrier");
+            };
+            return key.clone();
+        }
         let float = FloatOperandView::from_shared(root);
         Self::new(match root.node() {
             KernelTermNode::MachineBinary {
@@ -563,7 +631,7 @@ impl ScalarStorageKey {
 impl ScalarShape {
     fn rank(&self) -> u8 {
         match self {
-            Self::WordBinary(..) => 2,
+            Self::WordBinary(..) => WORD_BINARY_RANK,
             Self::WordUnary(..) => 3,
             Self::If(..) => 4,
             Self::Fold(..) => 5,
@@ -790,7 +858,8 @@ impl Drop for ScalarStorageKey {
 }
 
 fn has_scalar_key(root: &KernelTerm) -> bool {
-    root.written_argument().is_none()
+    root.written_machine_slot().is_none()
+        && root.written_argument().is_none()
         && matches!(root.ty(), KernelType::Program(ty)
             if MachineIntegerType::from_program_type(*ty).is_some()
                 || KernelFloatType::from_program_type(*ty).is_some())
