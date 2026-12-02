@@ -136,7 +136,11 @@ fn symbolic_slice_reads_ignore_unrelated_cells() {
         });
         assert_eq!(
             resolved,
-            (Some(s.clone()), s.written_element_count().cloned(), Some(s.as_ptr()))
+            (
+                Some(s.clone()),
+                s.written_element_count().cloned(),
+                Some(s.as_ptr())
+            )
         );
         samples.push(work);
     }
