@@ -416,9 +416,14 @@ fn a_range_with_a_uint64_endpoint_ranges_over_uint64() {
         panic!("the body elaborates to a comparison");
     };
     assert_eq!(kind, ComparisonKind::Native);
-    // A binder spelled as a C name is not a declared C variable, so the
-    // native operand stays `Untyped`, as lowering's own elaboration leaves it.
-    assert_eq!(left, SurfaceTerm::Untyped(c_variable("k")));
+    // A binder spelled as a C name is read at the type its binder declares.
+    assert_eq!(
+        left,
+        SurfaceTerm::Name {
+            name: "k".into(),
+            ty: LeafType::Program(ProgramType::UInt64),
+        }
+    );
 }
 
 #[test]

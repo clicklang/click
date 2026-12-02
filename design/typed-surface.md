@@ -551,6 +551,13 @@ than a name, elaborates to `SurfaceTerm::Program`, which lowering reads as
 that expression. Elaboration makes the decision lowering made from typing:
 one lowering refuses as an untyped pointer access stays `Untyped`. So does
 an element read through a region or `result`.
+A C name in a native operand is typed from declarations. A spelling with a
+declared type elaborates to `SurfaceTerm::Name` at that type, and a binder
+the clause declares, read by its C spelling, to a `Name` at its binder's
+declared type. A name the front end resolved (a local, static or the
+contract result) elaborates to `SurfaceTerm::Program` of that name. A
+generated binder is typed only where the clause declares it: elsewhere only
+the value lowering bound it to would type it, so it stays `Untyped`.
 A native operand's field read, `s.f` or `p->f`, elaborates to
 `SurfaceTerm::Field` holding the read the front end resolved, which
 lowering lowers as it did. Elaboration makes the one decision lowering made
