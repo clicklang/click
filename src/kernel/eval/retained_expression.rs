@@ -1042,25 +1042,13 @@ fn retained_binary(
     Some(ExecutionValue::from(value))
 }
 
-/// The signed execution result combines consecutive representable increments after
-/// the original operation's guards. The specification keeps its written operands.
-fn combine_int32_increments([base, increment]: &[KernelTerm; 2]) -> Option<[KernelTerm; 2]> {
-    let KernelTermNode::MachineBinary {
-        format: MachineIntegerType::Int32,
-        operator: Op::Add,
-        arguments: [inner, addend],
-    } = base.node()
-    else {
-        return None;
-    };
-    let signed_word = |root: &KernelTerm| {
-        let (format, bits) = MachineOperandView::Shared(root).written_literal_bits()?;
-        (format.format().bits() == 32).then(|| crate::kernel::constant_u32(bits) as i32)
-    };
-    let sum = signed_word(addend)?.checked_add(signed_word(increment)?)?;
+fn combine_int32_increments(operands: &[KernelTerm; 2]) -> Option<[KernelTerm; 2]> {
+    let (inner, sum) = super::operators::combined_int32_increment(
+        operands.each_ref().map(MachineOperandView::Shared),
+    )?;
     Some([
-        inner.clone(),
-        KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(sum as u32)),
+        KernelTerm::retained_machine_operand(MachineIntegerType::Int32, inner),
+        KernelTerm::machine_word(MachineIntegerType::Int32, u128::from(sum)),
     ])
 }
 

@@ -1,8 +1,8 @@
 use super::*;
-use crate::kernel::StatementStoreSource;
 use crate::kernel::borrows::{
     CheckedBorrowCallEvidenceSequence, empty_checked_borrow_evidence_sequence,
 };
+use crate::kernel::{MachineOperandView, StatementStoreSource};
 #[cfg(test)]
 mod aggregate_results;
 mod scalar_arrays;
@@ -2386,18 +2386,24 @@ fn allocation_size_value(
         }
         ProgramValue::Int32(term) => Some(RequestedAllocationSize::int32(term, false, false)),
         ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(term, true, true)),
-        ProgramValue::Int64(term) => Some(match exact_signed_size_value(&term, assumptions) {
-            Some(value) => match u32::try_from(value) {
-                Ok(value) => {
-                    RequestedAllocationSize::int32(OldMachineTerm::constant(value), false, false)
+        ProgramValue::Int64(term) => {
+            Some(match exact_signed_size_value((&term).into(), assumptions) {
+                Some(value) => match u32::try_from(value) {
+                    Ok(value) => RequestedAllocationSize::int32(
+                        OldMachineTerm::constant(value),
+                        false,
+                        false,
+                    ),
+                    Err(_) => RequestedAllocationSize::uint64(
+                        OldMachineTerm::uint64_constant(value as u64),
+                        false,
+                    ),
+                },
+                None => {
+                    RequestedAllocationSize::uint64(OldMachineTerm::uint64_from_int64(term), false)
                 }
-                Err(_) => RequestedAllocationSize::uint64(
-                    OldMachineTerm::uint64_constant(value as u64),
-                    false,
-                ),
-            },
-            None => RequestedAllocationSize::uint64(OldMachineTerm::uint64_from_int64(term), false),
-        }),
+            })
+        }
         ProgramValue::UInt64(term) => Some(uint64_size_value(term, true, assumptions)),
         ProgramValue::Int128(_)
         | ProgramValue::UInt128(_)
@@ -2416,7 +2422,7 @@ fn uint64_size_value(
     wraps: bool,
     assumptions: &PureFactContext,
 ) -> RequestedAllocationSize {
-    match exact_unsigned_size_value(&term, assumptions) {
+    match exact_unsigned_size_value((&term).into(), assumptions) {
         Some(value) => match u32::try_from(value) {
             Ok(value) => {
                 RequestedAllocationSize::int32(OldMachineTerm::constant(value), false, false)
@@ -2467,82 +2473,54 @@ fn heap_element_count_expression(
     }
 }
 
-fn exact_signed_size_value(term: &OldMachineTerm, assumptions: &PureFactContext) -> Option<i64> {
-    if let Some(value) = term.int64_as_const() {
+fn exact_signed_size_value(
+    term: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> Option<i64> {
+    if let Some(value) = term.int64_constant() {
         return Some(value);
     }
-    if let Some(value) = crate::kernel::assumptions::exact_signed_constant(term, assumptions) {
+    if let Some(value) = crate::kernel::assumptions::exact_signed_constant_view(term, assumptions) {
         return Some(value);
     }
-    match term {
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Add,
-            left,
-            right,
-        } => Some(
-            exact_signed_size_value(left, assumptions)?
-                .checked_add(exact_signed_size_value(right, assumptions)?)?,
-        ),
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Subtract,
-            left,
-            right,
-        } => Some(
-            exact_signed_size_value(left, assumptions)?
-                .checked_sub(exact_signed_size_value(right, assumptions)?)?,
-        ),
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::Int64,
-            op: MachineBinaryOp::Multiply,
-            left,
-            right,
-        } => Some(
-            exact_signed_size_value(left, assumptions)?
-                .checked_mul(exact_signed_size_value(right, assumptions)?)?,
-        ),
-        _ => None,
-    }
+    let (MachineIntegerType::Int64, op, [left, right]) = term.binary()? else {
+        return None;
+    };
+    let apply = match op {
+        MachineBinaryOp::Add => i64::checked_add,
+        MachineBinaryOp::Subtract => i64::checked_sub,
+        MachineBinaryOp::Multiply => i64::checked_mul,
+        _ => return None,
+    };
+    apply(
+        exact_signed_size_value(left, assumptions)?,
+        exact_signed_size_value(right, assumptions)?,
+    )
 }
 
-fn exact_unsigned_size_value(term: &OldMachineTerm, assumptions: &PureFactContext) -> Option<u64> {
-    if let Some(value) = term.uint64_as_const() {
+fn exact_unsigned_size_value(
+    term: MachineOperandView<'_>,
+    assumptions: &PureFactContext,
+) -> Option<u64> {
+    if let Some(value) = term.uint64_constant() {
         return Some(value);
     }
-    if let Some(value) = crate::kernel::assumptions::exact_signed_constant(term, assumptions) {
+    if let Some(value) = crate::kernel::assumptions::exact_signed_constant_view(term, assumptions) {
         return u64::try_from(value).ok();
     }
-    match term {
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Add,
-            left,
-            right,
-        } => Some(
-            exact_unsigned_size_value(left, assumptions)?
-                .wrapping_add(exact_unsigned_size_value(right, assumptions)?),
-        ),
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Subtract,
-            left,
-            right,
-        } => Some(
-            exact_unsigned_size_value(left, assumptions)?
-                .wrapping_sub(exact_unsigned_size_value(right, assumptions)?),
-        ),
-        OldMachineTerm::Binary {
-            format: MachineIntegerType::UInt64,
-            op: MachineBinaryOp::Multiply,
-            left,
-            right,
-        } => Some(
-            exact_unsigned_size_value(left, assumptions)?
-                .wrapping_mul(exact_unsigned_size_value(right, assumptions)?),
-        ),
-        _ => None,
-    }
+    let (MachineIntegerType::UInt64, op, [left, right]) = term.binary()? else {
+        return None;
+    };
+    let apply = match op {
+        MachineBinaryOp::Add => u64::wrapping_add,
+        MachineBinaryOp::Subtract => u64::wrapping_sub,
+        MachineBinaryOp::Multiply => u64::wrapping_mul,
+        _ => return None,
+    };
+    Some(apply(
+        exact_unsigned_size_value(left, assumptions)?,
+        exact_unsigned_size_value(right, assumptions)?,
+    ))
 }
 
 fn allocation_size_is_positive(
