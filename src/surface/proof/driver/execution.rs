@@ -670,7 +670,12 @@ fn checked_execution_arm_tactics_end(
     // classifies the arm as reaching function exit. The driver checks the
     // actual frontier.
     let mut may_exit = false;
+    let mut finishes = false;
     for indexed in tactics {
+        if matches!(indexed.tactic, ProofTactic::Finish) {
+            finishes = true;
+            continue;
+        }
         if at_function_exit {
             flat_post_execution_tactic(&indexed.tactic)?;
             continue;
@@ -726,7 +731,7 @@ fn checked_execution_arm_tactics_end(
             return None;
         }
     }
-    Some(if at_function_exit {
+    Some(if at_function_exit || finishes {
         CheckedExecutionRegionEnd::FunctionExit
     } else {
         CheckedExecutionRegionEnd::SharedContinuation
@@ -5075,6 +5080,7 @@ fn advance_checked_branch_arms<'a>(
     }
     let has_sole_feasible_arm = record.sole_feasible_arm().is_some();
     let mut advanced = split;
+    let mut explicitly_finishing_arms = 0;
     for (take_then, region) in [(true, then_branch), (false, else_branch)] {
         if record.arm_id(take_then).is_none() {
             // The kernel proved this C path infeasible, so the arm's tactics
@@ -5106,6 +5112,44 @@ fn advance_checked_branch_arms<'a>(
                 depth + 1,
                 Some(continuation),
             )?
+        } else if let InternalProofNode::Linear {
+            tactics,
+            continuation: arm_continuation,
+        } = region
+            && let Some((finish, prefix)) =
+                tactics.iter().enumerate().find_map(|(index, tactic)| {
+                    matches!(tactic.tactic, ProofTactic::Finish).then(|| (index, &tactics[..index]))
+                })
+        {
+            let focused = advanced.focus_split_arm(record, take_then)?;
+            let focused = driven!(advance_focused_execution_arm(
+                focused,
+                prefix,
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+            ));
+            let focused = focused
+                .at_source_tactic(tactics[finish].source_index)
+                .finish_source_branch_arm(record)?;
+            let focused = driven!(advance_focused_execution_arm(
+                focused,
+                &tactics[finish + 1..],
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+            ));
+            let focused = driven!(advance_focused_execution_region(
+                focused,
+                None,
+                arm_continuation,
+                expansion_capture.as_deref_mut(),
+                proof_site,
+                owning_source_index,
+                depth + 1,
+            ));
+            explicitly_finishing_arms += 1;
+            finish_terminal_if_arm(focused)?
         } else {
             advance_focused_execution_region_with_branch_continuation(
                 advanced.focus_split_arm(record, take_then)?,
@@ -5180,9 +5224,19 @@ fn advance_checked_branch_arms<'a>(
             continuation_arm = Some(usize::from(then_exit));
         }
     }
+    let all_arms_finish = explicitly_finishing_arms > 0
+        && [true, false].into_iter().all(|take_then| {
+            record.arm_id(take_then).is_none() || advanced.arm_at_function_exit(record, take_then)
+        })
+        && !consumed_continuation;
+    if all_arms_finish && !ends_after_split(continuation) {
+        return Err(advanced.step_error(
+            "every live `branch` arm finishes the proof; move the following tactics into the arms",
+        ));
+    }
     let empty = checked_execution_region_is_empty(then_branch)
         && checked_execution_region_is_empty(else_branch);
-    let join_interface = if consumed_continuation {
+    let join_interface = if consumed_continuation || all_arms_finish {
         None
     } else {
         ensuring.clone()

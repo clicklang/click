@@ -1407,6 +1407,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             &prefix,
             &format!("apply({});", source_click_proposition(fact)),
         ),
+        ProofTactic::Finish => line(output, &prefix, "finish();"),
         ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::Known => {
             line(output, &prefix, CLOSE_CALL)
         }

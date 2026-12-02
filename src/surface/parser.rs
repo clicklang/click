@@ -12502,6 +12502,10 @@ impl Parser {
                 self.expect_empty_tactic_args(&name)?;
                 ProofTactic::CheckTerminationCallbacks
             }
+            "finish" => {
+                self.expect_empty_tactic_args(&name)?;
+                ProofTactic::Finish
+            }
             "close" => {
                 let start = self.position - 1;
                 self.expect_empty_tactic_args(&name)?;
@@ -20336,6 +20340,7 @@ mod tactic_classification_tests {
             "branch",
             "branch ensuring { fact x == 1; } { true => { rewrite(x, 1); } false => { rewrite(x, 1); } }",
         ),
+        ("finish", "finish();"),
         (
             "outcomes",
             "outcomes { returned => { rewrite(x, 1); } threw => { rewrite(x, 1); } }",
@@ -20503,7 +20508,10 @@ mod tactic_classification_tests {
                         form.id
                     ));
                 }
-            } else if !matches!(class, TacticClass::Smart(_)) {
+            } else if !matches!(
+                class,
+                TacticClass::Smart(_) | TacticClass::Control(ControlTactic::Finish)
+            ) {
                 failures.push(format!("{}: non-smart form has no certificate", form.id));
             }
         }

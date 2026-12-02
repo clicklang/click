@@ -287,6 +287,52 @@ composite, and it cannot satisfy another contract's `views` clause.
 function exit without splitting; the implicit tail does the same and splits at
 each C branch the facts do not decide, each path running to exit on its own.
 
+## Shared semantics for branching tactics
+
+The target for `if`, `cases`, `match`, `branch`, `outcomes`, and `loop` is
+one set of rules for what an arm owes and what it exports. Each tactic
+still determines its arms from its own source of alternatives.
+
+- A feasible arm that reaches a shared continuation contributes its checked
+  state to that join. Facts available on every joining arm carry forward
+  automatically when the enclosing scope can express them. If the join
+  gives a changed value a fresh name, compare the facts about that joined
+  value. Keep proof bindings local to their arms.
+- `ensuring` adds obligations for the arms that reach the join. Each of
+  those arms establishes the written assertions, and the continuation
+  receives them together with the common facts. An empty interface adds
+  zero obligations.
+- A finishing arm proves the goals of the nearest enclosing block that
+  owns proof goals. `finish()` opts one arm into this behavior.
+  Further tactics in the arm start at its current program point with its
+  current facts. The arm can step through shared code as needed. Its proof
+  still checks any intervening resource scope restores. It does not
+  contribute facts to a join that it leaves.
+
+A `have` body, a loop's `maintain` proof, and a function proof each own
+their own goals. Nested branching arms leave that goal boundary in place.
+At a loop, a back edge owes preservation and decrease, an ordinary exit
+contributes to the continuation after the loop, and a function return owes
+the function's postconditions. A caught call outcome can rejoin a normal
+one when they reach the same continuation. An uncaught throw finishes at
+the function's exceptional exit.
+
+The checker should determine an arm's destination from checked execution
+and explicit proof control. The presence of tactics after an arm must not
+change where it goes. Join comparisons should use the arm fact deltas and
+the checked descriptions of the joined state. They should cost work
+proportional to arm contributions and the written interface, with no
+search for additional facts or scan of the inherited memory or facts.
+
+The common-fact rule already applies to several joins, including loop exits
+and logical joins after return. The first implementation of `finish()`
+handles a direct C branch arm at its shared continuation in a function
+proof. Extending it and sharing the `ensuring` rule across all six
+tactics remain design targets. Changing the defaults for bare splits
+would also change which arm proofs can rely on path-specific facts and
+which proofs run the continuation once.
+See [the current tactic reference](../reference/tactics/index.md#what-facts-survive-a-join).
+
 ## Observable facts
 
 Click also needs a deterministic way to turn held resource facts into
