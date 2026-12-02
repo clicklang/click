@@ -895,12 +895,12 @@ src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_
 src/surface/proof/driver/scopes.rs	driver	ProofDriver::try_indexed_separation_restriction	try_resource_separation_restriction_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_resource_separation_restriction_closure	indexed_containment_step	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_indexed_read_preservation	try_distinct_indexed_store_separation	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_indexed_store_separation	driver	3
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	driver	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_cell_frame_transport_closure	try_anchored_field_preservation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	try_memory_footprint_separation	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_anchored_field_preservation	driver	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_store_read_rewrite	try_distinct_indexed_store_separation	1
-src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_indexed_store_separation	try_index_disequality_from_order	1
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_index_separation	try_index_disequality_from_order	1
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	driver	3
 src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_index_disequality_from_order	retain_signed_order_bounds	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_store_read_rewrite	try_memory_footprint_separation	1
@@ -1009,3 +1009,7 @@ src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_proposition_
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_joining_pure_match	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_arm	driver	1
 src/surface/proof/driver/scripts.rs	driver	ProofDriver::run_proposition_interface_arm	driver	1
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	driver	4
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_distinct_indexed_store_separation	try_distinct_index_separation	1
+src/surface/proof/smart_execution/history_equalities.rs	search	ProofSearch::try_loaded_array_frame	try_distinct_index_separation	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_solve_closure_strategies	try_loaded_array_frame	1

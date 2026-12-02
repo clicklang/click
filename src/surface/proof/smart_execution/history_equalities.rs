@@ -195,6 +195,311 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         Ok(None)
     }
 
+    /// Preserve an indexed read whose array base is itself a load. The store
+    /// must miss both the pointer slot and the selected element.
+    pub(in crate::surface::proof) fn try_loaded_array_frame(
+        search_input: &Proof<'a>,
+        point_limit: usize,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_loaded_array_frame");
+        use super::super::surface_synthesis::{
+            SynthesisRecordedPointsScope, synthesize_surface_machine_expression,
+            synthesize_surface_resource_subject,
+        };
+        use crate::kernel::{AddressOffset, CompareRelation};
+
+        let Some(SyntaxProposition::Comparison {
+            left: indexed @ SyntaxTerm::Index(base, index),
+            operator: ComparisonOperator::Equal,
+            right: SyntaxTerm::Old(saved),
+        }) = search_input.surface_goal()
+        else {
+            return Ok(None);
+        };
+        let SyntaxTerm::Field {
+            lowered:
+                ProgramExpression::TypedLoad {
+                    value_type: field_type,
+                    ..
+                },
+            ..
+        } = base.as_ref()
+        else {
+            return Ok(None);
+        };
+        if !matches!(index.as_ref(), SyntaxTerm::IntegerLiteral(_)) || indexed != saved.as_ref() {
+            return Ok(None);
+        }
+        let field = base.as_ref().clone();
+        let index = index.as_ref().clone();
+        let Some((
+            format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
+            CompareRelation::Equal,
+            [left, right],
+            true,
+        )) = search_input
+            .goal()
+            .and_then(Proposition::written_machine_comparison)
+        else {
+            return Ok(None);
+        };
+        let load = |term: &OldMachineTerm| match term {
+            OldMachineTerm::MemoryLoad(..) => Some(term.clone()),
+            _ => crate::kernel::MachineOperandView::Old(term)
+                .variable()
+                .and_then(crate::kernel::registered_load_term_for_variable),
+        };
+        let value_type = format.program_type();
+        if field_type.pointee_type() != Some(value_type) {
+            return Ok(None);
+        }
+        let Some(kind) = crate::kernel::LoadKind::of_type(value_type) else {
+            return Ok(None);
+        };
+        let (
+            Some(OldMachineTerm::MemoryLoad(_, current, left_kind)),
+            Some(OldMachineTerm::MemoryLoad(_, saved, right_kind)),
+        ) = (load(left), load(right))
+        else {
+            return Ok(None);
+        };
+        if current == saved || left_kind != kind || right_kind != kind {
+            return Ok(None);
+        }
+        let width = value_type.byte_width();
+        let (Some(current_read), Some(saved_read)) =
+            (current.as_loaded_value(), saved.as_loaded_value())
+        else {
+            return Ok(None);
+        };
+        if current_read.defining_address != saved_read.defining_address
+            || current_read.displacement != saved_read.displacement
+        {
+            return Ok(None);
+        }
+        let Some(view) = search_input.premise_fixed_state_view() else {
+            return Ok(None);
+        };
+        let binding = view.parameter_binding;
+        let records = view.fixed_state.recorded_states;
+        let saved_base = saved.with_offset(AddressOffset::constant(0));
+        let source_region = |selector: &ProgramPointSelector| match selector {
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region,
+                kind: ProgramPointKind::Exit | ProgramPointKind::Effect,
+            }) => Some(region.clone()),
+            _ => None,
+        };
+        let named_region = records
+            .point_reading_load(&current_read.point, &current_read.defining_address)
+            .or_else(|| records.point_reading_memory(&current_read.defining_memory))
+            .and_then(|(selector, _)| source_region(selector));
+        let recent = records.recent(point_limit);
+        let candidate = named_region
+            .into_iter()
+            .chain(
+                recent
+                    .iter()
+                    .filter_map(|(selector, _)| source_region(selector)),
+            )
+            .find_map(|region| {
+                let Resource::Footprint(footprint) = records.footprint(&region).ok()? else {
+                    return None;
+                };
+                if !footprint.complete || footprint.members.len() != 1 {
+                    return None;
+                }
+                let Resource::Memory(written) = footprint.members.front()? else {
+                    return None;
+                };
+                if written.single_element_width() != Some(width) {
+                    return None;
+                }
+                let index = written
+                    .start_pointer()
+                    .element_index_from_base_with_width(&saved_base, width)?;
+                Some((region, footprint, index))
+            });
+        let Some((region, footprint, write_index)) = candidate else {
+            return Ok(None);
+        };
+        let region = &region;
+        let point = |region: &CodeRegionRef, kind| {
+            ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            })
+        };
+        let entry = point(region, ProgramPointKind::Entry);
+        let Some(before) = records.get(&entry) else {
+            return Ok(None);
+        };
+        let _recorded = SynthesisRecordedPointsScope::enter(records);
+        let historical = |selector, expression| SyntaxTerm::At {
+            selector,
+            expression: Box::new(expression),
+        };
+        let at = |region, kind, expression| historical(point(region, kind), expression);
+        let equal = |left, right| SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right,
+        };
+        let view_range = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
+            current_read.defining_address.into(),
+            0u32.into(),
+            1u32.into(),
+            field_type.byte_width(),
+        ));
+        let Some(field_cell) = synthesize_surface_resource_subject(
+            &view_range,
+            binding,
+            before,
+            &std::collections::BTreeMap::new(),
+        ) else {
+            return Ok(None);
+        };
+        let Some(write_index) =
+            synthesize_surface_machine_expression(&write_index, binding, before)
+        else {
+            return Ok(None);
+        };
+        let entry_base = historical(entry.clone(), field.clone());
+        let write_index = historical(entry.clone(), write_index);
+        let written = ResourceSubject::SavedMemory {
+            base: entry_base.clone(),
+            start: write_index.clone(),
+            end: None,
+        };
+        let kept = ResourceSubject::SavedMemory {
+            base: entry_base.clone(),
+            start: index.clone(),
+            end: None,
+        };
+        let separate = |left, right| SyntaxProposition::Separate { left, right };
+        let store = ResourceSubject::Footprint(region.clone());
+        let field_separation = separate(store.clone(), field_cell.clone());
+        let pointer_equality = equal(
+            at(region, ProgramPointKind::Exit, field.clone()),
+            entry_base,
+        );
+        let have = |proof: &Proof<'a>, proposition: &SyntaxProposition, step| {
+            let certificate =
+                ProofCertificate::from_steps(vec![step]).expect("ordinary preservation step");
+            attempt::candidate_outcome(proof.driver().apply_have_step(proposition, &certificate))
+        };
+        // The footprint names this same write. Use its saved base and index
+        // to cite the typed element directly in the separation proof.
+        let Some(proof) = have(
+            search_input,
+            &separate(written, field_cell),
+            ProofStep::Known,
+        )?
+        else {
+            return Ok(None);
+        };
+        let Some(proof) = have(&proof, &field_separation, ProofStep::Known)? else {
+            return Ok(None);
+        };
+        let Some(proof) = have(
+            &proof,
+            &pointer_equality,
+            ProofStep::Preserve(field_separation),
+        )?
+        else {
+            return Ok(None);
+        };
+        let cell_separation = separate(store, kept.clone());
+        let Some(mut proof) =
+            Self::try_distinct_index_separation(&proof, &kept, write_index, &cell_separation)?
+        else {
+            return Ok(None);
+        };
+        let read = SyntaxTerm::Index(Box::new(field), Box::new(index));
+        let Some(place) = contract_expression_as_program_expression(&read) else {
+            return Ok(None);
+        };
+        let address = crate::surface::lowering::contract_c_unary(
+            read.clone(),
+            ProgramExpression::AddressOf(Box::new(place)),
+        );
+        let fixed_read = SyntaxTerm::MemoryLoad {
+            pointer: Box::new(historical(entry.clone(), address)),
+            value_type,
+            volatile: false,
+            pointee_constant: false,
+        };
+        let start = historical(entry, read);
+        let edge = equal(
+            at(region, ProgramPointKind::Exit, fixed_read.clone()),
+            start,
+        );
+        let Some(next) = have(&proof, &edge, ProofStep::Preserve(cell_separation))? else {
+            return Ok(None);
+        };
+        proof = next;
+        let mut endpoint = footprint.after_point.clone();
+        let mut edges = vec![edge];
+        for (selector, _) in recent.into_iter().rev() {
+            let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: following,
+                kind: ProgramPointKind::Exit,
+            }) = selector
+            else {
+                continue;
+            };
+            let Ok(Resource::Footprint(effect)) = records.footprint(following) else {
+                continue;
+            };
+            if (effect.before_point.id() != endpoint.id() && &effect.before != endpoint.memory())
+                || effect.after_point.id() == endpoint.id()
+            {
+                continue;
+            }
+            let separation = SyntaxProposition::Separate {
+                left: ResourceSubject::Footprint(following.clone()),
+                right: kept.clone(),
+            };
+            let Some(separated) = have(&proof, &separation, ProofStep::Known)? else {
+                return Ok(None);
+            };
+            let bridge = equal(
+                at(following, ProgramPointKind::Exit, fixed_read.clone()),
+                at(following, ProgramPointKind::Entry, fixed_read.clone()),
+            );
+            let Some(next) = have(&separated, &bridge, ProofStep::Preserve(separation))? else {
+                return Ok(None);
+            };
+            proof = next;
+            edges.push(bridge);
+            endpoint = effect.after_point.clone();
+        }
+        let Some(rewritten) = attempt::candidate_outcome(
+            proof
+                .driver()
+                .apply_step(ProofStep::Rewrite(pointer_equality)),
+        )?
+        else {
+            return Ok(None);
+        };
+        proof = rewritten;
+        for edge in edges.into_iter().rev() {
+            if proof.focused_discharged() {
+                break;
+            }
+            if let Some(next) =
+                attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Rewrite(edge)))?
+            {
+                proof = next;
+            }
+        }
+        if proof.focused_discharged() {
+            return Ok(Some(proof));
+        }
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known))
+    }
+
     /// For a symbolic single-element store, the index inequality can prove
     /// separation directly. The footprint check ties the written element to
     /// the recorded store before its read equality is used.
@@ -214,7 +519,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let ResourceSubject::SavedMemory {
             base,
-            start: read_index,
+            start: _,
             end: None,
         } = kept
         else {
@@ -262,6 +567,25 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             super::super::surface_synthesis::synthesize_surface_machine_expression(
                 &index, binding, state,
             )
+        else {
+            return Ok(None);
+        };
+        Self::try_distinct_index_separation(search_input, kept, write_index, footprint_separation)
+    }
+
+    fn try_distinct_index_separation(
+        search_input: &Proof<'a>,
+        kept: &ResourceSubject,
+        write_index: SyntaxTerm,
+        footprint_separation: &SyntaxProposition,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_distinct_index_separation");
+        let ResourceSubject::SavedMemory {
+            base,
+            start: read_index,
+            end: None,
+        } = kept
         else {
             return Ok(None);
         };
