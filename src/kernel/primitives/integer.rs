@@ -950,6 +950,10 @@ pub(crate) fn clear_machine_observation_memo() {
 pub(in crate::kernel::primitives) mod observation_identity;
 
 impl SharedMachineIntegerTerm {
+    pub(in crate::kernel) fn read_free_arithmetic_depth(word: &OldMachineTerm) -> Option<usize> {
+        arithmetic_imports::read_free_depth(word)
+    }
+
     /// Exact retained carrier allocation, distinct from numeric equality.
     pub(super) fn payload_id(&self) -> usize {
         Arc::as_ptr(&self.0) as usize

@@ -4883,13 +4883,16 @@ pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalW
         };
         return Rewrite(Some(CanonicalWordKey::SelectedAtom(atom, source)));
     }
-    let mut sources = Vec::new();
-    let mut unchanged = true;
-    if !shallow_canonical_sources(term, &mut sources, &mut unchanged) {
-        return Rewrite(None);
+    if let Some(depth) = SharedMachineIntegerTerm::read_free_arithmetic_depth(term) {
+        return if depth <= MAX_RECURSIVE_KEY_DEPTH {
+            Unchanged
+        } else {
+            Rewrite(None)
+        };
     }
-    if unchanged {
-        return Unchanged;
+    let mut sources = Vec::new();
+    if !shallow_canonical_sources(term, &mut sources) {
+        return Rewrite(None);
     }
     Rewrite(Some(CanonicalWordKey::Syntax(
         ScalarStorageKey::native(term),
@@ -4904,15 +4907,12 @@ pub(in crate::kernel) fn canonical_word_key(term: &OldMachineTerm) -> CanonicalW
 /// The remaining explicit native term and offset structure determines depth.
 #[cfg(test)]
 pub(crate) fn term_is_shallow_structural_cache_key(term: &OldMachineTerm) -> bool {
-    shallow_canonical_sources(term, &mut Vec::new(), &mut true)
+    shallow_canonical_sources(term, &mut Vec::new())
 }
 
-fn shallow_canonical_sources(
-    term: &OldMachineTerm,
-    sources: &mut Vec<CanonicalSource>,
-    unchanged: &mut bool,
-) -> bool {
-    const MAX_RECURSIVE_KEY_DEPTH: usize = 256;
+const MAX_RECURSIVE_KEY_DEPTH: usize = 256;
+
+fn shallow_canonical_sources(term: &OldMachineTerm, sources: &mut Vec<CanonicalSource>) -> bool {
     enum Node<'a> {
         Term(&'a OldMachineTerm, usize),
         Condition(&'a StoredConditionTerm, usize),
@@ -4925,20 +4925,6 @@ fn shallow_canonical_sources(
         };
         if depth > MAX_RECURSIVE_KEY_DEPTH {
             return false;
-        }
-        // Both canonicalizers rebuild integer operators verbatim. A bounded
-        // tree of these operators over ordinary variables and literals is
-        // already its own result and needs no structural memo entry.
-        if *unchanged {
-            *unchanged = match node {
-                Node::Term(OldMachineTerm::Binary { .. } | OldMachineTerm::Unary { .. }, _) => {
-                    crate::instrumentation::record_deterministic_work(1);
-                    true
-                }
-                Node::Term(OldMachineTerm::Constant { .. }, _) => true,
-                Node::Term(OldMachineTerm::Variable(id), _) => !crate::kernel::is_load_variable(id),
-                _ => false,
-            };
         }
         if let Node::Condition(condition, _) = &node
             && let Some(root) = condition.root()
