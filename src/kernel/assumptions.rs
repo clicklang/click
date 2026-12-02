@@ -830,7 +830,7 @@ fn overflow_condition_match_key(
         return None;
     }
     let mut sides = operands.map(|operand| {
-        NumericWordKey::written(&crate::kernel::eval::canonical_term(
+        condition_side_word_key(&crate::kernel::eval::canonical_term(
             &operand.written_predicate_operand(),
         ))
     });
@@ -854,18 +854,38 @@ fn word_comparison_match_key(
         CompareRelation::Equal => {
             // A 32-bit equality compares bits through either signedness (K6).
             let mut sides = [left, right].map(|operand| {
-                NumericWordKey::written(&canonical(operand.sign_cast32_bits()).constant_word32())
+                condition_side_word_key(&canonical(operand.sign_cast32_bits()).constant_word32())
             });
             sides.sort();
             return ConditionMatchKey::Equal(sides);
         }
     };
-    let sides = [lower, upper].map(|operand| NumericWordKey::written(&canonical(operand)));
+    let sides = [lower, upper].map(|operand| condition_side_word_key(&canonical(operand)));
     if format == MachineIntegerType::UInt32 {
         ConditionMatchKey::UnsignedOrder(strict, sides)
     } else {
         ConditionMatchKey::Order(strict, sides)
     }
+}
+
+fn condition_side_word_key(word: &OldMachineTerm) -> NumericWordKey {
+    // The comparison form leaves read-free arithmetic intact. Reuse its
+    // exact imported syntax under one carrier so equality and order use
+    // the same operand identity across signed and unsigned comparisons.
+    let format = MachineIntegerType::Int32;
+    if SharedMachineIntegerTerm::read_free_arithmetic_depth(word).is_some()
+        && let Some(retained) = SharedMachineIntegerTerm::import_arithmetic(format, word)
+        && let Some(root) = retained.shared_operand()
+        && root.matches_native_arithmetic(word)
+    {
+        return NumericWordKey::Shared(
+            crate::kernel::equality_graph::MachineAtom::from_numeric_operand(
+                format,
+                retained.operand_view(),
+            ),
+        );
+    }
+    NumericWordKey::written(word)
 }
 
 /// The key a `ResourceContains` fact is filed under: a memory range's base
