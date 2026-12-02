@@ -10336,7 +10336,10 @@ impl ExecutionState {
         {
             return Err("Requires one folded authority control resource".into());
         }
-        let mut evaluation = ExecutionState::new().with_memory(self.state_at().memory.clone());
+        // Read the body's arguments where this state stands, so they name the
+        // same reads as this state's own facts.
+        let mut evaluation = ExecutionState::new();
+        evaluation.keep_memory_of(self);
         evaluation.population_effects = self.population_effects.clone();
         for (parameter, argument) in definition.parameters().iter().zip(arguments.iter()) {
             let value = argument

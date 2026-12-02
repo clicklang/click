@@ -170,6 +170,7 @@ pub(crate) use equality_graph::{
     ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_term,
 };
 pub(crate) use eval::canonical_condition_fact;
+#[cfg(test)]
 pub(crate) use eval::canonical_form_of_load;
 pub(crate) use eval::canonical_form_of_load_at;
 pub(crate) use eval::canonical_term;

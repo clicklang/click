@@ -156,18 +156,6 @@ const BASELINE: &[(&str, Form, usize)] = &[
     ), // Points built from a bare memory, with no place (`ProgramPoint::unplaced`).
     // Each conversion to `viewing` or `walked` lowers its file's entry; the
     // constructor goes when the table has none.
-    (
-        "src/kernel/api/contract_certification/contract_claims.rs",
-        Form::UnplacedPoint,
-        1,
-    ),
-    ("src/kernel/eval/memory_loads.rs", Form::UnplacedPoint, 1),
-    ("src/kernel/memory_history.rs", Form::UnplacedPoint, 1),
-    (
-        "src/kernel/primitives/machine_integer.rs",
-        Form::UnplacedPoint,
-        1,
-    ),
     // Point-creating installs in proof and lowering code. Only C execution
     // creates program points; these are the exceptions, each a state that
     // stands where the code does: function-entry setup (`proof.rs`), a call's
