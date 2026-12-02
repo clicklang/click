@@ -334,29 +334,32 @@ fn slice_parameter_data<'a>(
     &'a crate::languages::interface::ImportedParameter,
     pointer_indices::SourceIndex,
 )> {
+    let resolve = |(parameter, argument): (
+        &'a crate::languages::interface::ImportedParameter,
+        &ProgramExpression,
+    )| {
+        crate::instrumentation::record_deterministic_work(1);
+        let value = argument.pointer_literal()?;
+        let InterfaceType::Slice(element) = parameter.interface_type() else {
+            return None;
+        };
+        if !value.is_wide() || value.address().base != address.base {
+            return None;
+        }
+        let width = element.thin_pointer_type().pointee_type()?.byte_width();
+        Some((
+            parameter,
+            synthesis_element_index(address, value.address(), width)?,
+        ))
+    };
+    if let Some(naming) = parameter_binding.naming {
+        return naming.slice_data_sources(&address.base).find_map(resolve);
+    }
     parameter_binding
         .parameters
         .iter()
         .zip(parameter_binding.arguments)
-        .find_map(|(parameter, argument)| {
-            crate::instrumentation::record_deterministic_work(1);
-            let Some(value) = argument.pointer_literal() else {
-                return None;
-            };
-            let crate::languages::interface::InterfaceType::Slice(element) =
-                parameter.interface_type()
-            else {
-                return None;
-            };
-            if !value.is_wide() || value.address().base != address.base {
-                return None;
-            }
-            let width = element.thin_pointer_type().pointee_type()?.byte_width();
-            Some((
-                parameter,
-                synthesis_element_index(address, value.address(), width)?,
-            ))
-        })
+        .find_map(resolve)
 }
 
 /// The slice a Rust call returned whose data pointer is `data`, with its

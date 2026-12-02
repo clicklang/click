@@ -11575,19 +11575,23 @@ fn a_pointer_into_a_slice_parameter_steps_by_its_element() {
             SymbolicMemory::new().with_block(AddressBase::ExternalArgument, 3 * width),
         );
         let second = data.with_offset(AddressOffset::constant(i64::from(width)));
-        let spelled = synthesize_surface_pointer(
-            &second,
-            ParameterBinding::new(&parameters, &arguments),
-            &state,
-            &BTreeMap::new(),
-        )
-        .unwrap_or_else(|| panic!("{element:?}: the second element's address is unspelled"));
-        assert_eq!(
-            crate::surface::diagnostics::describe_contract_expression(
-                &SyntaxTerm::ProgramExpression(spelled)
-            ),
-            "(xs.as_ptr() + 1)",
-            "{element:?}"
-        );
+        let binding = ParameterBinding::new(&parameters, &arguments);
+        let naming = std::sync::Arc::new(crate::surface::ParameterNaming::new(
+            &parameters,
+            &arguments,
+        ));
+        for binding in [binding, binding.with_naming(&naming)] {
+            let spelled = synthesize_surface_pointer(&second, binding, &state, &BTreeMap::new())
+                .unwrap_or_else(|| {
+                    panic!("{element:?}: the second element's address is unspelled")
+                });
+            assert_eq!(
+                crate::surface::diagnostics::describe_contract_expression(
+                    &SyntaxTerm::ProgramExpression(spelled)
+                ),
+                "(xs.as_ptr() + 1)",
+                "{element:?}"
+            );
+        }
     }
 }
