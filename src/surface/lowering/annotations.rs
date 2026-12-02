@@ -1,6 +1,5 @@
 use super::*;
 use crate::kernel::{AlgebraicTerm, AlgebraicTermNode, LoopEffectOrigin, SpecIntegerExpression};
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::surface::validation::{pointee_less_access_message, pointee_less_pointer_spelling};
 use std::sync::Arc;
 
@@ -3426,11 +3425,12 @@ pub(in crate::surface) fn function_contract_summary(
                 // Program-entry resources are concrete C globals, built with
                 // signed int32 bounds by the program-entry initializer.
                 let range = fact.memory_own_range()?;
+                let (start, end) = range.retained_bounds();
                 Some(
                     MemorySegment::new(
                         ProgramExpression::value(ProgramValue::pointer(range.base().clone())),
-                        ProgramExpression::value(ProgramValue::Int32(range.start().clone())),
-                        ProgramExpression::value(ProgramValue::Int32(range.end().clone())),
+                        ProgramExpression::value(start.clone()),
+                        ProgramExpression::value(end.clone()),
                     )
                     .with_element_width(range.element_width()),
                 )
@@ -6553,9 +6553,7 @@ impl AnnotationLowerer<'_> {
                             .and_then(|word| word.written_input_view().written_word32())
                             && bits <= i32::MAX as u32 =>
                     {
-                        SpecExpression::value(ProgramValue::UInt64(
-                            OldMachineTerm::uint64_constant(u64::from(bits)),
-                        ))
+                        SpecExpression::uint64_literal(u64::from(bits))
                     }
                     _ => expression,
                 };
@@ -7066,7 +7064,7 @@ impl AnnotationLowerer<'_> {
                     if stride != 1 {
                         term = SpecExpression::Multiply(
                             Box::new(term),
-                            Box::new(SpecExpression::value(int32(stride))),
+                            Box::new(SpecExpression::int32_literal(stride)),
                         );
                     }
                     offset = Some(match offset {
@@ -7270,9 +7268,9 @@ impl AnnotationLowerer<'_> {
                     && let Ok(value) = value.parse::<u64>()
                     && value <= (i32::MAX as u64) + 1
                 {
-                    return Ok(SpecExpression::value(ProgramValue::Int32(
-                        OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
-                    )));
+                    return Ok(SpecExpression::int32_literal(
+                        0u32.wrapping_sub(value as u32),
+                    ));
                 }
                 Ok(SpecExpression::Negate(Box::new(
                     self.lower_contract_expression_to_spec(expression, environment)?,
@@ -7355,7 +7353,7 @@ impl AnnotationLowerer<'_> {
                             self.lower_contract_expression_to_spec(left, environment)?,
                         ),
                         elements: Box::new(SpecExpression::Subtract(
-                            Box::new(SpecExpression::value(int32(0))),
+                            Box::new(SpecExpression::int32_literal(0)),
                             Box::new(self.lower_contract_expression_to_spec(right, environment)?),
                         )),
                         byte_width: element_width,
@@ -9857,7 +9855,7 @@ impl AnnotationLowerer<'_> {
                             self.lower_program_expression_to_spec(left, environment)?,
                         ),
                         elements: Box::new(SpecExpression::Subtract(
-                            Box::new(SpecExpression::value(int32(0))),
+                            Box::new(SpecExpression::int32_literal(0)),
                             Box::new(self.lower_program_expression_to_spec(right, environment)?),
                         )),
                         byte_width: element_width,
@@ -10344,9 +10342,7 @@ impl AnnotationLowerer<'_> {
                 if let Ok(array_ref) = self.lower_array_ref_to_spec(left, environment) {
                     let offset = self.lower_contract_expression_to_spec(right, environment)?;
                     let negative_offset = SpecExpression::Subtract(
-                        Box::new(SpecExpression::value(ProgramValue::Int32(
-                            OldMachineTerm::constant(0),
-                        ))),
+                        Box::new(SpecExpression::int32_literal(0)),
                         Box::new(offset),
                     );
                     let element_type = array_ref.element_type;
@@ -10488,9 +10484,7 @@ impl AnnotationLowerer<'_> {
                 let elements = self.lower_surface_native(elements, environment)?;
                 let elements = if *backward {
                     SpecExpression::Subtract(
-                        Box::new(SpecExpression::value(ProgramValue::Int32(
-                            OldMachineTerm::constant(0),
-                        ))),
+                        Box::new(SpecExpression::int32_literal(0)),
                         Box::new(elements),
                     )
                 } else {
@@ -11420,8 +11414,8 @@ fn saved_memory_resource(
                 elements: Box::new(start),
                 byte_width: element_width,
             },
-            start: SpecExpression::value(int32(0)),
-            end: SpecExpression::value(int32(1)),
+            start: SpecExpression::int32_literal(0),
+            end: SpecExpression::int32_literal(1),
             element_width,
         },
     }
@@ -11619,10 +11613,8 @@ fn literal_element_index(index: &SyntaxTerm) -> Option<u32> {
 /// symbolic layout's 64-bit `offsetof` term.
 fn layout_offset_elements(bytes: crate::kernel::LayoutOffset) -> SpecExpression {
     match bytes {
-        crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::value(int32(bytes)),
-        crate::kernel::LayoutOffset::Field(..) => {
-            SpecExpression::value(ProgramValue::UInt64(bytes.term()))
-        }
+        crate::kernel::LayoutOffset::Bytes(bytes) => SpecExpression::int32_literal(bytes),
+        crate::kernel::LayoutOffset::Field(layout, field) => layout.offset_spec_expression(field),
     }
 }
 

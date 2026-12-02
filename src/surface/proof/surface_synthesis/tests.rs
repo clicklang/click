@@ -1908,6 +1908,43 @@ fn named_element_ranges_preserve_nonzero_starts_and_folded_byte_counts() {
             )
             .expect("a named element range must be spellable")
         };
+        // A rewritten byte count has the same endpoints, with no written
+        // native expression available at the root.
+        let mut rewritten = requirement.clone();
+        let Proposition::MemoryLoadable { bytes, .. } = &mut rewritten else {
+            unreachable!()
+        };
+        let format = MachineIntegerType::Int32;
+        let variable = |id| {
+            crate::kernel::KernelTerm::variable(
+                crate::kernel::KernelType::Program(ProgramType::Int32),
+                Variable(id),
+            )
+        };
+        let difference = crate::kernel::KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Subtract,
+            [variable(100_002), variable(100_001)],
+        );
+        let count = crate::kernel::KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Multiply,
+            [difference, crate::kernel::KernelTerm::int32_literal(width)],
+        );
+        *bytes = crate::kernel::StoredMachineTerm::from_root(count.clone()).unwrap();
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        let raised = synthesize_surface_proposition(
+            &rewritten,
+            ParameterBinding::new(&parameters, &arguments),
+            &state,
+        )
+        .unwrap();
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+        assert!(!count.has_cached_machine_leaf());
+        assert_eq!(raised, synthesized);
         let SyntaxProposition::Loadable { segment } = &synthesized else {
             panic!("the requirement should synthesize as one viewable range: {synthesized:?}");
         };
@@ -3400,7 +3437,7 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
     let arguments = [ProgramExpression::value(value)];
     let plain = synthesize_struct_loadable_segment(
         &pointer.offset_by_bytes(4),
-        &OldMachineTerm::constant(4),
+        MachineOperandView::Old(&OldMachineTerm::constant(4)),
         ParameterBinding::new(&[parameter], &arguments),
         &state,
     )
@@ -3427,7 +3464,7 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
     .with_pointee_struct_layout("item".into(), padded);
     let clipped = synthesize_struct_loadable_segment(
         &pointer.offset_by_bytes(4),
-        &OldMachineTerm::constant(4),
+        MachineOperandView::Old(&OldMachineTerm::constant(4)),
         ParameterBinding::new(&[parameter], &arguments),
         &state,
     )
@@ -6588,17 +6625,34 @@ fn common_float_arithmetic_round_trips_existing_operators() {
 #[test]
 fn pure_machine_layout_calls_raise_to_the_written_query() {
     let _session = crate::kernel::VerificationSession::enter();
-    for (producer, source) in [
-        ("sizeof<T>", "sizeof(T)"),
-        ("alignof<T>", "alignof(T)"),
-        ("offsetof<L, field>", "offsetof(L, field)"),
+    let parameter = crate::kernel::TypeParameterName::intern("T");
+    let layout = crate::kernel::SymbolicLayoutName::intern(
+        "FrontendQueryLayout",
+        vec![("field".into(), ProgramType::Int32)],
+    );
+    let ProgramExpression::Value(size) = parameter.size_expression() else {
+        unreachable!()
+    };
+    let ProgramExpression::Value(alignment) = parameter.alignment_expression() else {
+        unreachable!()
+    };
+    let SpecExpression::Value(offset) = layout.offset_spec_expression(0) else {
+        unreachable!()
+    };
+    for (value, producer, source) in [
+        (size, "sizeof<T>", "sizeof(T)"),
+        (alignment, "alignof<T>", "alignof(T)"),
+        (
+            offset,
+            "offsetof<FrontendQueryLayout, field>",
+            "offsetof(FrontendQueryLayout, field)",
+        ),
     ] {
         let word = OldMachineTerm::PureFunctionApplication {
             name: producer.into(),
             arguments: vec![],
         };
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, &word);
+        let root = value.root().expect("typed layout query").clone();
         let exports = crate::kernel::KernelTermExport::machine_export_count();
         assert_eq!(
             crate::kernel::TypeParameterName::of_size_operand(MachineOperandView::Shared(&root))
@@ -11304,6 +11358,40 @@ fn a_slice_application_and_its_count_raise_from_the_application() {
     assert!(
         matches!(&raised, Some(SyntaxTerm::Call { name, .. }) if name == "bytes_of"),
         "{raised:?}"
+    );
+
+    // A different data address shares just the count. Its construction
+    // must still select this application's length when named and replayed.
+    let slice =
+        crate::kernel::Pointer::new(crate::kernel::Address::null(), ProgramType::UInt8Pointer)
+            .with_application_count(&application);
+    let mut labels = crate::surface::proof_diagnostics::render::MemoryStateLabels::default();
+    labels.fallback_slice_name(&slice, Some("before".into()), "buffer".into());
+    let text = crate::surface::proof_diagnostics::render::render_program_value_labeled(
+        &ProgramValue::Pointer(slice.clone()),
+        &mut labels,
+    );
+    assert!(
+        text.contains("from_raw_parts") && text.contains("bytes_of(3)"),
+        "{text}"
+    );
+    let raised = slices::raise_slice(
+        &slice,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &BTreeMap::new(),
+    );
+    assert!(
+        matches!(&raised, Some(SyntaxTerm::Call { name, arguments })
+        if name == crate::surface::RUST_SLICE_FROM_RAW_PARTS
+        && matches!(arguments.get(1), Some(SyntaxTerm::Call { name, arguments })
+            if name == crate::surface::RUST_SLICE_LEN
+            && matches!(arguments.as_slice(), [SyntaxTerm::Call { name, .. }] if name == "bytes_of"))),
+        "{raised:?}"
+    );
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
     );
 }
 

@@ -2295,7 +2295,7 @@ impl ProgramPoint {
         Some(entry.settled())
     }
 
-    pub(in crate::kernel) fn is_entry_read(&self) -> bool {
+    pub(crate) fn is_entry_read(&self) -> bool {
         matches!(self.read, ReadSelection::Entry)
             && self.path.matches_indexed_view(self.shared_memory())
     }

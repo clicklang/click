@@ -8,7 +8,6 @@
 use crate::kernel::ResourceFact;
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::binary_term;
 use crate::kernel::{
     Address, AddressOffset, AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, AlgebraicValueType,
     ExecutionState, ExpressionOutcome, IntegerRangeFoldIndex, IntegerTerm, OldConditionTerm,
@@ -509,7 +508,8 @@ impl MemoryStateLabels {
             let tables = std::sync::Arc::new(tables);
             if let Some(id) = state.observation_point_id() {
                 self.source_points
-                    .insert(id, (point.clone(), tables.clone()));
+                    .entry(id)
+                    .or_insert_with(|| (point.clone(), tables.clone()));
             }
             self.source_memories
                 .push((state.memory().clone(), point, tables));
@@ -831,8 +831,7 @@ impl MemoryStateLabels {
         self.source_read_names.entry(read).or_insert(name);
     }
 
-    fn source_read_name_for(&self, read: &OldMachineTerm) -> Option<&str> {
-        let cell = MachineOperandView::Old(read).written_cell()?;
+    fn source_read_name_for(&self, cell: (KernelMemoryRead, LoadKind)) -> Option<&str> {
         self.source_read_names
             .get(&cell)
             .map(String::as_str)
@@ -2724,70 +2723,81 @@ impl Renderer<'_> {
             self.depth -= 1;
             return;
         }
-        let written = operand.written_predicate_operand();
-        let v = written.as_ref();
-        if let OldMachineTerm::MemoryLoad(retained_state, pointer, kind) = v {
+        if self.machine_operation(operand) {
+            self.depth -= 1;
+            return;
+        }
+        if let Some((retained_state, pointer, kind)) = operand.written_read_point() {
             // `memory` prints its own memory label.
             if self.trace_facts {
-                self.fmt(format_args!("read<{}>(", trace_load_kind(*kind)));
+                self.fmt(format_args!("read<{}>(", trace_load_kind(kind)));
             } else {
                 self.push("load(");
             }
             self.read_memory(retained_state);
             self.push(", pointer=");
-            self.pointer(pointer);
+            self.pointer(&pointer);
             self.push(")");
             self.depth -= 1;
             return;
         }
-        match v {
-            binary_term!(Int32, Add, a, b) => self.binary_bv("+", a, b),
-            binary_term!(Int32, Subtract, a, b) => self.binary_bv("-", a, b),
-            binary_term!(Int32, Multiply, a, b) => self.binary_bv("*", a, b),
-            _ if self.machine_operation(v) => {}
-            OldMachineTerm::RangeFold { .. } => self.bitvector_operand(MachineOperandView::Old(v)),
-            OldMachineTerm::PureFunctionApplication { name, arguments }
-                if let Some(spelled) =
-                    crate::kernel::layout_term_spelling(name, arguments.len()) =>
-            {
-                self.push(&crate::languages::display_source_names(&spelled));
+        if let Some(matched) = operand.matched() {
+            self.push("match ");
+            self.algebraic(&matched.scrutinee);
+            self.push(" { ");
+            for (index, arm) in matched.arms.iter().enumerate() {
+                if self.truncated {
+                    break;
+                }
+                if index > 0 {
+                    self.push(", ");
+                }
+                self.push(&arm.variant);
+                self.push(" => ");
+                self.bitvector_operand(arm.body);
             }
-            OldMachineTerm::PureFunctionApplication { name, arguments } => {
+            self.push(" }");
+            self.depth -= 1;
+            return;
+        }
+        if let Some((name, words)) = operand.word_call() {
+            if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
+                self.push(&crate::languages::display_source_names(&layout));
+            } else {
                 self.push(name);
                 self.push("(");
-                for (index, argument) in arguments.iter().enumerate() {
+                for (index, child) in words.iter().enumerate() {
                     if self.truncated {
                         break;
                     }
                     if index > 0 {
                         self.push(", ");
                     }
-                    self.bitvector(argument);
+                    self.bitvector_operand(child);
                 }
                 self.push(")");
             }
+            self.depth -= 1;
+            return;
+        }
+        if let Some(address) = operand.integer_address()
+            && let Ok(pointer) = address.export()
+        {
+            self.push("address(");
+            self.pointer(&pointer);
+            self.push(")");
+            self.depth -= 1;
+            return;
+        }
+        let written = operand.written_predicate_operand();
+        let v = written.as_ref();
+        match v {
+            OldMachineTerm::RangeFold { .. } => self.bitvector_operand(MachineOperandView::Old(v)),
             OldMachineTerm::ClickFunctionApplication { name, arguments } => {
                 self.push(name);
                 self.push("(");
                 self.pure_arguments(arguments);
                 self.push(")");
-            }
-            OldMachineTerm::AlgebraicMatch { scrutinee, arms } => {
-                self.push("match ");
-                self.algebraic(scrutinee);
-                self.push(" { ");
-                for (index, arm) in arms.iter().enumerate() {
-                    if self.truncated {
-                        break;
-                    }
-                    if index > 0 {
-                        self.push(", ");
-                    }
-                    self.push(&arm.variant);
-                    self.push(" => ");
-                    self.bitvector(&arm.body);
-                }
-                self.push(" }");
             }
             OldMachineTerm::IntegerAddress(pointer, _) => {
                 self.push("address(");
@@ -2854,11 +2864,11 @@ impl Renderer<'_> {
         }
     }
 
-    fn binary_bv(&mut self, op: &str, left: &OldMachineTerm, right: &OldMachineTerm) {
+    fn binary_bv(&mut self, op: &str, left: MachineOperandView<'_>, right: MachineOperandView<'_>) {
         self.push("(");
-        self.bitvector(left);
+        self.bitvector_operand(left);
         self.push(op);
-        self.bitvector(right);
+        self.bitvector_operand(right);
         self.push(")");
     }
     fn offset(&mut self, o: &AddressOffset, _depth: usize) {
@@ -3357,11 +3367,11 @@ mod tests {
             for i in [0, 1] {
                 let cell = KernelMemoryRead::at(point.clone(), &addresses[i]);
                 assert_eq!(
-                    labels.source_read_name_for(&cell.written_scalar(LoadKind::Int32)),
+                    labels.source_read_name_for((cell.clone(), LoadKind::Int32)),
                     Some(names[i])
                 );
                 assert_eq!(
-                    labels.source_read_name_for(&cell.written_scalar(LoadKind::Bits64)),
+                    labels.source_read_name_for((cell.clone(), LoadKind::Bits64)),
                     None
                 );
             }

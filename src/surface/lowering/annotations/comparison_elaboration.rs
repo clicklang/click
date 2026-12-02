@@ -986,7 +986,7 @@ impl AnnotationLowerer<'_> {
                 let elements = self.lower_surface_native(elements, environment)?;
                 let elements = if *backward {
                     SpecExpression::Subtract(
-                        Box::new(SpecExpression::value(int32(0))),
+                        Box::new(SpecExpression::int32_literal(0)),
                         Box::new(elements),
                     )
                 } else {
@@ -1031,9 +1031,9 @@ impl AnnotationLowerer<'_> {
                     && let Ok(value) = text.parse::<u64>()
                     && value <= (i32::MAX as u64) + 1
                 {
-                    return Ok(SpecExpression::value(ProgramValue::Int32(
-                        OldMachineTerm::constant(0u32.wrapping_sub(value as u32)),
-                    )));
+                    return Ok(SpecExpression::int32_literal(
+                        0u32.wrapping_sub(value as u32),
+                    ));
                 }
                 Ok(SpecExpression::Negate(Box::new(
                     self.lower_surface_native(operand, environment)?,
@@ -1633,9 +1633,7 @@ impl AnnotationLowerer<'_> {
                 let offset = self.lower_surface_native(offset, environment)?;
                 let elements = if *backward {
                     SpecExpression::Subtract(
-                        Box::new(SpecExpression::value(ProgramValue::Int32(
-                            OldMachineTerm::constant(0),
-                        ))),
+                        Box::new(SpecExpression::int32_literal(0)),
                         Box::new(offset),
                     )
                 } else {

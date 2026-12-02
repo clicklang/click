@@ -4508,7 +4508,7 @@ fn word_store_source(
     outcome: &StatementOutcome,
     exit_point: &ProgramPointRef,
 ) -> Option<SyntaxProposition> {
-    use crate::kernel::{OldMachineTerm, ProgramType, ProgramValue};
+    use crate::kernel::ProgramType;
 
     let (pointer, value) = match statement {
         ProgramStatement::Store { pointer, value }

@@ -4,9 +4,6 @@ use crate::kernel::{AddressBase, MemoryConstructionKind, MemoryDerivation, Progr
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{OffsetTree, OffsetView};
-use crate::kernel::{
-    bits32_constant, constant_i64, constant_u32, constant_u64, int64_constant, uint64_constant,
-};
 
 const MAX_ROUNDS: usize = 96;
 const MAX_LEGEND_BYTES: usize = 12 * 1024;
@@ -43,51 +40,72 @@ impl MemoryStateLabels {
     }
 
     fn legend_bits(&mut self, value: &OldMachineTerm) -> String {
-        match value {
-            bits32_constant!(value) => constant_u32(*value).to_string(),
-            int64_constant!(value) => constant_i64(*value).to_string(),
-            uint64_constant!(value) => constant_u64(*value).to_string(),
-            OldMachineTerm::Variable(variable) => {
-                if let Some((memory, address)) =
-                    crate::kernel::registered_load_for_variable(variable)
+        self.legend_word(MachineOperandView::Old(value))
+    }
+
+    fn legend_word(&mut self, word: MachineOperandView<'_>) -> String {
+        use crate::kernel::{MachineIntegerType as M, WrittenMachineLeaf as Leaf};
+        match word.written_leaf() {
+            Some(Leaf::Literal(M::Int32 | M::UInt32, bits)) => return (bits as u32).to_string(),
+            Some(Leaf::Literal(M::Int64, bits)) => return (bits as i64).to_string(),
+            Some(Leaf::Literal(M::UInt64, bits)) => return (bits as u64).to_string(),
+            Some(Leaf::Variable(variable)) => {
+                // A declared variable can share a number with a registered
+                // read. Its retained declaration still chooses the source name.
+                if matches!(word, MachineOperandView::Shared(_))
+                    && let Some(name) = self.source_name_for(variable)
                 {
+                    return name.to_owned();
+                }
+                if let Some((point, address)) =
+                    crate::kernel::registered_load_point_for_variable(&variable)
+                {
+                    let state = self
+                        .read_label(&point)
+                        .map_or_else(|| "state<untracked>".to_owned(), |n| format!("state#{n}"));
                     return format!(
-                        "read({}, address {})",
-                        self.memory_state_name(memory.memory()),
+                        "read({state}, address {})",
                         self.pointer_value_name(&address)
                     );
                 }
-                if let Some(name) = self.source_name_for(*variable) {
-                    return name.to_string();
+                if let Some(name) = self.source_name_for(variable) {
+                    return name.to_owned();
                 }
-                format!(
+                return format!(
                     "<{}; source binding unavailable>",
-                    self.legend_symbol(*variable)
-                )
+                    self.legend_symbol(variable)
+                );
             }
-            OldMachineTerm::MemoryLoad(memory, address, kind) => format!(
-                "{}-byte read({}, address {})",
-                kind.byte_width(),
-                self.memory_state_name(memory.memory()),
-                self.pointer_value_name(address)
-            ),
-            _ => {
-                let mut renderer = Renderer {
-                    output: String::new(),
-                    nodes: 0,
-                    depth: 0,
-                    truncated: false,
-                    labels: self,
-                    bound_names: Vec::new(),
-                    trace_facts: true,
-                };
-                renderer.bitvector(value);
-                if renderer.truncated {
-                    renderer.output.push('…');
-                }
-                renderer.output
-            }
+            _ => {}
         }
+        if let Some((point, address, kind)) = word.written_read_point() {
+            let state = self
+                .read_label(point)
+                .map_or_else(|| "state<untracked>".to_owned(), |n| format!("state#{n}"));
+            return format!(
+                "{}-byte read({state}, address {})",
+                kind.byte_width(),
+                self.pointer_value_name(&address)
+            );
+        }
+        self.render_legend_value(|renderer| renderer.bitvector_operand(word))
+    }
+
+    fn render_legend_value(&mut self, render: impl FnOnce(&mut Renderer<'_>)) -> String {
+        let mut renderer = Renderer {
+            output: String::new(),
+            nodes: 0,
+            depth: 0,
+            truncated: false,
+            labels: self,
+            bound_names: Vec::new(),
+            trace_facts: true,
+        };
+        render(&mut renderer);
+        if renderer.truncated {
+            renderer.output.push('…');
+        }
+        renderer.output
     }
 
     fn legend_offset(&mut self, offset: &AddressOffset, depth: usize) -> String {
@@ -254,22 +272,7 @@ impl MemoryStateLabels {
             | ProgramValue::UInt32(bits)
             | ProgramValue::Int64(bits)
             | ProgramValue::UInt64(bits) => self.legend_bits(bits),
-            _ => {
-                let mut renderer = Renderer {
-                    output: String::new(),
-                    nodes: 0,
-                    depth: 0,
-                    truncated: false,
-                    labels: self,
-                    bound_names: Vec::new(),
-                    trace_facts: true,
-                };
-                renderer.cvalue(value);
-                if renderer.truncated {
-                    renderer.output.push('…');
-                }
-                renderer.output
-            }
+            _ => self.render_legend_value(|renderer| renderer.cvalue(value)),
         }
     }
 
@@ -420,7 +423,18 @@ impl MemoryStateLabels {
         let operation = match edge.as_ref() {
             MemoryDerivation::Store { pointer, value, .. } => {
                 let address = self.pointer_value_name(pointer);
-                let value = self.legend_value(value.native());
+                let value = match value.value().written_machine() {
+                    Some((format, word)) if matches!(format.format().bits(), 32 | 64) => {
+                        self.legend_word(word)
+                    }
+                    Some((format, word)) => self.render_legend_value(|renderer| {
+                        renderer.push(format.name());
+                        renderer.push("(");
+                        renderer.bitvector_operand(word);
+                        renderer.push(")");
+                    }),
+                    None => self.legend_value(value.native()),
+                };
                 format!("store {value} at address {address}")
             }
             MemoryDerivation::RepresentationWrite { pointer, bytes, .. } => {
@@ -625,6 +639,38 @@ mod tests {
             )),
             AddressOffset::constant(bytes),
         )
+    }
+
+    #[test]
+    fn stored_word_legend_keeps_named_read_versions_of_one_memory() {
+        use crate::kernel::{KernelTerm, KernelTermExport, MachineIntegerType, ProgramPoint};
+        let _session = crate::kernel::VerificationSession::enter();
+        let entry = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let version = entry
+            .entry_integer_version(&address, crate::kernel::LoadKind::Int32)
+            .unwrap();
+        let points = [ProgramPoint::at(entry.shared_memory()), version];
+        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+        let mut labels = MemoryStateLabels::default();
+        let exports = KernelTermExport::machine_export_count();
+        let [first, second] = points.map(|point| {
+            let root = KernelTerm::scalar_read_descriptor(
+                MachineIntegerType::UInt32,
+                &point,
+                &address,
+                crate::kernel::LoadKind::Int32,
+            )
+            .unwrap();
+            let text = labels.legend_word(MachineOperandView::Shared(&root));
+            assert!(!root.has_cached_machine_leaf());
+            text
+        });
+        assert_eq!(first, "4-byte read(state#1, address value#1)");
+        assert_eq!(second, "4-byte read(state#2, address value#1)");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

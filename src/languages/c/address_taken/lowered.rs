@@ -3,9 +3,7 @@
 //! summary: unlike source address expressions, it can name arbitrary storage.
 
 use super::AddressTakenSummary;
-use crate::kernel::{
-    ProgramExpression, ProgramFunction, ProgramStatement, ProgramType, ProgramValue,
-};
+use crate::kernel::{ProgramExpression, ProgramFunction, ProgramStatement, ProgramType};
 
 fn declare(summary: &mut AddressTakenSummary, name: &crate::kernel::BindingName, ty: ProgramType) {
     // A slice is one value, as a pointer is (`design/rust-slice-values.md`).

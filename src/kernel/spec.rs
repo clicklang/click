@@ -6234,7 +6234,7 @@ fn lower_mutex_held_at_state_in(
     Ok(paths
         .into_iter()
         .map(|path| {
-            let ProgramValue::Pointer(mutex) = path.value.into_native() else {
+            let Some(mutex) = path.value.pointer() else {
                 return invalid_mutex_held_path(
                     path.facts,
                     path.obligations,
@@ -6401,12 +6401,9 @@ fn lower_spec_predicate_proposition_at_state_in(
                         }
                         SpecPoint::At(point) => point.clone(),
                     };
-                    let point = match argument_path.value.native().as_ref() {
-                        ProgramValue::Pointer(pointer) => {
-                            indexed_array_version(&source, &pointer.address().base)
-                        }
-                        _ => None,
-                    };
+                    let point = argument_path.value.pointer().and_then(|pointer| {
+                        indexed_array_version(&source, &pointer.address().base)
+                    });
                     // A certified source can name the entire array when
                     // the history has no earlier indexed version.
                     let point = point.unwrap_or_else(|| {
@@ -6437,16 +6434,14 @@ fn lower_spec_predicate_proposition_at_state_in(
             };
             let [
                 Term::ExecutionState(_),
-                term_source_0 @ Term::ProgramValue(_),
-                term_source_1 @ Term::ProgramValue(_),
+                Term::ProgramValue(left),
+                Term::ProgramValue(right),
             ] = arguments.as_slice()
             else {
                 return Ok(Vec::new());
             };
-            let (Some(ProgramValue::Pointer(left)), Some(ProgramValue::Pointer(right))) = (
-                term_source_0.program_value_native(),
-                term_source_1.program_value_native(),
-            ) else {
+            let (Some(left), Some(right)) = (left.value().pointer(), right.value().pointer())
+            else {
                 return Ok(Vec::new());
             };
             if !left.program_type().is_object_pointer() || !right.program_type().is_object_pointer()

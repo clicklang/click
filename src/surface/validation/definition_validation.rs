@@ -1,7 +1,6 @@
 use super::*;
 #[cfg(test)]
 use crate::kernel::{CompareRelation, MachineIntegerType};
-use crate::kernel::{bits32_constant, constant_u32};
 
 #[cfg(test)]
 thread_local! {

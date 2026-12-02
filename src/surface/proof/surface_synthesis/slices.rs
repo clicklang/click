@@ -55,34 +55,23 @@ pub(super) fn raise_slice(
             == crate::languages::interface::InterfaceType::Slice(crate::kernel::SliceElement::Str);
         return Some(retyped(parameter_slice(parameter), named_string, string));
     }
+    let count = slice.shared().element_count_operand()?;
     let thin = slice.as_ptr();
-    let mut count = slice.shared().element_count_operand()?;
-    if count.counted_application().is_none() {
-        let written = slice.len()?;
-        count = MachineOperandView::Old(written);
-        if let Some(Named {
-            slice: named,
-            string: named_string,
-        }) = named_slice(
-            thin.address(),
-            written,
-            slice.program_type(),
-            parameter_binding,
-            state,
-            bound_variables,
-        ) {
-            return Some(retyped(named, named_string, string));
-        }
+    if let Some(Named {
+        slice: named,
+        string: named_string,
+    }) = named_slice(
+        thin.address(),
+        count,
+        slice.program_type(),
+        parameter_binding,
+        state,
+        bound_variables,
+    ) {
+        return Some(retyped(named, named_string, string));
     }
     let data = raise_slice_data(thin.address(), parameter_binding, state, bound_variables)?;
-    let count = match count {
-        MachineOperandView::Old(word) => {
-            synthesize_surface_bitvector(word, parameter_binding, state, bound_variables)?
-        }
-        MachineOperandView::Shared(root) => {
-            raise_kernel_term(root, parameter_binding, state, bound_variables)?
-        }
-    };
+    let count = raise_written_word(count, parameter_binding, state, bound_variables)?;
     Some(retyped(
         slice_call(crate::surface::RUST_SLICE_FROM_RAW_PARTS, vec![data, count]),
         false,
@@ -132,7 +121,7 @@ fn application_is_string(name: &str) -> bool {
 /// `count`, when one variable or one slice-cell read names both components.
 fn named_slice(
     address: &Address,
-    count: &OldMachineTerm,
+    count: MachineOperandView<'_>,
     slice_type: ProgramType,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -141,8 +130,8 @@ fn named_slice(
     if !matches!(address.offset.view(), OffsetView::Constant(0)) {
         return None;
     }
-    match (&address.base, count) {
-        (AddressBase::Symbolic(variable), OldMachineTerm::Variable(counted))
+    match (&address.base, count.written_input_view().variable()) {
+        (AddressBase::Symbolic(variable), Some(counted))
             if counted.counted_slice() == Some(*variable)
                 && let Some((slice, element)) = call_result_slice(address, state) =>
         {
@@ -151,7 +140,7 @@ fn named_slice(
                 string: element == crate::kernel::SliceElement::Str,
             })
         }
-        (AddressBase::Symbolic(variable), OldMachineTerm::Variable(counted))
+        (AddressBase::Symbolic(variable), Some(counted))
             if counted.counted_slice() == Some(*variable) =>
         {
             Some(Named {
@@ -162,10 +151,7 @@ fn named_slice(
         // A read names the slice at the type its cell declares; the same
         // read at another slice type names nothing and raises as its
         // construction from `str::as_ptr` and `str::len` of the read.
-        (
-            AddressBase::SliceData(load),
-            OldMachineTerm::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount),
-        ) if read.load() == load => Some(Named {
+        (AddressBase::SliceData(load), _) if count.names_slice_load(load) => Some(Named {
             slice: slice_read(load, slice_type, parameter_binding, state, bound_variables)?,
             string: slice_type == ProgramType::SlicePointer(crate::kernel::SliceElement::Str),
         }),
@@ -330,7 +316,10 @@ fn slice_parameter_counted<'a>(
                     actual.payload_id() == expected.payload_id()
                 }
                 (Some(_), _) | (None, OldMachineTerm::PureApplicationCount(_)) => false,
-                (None, _) => value.len() == Some(count),
+                (None, _) => value.shared().element_count_operand().is_some_and(|held| {
+                    held.written_input_view()
+                        .same_predicate_operand(MachineOperandView::Old(count))
+                }),
             };
             same.then_some(parameter)
         })

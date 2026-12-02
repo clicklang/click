@@ -924,6 +924,22 @@ pub enum LoadKind {
 }
 
 impl LoadKind {
+    /// The representative program type used to spell this scalar load.
+    pub(crate) fn scalar_read_type(self) -> Option<ProgramType> {
+        Some(match self {
+            Self::Int8 => ProgramType::Int8,
+            Self::UInt8 => ProgramType::UInt8,
+            Self::Int16 => ProgramType::Int16,
+            Self::UInt16 => ProgramType::UInt16,
+            Self::Int32 => ProgramType::Int32,
+            Self::UInt32 => ProgramType::UInt32,
+            Self::Bits64 => ProgramType::Int64,
+            Self::Int128 => ProgramType::Int128,
+            Self::UInt128 => ProgramType::UInt128,
+            _ => return None,
+        })
+    }
+
     /// The kind of a C read of `value_type`, for every scalar or pointer type
     /// a load can have. `_Bool` reads its byte unsigned and normalizes it.
     pub fn of_type(value_type: ProgramType) -> Option<Self> {
@@ -4598,6 +4614,18 @@ impl SpecObjectAddress {
 }
 
 impl SpecExpression {
+    pub(crate) fn int32_literal(bits: u32) -> Self {
+        Self::value(crate::kernel::ExecutionValue::Shared(
+            KernelTerm::int32_literal(bits),
+        ))
+    }
+
+    pub(crate) fn uint64_literal(value: u64) -> Self {
+        Self::value(crate::kernel::ExecutionValue::Shared(
+            KernelTerm::machine_word(MachineIntegerType::UInt64, u128::from(value)),
+        ))
+    }
+
     pub fn value(value: impl Into<StoredProgramValue>) -> Self {
         Self::Value(value.into())
     }
@@ -17740,6 +17768,12 @@ impl TypeParameterName {
         format!("sizeof<{}>", self.name())
     }
 
+    pub(crate) fn size_expression(self) -> ProgramExpression {
+        crate::kernel::ProgramExpression::value(super::program_expression::layout_query_value(
+            self.size_call_name(),
+        ))
+    }
+
     pub fn size_term(self) -> OldMachineTerm {
         OldMachineTerm::PureFunctionApplication {
             name: self.size_call_name(),
@@ -17747,12 +17781,22 @@ impl TypeParameterName {
         }
     }
 
+    fn alignment_call_name(self) -> String {
+        format!("alignof<{}>", self.name())
+    }
+
+    pub(crate) fn alignment_expression(self) -> ProgramExpression {
+        crate::kernel::ProgramExpression::value(super::program_expression::layout_query_value(
+            self.alignment_call_name(),
+        ))
+    }
+
     /// `alignof(T)`, the alignment of a value of a type of abstract size: a
     /// term each instance reads as its own type's alignment, as
     /// `sizeof(T)` is its size (`design/abstract-types.md`).
     pub fn align_term(self) -> OldMachineTerm {
         OldMachineTerm::PureFunctionApplication {
-            name: format!("alignof<{}>", self.name()),
+            name: self.alignment_call_name(),
             arguments: Vec::new(),
         }
     }

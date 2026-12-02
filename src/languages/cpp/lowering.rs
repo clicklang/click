@@ -22,7 +22,7 @@ use super::{
 };
 use crate::kernel::{
     AggregateLayout, BindingName, LoadSourceId, LoadSourceOwnerId, LocalBindingId, LocalFunctionId,
-    ProgramExpression, ProgramFunction, ProgramStatement, ProgramType, int32,
+    ProgramExpression, ProgramFunction, ProgramStatement, ProgramType,
     program_allocate_aggregate_destination, program_assign, program_call, program_call_construct,
     program_copy_aggregate, program_declare, program_declare_aggregate,
     program_declare_initialized, program_declare_with_all_qualifiers,
@@ -1209,9 +1209,7 @@ impl LoweringContext<'_> {
                 // A symbolic record's allocation is its `sizeof` bytes, a
                 // 64-bit size.
                 let bytes = match self.layouts.get(name.as_str()).map(|layout| layout.size()) {
-                    Some(size @ crate::kernel::LayoutSize::Of(_)) => {
-                        ProgramExpression::value(crate::kernel::ProgramValue::UInt64(size.term()))
-                    }
+                    Some(crate::kernel::LayoutSize::Of(layout)) => layout.size_expression(),
                     _ => crate::kernel::program_expression::int32_literal(source.size_bytes),
                 };
                 // The allocation comes first and each field's value after it,

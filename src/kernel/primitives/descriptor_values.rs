@@ -296,6 +296,11 @@ mod tests {
 /// Exact program payload storage for protocol values and native output DTOs.
 #[derive(Clone)]
 pub struct StoredProgramValue(RetainedProgramValue);
+impl From<StoredMachineTerm> for StoredProgramValue {
+    fn from(value: StoredMachineTerm) -> Self {
+        Self(value.0)
+    }
+}
 impl From<RetainedProgramValue> for StoredProgramValue {
     fn from(value: RetainedProgramValue) -> Self {
         Self(value)

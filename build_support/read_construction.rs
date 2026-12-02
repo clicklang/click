@@ -140,7 +140,7 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::Bits64,
         1,
     ),
-    ("src/surface/proof/surface_synthesis.rs", Form::Bits64, 4),
+    ("src/surface/proof/surface_synthesis.rs", Form::Bits64, 3),
     (
         "src/surface/proof_diagnostics/render/surface.rs",
         Form::Bits64,

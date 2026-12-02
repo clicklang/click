@@ -22,11 +22,10 @@ use crate::kernel::OverflowOperation;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::{MachineBinaryOp, MachineIntegerType, MachineUnaryOp};
-use crate::kernel::{MachineCastSpelling, OldMachineTerm, cast_term};
-use crate::kernel::{binary_term, unary_term};
+use crate::kernel::{MachineCastSpelling, OldMachineTerm};
 use crate::kernel::{
     bits32_constant, constant_i64, constant_u32, constant_u64, int32_constant, int64_constant,
-    native_constant, uint32_constant, uint64_constant,
+    uint32_constant, uint64_constant,
 };
 
 /// Which spelling policy a printer applies.
@@ -93,6 +92,25 @@ fn comparison_operand(term: MachineOperandView<'_>, value: Spelled) -> Spelled {
     } else {
         value
     }
+}
+
+fn binary_spelling(symbol: &str, left: Spelled, right: Spelled) -> Spelled {
+    let precedence = match symbol {
+        "*" | "/" | "%" => MULTIPLY,
+        "+" | "-" => ADD,
+        "<<" | ">>" => SHIFT,
+        "&" => BITWISE_AND,
+        "^" => BITWISE_XOR,
+        _ => BITWISE_OR,
+    };
+    spelled(
+        format!(
+            "{} {symbol} {}",
+            operand(left, precedence),
+            operand(right, precedence + 1)
+        ),
+        precedence,
+    )
 }
 
 /// `value` as an operand that needs at least `minimum` precedence.
@@ -1662,6 +1680,115 @@ impl Printer<'_> {
                 0,
             ));
         }
+        if let Some((point, address, kind)) = view.written_read_point()
+            && kind != crate::kernel::LoadKind::SliceCount
+        {
+            if self.source_mode()
+                && !self.labels.source_read_names.is_empty()
+                && let Some(name) = self.labels.source_read_name_for((
+                    crate::kernel::KernelMemoryRead::at(point.clone(), &address),
+                    kind,
+                ))
+            {
+                return Some(atom(name.to_owned()));
+            }
+            return self.load_at(point, &address, kind, depth);
+        }
+        if let Some((format, op, [left, right])) = view.binary() {
+            use MachineBinaryOp as Op;
+            if !self.source_mode()
+                && !matches!(
+                    (format, op),
+                    (
+                        MachineIntegerType::Int32,
+                        Op::Add | Op::Subtract | Op::Multiply
+                    ) | (
+                        MachineIntegerType::UInt64,
+                        Op::Add | Op::Subtract | Op::Multiply | Op::Divide | Op::Remainder
+                    )
+                )
+            {
+                return None;
+            }
+            let symbol = crate::kernel::BitvectorBinaryOp::Machine(format, op).program_symbol();
+            let operand_hint = self.hint_of(view).or(hint);
+            let right_hint = if matches!(symbol, "<<" | ">>") {
+                None
+            } else {
+                operand_hint
+            };
+            let left = self.operand_as(left, operand_hint, depth)?;
+            let right = self.operand_as(right, right_hint, depth)?;
+            return Some(binary_spelling(symbol, left, right));
+        }
+        if let Some((_, MachineUnaryOp::BitwiseNot, child)) = view.unary() {
+            if !self.source_mode() {
+                return None;
+            }
+            let child = self.bitvector_operand(child, hint, depth)?;
+            return Some(spelled(format!("~{}", operand(child, UNARY)), UNARY));
+        }
+        if let Some(matched) = view.matched() {
+            if !self.source_mode() {
+                return None;
+            }
+            let scrutinee = self.algebraic(&matched.scrutinee, depth)?;
+            if let [arm] = matched.arms.as_slice()
+                && let Some(body) = arm.body.variable()
+                && let Some(index) = projected_binding(&arm.variant, &arm.bindings, *body)
+            {
+                return Some(atom(crate::surface::tuples::spell_projection(
+                    &scrutinee.text,
+                    index,
+                )));
+            }
+            let mut spelled_arms = Vec::new();
+            for arm in matched.arms {
+                let (pattern, bound) =
+                    self.arm_pattern(arm.variant, &arm.bindings, arm.binding_names);
+                let body = self.bitvector_operand(arm.body, hint, depth);
+                self.bound.truncate(self.bound.len() - bound);
+                spelled_arms.push(format!("{pattern} => {}", body?.text));
+            }
+            return Some(atom(format!(
+                "match {} {{ {} }}",
+                scrutinee.text,
+                spelled_arms.join(", ")
+            )));
+        }
+        if let Some((name, words)) = view.word_call() {
+            if !self.source_mode() {
+                return None;
+            }
+            if let Some(layout) = crate::kernel::layout_term_spelling(name, words.len()) {
+                return Some(atom(crate::languages::display_source_names(&layout)));
+            }
+            if name == "c_float32_to_float64" && words.len() == 1 {
+                let child = words.iter().next()?;
+                let child = match child.literal() {
+                    Some(literal) => self.float_operand(&literal, true, depth)?,
+                    None => self.bitvector_operand(child, None, depth)?,
+                };
+                return Some(cast("double", child));
+            }
+            let arguments = words
+                .iter()
+                .map(|word| {
+                    self.bitvector_operand(word, None, depth)
+                        .map(|value| value.text)
+                })
+                .collect::<Option<Vec<_>>>()?;
+            return Some(atom(format!("{name}({})", arguments.join(", "))));
+        }
+        if let Some(address) = view.integer_address() {
+            if !self.source_mode() {
+                return None;
+            }
+            return Some(cast(
+                "uint64",
+                self.pointer(&address.export().ok()?, depth)?,
+            ));
+        }
         let written = view.written_predicate_operand();
         let value = written.as_ref();
         use OldMachineTerm as B;
@@ -1670,146 +1797,37 @@ impl Printer<'_> {
                 let place = self.place_at(read.load().cell(), depth);
                 return Some(atom(slice_component("len", &place, false)));
             }
-            B::MemoryLoad(memory, pointer, kind) => {
-                if self.source_mode()
-                    && let Some(name) = self.labels.source_read_name_for(value)
-                {
-                    return Some(atom(name.to_string()));
-                }
-                return self.load(memory.shared_memory().as_ref(), pointer, *kind, depth);
-            }
             _ => {}
-        }
-        if let Some((operator, left, right)) = value.as_binary() {
-            if !self.source_mode()
-                && !matches!(
-                    value,
-                    binary_term!(Int32, Add, ..)
-                        | binary_term!(Int32, Subtract, ..)
-                        | binary_term!(Int32, Multiply, ..)
-                        | B::Binary {
-                            format: MachineIntegerType::UInt64,
-                            op: MachineBinaryOp::Add
-                                | MachineBinaryOp::Subtract
-                                | MachineBinaryOp::Multiply
-                                | MachineBinaryOp::Divide
-                                | MachineBinaryOp::Remainder,
-                            ..
-                        }
-                )
-            {
-                return None;
-            }
-            let symbol = operator.program_symbol();
-            let precedence = match symbol {
-                "*" | "/" | "%" => MULTIPLY,
-                "+" | "-" => ADD,
-                "<<" | ">>" => SHIFT,
-                "&" => BITWISE_AND,
-                "^" => BITWISE_XOR,
-                _ => BITWISE_OR,
-            };
-            let operand_hint = self.hint_of(MachineOperandView::Old(value)).or(hint);
-            // The right operand of a shift is a count, not a value of the
-            // shifted type.
-            let right_hint = if precedence == SHIFT {
-                None
-            } else {
-                operand_hint
-            };
-            let (left, right) = match operator {
-                crate::kernel::BitvectorBinaryOp::Float32(_) => (
-                    self.float_operand(left, true, depth)?,
-                    self.float_operand(right, true, depth)?,
-                ),
-                crate::kernel::BitvectorBinaryOp::Float64(_) => (
-                    self.float_operand(left, false, depth)?,
-                    self.float_operand(right, false, depth)?,
-                ),
-                _ => (
-                    self.operand_as(MachineOperandView::Old(left), operand_hint, depth)?,
-                    self.operand_as(MachineOperandView::Old(right), right_hint, depth)?,
-                ),
-            };
-            return Some(spelled(
-                format!(
-                    "{} {symbol} {}",
-                    operand(left, precedence),
-                    operand(right, precedence + 1)
-                ),
-                precedence,
-            ));
         }
         if !self.source_mode() {
             return None;
         }
+        if let Some((operator, left, right)) = value.as_binary() {
+            use crate::kernel::BitvectorBinaryOp as Op;
+            let single = match operator {
+                Op::Float32(_) => true,
+                Op::Float64(_) => false,
+                Op::Machine(..) => return self.bitvector(value, hint, depth),
+            };
+            let left = self.float_operand(left, single, depth)?;
+            let right = self.float_operand(right, single, depth)?;
+            return Some(binary_spelling(operator.program_symbol(), left, right));
+        }
         if let Some((operator, inner)) = value.as_unary() {
             use crate::kernel::BitvectorUnaryOp as U;
-            let (prefix, inner) = match operator {
-                U::Machine(_, MachineUnaryOp::BitwiseNot) => {
-                    ("~", self.bitvector(inner, hint, depth)?)
-                }
-                U::Float32Negate => ("-", self.float_operand(inner, true, depth)?),
-                U::Float64Negate => ("-", self.float_operand(inner, false, depth)?),
-                U::Cast { .. } => unreachable!("cast handled above"),
+            let single = match operator {
+                U::Float32Negate => true,
+                U::Float64Negate => false,
+                _ => return self.bitvector(value, hint, depth),
             };
-            return Some(spelled(format!("{prefix}{}", operand(inner, UNARY)), UNARY));
+            let inner = self.float_operand(inner, single, depth)?;
+            return Some(spelled(format!("-{}", operand(inner, UNARY)), UNARY));
         }
         match value {
             B::RangeFold { .. } => {
                 self.bitvector_operand(MachineOperandView::Old(value), hint, depth)
             }
-            B::PureFunctionApplication { name, arguments }
-                if name == "c_float32_to_float64" && arguments.len() == 1 =>
-            {
-                Some(cast(
-                    "double",
-                    self.float_operand(&arguments[0], true, depth)?,
-                ))
-            }
-            B::PureFunctionApplication { name, arguments }
-                if let Some(spelled) =
-                    crate::kernel::layout_term_spelling(name, arguments.len()) =>
-            {
-                Some(atom(crate::languages::display_source_names(&spelled)))
-            }
-            B::PureFunctionApplication { name, arguments } => {
-                let mut spelled_arguments = Vec::new();
-                for argument in arguments {
-                    spelled_arguments.push(self.bitvector(argument, None, depth)?.text);
-                }
-                Some(atom(format!("{name}({})", spelled_arguments.join(", "))))
-            }
             B::ClickFunctionApplication { name, arguments } => self.call(name, arguments, depth),
-            B::AlgebraicMatch { scrutinee, arms } => {
-                let scrutinee = self.algebraic(scrutinee, depth)?;
-                if let [arm] = arms.as_slice()
-                    && let OldMachineTerm::Variable(body) = &arm.body
-                    && let Some(index) = projected_binding(&arm.variant, &arm.bindings, *body)
-                {
-                    return Some(atom(crate::surface::tuples::spell_projection(
-                        &scrutinee.text,
-                        index,
-                    )));
-                }
-                let mut spelled_arms = Vec::new();
-                for arm in arms {
-                    let (pattern, bound) =
-                        self.arm_pattern(&arm.variant, &arm.bindings, &arm.binding_names);
-                    let body = self.bitvector(&arm.body, hint, depth);
-                    self.bound.truncate(self.bound.len() - bound);
-                    spelled_arms.push(format!("{pattern} => {}", body?.text));
-                }
-                Some(atom(format!(
-                    "match {} {{ {} }}",
-                    scrutinee.text,
-                    spelled_arms.join(", ")
-                )))
-            }
-            B::IntegerAddress(pointer, _) => {
-                let pointer = self.pointer(pointer, depth)?;
-                Some(cast("uint64", pointer))
-            }
             _ => self.placeholder(|_| "<value>".into()),
         }
     }
@@ -1914,6 +1932,82 @@ impl Printer<'_> {
             Some(address) => dereference(address),
             None => "…".into(),
         }
+    }
+
+    fn load_at(
+        &mut self,
+        point: &crate::kernel::ProgramPoint,
+        address: &Address,
+        kind: crate::kernel::LoadKind,
+        depth: usize,
+    ) -> Option<Spelled> {
+        // A detached memory can remember where it first occurred. Only a
+        // read on a path selected a point of its own.
+        let Some(id) = point.read_version_id() else {
+            return self.load(point.memory(), address, kind, depth);
+        };
+        if self.mode == Mode::ExactIdentity {
+            return None;
+        }
+        // A report may give one point several source selectors. The established
+        // memory spelling keeps the first such selector and its declarations.
+        // A current view can also still select the same untouched cell version.
+        let memory_name = self
+            .labels
+            .source_memory_context(point.memory())
+            .map(|(name, _)| name);
+        let selected_name = self
+            .labels
+            .source_points
+            .get(&id)
+            .map(|(name, _)| name.as_str());
+        if memory_name.is_some() && memory_name == selected_name
+            || memory_name == Some(ENTRY_POINT) && point.is_entry_read()
+            || memory_name == Some("current")
+                && self.labels.current_state.as_ref().is_some_and(|state| {
+                    let current = state.program_point();
+                    current.names_read_view(point)
+                        || kind
+                            .scalar_read_type()
+                            .and_then(|ty| current.read_version(address, ty))
+                            .is_some_and(|version| version.names_read_view(point))
+                })
+        {
+            return self.load(point.memory(), address, kind, depth);
+        }
+        // Detached and projected memories can carry a legacy origin that no
+        // recorded view names. They use the established memory spelling.
+        if self.labels.current_point != Some(id)
+            && !self.labels.source_points.contains_key(&id)
+            && self
+                .labels
+                .recorded_states
+                .as_ref()
+                .and_then(|states| states.point_naming_read(point))
+                .is_none()
+        {
+            return self.load(point.memory(), address, kind, depth);
+        }
+        let (point, naming) = self.labels.definedness_point_context(id);
+        let outer = self.before_return;
+        self.before_return = outer || point.is_some();
+        let outer_naming = std::mem::replace(&mut self.labels.naming, naming.clone());
+        let place = if self.source_mode()
+            && let Some(referent) = self.reference_referent(address)
+        {
+            Some(atom(referent))
+        } else {
+            self.load_place(&naming, address, kind, depth)
+        };
+        self.labels.naming = outer_naming;
+        self.before_return = outer;
+        let place = place?;
+        Some(match point.as_deref() {
+            None | Some("current") => place,
+            Some(ENTRY_POINT) => atom(format!("old({})", place.text)),
+            Some(point) if point.len() <= 256 => atom(format!("at({point}, {})", place.text)),
+            _ => return None,
+        })
     }
 
     fn load(
@@ -2887,36 +2981,30 @@ impl Printer<'_> {
                 named,
             ));
         }
+        let count = slice.shared().element_count_operand()?;
         let thin = slice.as_ptr();
         let address = thin.address();
-        let mut count = slice.shared().element_count_operand()?;
-        if count.counted_application().is_none() {
-            let written = slice.len()?;
-            count = MachineOperandView::Old(written);
-            if matches!(address.offset.view(), OffsetView::Constant(0)) {
-                match (&address.base, written) {
-                    (
-                        crate::kernel::AddressBase::Symbolic(variable),
-                        OldMachineTerm::Variable(counted),
-                    ) if counted.counted_slice() == Some(*variable) => {
-                        let named = self.slice_bound.get(variable).map_or(string, |element| {
-                            *element == crate::kernel::SliceElement::Str
-                        });
-                        // A slice a recorded state held is that local, not its
-                        // data pointer's spelling.
-                        if let Some((name, _)) = self.labels.recorded_slice_name(counted) {
-                            return Some((atom(name), named));
-                        }
-                        return Some((self.pointer(address, depth)?, named));
+        if matches!(address.offset.view(), OffsetView::Constant(0)) {
+            match (&address.base, count.written_input_view().variable()) {
+                (crate::kernel::AddressBase::Symbolic(variable), Some(counted))
+                    if counted.counted_slice() == Some(*variable) =>
+                {
+                    let named = self.slice_bound.get(variable).map_or(string, |element| {
+                        *element == crate::kernel::SliceElement::Str
+                    });
+                    // A slice a recorded state held is that local, not its
+                    // data pointer's spelling.
+                    if let Some((name, _)) = self.labels.recorded_slice_name(counted) {
+                        return Some((atom(name), named));
                     }
-                    (
-                        crate::kernel::AddressBase::SliceData(load),
-                        OldMachineTerm::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount),
-                    ) if read.load() == load => {
-                        return Some((atom(self.place_at(load.cell(), depth)), string));
-                    }
-                    _ => {}
+                    return Some((self.pointer(address, depth)?, named));
                 }
+                (crate::kernel::AddressBase::SliceData(load), _)
+                    if count.names_slice_load(load) =>
+                {
+                    return Some((atom(self.place_at(load.cell(), depth)), string));
+                }
+                _ => {}
             }
         }
         let data = self.slice_data(address, depth)?.text;
@@ -3061,11 +3149,12 @@ impl Printer<'_> {
             {
                 self.machine_argument_leaf(value.ty(), leaf, depth + 1)
             }
-            // Explicit output boundary of the native diagnostic renderer.
-            PureFunctionArgument::SharedMachine(value) => self.cvalue(
-                &value.ty().value_from_term(value.structural_value().clone()),
-                depth + 1,
-            ),
+            PureFunctionArgument::SharedMachine(value) => {
+                if let Err(elided) = self.enter(depth + 1) {
+                    return elided;
+                }
+                self.machine_cvalue(value.ty(), value.operand_view(), depth + 2)
+            }
             PureFunctionArgument::Integer(value) => self.integer(value, depth + 1),
             PureFunctionArgument::Algebraic(value) => self.algebraic(value, depth + 1),
             PureFunctionArgument::ArrayRef {
@@ -4113,6 +4202,73 @@ mod tests {
         let now = source(&defined_at(&current), &mut labels);
         assert!(now.starts_with("defined("), "{now}");
         assert!(now.contains("current_ptr"), "{now}");
+    }
+
+    #[test]
+    fn retained_loads_name_the_selected_point_when_the_memory_is_shared() {
+        use crate::kernel::{KernelTerm, KernelTermExport, MachineIntegerType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = Address::new(
+            crate::kernel::AddressBase::ExternalArgument,
+            crate::kernel::AddressOffset::constant(0),
+        );
+        let pointer = ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer);
+        let before = ExecutionState::new()
+            .with_local("before_ptr", pointer.clone())
+            .begin_function_entry_memory();
+        let now = ExecutionState::new()
+            .with_local("current_ptr", pointer)
+            .begin_function_entry_memory();
+        assert_ne!(before.observation_point_id(), now.observation_point_id());
+        let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &now);
+        labels.source_state(&before, "before".into());
+        let exports = KernelTermExport::machine_export_count();
+        let [earlier, current] = [&before, &now].map(|state| {
+            KernelTerm::scalar_read_descriptor(
+                MachineIntegerType::Int32,
+                &state
+                    .program_point()
+                    .entry_integer_version(&address, LoadKind::Int32)
+                    .expect("selected entry read"),
+                &address,
+                LoadKind::Int32,
+            )
+            .unwrap()
+        });
+        for (root, name) in [(&earlier, "before_ptr"), (&current, "current_ptr")] {
+            let text = printer(&mut labels, Mode::Source)
+                .bitvector_operand(MachineOperandView::Shared(&root), Some(Hint::Signed32), 0)
+                .unwrap()
+                .text;
+            assert!(text.contains(name), "{text}");
+            assert_eq!(
+                text.starts_with("at(before, "),
+                name == "before_ptr",
+                "{text}"
+            );
+            assert!(!root.has_cached_machine_leaf());
+        }
+        let difference = KernelTerm::machine_binary_shared(
+            MachineIntegerType::Int32,
+            MachineBinaryOp::Subtract,
+            [current, earlier],
+        );
+        let text = printer(&mut labels, Mode::Source)
+            .bitvector_operand(
+                MachineOperandView::Shared(&difference),
+                Some(Hint::Signed32),
+                0,
+            )
+            .unwrap()
+            .text;
+        let (left, right) = text.split_once(" - ").expect("written subtraction");
+        assert!(left.contains("current_ptr"), "{text}");
+        assert!(
+            right.contains("at(before, ") && right.contains("before_ptr"),
+            "{text}"
+        );
+        assert!(!difference.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

@@ -2712,7 +2712,7 @@ impl MemoryRange {
         )
     }
 
-    fn from_bound_operands(
+    pub(in crate::kernel) fn from_bound_operands(
         base: Address,
         start_bound: StoredMachineTerm,
         end_bound: StoredMachineTerm,
@@ -4748,7 +4748,7 @@ impl ExecutionEnvironment {
                                 }) || resource_context_has_symbolic_range_read(
                                     state.resources(),
                                     base,
-                                    bytes.old_form(),
+                                    bytes.operand_view(),
                                     assumptions,
                                 ))
                             }

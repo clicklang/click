@@ -8109,15 +8109,13 @@ pub(crate) fn prove_program_function_contract_refinement(
     // parameters were fixed to.
     let [
         state @ Term::ExecutionState(_),
-        term_source_0 @ Term::ProgramValue(_),
+        Term::ProgramValue(pointer),
         values @ ..,
     ] = arguments.as_slice()
     else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
-        return None;
-    };
+    let pointer = pointer.value().pointer()?;
     if name != &context.contract.predicate_name()
         || pointer != &context.pointer
         || pointer.program_type() != context.contract.function_pointer_type()
@@ -8252,15 +8250,13 @@ pub(crate) fn prove_executed_contract_refinement(
     };
     let [
         state @ Term::ExecutionState(_),
-        term_source_0 @ Term::ProgramValue(_),
+        Term::ProgramValue(pointer),
         ..,
     ] = arguments.as_slice()
     else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
-        return None;
-    };
+    let pointer = pointer.value().pointer()?;
     let AddressBase::FunctionSymbolic(variable) = pointer.address().base else {
         return None;
     };
@@ -8435,17 +8431,10 @@ pub(crate) fn prove_executed_concrete_contract_refinement(
     let Proposition::Predicate { name, arguments } = &conclusion else {
         return None;
     };
-    let [
-        Term::ExecutionState(_),
-        term_source_0 @ Term::ProgramValue(_),
-        ..,
-    ] = arguments.as_slice()
-    else {
+    let [Term::ExecutionState(_), Term::ProgramValue(pointer), ..] = arguments.as_slice() else {
         return None;
     };
-    let (Some(ProgramValue::Pointer(pointer)),) = (term_source_0.program_value_native(),) else {
-        return None;
-    };
+    let pointer = pointer.value().pointer()?;
     if pointer.address().base != AddressBase::Function(callee_name.to_string()) {
         return None;
     }

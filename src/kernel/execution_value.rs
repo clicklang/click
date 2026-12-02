@@ -98,13 +98,16 @@ impl ExecutionValue {
             _ => None,
         }
     }
+    pub(in crate::kernel) fn shared_pointer(&self) -> Option<&SharedPointer> {
+        match self {
+            Self::Native(ProgramValue::Pointer(pointer)) => Some(pointer.shared()),
+            Self::Shared(root) => root.pointer_payload(),
+            _ => None,
+        }
+    }
+
     pub(in crate::kernel) fn slice_length(&self) -> Option<Self> {
-        let slice = match self {
-            Self::Native(ProgramValue::Pointer(pointer)) => pointer.shared(),
-            Self::Shared(root) => root.pointer_payload()?,
-            _ => return None,
-        };
-        Some(match slice.element_count_operand()? {
+        Some(match self.shared_pointer()?.element_count_operand()? {
             MachineOperandView::Shared(root) => Self::Shared(root.clone()),
             MachineOperandView::Old(word) => Self::Native(ProgramValue::UInt64(word.clone())),
         })

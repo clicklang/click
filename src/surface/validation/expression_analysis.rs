@@ -1,5 +1,4 @@
 use super::*;
-use crate::kernel::{bits32_constant, constant_u32};
 use crate::surface::PredicateEnvironment;
 use std::collections::BTreeSet;
 
