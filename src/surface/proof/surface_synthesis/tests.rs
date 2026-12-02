@@ -10062,53 +10062,98 @@ fn raised_recorded_program_results_replay_their_carrier_and_producer() {
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new();
     let var = Variable(999891);
-    let roots = [ProgramType::UInt32, ProgramType::Int32]
+    let declarations = [ProgramType::UInt32, ProgramType::Int32]
         .map(|ty| KernelTerm::variable(KernelType::Program(ty), var));
-    let values = roots
-        .clone()
-        .map(|root| StoredProgramValue::from(ExecutionValue::Shared(root)));
-    let check = |points: &RecordedStates, index: usize, expected: CodeRegionRef| {
-        let _scope = SynthesisRecordedPointsScope::enter(points);
-        let term =
-            synthesize_stored_surface_value(&values[index], ParameterBinding::default(), &state)
-                .unwrap();
-        assert_eq!(term, SyntaxTerm::RegionResult(expected));
-        let lowered = crate::surface::lowering::elaborate_fixed_state_expression(
-            &term,
-            BTreeMap::new(),
-            &state,
-            ProgramValueBindings::new(),
-            ProgramValueBindings::new(),
-            None,
-            points,
-            SpecDefinitions::new(
-                &PredicateEnvironment::new(&[]),
-                &ClickFunctionEnvironment::new(&[]),
-            ),
-            BTreeSet::new(),
-            BTreeMap::new(),
+    let memory = crate::kernel::SymbolicMemory::new();
+    let address = Address::symbolic(Variable(999892));
+    let reads = std::array::from_fn(|_| {
+        let point = crate::kernel::ProgramPoint::starting_at(&memory);
+        KernelTerm::scalar_read_descriptor(
+            MachineIntegerType::Int32,
+            &point,
+            &address,
+            crate::kernel::LoadKind::Int32,
         )
-        .unwrap();
-        assert!(
-            matches!(lowered, SpecExpression::Value(value) if value.root() == Some(&roots[index]))
-        );
-    };
-    let exports = KernelTermExport::machine_export_count();
-    for order in [[0, 1], [1, 0]] {
-        let mut points = RecordedStates::new();
-        for index in order {
-            points.record_retained_call_result(index, Some(values[index].retained().clone()));
+        .unwrap()
+    });
+    assert_ne!(reads[0], reads[1]);
+    assert_eq!(
+        MachineOperandView::Shared(&reads[0]).written_scalar_key(),
+        MachineOperandView::Shared(&reads[1]).written_scalar_key()
+    );
+    for roots in [declarations, reads] {
+        let values = roots
+            .clone()
+            .map(|root| StoredProgramValue::from(ExecutionValue::Shared(root)));
+        let check = |points: &RecordedStates, index: usize, expected: CodeRegionRef| {
+            let _scope = SynthesisRecordedPointsScope::enter(points);
+            let term = synthesize_stored_surface_value(
+                &values[index],
+                ParameterBinding::default(),
+                &state,
+            )
+            .unwrap();
+            assert_eq!(term, SyntaxTerm::RegionResult(expected));
+            let lowered = crate::surface::lowering::elaborate_fixed_state_expression(
+                &term,
+                BTreeMap::new(),
+                &state,
+                ProgramValueBindings::new(),
+                ProgramValueBindings::new(),
+                None,
+                points,
+                SpecDefinitions::new(
+                    &PredicateEnvironment::new(&[]),
+                    &ClickFunctionEnvironment::new(&[]),
+                ),
+                BTreeSet::new(),
+                BTreeMap::new(),
+            )
+            .unwrap();
+            assert!(
+                matches!(lowered, SpecExpression::Value(value) if value.root() == Some(&roots[index]))
+            );
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for order in [[0, 1], [1, 0]] {
+            let mut points = RecordedStates::new();
+            for index in order {
+                points.record_retained_call_result(index, Some(values[index].retained().clone()));
+            }
+            for index in 0..2 {
+                check(&points, index, CodeRegionRef::Region(index));
+            }
+            let original = points.clone();
+            points.record_read_retained_event_values(5, std::iter::once(values[1].value().clone()));
+            check(&points, 1, points.read_event_region(5, 0));
+            check(&points, 0, CodeRegionRef::Region(0));
+            check(&original, 1, CodeRegionRef::Region(1));
+            if MachineOperandView::Shared(&roots[0])
+                .written_read_parts()
+                .is_some()
+            {
+                for i in order {
+                    points.record_read_retained_event_values(
+                        i,
+                        std::iter::once(values[i].value().clone()),
+                    );
+                }
+                for i in [0, 1] {
+                    let word = MachineOperandView::Shared(&roots[i]);
+                    assert_eq!(
+                        points.call_result_naming_integer(word),
+                        Some(CodeRegionRef::Region(i))
+                    );
+                    let event = if i == 1 { 5 } else { 0 };
+                    assert_eq!(
+                        points.read_event_naming_scalar(word),
+                        Some(points.read_event_region(event, 0))
+                    );
+                }
+            }
         }
-        for index in 0..2 {
-            check(&points, index, CodeRegionRef::Region(index));
-        }
-        let original = points.clone();
-        points.record_read_retained_event_values(5, std::iter::once(values[1].value().clone()));
-        check(&points, 1, points.read_event_region(5, 0));
-        check(&points, 0, CodeRegionRef::Region(0));
-        check(&original, 1, CodeRegionRef::Region(1));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
-    assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
 #[test]

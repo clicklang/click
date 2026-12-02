@@ -33,6 +33,18 @@ impl WrittenMachineRead {
         (self.cell.load().clone(), self.kind)
     }
 
+    pub(in crate::kernel) fn producer(
+        &self,
+        format: MachineIntegerType,
+    ) -> Option<super::KernelTerm> {
+        super::KernelTerm::scalar_read_descriptor(
+            format,
+            self.point.point(),
+            self.cell.address(),
+            self.kind,
+        )
+    }
+
     pub(crate) fn into_word(self) -> OldMachineTerm {
         OldMachineTerm::MemoryLoad(self.point, self.cell, self.kind)
     }

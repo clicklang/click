@@ -4584,7 +4584,12 @@ impl RecordedStates {
 
     fn read_event_naming_stored_value(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
-        let &(index, event) = self.read_event_names.get(value)?.last()?;
+        let events = self.read_event_names.get(value)?;
+        let &(index, event) = events.iter().rev().find(|key| {
+            self.read_event_results.get(*key).is_some_and(|held| {
+                same_recorded_machine_value(held, value.retained()) != Some(false)
+            })
+        })?;
         Some(self.read_event_region(index, event))
     }
 
@@ -4593,10 +4598,14 @@ impl RecordedStates {
         value: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
-        let &(index, event) = self
+        let events = self
             .read_event_scalar_names
-            .get(&RecordedScalar::of(value))?
-            .last()?;
+            .get(&RecordedScalar::of(value))?;
+        let &(index, event) = events.iter().rev().find(|key| {
+            self.read_event_results
+                .get(*key)
+                .is_some_and(|held| recorded_scalar_names(held, value))
+        })?;
         Some(self.read_event_region(index, event))
     }
 
@@ -4983,8 +4992,14 @@ impl RecordedStates {
             Some(point) => self.call_results_at(point)?,
             None => &self.call_results,
         };
-        let recorded = results.get(&index)?.old_form();
-        if recorded.program_type() != value.program_type() || recorded != value.native().as_ref() {
+        let recorded = results.get(&index)?;
+        if recorded.program_type() != value.program_type() {
+            return None;
+        }
+        let captured = RetainedProgramValue::from(value.clone().into_value());
+        let matches = same_recorded_machine_value(recorded, &captured)
+            .unwrap_or_else(|| recorded.old_form() == value.native().as_ref());
+        if !matches {
             return None;
         }
         let expression = SyntaxTerm::RegionResult(source);
@@ -5067,24 +5082,26 @@ impl RecordedStates {
     }
 
     fn call_result_naming_machine(&self, value: &StoredProgramValue) -> Option<CodeRegionRef> {
-        let key = (value.clone(), 0);
-        let ((held, index), _) = self
-            .machine_call_results
-            .get_key_value(&key)
-            .or_else(|| self.machine_call_results.get_greater_than(&key))?;
-        (held == value).then_some(CodeRegionRef::Region(*index))
+        first_recorded_call(&self.machine_call_results, value.clone(), |index| {
+            self.call_results.get(&index).is_some_and(|result| {
+                same_recorded_machine_value(result, value.retained()) == Some(true)
+            })
+        })
     }
 
     fn call_result_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
     ) -> Option<CodeRegionRef> {
-        let key = (RecordedScalar::of(term), 0);
-        let ((word, index), _) = self
-            .call_result_points
-            .get_key_value(&key)
-            .or_else(|| self.call_result_points.get_greater_than(&key))?;
-        (word == &key.0).then_some(CodeRegionRef::Region(*index))
+        first_recorded_call(
+            &self.call_result_points,
+            RecordedScalar::of(term),
+            |index| {
+                self.call_results
+                    .get(&index)
+                    .is_some_and(|held| recorded_scalar_names(held, term))
+            },
+        )
     }
 
     fn region_allocation(&self, region: &CodeRegionRef) -> Result<ProgramValue, String> {
@@ -8309,6 +8326,72 @@ impl<'a> ParameterBinding<'a> {
             ..self
         }
     }
+}
+
+fn first_recorded_call<K: Ord + Clone>(
+    calls: &crate::persistent::PersistentMap<(K, usize), ()>,
+    key: K,
+    matches: impl Fn(usize) -> bool,
+) -> Option<CodeRegionRef> {
+    let first = (key, 0);
+    let mut entry = calls
+        .get_key_value(&first)
+        .or_else(|| calls.get_greater_than(&first));
+    while let Some((candidate @ (held, index), _)) = entry {
+        if held != &first.0 {
+            break;
+        }
+        if matches(*index) {
+            return Some(CodeRegionRef::Region(*index));
+        }
+        entry = calls.get_greater_than(candidate);
+    }
+    None
+}
+
+fn recorded_scalar_names(
+    held: &RetainedProgramValue,
+    word: crate::kernel::MachineOperandView<'_>,
+) -> bool {
+    let word = word.written_input_view();
+    if word.written_read_parts().is_none() && word.integer_address_parts().is_none() {
+        return true;
+    }
+    if let Some(root) = held.producer_root() {
+        return word.same_written_cell(
+            crate::kernel::MachineOperandView::Shared(&root).written_input_view(),
+        );
+    }
+    held.value()
+        .written_machine()
+        .is_some_and(|(_, input)| word.same_written_cell(input.written_input_view()))
+}
+
+/// Recorded expressions that already carry a producer must recover that producer.
+fn same_recorded_machine_value(
+    left: &RetainedProgramValue,
+    right: &RetainedProgramValue,
+) -> Option<bool> {
+    crate::kernel::MachineIntegerType::from_program_type(left.program_type())?;
+    if left.program_type() != right.program_type() {
+        return Some(false);
+    }
+    let roots = (left.producer_root(), right.producer_root());
+    if let (Some(a), Some(b)) = &roots {
+        return Some(a == b);
+    }
+    let left = match &roots.0 {
+        Some(root) => crate::kernel::MachineOperandView::Shared(root),
+        None => left.value().written_machine()?.1,
+    };
+    let right = match &roots.1 {
+        Some(root) => crate::kernel::MachineOperandView::Shared(root),
+        None => right.value().written_machine()?.1,
+    };
+    Some(same_named_machine_operand(
+        left.written_input_view(),
+        right.written_input_view(),
+    ))
 }
 
 fn same_named_machine_operand(

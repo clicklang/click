@@ -3211,7 +3211,7 @@ impl<'a> Proof<'a> {
             &BTreeMap::from([(
                 "result".to_string(),
                 SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    goal.data.core.result.clone().into_native(),
+                    goal.data.core.result.clone(),
                 )),
             )]),
         )
