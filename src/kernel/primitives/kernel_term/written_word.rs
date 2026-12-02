@@ -142,13 +142,13 @@ mod tests {
         let original = make_call(format, 0x101, 23);
         let root = KernelTerm::owned_written_machine_operand(format, original.clone());
         let key = root.scalar_storage_key();
-        assert_eq!(key, &ScalarStorageKey::native(&original));
+        assert_eq!(key, ScalarStorageKey::native(&original));
         for other in [
             make_call(MachineIntegerType::Int8, 0x101, 23),
             make_call(format, 1, 23),
             make_call(format, 0x101, 24),
         ] {
-            assert_ne!(key, &ScalarStorageKey::native(&other));
+            assert_ne!(key, ScalarStorageKey::native(&other));
         }
         let (_, slots) = root.node().written_word_slots().unwrap();
         let [
