@@ -95,6 +95,34 @@ impl KernelTerm {
     /// Preserve the supplied bits of an unsized word argument. A computed
     /// machine word has already been reduced to the result width.
     pub(crate) fn written_machine_literal(format: MachineIntegerType, bits: u128) -> Self {
+        // These words are used throughout native arithmetic and proof
+        // construction. Keep their roots so requesting a zero or one need
+        // not build and look up another node key.
+        static ZERO_AND_ONE: std::sync::OnceLock<[KernelTerm; 4]> = std::sync::OnceLock::new();
+        let index = match (format, bits) {
+            (MachineIntegerType::Int32, 0) => Some(0),
+            (MachineIntegerType::Int32, 1) => Some(1),
+            (MachineIntegerType::UInt32, 0) => Some(2),
+            (MachineIntegerType::UInt32, 1) => Some(3),
+            _ => None,
+        };
+        if let Some(index) = index {
+            return ZERO_AND_ONE.get_or_init(|| {
+                [
+                    (ProgramType::Int32, KernelMachineLiteral::Word32(0)),
+                    (ProgramType::Int32, KernelMachineLiteral::Word32(1)),
+                    (ProgramType::UInt32, KernelMachineLiteral::UInt32(0)),
+                    (ProgramType::UInt32, KernelMachineLiteral::UInt32(1)),
+                ]
+                .map(|(ty, literal)| {
+                    Self::intern_node(
+                        KernelType::Program(ty),
+                        KernelTermNode::MachineLiteral(literal),
+                    )
+                })
+            })[index]
+                .clone();
+        }
         Self::intern(
             KernelType::Program(format.program_type()),
             KernelTermNode::MachineLiteral(KernelMachineLiteral::from_term_bits(format, bits)),
