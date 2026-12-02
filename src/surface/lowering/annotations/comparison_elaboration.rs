@@ -1024,6 +1024,19 @@ impl AnnotationLowerer<'_> {
                 *target_type,
                 *integer_mode,
             )),
+            // As the Syntax lowering counts a population.
+            SurfaceTerm::ResourceCount { name, arguments } => {
+                let arguments = arguments
+                    .iter()
+                    .map(|argument| {
+                        argument
+                            .as_ref()
+                            .map(|argument| self.lower_surface_native(argument, environment))
+                            .transpose()
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                self.lower_resource_count(name, arguments, environment)
+            }
             // As the Syntax lowering reads a resource's scalar field.
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
@@ -1331,6 +1344,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::ResourceField { .. }
+            | SurfaceTerm::ResourceCount { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -2586,6 +2600,29 @@ impl Elaborator<'_> {
             {
                 SurfaceTerm::Program {
                     expression: ProgramExpression::Variable(name),
+                }
+            }
+            // `count(R(..))` of a population lowering counts: its
+            // arguments native terms, a wildcard kept as `None`.
+            SyntaxTerm::ResourceCount(resource)
+                if matches!(resource.as_ref(), ResourceClause::Declared { arguments, .. }
+                    if super::resource_count_pattern_is_valid(arguments)) =>
+            {
+                let ResourceClause::Declared {
+                    name, arguments, ..
+                } = *resource
+                else {
+                    unreachable!("matched above");
+                };
+                SurfaceTerm::ResourceCount {
+                    name,
+                    arguments: arguments
+                        .into_iter()
+                        .map(|argument| match argument {
+                            SyntaxTerm::ResourceWildcard => None,
+                            argument => Some(self.native_surface_term(argument, typing)),
+                        })
+                        .collect(),
                 }
             }
             // A resource's scalar field carries the type the parser
