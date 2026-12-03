@@ -8,7 +8,8 @@ modeled tree and produces the returned tree with model
 payload, and all three subtrees.
 
 The proof matches the entry model, closes the empty cases, and unfolds the
-root and pivot. It checks the writes and the child pointers they preserve
+root and pivot. It checks the writes and preserves each child pointer and
+payload it reads afterwards across both stores, one explicit frame per store,
 before folding the lower node and the returned pivot. The swapped-order
 fixture folds the tree its C actually builds and rejects the model equation.
 
@@ -133,6 +134,26 @@ struct tree_node* rotate_left(struct tree_node* root) {
                         rewrite(at(statement(5).exit, root->right), at(statement(5).entry, root->right));
                         close();
                     }
+                    // Preserve the int cells themselves, excluding struct padding.
+                    have separate(memory((&root->value)[0..1]), memory(root->right)) by { close(); }
+                    have separate(memory((&root->value)[0..1]), memory(result->left)) by { close(); }
+                    have separate(statement(4).footprint, memory((&root->value)[0..1])) by {
+                        deduce(separate(memory((&root->value)[0..1]), memory(root->right)));
+                    }
+                    have separate(statement(5).footprint, memory((&root->value)[0..1])) by {
+                        deduce(separate(memory((&root->value)[0..1]), memory(result->left)));
+                    }
+                    have at(statement(4).exit, root->value) == at(statement(4).entry, root->value) by {
+                        preserve(memory((&root->value)[0..1]), statement(4));
+                    }
+                    have at(statement(5).exit, root->value) == at(statement(5).entry, root->value) by {
+                        preserve(memory((&root->value)[0..1]), statement(5));
+                    }
+                    have root->value == old(root->value) by {
+                        rewrite(at(statement(5).exit, root->value), at(statement(5).entry, root->value));
+                        rewrite(at(statement(4).exit, root->value), at(statement(4).entry, root->value));
+                        close();
+                    }
                     let lower = fold(tree_at(root), {
                         model: HeapTree::Node(node, value, left_model, middle_model),
                         left: l, right: m
@@ -144,8 +165,35 @@ struct tree_node* rotate_left(struct tree_node* root) {
                     have at(statement(4).exit, pivot->right) == at(statement(4).entry, pivot->right) by {
                         preserve(memory(result->right), statement(4));
                     }
+                    have separate(memory(result->right), memory(result->left)) by { close(); }
+                    have separate(statement(5).footprint, memory(result->right)) by {
+                        deduce(separate(memory(result->right), memory(result->left)));
+                    }
+                    have at(statement(5).exit, pivot->right) == at(statement(5).entry, pivot->right) by {
+                        preserve(memory(result->right), statement(5));
+                    }
                     have result->right == old(root->right->right) by {
+                        rewrite(at(statement(5).exit, pivot->right), at(statement(5).entry, pivot->right));
                         rewrite(at(statement(4).exit, pivot->right), at(statement(4).entry, pivot->right));
+                        close();
+                    }
+                    have separate(memory((&result->value)[0..1]), memory(root->right)) by { close(); }
+                    have separate(memory((&result->value)[0..1]), memory(result->left)) by { close(); }
+                    have separate(statement(4).footprint, memory((&result->value)[0..1])) by {
+                        deduce(separate(memory((&result->value)[0..1]), memory(root->right)));
+                    }
+                    have separate(statement(5).footprint, memory((&result->value)[0..1])) by {
+                        deduce(separate(memory((&result->value)[0..1]), memory(result->left)));
+                    }
+                    have at(statement(4).exit, pivot->value) == at(statement(4).entry, pivot->value) by {
+                        preserve(memory((&result->value)[0..1]), statement(4));
+                    }
+                    have at(statement(5).exit, pivot->value) == at(statement(5).entry, pivot->value) by {
+                        preserve(memory((&result->value)[0..1]), statement(5));
+                    }
+                    have result->value == old(root->right->value) by {
+                        rewrite(at(statement(5).exit, pivot->value), at(statement(5).entry, pivot->value));
+                        rewrite(at(statement(4).exit, pivot->value), at(statement(4).entry, pivot->value));
                         close();
                     }
                     let rotated = fold(tree_at(result), {
