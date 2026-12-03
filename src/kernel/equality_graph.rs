@@ -2989,7 +2989,7 @@ impl EqualityGraphState {
                 }
                 continue;
             }
-            let memory = point.into_shared_memory();
+            let memory = point.seen_memory().clone();
             let Some(address_offset) = AffineOffset::of(&address.offset) else {
                 continue;
             };
@@ -4629,7 +4629,7 @@ mod tests {
         for (kind, value) in cases {
             let first = store(value.clone(), kind);
             let second = store(value, kind);
-            assert_eq!(first.shared_memory(), second.shared_memory());
+            assert_eq!(first.seen_memory(), second.seen_memory());
             assert_ne!(first.id(), second.id());
             let first = crate::kernel::eval::scalar_read_for_exact_cell_at(
                 &first,

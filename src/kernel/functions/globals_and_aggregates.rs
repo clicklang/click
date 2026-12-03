@@ -1252,7 +1252,7 @@ pub(in crate::kernel) fn copy_aggregate_fields_checked(
     layout: &AggregateLayout,
 ) -> Result<SymbolicMemory, UndefinedBehavior> {
     copy_aggregate_fields_checked_from(
-        site.memory().clone(),
+        site.seen_memory().memory().clone(),
         site,
         source,
         destination,

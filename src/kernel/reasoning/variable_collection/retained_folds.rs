@@ -618,7 +618,7 @@ pub(super) fn collect_argument(
                 ..
             } => {
                 if let Some(memory) = memory {
-                    collect_memory_bitvector_variables(memory.memory(), variables);
+                    collect_memory_bitvector_variables(memory.seen_memory().memory(), variables);
                 }
                 collect_program_value_bitvector_variables(pointer, variables);
             }

@@ -3554,13 +3554,13 @@ fn same_read_version(
         left.origin
             .as_ref()
             .unwrap_or(&left.point)
-            .shared_memory()
+            .seen_memory()
             .read_identity()
             == right
                 .origin
                 .as_ref()
                 .unwrap_or(&right.point)
-                .shared_memory()
+                .seen_memory()
                 .read_identity()
     }
 }
@@ -4342,7 +4342,7 @@ struct AccessWidths {
 /// stopped below — the same edge the tracker classified. `None` for every
 /// other step, and for a point that records no edge at all.
 fn recorded_store_byte_width(at: Option<&resource_tracker::ProgramPoint>) -> Option<u32> {
-    match at?.shared_memory().derivation()?.as_ref() {
+    match at?.seen_memory().derivation()?.as_ref() {
         crate::kernel::MemoryDerivation::Store { value, .. } => {
             Some(value.program_type().byte_width())
         }

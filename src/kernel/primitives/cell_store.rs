@@ -517,7 +517,7 @@ impl CellRun {
     /// The memory every slot's load reads.
     /// The memory the run's slots are read in; none for a constant run.
     pub(crate) fn source(&self) -> Option<&SharedMemory> {
-        self.source.as_ref().map(ProgramPoint::shared_memory)
+        self.source.as_ref().map(ProgramPoint::seen_memory)
     }
 
     /// The point the run's slots are read at; none for a constant run.
@@ -3973,7 +3973,7 @@ mod tests {
                                 plain.element_width(),
                                 plain.element_type(),
                                 plain.count(),
-                                plain.reading_source().shared_memory().clone(),
+                                plain.reading_source().seen_memory().clone(),
                                 mode,
                                 IndexIntervals::default(),
                             )

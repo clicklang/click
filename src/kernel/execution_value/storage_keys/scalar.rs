@@ -194,7 +194,7 @@ impl ArrayReadStateKey {
         if point.read_version_id().is_some() {
             Self::Selected(point.read_key())
         } else {
-            Self::Memory(point.shared_memory().clone())
+            Self::Memory(point.seen_memory().clone())
         }
     }
 }

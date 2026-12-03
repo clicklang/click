@@ -991,7 +991,7 @@ impl MemoryStateLabels {
     /// The label of a read's memory: the memory's own label for the first
     /// read name it is read under, and a fresh label for each other one.
     fn read_label(&mut self, point: &crate::kernel::ProgramPoint) -> Option<usize> {
-        let memory = self.label(point.memory())?;
+        let memory = self.label(point.seen_memory().memory())?;
         let key = (memory, point.read_version_id());
         if let Some(label) = self.read_labels.get(&key) {
             return Some(*label);
@@ -1015,7 +1015,7 @@ impl MemoryStateLabels {
             // The memory is the same; only the read name differs. Pushing it
             // again gives the read its own ordinal, while lookups by memory
             // still find the first one.
-            self.memories.push(point.memory().clone());
+            self.memories.push(point.seen_memory().memory().clone());
             self.memories.len()
         };
         self.read_labels.insert(key, label);
@@ -1240,7 +1240,7 @@ pub(crate) fn render_memory_history_check(
     let written_bytes = history.written_bytes?;
     let written = render_cell_address(written, labels);
     let read = render_cell_address(read, labels);
-    let memory = at.shared_memory().memory();
+    let memory = at.seen_memory().memory();
     let retained_state = if typed_notation() {
         labels.memory_state_name(memory)
     } else {
@@ -2157,7 +2157,7 @@ impl Renderer<'_> {
             }
             Term::PointerOffset(o) => self.offset(o.old_form(), 0),
             Term::ProgramValue(v) => self.stored_cvalue(v.retained()),
-            Term::ArrayReadPoint(point) => self.memory(point.memory()),
+            Term::ArrayReadPoint(point) => self.memory(point.seen_memory().memory()),
             Term::ExecutionState(s) => self.state(s),
             Term::Sequence(_) => self.push("sequence(<bounded opaque value>)"),
             Term::Algebraic(value) => self.algebraic(value.old_form()),
@@ -2314,7 +2314,7 @@ impl Renderer<'_> {
                 }
                 // An array read at no state shows its pointer alone.
                 if let Some(memory) = memory {
-                    self.memory(memory.memory());
+                    self.memory(memory.seen_memory().memory());
                     self.push(", ");
                 }
                 self.cvalue(pointer);
@@ -3375,8 +3375,8 @@ mod tests {
                 .unwrap()
         });
         assert_eq!(
-            points[0].shared_memory().arena_id(),
-            points[1].shared_memory().arena_id()
+            points[0].seen_memory().arena_id(),
+            points[1].seen_memory().arena_id()
         );
         assert_ne!(points[0].read_version_id(), points[1].read_version_id());
         for (format, interface, wrong_kind) in [

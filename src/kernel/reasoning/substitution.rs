@@ -389,10 +389,9 @@ impl VariableSubstitution for BitvectorSubstitution<'_> {
             ),
             Term::Sequence(sequence) => Term::Sequence(walk_sequence(sequence, self)),
             Term::Algebraic(term) => Term::Algebraic(self.algebraic_field(term)),
-            Term::ArrayReadPoint(point) => Term::ArrayReadPoint(
-                point
-                    .with_renamed_memory(crate::kernel::intern_memory(self.memory(point.memory()))),
-            ),
+            Term::ArrayReadPoint(point) => Term::ArrayReadPoint(point.with_renamed_memory(
+                crate::kernel::intern_memory(self.memory(point.seen_memory().memory())),
+            )),
             Term::ExecutionState(state) => {
                 Term::ExecutionState(Box::new(walk_execution_state(state, self)))
             }
@@ -1926,7 +1925,9 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
             element_type,
         } => PureFunctionArgument::ArrayRef {
             point: point.as_ref().map(|point| {
-                point.with_renamed_memory(crate::kernel::intern_memory(s.memory(point.memory())))
+                point.with_renamed_memory(crate::kernel::intern_memory(
+                    s.memory(point.seen_memory().memory()),
+                ))
             }),
             pointer: s.program_value(pointer),
             element_type: *element_type,
@@ -3280,7 +3281,9 @@ fn collect_term_bound_variables(term: &Term, variables: &mut BTreeSet<Variable>)
         Term::Sequence(sequence) => collect_sequence_bound_variables(sequence, variables),
         Term::Algebraic(term) => collect_algebraic_bound_variables(term.old_form(), variables),
         Term::ExecutionState(state) => collect_execution_state_bound_variables(state, variables),
-        Term::ArrayReadPoint(point) => collect_memory_bound_variables(point.memory(), variables),
+        Term::ArrayReadPoint(point) => {
+            collect_memory_bound_variables(point.seen_memory().memory(), variables)
+        }
     }
 }
 
@@ -4239,7 +4242,7 @@ fn collect_call_argument_bound_variables(
         PureFunctionArgument::Integer(_) => {}
         PureFunctionArgument::ArrayRef { point, pointer, .. } => {
             if let Some(point) = point {
-                collect_memory_bound_variables(point.memory(), variables);
+                collect_memory_bound_variables(point.seen_memory().memory(), variables);
             }
             collect_program_value_bound_variables(pointer, variables);
         }
@@ -4463,7 +4466,7 @@ fn collect_bitvector_bound_variables(term: &OldMachineTerm, variables: &mut BTre
             // SymbolicMemory states are immutable kernel values; their free
             // variable collector remains the source of truth for state
             // contents, while the pointer can contain nested fold terms.
-            collect_memory_bitvector_variables(memory.memory(), variables);
+            collect_memory_bitvector_variables(memory.seen_memory().memory(), variables);
             collect_pointer_offset_bound_variables(&pointer.offset, variables);
         }
         OldMachineTerm::IntegerAddress(pointer, _) => {
@@ -4544,7 +4547,7 @@ fn collect_algebraic_bound_variables(term: &AlgebraicTerm, variables: &mut BTree
                     PureFunctionArgument::Integer(_) => {}
                     PureFunctionArgument::ArrayRef { point, pointer, .. } => {
                         if let Some(point) = point {
-                            collect_memory_bound_variables(point.memory(), variables);
+                            collect_memory_bound_variables(point.seen_memory().memory(), variables);
                         }
                         collect_program_value_bound_variables(pointer, variables);
                     }
@@ -6358,7 +6361,7 @@ mod machine_integer_substitution_tests {
                 let next_read = rewrite(&read_root);
                 let (site, pointer, kind) = next_read.operand_view().written_read_parts().unwrap();
                 assert_eq!(site.read_version_id(), point.read_version_id());
-                assert_eq!(site.shared_memory(), point.shared_memory());
+                assert_eq!(site.seen_memory(), point.seen_memory());
                 assert_eq!((pointer, kind), (&after, LoadKind::Int32));
                 let next_address = rewrite(&address_root);
                 let (pointer, object_class) =
@@ -6939,8 +6942,8 @@ fn substitute_read<'r>(
         return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
     }
     if same_producer
-        && substitute_bitvector_variable_in_shared_memory(memory.shared_memory(), from, to)
-            == *memory.shared_memory()
+        && substitute_bitvector_variable_in_shared_memory(memory.seen_memory(), from, to)
+            == *memory.seen_memory()
     {
         return None;
     }
@@ -7879,7 +7882,7 @@ fn substitute_pointer_variable_in_term(term: &Term, from: Variable, to: &Address
         ),
         Term::ArrayReadPoint(point) => {
             Term::ArrayReadPoint(point.with_renamed_memory(crate::kernel::intern_memory(
-                substitute_pointer_variable_in_memory(point.memory(), from, to),
+                substitute_pointer_variable_in_memory(point.seen_memory().memory(), from, to),
             )))
         }
         Term::ExecutionState(state) => Term::ExecutionState(Box::new(
@@ -8516,7 +8519,7 @@ fn substitute_pointer_variable_in_spec_point(
         SpecPoint::LoopEntry => SpecPoint::LoopEntry,
         SpecPoint::At(point) => {
             SpecPoint::At(point.with_renamed_memory(crate::kernel::intern_memory(
-                substitute_pointer_variable_in_memory(point.memory(), from, to),
+                substitute_pointer_variable_in_memory(point.seen_memory().memory(), from, to),
             )))
         }
     }

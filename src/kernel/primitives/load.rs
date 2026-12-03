@@ -92,7 +92,7 @@ impl Load {
         #[cfg(test)]
         if point.read_version_id().is_none() && !CROSS_ARENA_LOADS.with(std::cell::Cell::get) {
             assert_eq!(
-                point.shared_memory().arena_id().0,
+                point.seen_memory().arena_id().0,
                 super::memory_arena_token(),
                 "a load of a memory from another arena"
             );

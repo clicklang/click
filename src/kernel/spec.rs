@@ -2131,7 +2131,7 @@ fn lower_spec_proposition_at_state_with_algebraic_bindings_one_in(
                     Some(entry) => (entry.memory(), entry.memory_point()),
                     None => return Ok(Vec::new()),
                 },
-                SpecPoint::At(point) => (point.memory(), point.path_link().clone()),
+                SpecPoint::At(point) => (point.seen_memory().memory(), point.path_link().clone()),
             };
             let mut paths = Vec::new();
             for (resource, facts, obligations) in
@@ -5835,7 +5835,7 @@ fn lower_spec_memory_loadable_at_state_in(
             Some(entry) => (entry.memory(), entry.memory_point()),
             None => return Ok(Vec::new()),
         },
-        SpecPoint::At(point) => (point.memory(), point.path_link().clone()),
+        SpecPoint::At(point) => (point.seen_memory().memory(), point.path_link().clone()),
     };
     Ok(evaluate_spec_retained_values_at_state_in(
         scope,
@@ -8478,7 +8478,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                         };
                         (entry.memory(), Some(entry))
                     }
-                    SpecPoint::At(point) => (point.memory(), None),
+                    SpecPoint::At(point) => (point.seen_memory().memory(), None),
                 };
                 let memory_point = match memory {
                     SpecPoint::At(point) => point.path_link().clone(),
@@ -9231,7 +9231,7 @@ fn array_ref_argument_point(source: &ProgramPoint, value: &SpecValue) -> Program
     // The legacy block selector has only a memory view. If it stops at the
     // recorded start itself, keep the point from which that view came.
     match version {
-        Some(version) if version.shared_memory().arena_id() != start.shared_memory().arena_id() => {
+        Some(version) if version.seen_memory().arena_id() != start.seen_memory().arena_id() => {
             version
         }
         _ => start,

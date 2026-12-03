@@ -1035,7 +1035,7 @@ fn direct_composite_resource_match_checks_pointer_load_across_block_declaration(
                         ),
                     ),
                     ProgramType::Int32Pointer,
-                    point.shared_memory(),
+                    point.seen_memory(),
                     &field,
                 ))
                 .into(),

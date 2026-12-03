@@ -783,7 +783,7 @@ pub(crate) fn matching_recomputed_call_havoc_views(
         // Storing a read back is a no-op only for the same cell and read kind.
         &load_pointer == pointer
             && LoadKind::of_type(format.program_type()) == Some(kind)
-            && intern_memory_ref(point.memory()).arena_id() == base.arena_id()
+            && intern_memory_ref(point.seen_memory().memory()).arena_id() == base.arena_id()
     }
     fn match_inner(
         left: &SymbolicMemory,

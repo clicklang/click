@@ -1103,7 +1103,7 @@ pub(in crate::kernel) fn collect_term_bitvector_variables(
             collect_algebraic_term_bitvector_variables(term.old_form(), variables)
         }
         Term::ArrayReadPoint(point) => {
-            collect_memory_bitvector_variables(point.memory(), variables)
+            collect_memory_bitvector_variables(point.seen_memory().memory(), variables)
         }
         Term::ExecutionState(state) => {
             collect_execution_state_bitvector_variables(state, variables)
@@ -1195,7 +1195,10 @@ fn collect_algebraic_term_bitvector_variables(
                         ..
                     } => {
                         if let Some(memory) = memory {
-                            collect_memory_bitvector_variables(memory.memory(), variables);
+                            collect_memory_bitvector_variables(
+                                memory.seen_memory().memory(),
+                                variables,
+                            );
                         }
                         collect_program_value_bitvector_variables(pointer, variables);
                     }
@@ -3604,7 +3607,10 @@ fn collect_integer_variables_seen(
                         ..
                     } => {
                         if let Some(memory) = memory {
-                            collect_memory_bitvector_variables(memory.memory(), variables);
+                            collect_memory_bitvector_variables(
+                                memory.seen_memory().memory(),
+                                variables,
+                            );
                         }
                         collect_program_value_bitvector_variables(pointer, variables);
                     }
@@ -3718,7 +3724,7 @@ fn collect_machine_read_variables(
     kind: LoadKind,
     variables: &mut BTreeSet<Variable>,
 ) {
-    let memory = point.shared_memory();
+    let memory = point.seen_memory();
     collect_shared_memory_bitvector_variables(memory, variables);
     collect_pointer_bitvector_variables(pointer, variables);
     collect_stored_load_connection_variables(memory, pointer, variables);
@@ -3753,7 +3759,7 @@ fn collect_machine_variable(variable: &Variable, variables: &mut BTreeSet<Variab
         {
             // The canonical state may be a jumped placeholder.
             // Frame dependencies belong to the live origin DAG.
-            collect_shared_memory_bitvector_variables(origin.shared_memory(), variables);
+            collect_shared_memory_bitvector_variables(origin.seen_memory(), variables);
         }
     }
 }

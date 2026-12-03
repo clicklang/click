@@ -5919,7 +5919,7 @@ fn source_load_state_for_proposition(
                     else {
                         return Ok(None);
                     };
-                    MemoryStateIdentity::of(origin.memory())
+                    MemoryStateIdentity::of(origin.seen_memory().memory())
                 } else if operand.read_point().is_some() {
                     // This source classifier uses the origin of the written
                     // read descriptor, even when a shared read has another
@@ -5928,7 +5928,9 @@ fn source_load_state_for_proposition(
                     let read =
                         crate::kernel::eval::scalar_read_observation(Operand::Old(&descriptor))
                             .expect("structural read observation");
-                    MemoryStateIdentity::of(read.origin.unwrap_or(read.point).memory())
+                    MemoryStateIdentity::of(
+                        read.origin.unwrap_or(read.point).seen_memory().memory(),
+                    )
                 } else if let Some((
                     MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                     _,
@@ -18098,7 +18100,7 @@ fn consume_resource_fact_definitionally(
         // satisfiable: read access is represented by the materialized cells,
         // mirroring the local-block view rule at call transfer.
         if let ResourceFact::View(Resource::Memory(range)) = required
-            && view_range_concretely_loadable(at.memory(), range)
+            && view_range_concretely_loadable(at.seen_memory().memory(), range)
         {
             return Some(available.clone());
         }

@@ -3055,7 +3055,7 @@ fn bitvector_equality_atom_key(term: &OldMachineTerm) -> Option<BitvectorEqualit
             std::hash::Hash::hash(pointer.as_ref(), &mut hasher);
             std::hash::Hash::hash(kind, &mut hasher);
             Some(BitvectorEqualityAtomKey::MemoryLoad {
-                memory: memory.shared_memory().arena_id(),
+                memory: memory.seen_memory().arena_id(),
                 pointer_hash: std::hash::Hasher::finish(&hasher),
             })
         }

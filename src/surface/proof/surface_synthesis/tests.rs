@@ -2561,7 +2561,9 @@ fn load_defining_equation_round_trips() {
         unreachable!()
     };
     let defining_load = crate::kernel::canonical_form_of_load(
-        crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
+        crate::kernel::ProgramPoint::from(memory)
+            .seen_memory()
+            .clone(),
         address.into(),
         kind,
     );
@@ -11492,8 +11494,8 @@ fn declared_predicate_array_raises_and_lowers_its_entry_point() {
         entry.observation_point_id()
     );
     assert_ne!(
-        entry_view.program_point().shared_memory().arena_id(),
-        entry.program_point().shared_memory().arena_id()
+        entry_view.program_point().seen_memory().arena_id(),
+        entry.program_point().seen_memory().arena_id()
     );
     let file = crate::surface::parse(
         "predicate first_is(p: int32[], value: int32) { p[0] == value }

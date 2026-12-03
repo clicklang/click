@@ -2662,7 +2662,7 @@ fn synthesize_boolean_cell_read(
         return None;
     };
     if point.read_version_id().is_some() {
-        if point.memory().has_boolean_cell_type(&address) {
+        if point.seen_memory().memory().has_boolean_cell_type(&address) {
             return synthesize_point_read(
                 point,
                 &address,
@@ -2674,14 +2674,14 @@ fn synthesize_boolean_cell_read(
         }
         return None;
     }
-    if !point.memory().has_boolean_cell_type(&address) {
+    if !point.seen_memory().memory().has_boolean_cell_type(&address) {
         return None;
     }
     // A snapshot read can use a typed Boolean spelling only where lowering
     // still uses a detached view. A certified point gives the spelling its
     // own point-keyed read.
     let selects_read = |state: &ExecutionState| {
-        &crate::kernel::intern_memory_ref(state.memory()) == point.shared_memory()
+        &crate::kernel::intern_memory_ref(state.memory()) == point.seen_memory()
             && !state.program_point().has_certified_read_view()
     };
     let expression = |state: &ExecutionState| {
@@ -2705,7 +2705,7 @@ fn synthesize_boolean_cell_read(
     }
     SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let slot = slot.borrow();
-        let (selector, recorded) = slot.as_ref()?.point_reading_memory(point.shared_memory())?;
+        let (selector, recorded) = slot.as_ref()?.point_reading_memory(point.seen_memory())?;
         selects_read(recorded).then_some(())?;
         Some(SyntaxTerm::At {
             selector: selector.clone(),
@@ -4597,7 +4597,7 @@ fn raise_algebraic_read(
             bound_variables,
         );
     }
-    let memory = point.shared_memory();
+    let memory = point.seen_memory();
     let same_address = |pointer: &Address| address.syntax_equal(pointer.shared());
     if let Some((parameter, _)) = parameter_binding
         .parameters
@@ -4630,10 +4630,8 @@ fn raise_algebraic_read(
         else {
             return None;
         };
-        (ty == &held.algebraic_type
-            && memory == held_memory.shared_memory()
-            && same_address(pointer))
-        .then(|| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone())))
+        (ty == &held.algebraic_type && memory == held_memory.seen_memory() && same_address(pointer))
+            .then(|| SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.clone())))
     };
     held_at(state).or_else(|| {
         SYNTHESIS_RECORDED_POINTS.with(|slot| {
@@ -7663,7 +7661,7 @@ fn synthesize_at_read_origin(
     if point.id().is_some() {
         synthesize_at_program_point(point, state, raise)
     } else {
-        synthesize_at_memory(point.shared_memory(), state, raise)
+        synthesize_at_memory(point.seen_memory(), state, raise)
     }
 }
 
@@ -9902,7 +9900,7 @@ fn raise_float_read(
             Some(SyntaxTerm::Exact(Box::new(place)))
         });
     }
-    let memory = point.shared_memory();
+    let memory = point.seen_memory();
     // Float producers retain the raw state, rather than the integer load's
     // canonical selection. Spelling must reproduce that same producer input.
     let reads_state = |state: &ExecutionState| {

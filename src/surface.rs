@@ -5385,7 +5385,7 @@ impl RecordedStates {
         if point.id().is_some() {
             return self.point_naming_read(point);
         }
-        let memory = point.shared_memory();
+        let memory = point.seen_memory();
         self.point_reading_memory(memory)
             .or_else(|| {
                 let source = crate::kernel::load_projection_source(memory, pointer)?;

@@ -3813,7 +3813,7 @@ mod tests {
             panic!("state read")
         };
         assert_eq!(
-            point.shared_memory(),
+            point.seen_memory(),
             &crate::kernel::intern_memory_ref(&source_memory)
         );
         let address = SymbolicMemory::local_pointer("pointer_step_cell");

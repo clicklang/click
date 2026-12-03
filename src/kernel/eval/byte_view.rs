@@ -79,7 +79,7 @@ pub(in crate::kernel) fn declared_uint32_read_representation(
         return None;
     }
     crate::instrumentation::record_deterministic_work(1);
-    let memory = point.memory();
+    let memory = point.seen_memory().memory();
     let declaration = memory.blocks.get(&pointer.base)?;
     if declaration.declared_scalar_type != Some(ProgramType::UInt32)
         || declaration.size().as_const() != Some(4)
@@ -122,12 +122,12 @@ pub(in crate::kernel) fn indexed_uint32_byte_read(
 ) -> Option<(ProgramValue, ExecutionFacts)> {
     if byte_order != Some(ByteOrder::Little)
         || !matches!(pointer.offset.view(), OffsetView::Constant(0))
-        || point.memory().is_ended_local_address(pointer)
+        || point.seen_memory().memory().is_ended_local_address(pointer)
     {
         return None;
     }
     // This is the original declared storage, not a cast of a byte buffer.
-    let declaration = point.memory().blocks.get(&pointer.base)?;
+    let declaration = point.seen_memory().memory().blocks.get(&pointer.base)?;
     if declaration.declared_scalar_type != Some(ProgramType::UInt32)
         || declaration.size().as_const() != Some(4)
     {

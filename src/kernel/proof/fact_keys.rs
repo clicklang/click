@@ -1916,7 +1916,7 @@ fn alpha_read_state_key(
     point: &crate::kernel::ProgramPoint,
     bindings: &mut AlphaBindings,
 ) -> Option<AlphaStateKey> {
-    let mut state = alpha_retained_state_key(point.shared_memory(), bindings)?;
+    let mut state = alpha_retained_state_key(point.seen_memory(), bindings)?;
     state.key = AlphaStateIdentity::Read(point.read_key());
     Some(state)
 }
@@ -2275,7 +2275,7 @@ fn alpha_pointer_load_with_bindings<const ALLOW_LOADS: bool>(
     }
     let result = (|| {
         let point = load.point();
-        let mut retained_state = alpha_retained_state_key(point.shared_memory(), bindings)?;
+        let mut retained_state = alpha_retained_state_key(point.seen_memory(), bindings)?;
         // Keyed like the load itself: its read key and cell, never a
         // decoding category, pointee type or selection kind.
         retained_state.key = AlphaStateIdentity::Read(point.read_key());
@@ -2664,7 +2664,7 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
         } => AlphaPureFunctionArgumentKey::ArrayRef {
             memory: match point {
                 Some(point) => {
-                    let mut key = alpha_retained_state_key(point.shared_memory(), bindings)?;
+                    let mut key = alpha_retained_state_key(point.seen_memory(), bindings)?;
                     if point.read_version_id().is_some() {
                         key.key = AlphaStateIdentity::Read(point.read_key());
                     }
@@ -2943,7 +2943,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         }
         OldMachineTerm::MemoryLoad(point, pointer, kind) if point.read_version_id().is_some() => {
             bindings.raw_state_load_seen = true;
-            let mut state = AlphaStateKey::new(point.shared_memory());
+            let mut state = AlphaStateKey::new(point.seen_memory());
             state.key = AlphaStateIdentity::Read(point.read_key());
             AlphaBitvectorKey::IndexedLoad(
                 state,
@@ -4020,8 +4020,7 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
                             )?)
                         }
                         Term::ArrayReadPoint(point) => {
-                            let mut key =
-                                alpha_retained_state_key(point.shared_memory(), bindings)?;
+                            let mut key = alpha_retained_state_key(point.seen_memory(), bindings)?;
                             if point.read_version_id().is_some() {
                                 key.key = AlphaStateIdentity::Read(point.read_key());
                             }

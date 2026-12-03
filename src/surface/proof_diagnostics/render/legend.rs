@@ -162,7 +162,7 @@ impl MemoryStateLabels {
         {
             return format!(
                 "pointer read at {}, address {}",
-                self.memory_state_name(memory.memory()),
+                self.memory_state_name(memory.seen_memory().memory()),
                 self.pointer_value_name(&address)
             );
         }
