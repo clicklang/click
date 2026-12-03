@@ -32,7 +32,7 @@ void by_unfold() {
     have r.child.item.tag == old(r.child.item.tag) by close();
     unfold(r.child.item);
     have r.child.item.tag == old(r.child.item.tag) by close();
-    fold(r.child.item);
+    fold((r.child.item));
     fold(c);
     fold(r);
 }
@@ -42,7 +42,7 @@ void by_scope() {
     ensures r.child.item.tag == old(r.child.item.tag);
 } by {
     with(r) {
-        with(r.child) {
+        with((r.child)) {
             have r.child.item.tag == old(r.child.item.tag) by close();
             step_until(function.exit);
         }

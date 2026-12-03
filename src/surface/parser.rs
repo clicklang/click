@@ -8629,15 +8629,10 @@ impl Parser {
         Ok(ProofTactic::StepCall(call))
     }
 
-    /// Parse a selected call with an optional input map, or a user tactic
-    /// application. The surrounding `let` pattern introduces outputs.
-    fn parse_call_binder_transport(
+    fn parse_step_callee(
         &mut self,
-        output: Option<CallOutputPattern>,
-        tactic: bool,
-    ) -> Result<CallBinderTransport, ClickError> {
-        let source_binding = if !tactic
-            && matches!(self.peek_ident(), Some("call" | "statement"))
+    ) -> Result<(String, Option<String>, Option<CodeRegionRef>), ClickError> {
+        let source_binding = if matches!(self.peek_ident(), Some("call" | "statement"))
             && self.peek_next() == Some(&Token::LParen)
         {
             let region = self.parse_code_region_ref()?;
@@ -8651,6 +8646,42 @@ impl Parser {
             Some(region)
         } else {
             None
+        };
+        let mut callee = if let Some(region) = &source_binding {
+            super::diagnostics::describe_code_region_ref(region)
+        } else {
+            self.expect_ident("call step callee")?
+        };
+        let mut source_callee = None;
+        if source_binding.is_none() && self.verifies_rust() {
+            (callee, source_callee) = self.rust_step_callee(callee)?;
+        } else {
+            while self.peek() == Some(&Token::ColonColon) {
+                self.position += 1;
+                callee.push_str("::");
+                callee.push_str(&self.expect_ident("called function")?);
+                if !self.verifies_cpp() {
+                    break;
+                }
+            }
+        }
+        if self.verifies_cpp() && source_binding.is_none() {
+            source_callee = crate::languages::source_display_name(&callee);
+        }
+        Ok((callee, source_callee, source_binding))
+    }
+
+    /// Parse a selected call with an optional input map, or a user tactic
+    /// application. The surrounding `let` pattern introduces outputs.
+    fn parse_call_binder_transport(
+        &mut self,
+        output: Option<CallOutputPattern>,
+        tactic: bool,
+    ) -> Result<CallBinderTransport, ClickError> {
+        let (callee, source_callee, source_binding) = if tactic {
+            (self.expect_ident("tactic name")?, None, None)
+        } else {
+            self.parse_grouped_argument(Self::parse_step_callee)?
         };
         let binding_contract = if let Some(CodeRegionRef::Path(steps)) = &source_binding {
             let function = self
@@ -8677,31 +8708,6 @@ impl Parser {
         } else {
             None
         };
-        let mut callee = if let Some(region) = &source_binding {
-            super::diagnostics::describe_code_region_ref(region)
-        } else {
-            self.expect_ident(if tactic {
-                "tactic name"
-            } else {
-                "call step callee"
-            })?
-        };
-        let mut source_callee = None;
-        if !tactic && source_binding.is_none() && self.verifies_rust() {
-            (callee, source_callee) = self.rust_step_callee(callee)?;
-        } else if !tactic {
-            while self.peek() == Some(&Token::ColonColon) {
-                self.position += 1;
-                callee.push_str("::");
-                callee.push_str(&self.expect_ident("called function")?);
-                if !self.verifies_cpp() {
-                    break;
-                }
-            }
-        }
-        if !tactic && self.verifies_cpp() && source_binding.is_none() {
-            source_callee = crate::languages::source_display_name(&callee);
-        }
         let callee_spelling = source_callee.as_deref().unwrap_or(&callee);
         let form = if tactic { "name(...)" } else { "step(...)" };
         // Select the declared named contract when present. Otherwise the name
@@ -9516,15 +9522,23 @@ impl Parser {
         named
     }
 
-    /// Find the first token inside any groups around the whole single argument.
-    /// A group around just its quantity, as in `(n + 1) of R(p)`, is part of the operand.
+    /// Skip only groups enclosing a complete argument. In `(p + i)[lo..hi]`
+    /// the first pair belongs to the base expression and stays with its parser.
     fn ungrouped_argument_start(&self) -> usize {
         let mut start = self.position;
-        while self.tokens.get(start) == Some(&Token::LParen)
-            && let Some(close) = self.matching_parentheses[start]
-            && self.matching_parentheses[start - 1] == Some(close + 1)
+        if self.peek() == Some(&Token::LParen)
+            && let Some(mut close) = self.matching_parentheses[start]
+            && matches!(
+                self.tokens.get(close + 1),
+                Some(Token::RParen | Token::Comma)
+            )
         {
-            start += 1;
+            while self.tokens.get(start) == Some(&Token::LParen)
+                && self.matching_parentheses[start] == Some(close)
+            {
+                start += 1;
+                close -= 1;
+            }
         }
         start
     }
@@ -9555,6 +9569,31 @@ impl Parser {
             }
         }
         false
+    }
+
+    fn parse_observation(&mut self) -> Result<ProofTactic, ClickError> {
+        let start = self.position;
+        if matches!(self.peek_ident(), Some("at" | "old"))
+            && self.peek_next() == Some(&Token::LParen)
+            && let Ok(resource) = self.parse_saved_memory_subject()
+        {
+            return Ok(ProofTactic::ObserveSubject(resource));
+        }
+        self.position = start;
+        if matches!(self.peek_ident(), Some("at" | "memory"))
+            && self.peek_next() == Some(&Token::LParen)
+        {
+            return self
+                .parse_resource_subject()
+                .map(ProofTactic::ObserveSubject);
+        }
+        let resource =
+            if self.starts_named_resource_target() || self.quantified_resource_target_follows() {
+                self.parse_owned_resource_target()?
+            } else {
+                self.parse_resource_target(ResourceAccessMode::View)?
+            };
+        Ok(ProofTactic::ObserveResource(resource))
     }
 
     fn parse_apply_target(&mut self) -> Result<ProofTactic, ClickError> {
@@ -11446,7 +11485,8 @@ impl Parser {
             }
             self.refuse_cast_type_binder(&name)?;
             self.expect(Token::LParen)?;
-            let parameter = self.expect_ident("induction parameter")?;
+            let parameter =
+                self.parse_grouped_argument(|parser| parser.expect_ident("induction parameter"))?;
             self.expect(Token::RParen)?;
             self.expect(Token::Semicolon)?;
             if self.names.contains(NameKind::InductionHypothesis, &name) {
@@ -11526,7 +11566,7 @@ impl Parser {
         };
         self.expect_ident_spelling("fold")?;
         self.expect(Token::LParen)?;
-        self.parse_fold_construction(Some(name))
+        self.parse_fold(Some(name))
     }
 
     #[inline(never)]
@@ -11597,8 +11637,48 @@ impl Parser {
     /// resource whose every field is hidden is folded without a name,
     /// `fold(pair(p), { first: c });`, under the binder it is held by.
     #[inline(never)]
-    fn parse_fold_construction(&mut self, name: Option<String>) -> Result<ProofTactic, ClickError> {
-        let resource = self.parse_resource_target(ResourceAccessMode::Own)?;
+    fn parse_fold(&mut self, name: Option<String>) -> Result<ProofTactic, ClickError> {
+        enum Target {
+            Indexed(Box<IteratedTarget>),
+            Held(ResourceClause),
+            Construction(ResourceClause),
+        }
+
+        let target = self.parse_grouped_argument(|parser| {
+            if name.is_none() && parser.indexed_resource_target_follows() {
+                return parser.parse_iterated_target().map(Target::Indexed);
+            }
+            if name.is_some()
+                || parser
+                    .peek_ident()
+                    .is_some_and(|resource| parser.is_hidden_record(resource))
+            {
+                return parser
+                    .parse_resource_target(ResourceAccessMode::Own)
+                    .map(Target::Construction);
+            }
+            parser.parse_owned_resource_target().map(Target::Held)
+        })?;
+        let resource = match target {
+            Target::Indexed(target) => {
+                self.expect(Token::RParen)?;
+                self.expect(Token::Semicolon)?;
+                return Ok(ProofTactic::Iterated(IteratedTactic::Fold(target)));
+            }
+            Target::Held(resource) => {
+                self.expect(Token::RParen)?;
+                return self.parse_step_proof(ProofTactic::FoldResource(resource));
+            }
+            Target::Construction(resource) => resource,
+        };
+        self.parse_fold_construction(name, resource)
+    }
+
+    fn parse_fold_construction(
+        &mut self,
+        name: Option<String>,
+        resource: ResourceClause,
+    ) -> Result<ProofTactic, ClickError> {
         let ResourceClause::Declared {
             name: resource_name,
             ..
@@ -11980,11 +12060,13 @@ impl Parser {
         }
         if name == "with" {
             self.expect(Token::LParen)?;
-            let resource = if self.starts_named_resource_target() {
-                self.parse_owned_resource_target()?
-            } else {
-                self.parse_declared_resource_call()?
-            };
+            let resource = self.parse_grouped_argument(|parser| {
+                if parser.starts_named_resource_target() {
+                    parser.parse_owned_resource_target()
+                } else {
+                    parser.parse_declared_resource_call()
+                }
+            })?;
             let resource = self.hidden_binder(&resource).unwrap_or(resource);
             self.expect(Token::RParen)?;
             let tactics = self.parse_possibly_empty_tactic_block()?;
@@ -12407,7 +12489,9 @@ impl Parser {
         let binder = if self.peek() == Some(&Token::RParen) {
             None
         } else {
-            Some(self.expect_surface_binder("introduced variable")?)
+            Some(self.parse_grouped_argument(|parser| {
+                parser.expect_surface_binder("introduced variable")
+            })?)
         };
         self.expect(Token::RParen)?;
         if binder.is_none() && self.peek() != Some(&Token::LBrace) {
@@ -12463,13 +12547,13 @@ impl Parser {
             }
             "step_until" => {
                 self.expect(Token::LParen)?;
-                let point = self.parse_execution_point()?;
+                let point = self.parse_grouped_argument(Self::parse_execution_point)?;
                 self.expect(Token::RParen)?;
                 ProofTactic::ExecuteUntil(point)
             }
             "release_view" => {
                 self.expect(Token::LParen)?;
-                let resource = self.parse_resource_target(ResourceAccessMode::View)?;
+                let resource = self.parse_grouped_argument(|parser| parser.parse_resource_target(ResourceAccessMode::View))?;
                 if !matches!(resource, ResourceClause::ViewMemory(_)) {
                     return Err(self.error("release_view requires one memory view"));
                 }
@@ -12514,55 +12598,9 @@ impl Parser {
             }
             "observe" => {
                 self.expect(Token::LParen)?;
-                let start = self.position;
-                if matches!(self.peek_ident(), Some("at" | "old"))
-                    && self.peek_next() == Some(&Token::LParen)
-                    && let Ok(resource) = self.parse_saved_memory_subject()
-                {
-                    self.expect(Token::RParen)?;
-                    self.expect(Token::Semicolon)?;
-                    return Ok(ProofTactic::ObserveSubject(resource));
-                }
-                self.position = start;
-                if matches!(self.peek_ident(), Some("at" | "memory"))
-                    && self.peek_next() == Some(&Token::LParen)
-                {
-                    let resource = self.parse_resource_subject()?;
-                    self.expect(Token::RParen)?;
-                    self.expect(Token::Semicolon)?;
-                    return Ok(ProofTactic::ObserveSubject(resource));
-                }
-                if self.peek() == Some(&Token::LParen)
-                    && let Ok(resource) = self.parse_resource_subject()
-                    && self.peek() == Some(&Token::RParen)
-                {
-                    self.position += 1;
-                    self.expect(Token::Semicolon)?;
-                    return Ok(ProofTactic::ObserveSubject(resource));
-                }
-                self.position = start;
-                if self.starts_named_resource_target() {
-                    let resource = self.parse_owned_resource_target()?;
-                    self.expect(Token::RParen)?;
-                    ProofTactic::ObserveResource(resource)
-                } else {
-                    let start = self.position;
-                    let resource = if let Ok(quantity) = self.parse_contract_expression()
-                        && self.peek_ident() == Some("of")
-                    {
-                        self.position += 1;
-                        let resource = self.parse_resource_target(ResourceAccessMode::Own)?;
-                        ResourceClause::Quantified {
-                            quantity,
-                            resource: Box::new(resource),
-                        }
-                    } else {
-                        self.position = start;
-                        self.parse_resource_target(ResourceAccessMode::View)?
-                    };
-                    self.expect(Token::RParen)?;
-                    ProofTactic::ObserveResource(resource)
-                }
+                let observation = self.parse_grouped_argument(Self::parse_observation)?;
+                self.expect(Token::RParen)?;
+                observation
             }
             "witness" => {
                 self.expect(Token::LParen)?;
@@ -12650,7 +12688,7 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 let resource = self.parse_resource_subject()?;
                 self.expect(Token::Comma)?;
-                let region = self.parse_code_region_ref()?;
+                let region = self.parse_grouped_argument(Self::parse_code_region_ref)?;
                 self.expect(Token::RParen)?;
                 let separation = SyntaxProposition::Separate {
                     left: ResourceSubject::Footprint(region),
@@ -12703,21 +12741,7 @@ impl Parser {
             }
             "fold" => {
                 self.expect(Token::LParen)?;
-                if self.indexed_resource_target_follows() {
-                    let target = self.parse_iterated_target()?;
-                    self.expect(Token::RParen)?;
-                    self.expect(Token::Semicolon)?;
-                    return Ok(ProofTactic::Iterated(IteratedTactic::Fold(target)));
-                }
-                if self
-                    .peek_ident()
-                    .is_some_and(|resource| self.is_hidden_record(resource))
-                {
-                    return self.parse_fold_construction(None);
-                }
-                let resource = self.parse_owned_resource_target()?;
-                self.expect(Token::RParen)?;
-                return self.parse_step_proof(ProofTactic::FoldResource(resource));
+                return self.parse_fold(None);
             }
             "induct" => return Err(self.error("induction uses `let ih = induct(value);`; follow structural induction with `match value { ... }`")),
             _ if let Some(refusal) = removed_tactic_refusal(&name) => {
@@ -20518,6 +20542,40 @@ mod tactic_classification_tests {
             error.message().contains("unknown tactic `transport`"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn grouping_a_tactic_argument_preserves_its_target() {
+        // The groups cover only the marked argument, including when a second
+        // argument or a proof block follows it.
+        for (form, argument) in [
+            ("observe(@);", "reference(p)"),
+            ("observe(@);", "(n + 1) of reference(p)"),
+            ("observe(@);", "p[0..n]"),
+            ("observe(@);", "memory(*p)"),
+            ("release_view(@);", "p[0..n]"),
+            ("release_view(@);", "(p + i)[0..n]"),
+            ("fold(@);", "reference(p)"),
+            ("fold(@);", "reference(p)[i]"),
+            ("fold(@);", "reference(p)[..]"),
+            ("let r = fold(@, { tag: 0 });", "reference(p)"),
+            ("with(@) {}", "reference(p)"),
+            ("step(@);", "callee"),
+            ("step(@, {});", "callee"),
+            ("step_until(@);", "loop(0).entry"),
+            ("preserve(memory(*p), @);", "statement(0)"),
+            ("let ih = induct(@);", "n"),
+            ("intro(@) { close(); }", "x"),
+        ] {
+            let parse = |target: &str| {
+                let source = form.replace('@', target);
+                Parser::new(&source)
+                    .unwrap()
+                    .parse_proof_tactic()
+                    .unwrap_or_else(|error| panic!("{source}: {error}"))
+            };
+            assert_eq!(parse(&format!("(({argument}))")), parse(argument), "{form}");
+        }
     }
 
     #[test]
