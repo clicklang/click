@@ -100,6 +100,7 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
 fn parameter_naming_uses_the_selected_algebraic_variable() {
     use crate::kernel::{
         AlgebraicTermNode, ExecutionValue, KernelTerm, KernelTermExport, KernelType,
+        StoredMachineTerm,
     };
     use crate::languages::interface::ImportedParameter;
 

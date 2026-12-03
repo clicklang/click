@@ -10057,7 +10057,9 @@ fn synthesize_surface_algebraic(
                 return Some(name.reference());
             }
             let matches_variable = |value: &crate::kernel::ExecutionValue| {
-                use crate::kernel::{ExecutionValue, KernelTermNode, KernelType};
+                use crate::kernel::{
+                    ExecutionValue, KernelTermNode, KernelType, PureFunctionArgument,
+                };
                 if !matches!(value.program_type(), ProgramType::Parameter(_)) {
                     return false;
                 }
