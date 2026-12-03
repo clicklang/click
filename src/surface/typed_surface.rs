@@ -392,6 +392,9 @@ pub(crate) enum SurfaceTerm {
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
     Untyped(SyntaxTerm),
+    /// A term elaboration refused, with the reason; lowering reports it
+    /// where it reaches the term.
+    Refused { message: String },
 }
 
 /// An arm of a typed `match`: the variant it matches, the names it binds

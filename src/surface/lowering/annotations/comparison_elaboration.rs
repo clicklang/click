@@ -816,6 +816,8 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_expression_to_spec(syntax, environment)
             }
+            // Elaboration refused the term: report its reason.
+            SurfaceTerm::Refused { message } => Err(message.clone()),
             SurfaceTerm::Old { operand } => {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
@@ -1325,6 +1327,8 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_integer_to_spec(syntax, environment)
             }
+            // Elaboration refused the term: report its reason.
+            SurfaceTerm::Refused { message } => Err(message.clone()),
             // As the Syntax lowering reaches a state reference: one unit of
             // integer work, then the operand in that point's context.
             // As the Syntax lowering reaches `to_integer`: one unit of
@@ -1651,6 +1655,10 @@ impl AnnotationLowerer<'_> {
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
     ) -> Result<SpecAlgebraicExpression, String> {
+        // Elaboration refused the term: report its reason.
+        if let SurfaceTerm::Refused { message } = term {
+            return Err(message.clone());
+        }
         // As the Syntax lowering reads an enum program value.
         if let SurfaceTerm::EnumValue { enum_type, value } = term {
             return Ok(SpecAlgebraicExpression {
@@ -2198,6 +2206,8 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_sequence_to_spec(syntax, environment)
             }
+            // Elaboration refused the term: report its reason.
+            SurfaceTerm::Refused { message } => Err(message.clone()),
             _ => unreachable!("a sequence operand elaborates to a sequence form: {term:?}"),
         }
     }
@@ -2586,8 +2596,8 @@ impl Elaborator<'_> {
     /// bitwise operators are native arithmetic, and every other construct
     /// stays `Untyped`. A `-` is a backward pointer step when its left
     /// operand is a pointer with an element width and its right is not, as
-    /// lowering decides; a `-` that lowering would refuse as an untyped
-    /// pointer step stays `Untyped`, so lowering refuses it as before. A `+`
+    /// lowering decides. An access through a pointer with no pointee type
+    /// is refused with the reason lowering reports. A `+`
     /// is elaborated by `native_addition`.
     pub(super) fn native_surface_term(
         &self,
@@ -2600,12 +2610,12 @@ impl Elaborator<'_> {
         match lambdas::reduce_head(&term) {
             Ok(Some(reduced)) => return self.native_surface_term(reduced, typing),
             Ok(None) => {}
-            Err(_) => return SurfaceTerm::Untyped(term),
+            Err(message) => return SurfaceTerm::Refused { message },
         }
-        if matches!(term, SyntaxTerm::Subtract(..))
-            && self.refuse_untyped_pointer_access(&term, typing).is_err()
-        {
-            return SurfaceTerm::Untyped(term);
+        // An access through a pointer with no pointee type is refused, as
+        // lowering refuses it before reading the term.
+        if let Err(message) = self.refuse_untyped_pointer_access(&term, typing) {
+            return SurfaceTerm::Refused { message };
         }
         if matches!(term, SyntaxTerm::Add(..)) {
             return self.native_addition(term, typing);
@@ -2727,7 +2737,6 @@ impl Elaborator<'_> {
             lowered:
                 lowered @ (ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)),
         } = &term
-            && self.refuse_untyped_pointer_access(&term, typing).is_ok()
             && let Ok(expression) = {
                 let values = if typing.contract_result_in_scope() {
                     BTreeMap::from([(
@@ -2790,7 +2799,6 @@ impl Elaborator<'_> {
             operand,
             lowered: ProgramExpression::Load(_),
         } = &term
-            && self.refuse_untyped_pointer_access(&term, typing).is_ok()
             && let Some(value_type) = self.pointee_element_type(operand, typing)
             && let Some(pointer) = self.native_operand(operand, typing)
         {
@@ -3095,15 +3103,8 @@ impl Elaborator<'_> {
                 Err(_) => SurfaceTerm::Untyped(SyntaxTerm::IntegerLiteral(text)),
             },
             // A state reference's operand is typed where it is read, in
-            // that point's scope; one lowering would refuse stays
-            // `Untyped`, so lowering reports it.
+            // that point's scope.
             SyntaxTerm::Old(operand) => {
-                if self
-                    .refuse_untyped_pointer_access(&SyntaxTerm::Old(operand.clone()), typing)
-                    .is_err()
-                {
-                    return SurfaceTerm::Untyped(SyntaxTerm::Old(operand));
-                }
                 // Where the entry has no scope of its own here, the operand
                 // is typed in this one: its names' types do not depend on
                 // the point, and lowering resolves the point itself.
@@ -3124,9 +3125,6 @@ impl Elaborator<'_> {
                     selector,
                     expression,
                 };
-                if self.refuse_untyped_pointer_access(&term, typing).is_err() {
-                    return SurfaceTerm::Untyped(term);
-                }
                 let SyntaxTerm::At {
                     selector,
                     expression,
@@ -4727,8 +4725,9 @@ impl Elaborator<'_> {
     /// The native Surface form of `left + right`, decided as lowering decides
     /// it, with the same checks in the same order:
     ///
-    /// - one lowering refuses as an untyped pointer step, or reads as a chain
-    ///   of literal additions to a non-pointer base, stays `Untyped`;
+    /// - one lowering reads as a chain of literal additions to a
+    ///   non-pointer base stays `Untyped` (an untyped pointer step is
+    ///   refused before this, by `native_surface_term`);
     /// - a call result's pointer element width on either side, then a
     ///   pointer element width on the left, then on the right, makes a
     ///   forward pointer step from that side;
@@ -4742,9 +4741,6 @@ impl Elaborator<'_> {
         let SyntaxTerm::Add(left, right) = &term else {
             unreachable!("native_addition elaborates an addition");
         };
-        if self.refuse_untyped_pointer_access(&term, typing).is_err() {
-            return SurfaceTerm::Untyped(term);
-        }
         // The literal chain `base + 1 + 2 + ...` lowering reads iteratively.
         let mut literals = 0;
         let mut base = &term;

@@ -284,22 +284,25 @@ fn connectives_elaborate_around_each_comparison_and_a_refused_one_carries_its_re
 }
 
 #[test]
-fn a_step_through_an_untyped_pointer_parameter_stays_untyped_for_lowering_to_refuse() {
+fn a_step_through_an_untyped_pointer_parameter_is_refused_with_its_reason() {
     // Elaboration refuses `p - 1` for a `Pointer` `p` from its declared type
-    // alone: the step has no pointee type, so it stays `Untyped` and lowering
-    // reports the refusal where it reaches it.
+    // alone: the step has no pointee type, so it is `Refused` with the reason
+    // lowering reports where it reaches it.
     let declared = Declared {
         binders: vec![],
         c_parameters: vec![("p", ProgramType::Pointer)],
     };
     let step = SyntaxTerm::Subtract(Box::new(c_variable("p")), Box::new(literal("1")));
     let Ok(SurfaceProposition::Comparison { kind, left, .. }) =
-        declared.elaborate_comparison(step.clone(), ComparisonOperator::Equal, c_variable("p"))
+        declared.elaborate_comparison(step, ComparisonOperator::Equal, c_variable("p"))
     else {
         panic!("a pointer comparison elaborates to a comparison");
     };
     assert_eq!(kind, ComparisonKind::Native);
-    assert_eq!(left, SurfaceTerm::Untyped(step));
+    let SurfaceTerm::Refused { message } = left else {
+        panic!("the untyped pointer step is refused: {left:?}");
+    };
+    assert!(message.contains("has no pointee type"), "{message}");
 }
 
 #[test]
