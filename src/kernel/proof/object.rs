@@ -256,7 +256,7 @@ pub(crate) enum PropositionCloseError {
     /// first one that no fact supplies.
     UnavailableSide(Proposition),
     ExpectedFiniteUniversal,
-    MissingFiniteInstance,
+    MissingFiniteInstance(Proposition),
     /// An explicit premise of a guarded induction application is not held.
     InductionPremiseUnavailable(Proposition),
     InstantiateQuantifiedUnavailable,
@@ -1613,8 +1613,12 @@ impl<L: Clone, P: Clone, S: Clone, E: Clone>
         for (_, instance) in instances {
             // The structural instance check, not the general prover: an
             // instance that is itself quantified is a further proof step.
-            if !super::fact_reasoning::enumerated_instance_is_discharged(&instance, facts) {
-                return Err(PropositionCloseError::MissingFiniteInstance);
+            if let Some(missing) =
+                super::fact_reasoning::missing_enumerated_obligation(&instance, facts)
+            {
+                return Err(PropositionCloseError::MissingFiniteInstance(
+                    missing.clone(),
+                ));
             }
         }
         Ok(self.closed_focused())

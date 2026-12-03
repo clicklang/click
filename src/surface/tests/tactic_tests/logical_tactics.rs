@@ -2552,7 +2552,7 @@ fn enumerate_requires_each_in_range_instance_as_an_available_fact() {
     assert!(
         error
             .message()
-            .contains("`enumerate` requires each in-range instance as an exact available fact"),
+            .contains("`enumerate()` could not prove `0 <= x`"),
         "unexpected error: {}",
         error.message()
     );
