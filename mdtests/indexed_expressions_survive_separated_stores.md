@@ -80,6 +80,22 @@ void keep_positive_flag(int32 p[], int32 i, int32 j, int32 n) {
         apply(separation::separate_restrict(memory(p[i..i + 1]), memory(p[j..j + 1]), memory((p + i)[0..1]), memory(p[j..j + 1])));
     }
     step() by { close(); }
+    have separate(statement(0).footprint, memory(p[j..j + 1])) by {
+        deduce(at(statement(0).entry, separate(memory((p + i)[0..1]), memory(p[j..j + 1]))));
+    }
+    have contains(memory(p[j..j + 1]), memory(p[j])) by {
+        apply(separation::contains_element(p, j, j + 1, j));
+    }
+    have contains(statement(0).footprint, statement(0).footprint) by {
+        apply(separation::contains_refl(statement(0).footprint));
+    }
+    have separate(statement(0).footprint, memory(p[j])) by {
+        apply(separation::separate_restrict(statement(0).footprint, memory(p[j..j + 1]),
+            statement(0).footprint, memory(p[j])));
+    }
+    have p[j] == old(p[j]) by {
+        preserve(memory(p[j]), statement(0));
+    }
     have (if p[j] > 0 { 1 } else { 0 }) == 1 by close();
 }
 
@@ -142,6 +158,22 @@ void keep_reversed_condition(int32 p[], int32 i, int32 j, int32 n) {
         apply(separation::separate_restrict(memory(p[i..i + 1]), memory(p[j..j + 1]), memory((p + i)[0..1]), memory(p[j..j + 1])));
     }
     step() by { close(); }
+    have separate(statement(0).footprint, memory(p[j..j + 1])) by {
+        deduce(at(statement(0).entry, separate(memory((p + i)[0..1]), memory(p[j..j + 1]))));
+    }
+    have contains(memory(p[j..j + 1]), memory(p[j])) by {
+        apply(separation::contains_element(p, j, j + 1, j));
+    }
+    have contains(statement(0).footprint, statement(0).footprint) by {
+        apply(separation::contains_refl(statement(0).footprint));
+    }
+    have separate(statement(0).footprint, memory(p[j])) by {
+        apply(separation::separate_restrict(statement(0).footprint, memory(p[j..j + 1]),
+            statement(0).footprint, memory(p[j])));
+    }
+    have p[j] == old(p[j]) by {
+        preserve(memory(p[j]), statement(0));
+    }
     have (if 0 < p[j] { 1 } else { 0 }) == 1 by close();
 }
 ```
