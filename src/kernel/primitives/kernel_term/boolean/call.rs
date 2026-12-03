@@ -18,7 +18,7 @@ impl KernelTermImport {
     }
 
     pub(crate) fn boolean_call(&mut self, application: &SharedPureApplication) -> KernelTerm {
-        let arguments = (0..application.arguments().len())
+        let arguments = (0..application.arity())
             .map(|index| {
                 // A stored field preserves the producer's exact descriptor,
                 // including the distinction between boxed and shared words.
@@ -99,7 +99,7 @@ impl KernelTerm {
         let application = &first.application;
         (first.index == 0
             && name == application.name()
-            && arguments.len() == application.arguments().len()
+            && arguments.len() == application.arity()
             && slots.enumerate().all(|(index, slot)| {
                 slot.is_some_and(|slot| {
                     slot.index == index + 1
@@ -390,6 +390,57 @@ mod tests {
                 true
             )));
         }
+    }
+
+    #[test]
+    fn exact_boolean_call_arguments_borrow_the_machine_carrier_and_read() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let cell = Address::symbolic(Variable(999_408));
+        let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
+        let work = [2, 256].map(|arity| {
+            let sibling = OldMachineTerm::PureFunctionApplication {
+                name: "large_word".into(),
+                arguments: vec![OldMachineTerm::var(Variable(999_409)); arity],
+            };
+            let application = SharedPureApplication::intern(
+                "read_guard".into(),
+                vec![
+                    PureFunctionArgument::Value(ProgramValue::UInt16(read.clone())),
+                    PureFunctionArgument::Value(ProgramValue::Int32(sibling)),
+                ],
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let (argument, work) = crate::instrumentation::measure_deterministic_work(|| {
+                KernelTerm::written_call_argument(&application, 0)
+            });
+            assert_eq!(argument.ty(), &KernelType::Program(ProgramType::UInt16));
+            let read = argument
+                .written_machine_slot()
+                .unwrap()
+                .producer_root()
+                .unwrap();
+            assert!(MachineOperandView::Shared(&read).reads_written_cell(
+                &point,
+                cell.shared(),
+                LoadKind::UInt16
+            ));
+            let guarded = KernelTermImport::for_exact_field_inputs().boolean_call(&application);
+            assert_eq!(&guarded.children()[0], &argument);
+            assert_eq!(
+                guarded.written_boolean_application().unwrap().payload_id(),
+                application.payload_id()
+            );
+            assert!(!application.has_written_scalar_argument_output(0));
+            assert!(!application.has_written_scalar_argument_output(1));
+            assert!(!application.has_native_call_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            work
+        });
+        assert_eq!(work[0], work[1]);
     }
 
     #[test]

@@ -152,10 +152,6 @@ pub(super) struct TraceStep {
     /// Cached cells this step's stores dropped, each beside the cell it
     /// wrote, with the index disequality the store reads to keep one.
     pub forgotten_cells: Vec<TraceForgottenCell>,
-    /// Read-history walks this step made that stopped without reaching the
-    /// value: at the one transition a read follows, or at one not shown
-    /// separate.
-    pub history_stops: Vec<crate::kernel::TransportCellWalkDiagnostic>,
 }
 
 /// A cached cell a checked step's store dropped. Read from the step's own
@@ -1174,20 +1170,6 @@ fn append_path(
                     )
                 ));
             }
-            for walk in &step.history_stops {
-                detail.push_str(&format!(
-                    "\n{detail_indent}{}",
-                    trace_text(
-                        &format!(
-                            "read history stopped after crossing {} recorded transition{} (a read follows at most one): {}",
-                            walk.crossed,
-                            if walk.crossed == 1 { "" } else { "s" },
-                            render::render_transport_cell_walk(walk, labels)
-                        ),
-                        480
-                    )
-                ));
-            }
             for resource in &step.resources {
                 let change = match (resource.before, resource.after) {
                     (0, 1) => format!("resource gained: {}", resource.description),
@@ -1698,7 +1680,6 @@ mod tests {
                     origin: None,
                     chosen: None,
                     forgotten_cells: Vec::new(),
-                    history_stops: Vec::new(),
                 },
             );
             let mut labels = MemoryStateLabels::default();
@@ -1779,7 +1760,6 @@ mod tests {
                 origin: None,
                 chosen: None,
                 forgotten_cells: Vec::new(),
-                history_stops: Vec::new(),
             };
             record(1, step("\n    source tactic 0: step".into()));
             record(3, step("\n    have body tactic 0: normalize".into()));
@@ -1880,7 +1860,6 @@ mod tests {
                 origin: None,
                 chosen: None,
                 forgotten_cells: Vec::new(),
-                history_stops: Vec::new(),
             };
             record(2, step("then step"));
             record(3, step("else step"));
@@ -2002,7 +1981,6 @@ mod tests {
                     origin: None,
                     chosen: None,
                     forgotten_cells: Vec::new(),
-                    history_stops: Vec::new(),
                 },
             );
             record(
@@ -2023,7 +2001,6 @@ mod tests {
                     origin: None,
                     chosen: None,
                     forgotten_cells: Vec::new(),
-                    history_stops: Vec::new(),
                 },
             );
             record_body(
@@ -2097,7 +2074,6 @@ mod tests {
                 origin: None,
                 chosen: None,
                 forgotten_cells: Vec::new(),
-                history_stops: Vec::new(),
             };
             record(
                 1,

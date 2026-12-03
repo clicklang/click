@@ -232,13 +232,12 @@ impl CheckedEqualityRewrite {
 /// snapshot. This comparison reads only the two operands and the selected
 /// store receipt. It never changes the observed value or walks history.
 fn same_comparison_with_named_store_reads(left: &Proposition, right: &Proposition) -> bool {
-    fn same_operand(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
-        left == right
-            || matches!((left, right),
-                (OldMachineTerm::MemoryLoad(detached, address, kind),
-                 OldMachineTerm::MemoryLoad(named, named_address, named_kind))
-                    if kind == named_kind && address.address() == named_address.address()
-                        && named.names_detached_store_read(detached, address, *kind))
+    fn same_operand(left: MachineOperandView<'_>, right: MachineOperandView<'_>) -> bool {
+        crate::kernel::machine_operand_syntax_cmp(left, right).is_eq()
+            || matches!((left.written_read_parts(), right.written_read_parts()),
+                (Some((detached, address, kind)), Some((named, named_address, named_kind)))
+                    if kind == named_kind && address == named_address
+                        && named.names_detached_store_read(detached, address, kind))
     }
 
     let (Proposition::ConditionIs(left, truth), Proposition::ConditionIs(right, other_truth)) =
@@ -256,12 +255,10 @@ fn same_comparison_with_named_store_reads(left: &Proposition, right: &Propositio
         return false;
     };
     (format, relation) == (other_format, other_relation)
-        && left.into_iter().zip(right).all(|(left, right)| {
-            same_operand(
-                &left.written_predicate_operand(),
-                &right.written_predicate_operand(),
-            )
-        })
+        && left
+            .into_iter()
+            .zip(right)
+            .all(|(left, right)| same_operand(left, right))
 }
 
 impl PureFactStore {
@@ -843,7 +840,6 @@ fn rewrite_through_load_variable(
     // Without a live origin, keep the variable's defining state.
     let (point, pointer) = crate::kernel::eval::registered_load_origin_point_for_variable(variable)
         .or_else(|| crate::kernel::eval::registered_load_point_for_variable(variable))?;
-    let memory = point.shared_memory().clone();
     let kind = crate::kernel::registered_load_kind_for_variable(variable)?;
     let rewritten = rewrite_pointer(&pointer);
     if rewritten == pointer {
@@ -854,12 +850,11 @@ fn rewrite_through_load_variable(
     // int32 read defaults to the eight-byte legacy pointer footprint. That
     // makes rewrite/replay depend on which reads smart search tried first.
     let bytes = crate::kernel::registered_load_bytes_for_variable(variable)?;
-    crate::kernel::eval::record_load_access_width(memory.memory(), &rewritten, bytes);
+    crate::kernel::eval::record_load_access_width(&rewritten, bytes);
     // The read at the rewritten address is named as lowering names it: by
     // its version, never by a value its cell holds, so the rewritten goal
     // is the one writing the new address gives (`a[j]` to `a[i]`, not to
     // what `a[i]` stores).
-    // `memory` is `point`'s own state, so the read is named at `point`.
     Some(crate::kernel::canonical_form_of_load_at(
         &point, rewritten, kind,
     ))
@@ -2938,7 +2933,7 @@ mod tests {
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(73_002)), 4),
             );
             let address = base.offset_by_int32_elements(index.clone());
-            crate::kernel::eval::record_load_access_width(memory.memory(), &address, bytes);
+            crate::kernel::eval::record_load_access_width(&address, bytes);
             let read = canonical_form_of_load(memory.clone(), address, LoadKind::Int32);
             let goal = Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(read, 7u32.into()),
@@ -2987,7 +2982,7 @@ mod tests {
                     &site,
                     bytes,
                 )),
-                None => crate::kernel::Load::at(site, &from).address(),
+                None => crate::kernel::Load::at(site.for_exact_read(), &from).address(),
             };
             let moved = rewrite_through_loaded_address_base(
                 &input,
@@ -4671,6 +4666,50 @@ mod tests {
             costs.windows(2).all(|pair| pair[1] <= 4 * pair[0]),
             "{costs:?}"
         );
+    }
+
+    #[test]
+    fn comparison_replay_checks_the_written_machine_choice_without_export() {
+        use crate::kernel::{KernelTermExport, KernelType, MachineCastSpelling as Cast};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let flag = KernelTerm::variable(KernelType::Bool, Variable(931_820));
+        let value =
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(931_821));
+        let yes = KernelTerm::machine_cast_shared(
+            Cast::Int64From32,
+            MachineIntegerType::Int32,
+            format,
+            value.clone(),
+        );
+        let no = KernelTerm::machine_cast_shared(
+            Cast::Generic,
+            MachineIntegerType::Int32,
+            format,
+            value,
+        );
+        let choice = KernelTerm::machine_if_shared(format, [flag.clone(), yes.clone(), no.clone()]);
+        let wrong = KernelTerm::machine_if_shared(format, [flag, no, yes]);
+        let native = KernelTermExport::machine(&choice).unwrap();
+        let literal = OldMachineTerm::int64_constant(24);
+        let proposition = |operand| {
+            Proposition::condition_is(
+                StoredConditionTerm::written_machine_comparison(
+                    format,
+                    CompareRelation::LessEqual,
+                    [operand, MachineOperandView::Old(&literal)],
+                ),
+                true,
+            )
+        };
+        let written = proposition(MachineOperandView::Old(&native));
+        let retained = proposition(MachineOperandView::Shared(&choice));
+        let other = proposition(MachineOperandView::Shared(&wrong));
+        let exports = KernelTermExport::machine_export_count();
+        assert!(same_comparison_with_named_store_reads(&written, &retained));
+        assert!(same_comparison_with_named_store_reads(&retained, &written));
+        assert!(!same_comparison_with_named_store_reads(&written, &other));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

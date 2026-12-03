@@ -1617,24 +1617,26 @@ pub(super) fn evaluate_native_expression_paths(
             paths
         }
         ProgramExpression::Subobject { pointer, width } => {
-            evaluate_program_expression_paths(state, pointer, assumptions, budget)?
+            evaluate_expression_value_paths(state, pointer, assumptions, budget)?
                 .into_iter()
                 .flat_map(|path| match path.outcome {
-                    ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => subobject_paths(
-                        pointer,
-                        *width,
-                        path.facts,
-                        path.obligations,
-                        assumptions,
-                        state.resources(),
-                    ),
+                    ExpressionOutcome::Value(ref value) if let Some(pointer) = value.pointer() => {
+                        subobject_paths(
+                            pointer.clone(),
+                            *width,
+                            path.facts,
+                            path.obligations,
+                            assumptions,
+                            state.resources(),
+                        )
+                    }
                     ExpressionOutcome::Value(_) => vec![ExpressionPath {
                         outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
                         facts: path.facts,
                         obligations: path.obligations,
                     }],
                     outcome => vec![ExpressionPath {
-                        outcome,
+                        outcome: outcome.map_value(|_| unreachable!("handled value path")),
                         facts: path.facts,
                         obligations: path.obligations,
                     }],
@@ -1642,13 +1644,13 @@ pub(super) fn evaluate_native_expression_paths(
                 .collect()
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
-            evaluate_program_expression_paths(state, pointer, assumptions, budget)?
+            evaluate_expression_value_paths(state, pointer, assumptions, budget)?
                 .into_iter()
                 .flat_map(|path| match path.outcome {
-                    ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => {
+                    ExpressionOutcome::Value(ref value) if let Some(pointer) = value.pointer() => {
                         pointer_offset_by_bytes_paths(
                             state,
-                            pointer,
+                            pointer.clone(),
                             *bytes,
                             path.facts,
                             path.obligations,
@@ -1660,13 +1662,8 @@ pub(super) fn evaluate_native_expression_paths(
                         facts: path.facts,
                         obligations: path.obligations,
                     }],
-                    ExpressionOutcome::UndefinedBehavior(error) => vec![ExpressionPath {
-                        outcome: ExpressionOutcome::UndefinedBehavior(error),
-                        facts: path.facts,
-                        obligations: path.obligations,
-                    }],
-                    ExpressionOutcome::RuntimeError(error) => vec![ExpressionPath {
-                        outcome: ExpressionOutcome::RuntimeError(error),
+                    outcome => vec![ExpressionPath {
+                        outcome: outcome.map_value(|_| unreachable!("handled value path")),
                         facts: path.facts,
                         obligations: path.obligations,
                     }],
@@ -1872,38 +1869,21 @@ pub(super) fn evaluate_native_expression_paths(
             }
             paths
         }
-        // An inline array field is an lvalue whose value is not represented by
-        // ProgramValue. In an expression context it undergoes C's array-to-pointer
-        // conversion, so evaluate the field's address rather than attempting
-        // to load an aggregate value.
         ProgramExpression::TypedLoad {
             pointer,
-            value_type:
-                ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::Int8Array(_)
-                | ProgramType::Int16Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_)
-                | ProgramType::PointerArray(_, _),
+            value_type,
             ..
-        } => {
-            let target_type = program_expression_pointee_type(state, expression)
-                .and_then(ProgramType::pointer_to)
-                .expect("supported array field has an element pointer type");
-            let mut paths = evaluate_program_expression_paths(state, pointer, assumptions, budget)?;
-            for path in &mut paths {
-                if let ExpressionOutcome::Value(value) = &mut path.outcome {
-                    *value = value.clone().retag_pointer(target_type);
-                }
-            }
-            paths
+        } if let Some(element_type) = value_type.array_element_type() => {
+            super::retained_expression::inline_array_address_paths(
+                state,
+                pointer,
+                element_type,
+                assumptions,
+                budget,
+            )?
+            .into_iter()
+            .map(ExpressionPath::into_native)
+            .collect()
         }
         ProgramExpression::Load(_)
         | ProgramExpression::TypedLoad { .. }
@@ -1944,7 +1924,7 @@ fn evaluate_bool_value_paths(
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     let paths = {
         let _condition_values = ConditionValueScope::enter();
-        evaluate_program_expression_paths(state, expression, assumptions, budget)?
+        evaluate_expression_value_paths(state, expression, assumptions, budget)?
     };
     // A Rust comparison whose operands are written without a cast compares
     // values of one type; at 8 or 16 bits it is native at that type, so the
@@ -1966,23 +1946,22 @@ fn evaluate_bool_value_paths(
         .into_iter()
         .map(|path| ExpressionPath {
             outcome: match path.outcome {
-                ExpressionOutcome::Value(value) => {
-                    crate::kernel::StoredConditionTerm::nonzero_test(&value)
-                        .map(|condition| {
-                            if native_comparison
-                                && let Some(narrow) = condition.native_narrow_comparison()
-                            {
-                                return narrow;
-                            }
-                            condition
-                        })
-                        .map(ProgramValue::of_stored_bool)
-                        .map(ExpressionOutcome::Value)
-                        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch))
-                }
-                outcome => outcome,
+                ExpressionOutcome::Value(value) => retained_program_nonzero_test(&value)
+                    .map(|condition| {
+                        if native_comparison
+                            && let Some(narrow) = condition.native_narrow_comparison()
+                        {
+                            return narrow;
+                        }
+                        condition
+                    })
+                    .map(ProgramValue::of_stored_bool)
+                    .map(ExpressionOutcome::Value)
+                    .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)),
+                outcome => outcome.map_value(|_| unreachable!("handled value path")),
             },
-            ..path
+            facts: path.facts,
+            obligations: path.obligations,
         })
         .collect())
 }
@@ -2920,20 +2899,22 @@ fn evaluate_program_slice_component_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     Ok(
-        evaluate_program_expression_paths(state, slice, assumptions, budget)?
+        evaluate_expression_value_paths(state, slice, assumptions, budget)?
             .into_iter()
-            .map(|mut path| {
-                if let ExpressionOutcome::Value(value) = &path.outcome {
-                    path.outcome = match value {
-                        ProgramValue::Pointer(slice) if slice.is_wide() => {
+            .map(|path| ExpressionPath {
+                outcome: match path.outcome {
+                    ExpressionOutcome::Value(value) => match value.pointer() {
+                        Some(slice) if slice.is_wide() => {
                             ExpressionOutcome::Value(component(slice))
                         }
                         _ => ExpressionOutcome::RuntimeError(RuntimeError::SliceTypeMismatch {
                             operation,
                         }),
-                    };
-                }
-                path
+                    },
+                    outcome => outcome.map_value(|_| unreachable!("handled value path")),
+                },
+                facts: path.facts,
+                obligations: path.obligations,
             })
             .collect(),
     )
@@ -3533,32 +3514,50 @@ fn record_call_output_read(
     else {
         return;
     };
-    let value = value.native();
-    let value = value.numeric_value();
-    if !LoadKind::of_value(value).is_some_and(|value_kind| kind.reads_word_of(value_kind)) {
-        return;
-    }
-    let Some(bits) = crate::kernel::spec::program_value_bitvector_term(value) else {
-        return;
-    };
-    let read = scalar_read_for_exact_cell_at(&version, pointer, kind, kind.byte_width());
-    if bits == read {
-        return;
-    }
-    let comparison = if matches!(
-        format,
-        MachineIntegerType::Int128 | MachineIntegerType::UInt128
-    ) {
-        let Some(comparison) = wide_integer_comparison_condition(
-            ComparisonOperator::Equal,
-            &format.value_from_term(read),
-            value,
-        ) else {
+    let exact_read = || scalar_read_for_exact_cell_at(&version, pointer, kind, kind.byte_width());
+    let comparison = if let Some((carrier, operand @ MachineOperandView::Shared(_))) =
+        value.written_machine()
+        && format.format().bits() <= 64
+    {
+        if !LoadKind::of_type(carrier.program_type())
+            .is_some_and(|value_kind| kind.reads_word_of(value_kind))
+        {
+            return;
+        }
+        let read = exact_read();
+        if operand.read_kind().is_some() && value.matches_written_integer(&read) {
+            return;
+        }
+        StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::Equal,
+            [MachineOperandView::Old(&read), operand],
+        )
+    } else {
+        let value = value.native();
+        let value = value.numeric_value();
+        if !LoadKind::of_value(value).is_some_and(|value_kind| kind.reads_word_of(value_kind)) {
+            return;
+        }
+        let Some(bits) = crate::kernel::spec::program_value_bitvector_input(value) else {
             return;
         };
-        comparison
-    } else {
-        StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits)
+        let read = exact_read();
+        if *bits == read {
+            return;
+        }
+        if format.format().bits() == 128 {
+            let Some(comparison) = wide_integer_comparison_condition(
+                ComparisonOperator::Equal,
+                &format.value_from_term(read),
+                value,
+            ) else {
+                return;
+            };
+            comparison
+        } else {
+            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits.clone())
+        }
     };
     facts.push(ExecutionPureFact {
         logical_read_equation: true,
@@ -4261,22 +4260,9 @@ pub(in crate::kernel) fn program_expression_pointee_type(
         | ProgramExpression::Subobject { pointer, .. } => {
             program_expression_pointee_type(state, pointer)
         }
-        ProgramExpression::TypedLoad { value_type, .. } => match value_type {
-            ProgramType::Int32Array(_) => Some(ProgramType::Int32),
-            ProgramType::UInt8Array(_) => Some(ProgramType::UInt8),
-            ProgramType::Int8Array(_) => Some(ProgramType::Int8),
-            ProgramType::Int16Array(_) => Some(ProgramType::Int16),
-            ProgramType::UInt16Array(_) => Some(ProgramType::UInt16),
-            ProgramType::UInt32Array(_) => Some(ProgramType::UInt32),
-            ProgramType::Int64Array(_) => Some(ProgramType::Int64),
-            ProgramType::Int128Array(_) => Some(ProgramType::Int128),
-            ProgramType::UInt64Array(_) => Some(ProgramType::UInt64),
-            ProgramType::UInt128Array(_) => Some(ProgramType::UInt128),
-            ProgramType::Float32Array(_) => Some(ProgramType::Float32),
-            ProgramType::Float64Array(_) => Some(ProgramType::Float64),
-            ProgramType::PointerArray(element, _) => Some(element.pointer_type()),
-            value_type => value_type.pointee_type(),
-        },
+        ProgramExpression::TypedLoad { value_type, .. } => value_type
+            .array_element_type()
+            .or_else(|| value_type.pointee_type()),
         ProgramExpression::Add(left, right) => program_expression_pointee_type(state, left)
             .or_else(|| program_expression_pointee_type(state, right)),
         ProgramExpression::Subtract(left, _) => program_expression_pointee_type(state, left),

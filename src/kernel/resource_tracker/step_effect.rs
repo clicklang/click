@@ -341,7 +341,7 @@ fn cell_effect(
                 return unknown();
             };
             match seeded_cell_effect(step, pointer, bytes, evidence) {
-                SeededCellEffect::Written(..) => StepEffect::Affected,
+                SeededCellEffect::Written => StepEffect::Affected,
                 SeededCellEffect::Separate(mut hops)
                     if hops.len() == 1
                         && matches!(
@@ -818,8 +818,7 @@ fn store_cell_effect(
 }
 
 /// Whether a write's address is provably the read's own address: the first
-/// rung of the `Store` arm of [`cell_effect`], and the address half of
-/// [`super::cell_source::write_supplies_read`]. Overlapping bytes are a
+/// rung of the `Store` arm of [`cell_effect`]. Overlapping bytes are a
 /// different, weaker fact — a store can reach a read without starting where
 /// it starts.
 pub(in crate::kernel) fn write_is_at_read_address(
@@ -845,9 +844,8 @@ pub(in crate::kernel) fn write_is_at_read_address(
 /// What a `CellsSeeded` edge does to one cell.
 #[derive(Debug)]
 pub(in crate::kernel) enum SeededCellEffect {
-    /// One of its stores writes the cell: the store's pointer, and the value
-    /// the walk reads.
-    Written(Address, ProgramValue),
+    /// One of its stores writes the cell.
+    Written,
     /// Every store it stands for is separate from the cell, in the order a
     /// walk meets them.
     Separate(Vec<MemoryDagHopJustification>),
@@ -894,7 +892,7 @@ pub(in crate::kernel) fn seeded_cell_effect(
                 .rev()
                 .find(|index| !run.holes().contains(*index))
             {
-                Some(index) => SeededCellEffect::Written(run.slot_pointer(index), run.value(index)),
+                Some(_) => SeededCellEffect::Written,
                 None => SeededCellEffect::Separate(vec![
                     MemoryDagHopJustification::SeededStoresMissedByShift,
                 ]),
@@ -940,17 +938,15 @@ fn seeded_cell_effect_store_by_store(
     let mut hops = Vec::new();
     for index in run.live_indexes_newest_first() {
         crate::instrumentation::record_deterministic_work(1);
-        let write = run.slot_pointer(index);
-        let value = run.value(index);
         match store_cell_effect(
             step,
-            &write,
-            value.byte_width(),
+            &run.slot_pointer(index),
+            run.value(index).byte_width(),
             pointer,
             bytes.into(),
             evidence,
         ) {
-            StepEffect::Affected => return SeededCellEffect::Written(write, value),
+            StepEffect::Affected => return SeededCellEffect::Written,
             StepEffect::Separate(Separation::Cell(justification)) => hops.push(justification),
             StepEffect::Separate(_) | StepEffect::NotShownSeparate(_) => {
                 return SeededCellEffect::NotShownSeparate;

@@ -2726,8 +2726,9 @@ fn collect_equality_atoms(
         if relation == CompareRelation::Equal
             && (format.format().bits() <= 32 || format == MachineIntegerType::Int64)
         {
+            let mut seen = BTreeSet::new();
             for operand in operands {
-                collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
+                collect_predicate_word_atoms(operand, atoms, &mut seen);
             }
         }
         return;
@@ -3099,6 +3100,19 @@ fn collect_condition_bitvector_atoms(
     condition: BooleanOperandView<'_>,
     atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
 ) {
+    collect_condition_atoms(condition, atoms, &mut BTreeSet::new());
+}
+
+fn collect_condition_atoms(
+    condition: BooleanOperandView<'_>,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+) {
+    if let BooleanOperandView::Shared(root) = condition
+        && !seen.insert(root.id())
+    {
+        return;
+    }
     condition.for_each_dependency_leaf(|leaf| {
         if let Some((_, operands)) =
             crate::kernel::machine_integer::comparison::written_integer_comparison(leaf)
@@ -3106,7 +3120,7 @@ fn collect_condition_bitvector_atoms(
             collect_integer_comparison_atoms(operands.each_ref(), atoms);
         } else if let Some((_, operands)) = leaf.machine_arguments() {
             for operand in operands {
-                collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
+                collect_predicate_word_atoms(operand, atoms, seen);
             }
         } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
@@ -3125,6 +3139,51 @@ fn collect_condition_bitvector_atoms(
             pair.with_written(|pair| collect_written_predicate_atoms(pair, atoms));
         }
     });
+}
+
+/// Collect the same visible atoms as the written comparison walk. Stored
+/// conditionals and conversions lend their inputs, and shared arithmetic
+/// surrounding them is visited once per producer.
+fn collect_predicate_word_atoms(
+    operand: MachineOperandView<'_>,
+    atoms: &mut BTreeSet<BitvectorEqualityAtomKey>,
+    seen: &mut BTreeSet<u64>,
+) {
+    let mut pending = vec![operand];
+    while let Some(operand) = pending.pop() {
+        let MachineOperandView::Shared(root) = operand else {
+            collect_bitvector_atoms(&operand.written_predicate_operand(), atoms);
+            continue;
+        };
+        if !seen.insert(root.id()) {
+            continue;
+        }
+        if crate::instrumentation::deadline_exceeded_with_work(1) {
+            return;
+        }
+        match root.node() {
+            KernelTermNode::MachineIf {
+                arguments: [guard, yes, no],
+            } => {
+                collect_condition_atoms(BooleanOperandView::Shared(guard), atoms, seen);
+                pending.extend([no, yes].map(MachineOperandView::Shared));
+            }
+            KernelTermNode::BoolCast { operand, .. } => {
+                collect_condition_atoms(BooleanOperandView::Shared(operand), atoms, seen);
+            }
+            KernelTermNode::IntegerToMachine { .. } => {
+                // A mathematical conversion is opaque to the word atom index.
+            }
+            KernelTermNode::MachineUnary { operand, .. }
+            | KernelTermNode::MachineCast { operand, .. } => {
+                pending.push(MachineOperandView::Shared(operand));
+            }
+            KernelTermNode::MachineBinary { arguments, .. } => {
+                pending.extend(arguments.iter().rev().map(MachineOperandView::Shared));
+            }
+            _ => collect_bitvector_atoms(&operand.written_predicate_operand(), atoms),
+        }
+    }
 }
 
 fn collect_integer_comparison_atoms(

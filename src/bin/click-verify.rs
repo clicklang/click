@@ -2363,9 +2363,9 @@ int32 read_first(int32 m) {
     }
 
     /// The trace shows which index comparison would keep a cached cell
-    /// beside a store, and where a later read runs out of history.
+    /// beside a store.
     #[test]
-    fn trace_shows_a_dropped_cell_and_the_read_history_stop() {
+    fn trace_shows_a_dropped_cell_beside_a_store() {
         let (root, path) = temporary_project(
             "store-forget-trace",
             HEAP_READ_C,
@@ -2405,7 +2405,7 @@ int32 read_first(int32 m) {
         let (_, trace) = report
             .split_once("proof trace (checked tactics and branch facts):")
             .unwrap_or_else(|| panic!("missing proof trace: {report}"));
-        let (store, read) = trace
+        let (store, _) = trace
             .split_once("steps through: r = q[0]")
             .unwrap_or_else(|| panic!("the read is traced: {trace}"));
         let (_, store) = store
@@ -2417,15 +2417,7 @@ int32 read_first(int32 m) {
             ),
             "{trace}"
         );
-        assert!(
-            read.contains("read history stopped after crossing 0 recorded transitions (a read follows at most one)"),
-            "{trace}"
-        );
         assert!(store.contains("(m-1)"), "{store}");
-        assert!(
-            read.contains("step not proved separate from the queried bytes"),
-            "{read}"
-        );
         fs::remove_dir_all(root).unwrap();
     }
 

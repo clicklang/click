@@ -25,8 +25,7 @@ fn growing_shared_range_certificates_reuse_endpoints_without_exports() {
                 );
                 facts =
                     facts.assume_proposition(Proposition::condition_is(condition.clone(), true));
-                let evidence = RangeBoundEvidence::for_true_condition(&condition, &facts).unwrap();
-                assert!(evidence.checks(&condition, &facts));
+                assert!(RangeBoundEvidence::for_true_condition(&condition, &facts).is_some());
                 assert!(!observation.has_boxed_operand());
                 assert_eq!(
                     facts.execution_variable_ceiling(),

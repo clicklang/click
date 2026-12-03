@@ -484,13 +484,11 @@ fact the store reads to keep it:
 only on the stated fact …``. The fact is the disequality of the two `int32`
 index words; state it before that statement to keep the cell. The trace reads
 this from the step's own memory delta (the cells the two memories differ on,
-at most four pairs listed); the store itself records nothing. A step whose
-read followed memory history and stopped without reaching the value says
-`read history stopped after crossing N recorded transitions (a read follows
-at most one)`, with the walk's address, start and stop memories and reason:
-a read follows one recorded transition, so a value an older store left needs
-an explicit transport or a fact stated before the intervening statement. At
-most four such walks are listed per step.
+at most four pairs listed); the store itself records nothing. A later read
+of the cell compares versions in the touch index and walks no history, so the
+trace prints no history stop for it: carry a value across a store or call the
+index cannot rule out with `preserve(...)`, or state the fact before the
+intervening statement.
 
 When the implicit tail's store search could not prove that disequality, a
 refusal whose goal reads the dropped cell adds a line naming the statement
@@ -529,11 +527,13 @@ checked prefix and the remaining goal and premises after those steps, rather
 than the state at script entry. This includes execution `have` bodies and pure
 theorem scripts.
 
-Written `close()` failures retain a bounded sample of the read-value queries and
-cell walks actually performed during that attempt. Ordinary errors summarize
-up to two observations of each kind and eight available premises; traces show
-up to sixteen observations of each kind, with shared
-memory and address labels, access widths, stopping reasons and query modes.
+Written `close()` failures retain a bounded sample of the read-value queries
+actually performed during that attempt. Load equality reads the touch index and
+records no query, so a failure that only compared loads lists none. Ordinary
+errors summarize up to two observations and eight available premises; traces
+show up to sixteen, each with its read, the producing state, the touch-index
+version the read names and why (`touch-index version: <state>: <reason>`),
+the recovered value and the comparison.
 These records include speculative search queries and are not additional proof
 facts or a claim that one observed stop explains the entire search failure.
 A check with no instrumented memory query says so in its trace. The capture

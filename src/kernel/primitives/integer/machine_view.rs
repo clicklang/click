@@ -589,7 +589,12 @@ impl SharedMachineIntegerTerm {
                 if matches!(
                     term.node(),
                     KernelTermNode::Call { .. } | KernelTermNode::ApplicationCount(_)
-                ) || term.node().written_word_slots().is_some() =>
+                ) || term.node().written_word_slots().is_some()
+                    || matches!(
+                        term.node(),
+                        KernelTermNode::MachineObservationInput { observation, .. }
+                            if observation.written_call_parts().is_some()
+                    ) =>
             {
                 MachineOperandView::Shared(term)
             }
@@ -686,14 +691,67 @@ impl<'a> MachineCallWords<'a> {
 }
 
 pub(crate) struct MachineMatchView<'a> {
-    pub(crate) scrutinee: std::borrow::Cow<'a, AlgebraicTerm>,
-    pub(crate) arms: Vec<MachineMatchArmView<'a>>,
+    pub(crate) scrutinee: &'a AlgebraicTerm,
+    arms: MachineMatchArms<'a>,
 }
+
+#[derive(Clone, Copy)]
+enum MachineMatchArms<'a> {
+    Written(&'a [AlgebraicBitvectorMatchArm]),
+    Shared(&'a KernelMatch),
+}
+
+enum MachineMatchBindings<'a> {
+    Written(&'a [AlgebraicValue]),
+    Shared(&'a KernelMatchArm),
+}
+
 pub(crate) struct MachineMatchArmView<'a> {
     pub(crate) variant: &'a str,
     pub(crate) binding_names: &'a crate::kernel::BindingNames,
-    pub(crate) bindings: std::borrow::Cow<'a, [AlgebraicValue]>,
+    bindings: MachineMatchBindings<'a>,
     pub(crate) body: MachineOperandView<'a>,
+}
+
+impl<'a> MachineMatchArmView<'a> {
+    pub(crate) fn written_bindings(&self) -> Option<std::borrow::Cow<'a, [AlgebraicValue]>> {
+        use std::borrow::Cow;
+        match self.bindings {
+            MachineMatchBindings::Written(bindings) => Some(Cow::Borrowed(bindings)),
+            MachineMatchBindings::Shared(arm) => Some(Cow::Owned(
+                arm.export_bindings(&mut KernelTermExport::default()).ok()?,
+            )),
+        }
+    }
+}
+
+impl<'a> MachineMatchView<'a> {
+    pub(crate) fn arms(&self) -> impl ExactSizeIterator<Item = MachineMatchArmView<'a>> + '_ {
+        let count = match self.arms {
+            MachineMatchArms::Written(arms) => arms.len(),
+            MachineMatchArms::Shared(matched) => matched.arms.len(),
+        };
+        (0..count).map(|index| match self.arms {
+            MachineMatchArms::Written(arms) => {
+                let arm = &arms[index];
+                MachineMatchArmView {
+                    variant: &arm.variant,
+                    binding_names: &arm.binding_names,
+                    bindings: MachineMatchBindings::Written(&arm.bindings),
+                    body: MachineOperandView::Old(&arm.body),
+                }
+            }
+            MachineMatchArms::Shared(matched) => {
+                let arm = &matched.arms[index];
+                MachineMatchArmView {
+                    variant: &arm.variant,
+                    binding_names: &arm.binding_names,
+                    bindings: MachineMatchBindings::Shared(arm),
+                    body: MachineOperandView::Shared(&matched.arguments[index + 1]),
+                }
+            }
+        })
+    }
 }
 
 impl<'a> MachineOperandView<'a> {
@@ -872,6 +930,11 @@ impl<'a> MachineOperandView<'a> {
         alignment.is_power_of_two().then_some((pointer, alignment))
     }
 
+    pub(crate) fn is_match(self) -> bool {
+        matches!(self, Self::Old(OldMachineTerm::AlgebraicMatch { .. }))
+            || matches!(self, Self::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+    }
+
     /// The selected scrutinee alone; equality-premise selection does not need arms.
     pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
         match self {
@@ -899,54 +962,22 @@ impl<'a> MachineOperandView<'a> {
         }
     }
 
-    /// Borrow arm bodies; only the still-native typed descriptors are read.
+    /// Borrow the written arms. A caller can read one body or explicitly
+    /// request its declarations without preparing the other arms.
     pub(crate) fn matched(self) -> Option<MachineMatchView<'a>> {
-        use std::borrow::Cow;
-        match self {
-            Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, arms }) => {
-                Some(MachineMatchView {
-                    scrutinee: Cow::Borrowed(scrutinee),
-                    arms: arms
-                        .iter()
-                        .map(|arm| MachineMatchArmView {
-                            variant: &arm.variant,
-                            binding_names: &arm.binding_names,
-                            bindings: Cow::Borrowed(&arm.bindings),
-                            body: Self::Old(&arm.body),
-                        })
-                        .collect(),
-                })
+        let arms = match self {
+            Self::Old(OldMachineTerm::AlgebraicMatch { arms, .. }) => {
+                MachineMatchArms::Written(arms)
             }
-            Self::Shared(root) => {
-                let KernelTermNode::Match(matched) = root.node() else {
-                    return None;
-                };
-                let mut export = KernelTermExport::default();
-                let PureFunctionArgument::Algebraic(scrutinee) =
-                    export.argument(&matched.arguments[0]).ok()?
-                else {
-                    return None;
-                };
-                let arms = matched
-                    .arms
-                    .iter()
-                    .zip(&matched.arguments[1..])
-                    .map(|(arm, body)| {
-                        Some(MachineMatchArmView {
-                            variant: &arm.variant,
-                            binding_names: &arm.binding_names,
-                            bindings: Cow::Owned(arm.export_bindings(&mut export).ok()?),
-                            body: Self::Shared(body),
-                        })
-                    })
-                    .collect::<Option<Vec<_>>>()?;
-                Some(MachineMatchView {
-                    scrutinee: Cow::Owned(scrutinee),
-                    arms,
-                })
+            Self::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
+                MachineMatchArms::Shared(matched)
             }
-            _ => None,
-        }
+            _ => return None,
+        };
+        Some(MachineMatchView {
+            scrutinee: self.match_scrutinee()?,
+            arms,
+        })
     }
 
     /// The exact written producer of a slice length.

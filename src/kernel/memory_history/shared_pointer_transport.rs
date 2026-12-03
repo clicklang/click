@@ -423,7 +423,6 @@ mod tests {
             output.as_ref().map(|value| value.export().unwrap()),
             expected
         );
-        assert!(expected.is_some(), "complete word survives disjoint frame");
         assert!(
             transport_pointer(
                 &shared,

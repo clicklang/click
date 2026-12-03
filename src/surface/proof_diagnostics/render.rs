@@ -1143,7 +1143,7 @@ fn alphabetic_label(mut index: usize) -> String {
     letters.into_iter().rev().collect()
 }
 
-/// Identify the actual store where an assumption-free history comparison stops.
+/// Identify the step the touch index names as the read's version.
 /// Use report-wide labels even when no source spelling names the address.
 pub(crate) fn render_read_resolution(
     resolution: &crate::kernel::ReadResolutionDiagnostic,
@@ -1165,13 +1165,13 @@ pub(crate) fn render_read_resolution(
         labels,
     );
     let producer = labels.memory_state_name(resolution.producer.memory());
-    let stopped = resolution
-        .stopped_at
+    let version = resolution
+        .version
         .as_ref()
         .map(|memory| labels.memory_state_name(memory.memory()));
     let mut result = format!(
-        "read-resolution check:\n    checked read equality: {query}\n    producer source: {producer}\n    walk stop: {}{}",
-        stopped.map(|at| format!("{at}: ")).unwrap_or_default(),
+        "read-resolution check:\n    checked read equality: {query}\n    producer source: {producer}\n    touch-index version: {}{}",
+        version.map(|at| format!("{at}: ")).unwrap_or_default(),
         resolution.reason
     );
     if let Some(value) = &resolution.recovered {
@@ -1196,20 +1196,6 @@ pub(crate) fn render_read_resolution(
         result.push_str("\n    recovered value: none\n    equality check: not attempted (no complete word recovered)");
     }
     result
-}
-
-pub(crate) fn render_transport_cell_walk(
-    walk: &crate::kernel::TransportCellWalkDiagnostic,
-    labels: &mut MemoryStateLabels,
-) -> String {
-    let _typed = TypedNotationScope::enter();
-    let pointer = labels.pointer_value_name(&walk.pointer);
-    let start = labels.memory_state_name(walk.start.memory());
-    let stop = labels.memory_state_name(walk.stopped_at.memory());
-    format!(
-        "address: {pointer}; width: {} bytes; start: {start}; stop: {stop}: {}; crossed: {} steps; extended bridging: {}; explicit DAG check: {}",
-        walk.bytes, walk.reason, walk.crossed, walk.extended, walk.explicit,
-    )
 }
 
 /// One cell's address as a report names it: its source spelling when the
@@ -2785,9 +2771,9 @@ impl Renderer<'_> {
         }
         if let Some(matched) = operand.matched() {
             self.push("match ");
-            self.algebraic(&matched.scrutinee);
+            self.algebraic(matched.scrutinee);
             self.push(" { ");
-            for (index, arm) in matched.arms.iter().enumerate() {
+            for (index, arm) in matched.arms().enumerate() {
                 if self.truncated {
                     break;
                 }
@@ -4220,6 +4206,70 @@ mod tests {
                 assert!(rendered.contains("truncated"));
             }
         }
+    }
+
+    #[test]
+    fn rendering_machine_match_bodies_skips_the_arm_declarations() {
+        use crate::kernel::{
+            KernelMatch, KernelMatchArm, KernelTerm, KernelTermExport, KernelTermImport,
+            KernelType, ProgramType,
+        };
+
+        let work = [2u64, 256].map(|arity| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let matched = KernelMatch::new(
+                KernelType::Program(ProgramType::Int32),
+                scrutinee,
+                ["Arm", "Later"]
+                    .into_iter()
+                    .zip([7, 9])
+                    .map(|(variant, body)| {
+                        (
+                            KernelMatchArm {
+                                variant: variant.into(),
+                                binding_names: Default::default(),
+                                bindings: (0..arity)
+                                    .map(|index| {
+                                        KernelTerm::variable(
+                                            KernelType::Program(ProgramType::UInt128),
+                                            Variable(1_012_500 + index),
+                                        )
+                                    })
+                                    .collect(),
+                            },
+                            KernelTerm::int32_literal(body),
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap()
+            .into_term();
+            let exports = KernelTermExport::machine_export_count();
+            let mut labels = MemoryStateLabels::ambient();
+            let mut renderer = Renderer {
+                output: String::new(),
+                nodes: 0,
+                depth: 0,
+                truncated: false,
+                labels: &mut labels,
+                bound_names: vec![],
+                trace_facts: false,
+            };
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                renderer.bitvector_operand(MachineOperandView::Shared(&matched));
+            });
+            assert!(renderer.output.starts_with("match "));
+            assert!(
+                renderer.output.ends_with(" { Arm => 7, Later => 9 }"),
+                "{}",
+                renderer.output
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            work
+        });
+        assert_eq!(work[0], work[1]);
     }
 
     #[test]

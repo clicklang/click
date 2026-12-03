@@ -8,8 +8,10 @@ caches nothing, and its havoc drops the entry cell. The havoc edge of `touch`
 still records the caller's flat member `b->v`, because the kept ranges are
 read from the residual ownership (every owned flat member in a block the
 write set may alias, through the per-block owned-memory index), not from the
-cells the havoc found cached. So `solve` names `b->v` across `touch` at its
-value before the call, and `give`'s postcondition carries it back to entry.
+cells the havoc found cached. The proof shows the folded `cells` resource is
+separate from `b->v`, restricts that separation to `touch`'s footprint, and
+preserves `b->v` across the call. `give`'s postcondition carries its value
+back to entry.
 
 The arena example meets the same shape in `arena_reuse`, where
 `middle->arena` is read after `arena_free(middle)` returned the descriptor and
@@ -36,6 +38,7 @@ int32 keep(int32* flags, int32* data, int32 n, struct box* b) {
 ```
 
 ```click
+import click::separation;
 resource cells(flags: int32*, data: int32*, n: int32) {
     owns flags[0..n];
     forall (k: int32) where 0 <= k and k < n {
@@ -64,8 +67,14 @@ int32 keep(int32* flags, int32* data, int32 n, struct box* b) {
     step();
     mark m;
     step();
+    have separate(cells(flags, data, n), memory(b->v)) by close();
+    have contains(cells(flags, data, n), statement(1).call(touch, 0).footprint) by close();
+    have separate(statement(1).call(touch, 0).footprint, memory(b->v)) by {
+        apply(separation::separate_restrict(cells(flags, data, n), memory(b->v),
+            statement(1).call(touch, 0).footprint, memory(b->v)));
+    }
     have b->v == at(m, b->v) by {
-        close();
+        preserve(memory(b->v), statement(1).call(touch, 0));
     }
 }
 ```

@@ -6302,7 +6302,7 @@ pub(super) fn prepare_loop_top_state(
     // The locals whose address a body that writes memory may write through,
     // found once for the write set below and the head's havoc.
     let escaped = if include_mutable_summaries {
-        address_escaped_scalar_locals(entry_state, body)
+        address_escaped_locals(entry_state, body)
     } else {
         Default::default()
     };
@@ -9337,25 +9337,39 @@ fn run_slots_clear_of_loop_summaries(
     Some(run.with_holes(holes))
 }
 
-pub(super) fn address_escaped_scalar_locals(
+/// Locals whose storage may be reached by a pointer held at loop entry.
+/// Interior pointers name their containing aggregate or array as well.
+pub(super) fn address_escaped_locals(
     state: &ExecutionState,
     body: &ProgramStatement,
 ) -> BTreeSet<BindingName> {
     let mut escaped = BTreeSet::new();
     collect_address_taken_locals(body, &mut escaped);
 
-    let record_pointer = |value: &ProgramValue, escaped: &mut BTreeSet<BindingName>| {
-        if let ProgramValue::Pointer(pointer) = value
-            && let Some(name) = state.locals.name_for_slot(pointer)
-        {
+    let record_address = |pointer: &Address, escaped: &mut BTreeSet<BindingName>| {
+        if let Some(name) = state.locals.name_for_slot(pointer) {
             escaped.insert(name.clone());
+        }
+        // An interior pointer can write the containing aggregate even though
+        // its address is not the aggregate's slot (for example, &s.member).
+        // Include that object in the loop's checked write footprint.
+        for name in state.locals.names_with_slot_in(&pointer.base) {
+            if matches!(
+                state.locals.binding(name),
+                Some(LocalBinding::AggregateObject { .. } | LocalBinding::ArrayObject { .. })
+            ) {
+                escaped.insert(name.clone());
+            }
+        }
+    };
+    let record_pointer = |value: &ProgramValue, escaped: &mut BTreeSet<BindingName>| {
+        if let ProgramValue::Pointer(pointer) = value {
+            record_address(pointer.address(), escaped);
         }
     };
     for (block, _) in state.locals.pointer_objects_by_block.iter() {
         for (_, pointer) in state.locals.pointer_objects_in_block(block) {
-            if let Some(name) = state.locals.name_for_slot(pointer.address()) {
-                escaped.insert(name.clone());
-            }
+            record_address(pointer.address(), &mut escaped);
         }
     }
     // A private scalar slot is only read through its local binding, whose

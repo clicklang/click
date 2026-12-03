@@ -5732,6 +5732,7 @@ impl ResourceContext {
     /// A checked live borrow and a separately held owner belong to disjoint
     /// custody partitions. The borrow binding follows checked composite
     /// projections; observation alone never manufactures such a binding.
+    #[cfg(test)]
     pub(in crate::kernel) fn proves_borrow_partition_separate(
         &self,
         left: &MemoryRange,

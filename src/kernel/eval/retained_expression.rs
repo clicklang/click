@@ -13,6 +13,7 @@ enum Binary {
     CShift(Op),
     Narrow(MachineIntegerType, Op),
     Comparison(ComparisonOperator),
+    Equality(ComparisonOperator),
     SliceFromRawParts,
 }
 
@@ -62,6 +63,33 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 facts,
                 obligations: vec![],
             }]);
+        }
+        ProgramExpression::TypedLoad {
+            pointer,
+            value_type,
+            ..
+        } if let Some(element_type) = value_type.array_element_type() => {
+            budget.consume_expression_step()?;
+            return inline_array_address_paths(state, pointer, element_type, assumptions, budget);
+        }
+        ProgramExpression::TypedLoad {
+            value_type:
+                ProgramType::Bool
+                | ProgramType::Int32
+                | ProgramType::UInt32
+                | ProgramType::Int64
+                | ProgramType::UInt64
+                | ProgramType::Float32
+                | ProgramType::Float64,
+            ..
+        } => {
+            budget.consume_expression_step()?;
+            return super::expression::read_retained_lvalue_expression_paths(
+                state,
+                expression,
+                assumptions,
+                budget,
+            );
         }
         ProgramExpression::EnumConstruct {
             enum_type,
@@ -374,6 +402,12 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 left,
                 right,
             ),
+            ProgramExpression::Equal(left, right) => {
+                (Binary::Equality(ComparisonOperator::Equal), left, right)
+            }
+            ProgramExpression::NotEqual(left, right) => {
+                (Binary::Equality(ComparisonOperator::NotEqual), left, right)
+            }
             _ => {
                 return Ok(super::expression::evaluate_native_expression_paths(
                     state,
@@ -403,6 +437,61 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             }
         }
     };
+    evaluate_binary_paths(
+        state,
+        expression,
+        operation,
+        [left, right],
+        assumptions,
+        budget,
+    )
+}
+
+/// Inline array fields decay to a pointer to their first element in an
+/// expression context. Retag the address without rebuilding its producer.
+pub(super) fn inline_array_address_paths(
+    state: &ExecutionState,
+    pointer: &ProgramExpression,
+    element_type: ProgramType,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
+    let pointer_type = ProgramType::pointer_to(element_type)
+        .expect("supported array field has an element pointer type");
+    let mut paths = evaluate_expression_value_paths(state, pointer, assumptions, budget)?;
+    for path in &mut paths {
+        if let ExpressionOutcome::Value(value) = &mut path.outcome
+            && value.program_type().is_pointer()
+        {
+            *value = if let Some(KernelTermNode::PointerRead {
+                value: pointer,
+                point,
+                address,
+            }) = value.shared().map(KernelTerm::node)
+            {
+                KernelTerm::shared_pointer_read(
+                    pointer.with_binding_type(pointer_type),
+                    point.clone(),
+                    address.clone(),
+                )
+                .into()
+            } else {
+                value.clone().with_pointer_binding(pointer_type)
+            };
+        }
+    }
+    budget.check_path_width(paths.len())?;
+    Ok(paths)
+}
+
+fn evaluate_binary_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    operation: Binary,
+    [left, right]: [&ProgramExpression; 2],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
     budget.consume_expression_step()?;
     let (left_step_width, right_step_width) = if matches!(
         operation,
@@ -540,11 +629,31 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 });
                 continue;
             }
-            if let Binary::Comparison(operator) = operation {
-                let native_paths = if let Some(condition) =
+            if let Binary::Comparison(operator) | Binary::Equality(operator) = operation {
+                let equality = matches!(operation, Binary::Equality(_));
+                let condition = if equality {
+                    retained_match_equality(&left_value, &right_value)
+                } else {
                     retained_comparison(operator, &left_value, &right_value)
-                {
-                    condition_as_program_int32_paths(condition, facts, obligations, assumptions)
+                };
+                let native_paths = if let Some(condition) = condition {
+                    condition_as_program_int32_paths_valued(
+                        condition,
+                        facts,
+                        obligations,
+                        assumptions,
+                        operator == ComparisonOperator::NotEqual,
+                    )
+                } else if equality {
+                    super::operators::apply_program_equality(
+                        state,
+                        operator,
+                        left_value.clone().into_native(),
+                        right_value.into_native(),
+                        facts,
+                        obligations,
+                        assumptions,
+                    )
                 } else {
                     super::operators::apply_program_comparison(
                         state,
@@ -790,6 +899,28 @@ fn retain_pointer_arithmetic_path(
         .into(),
         value => ExecutionValue::retain_native(value),
     })
+}
+
+fn retained_match_equality(
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+) -> Option<StoredConditionTerm> {
+    let (format, left) = left.written_machine()?;
+    let (right_format, right) = right.written_machine()?;
+    let operands = [left, right];
+    if format != right_format
+        || !matches!(format, MachineIntegerType::Int32 | MachineIntegerType::UInt32)
+        || !operands
+            .iter()
+            .any(|operand| matches!(operand, MachineOperandView::Shared(root) if root.has_machine_matches()))
+    {
+        return None;
+    }
+    Some(StoredConditionTerm::machine_compare_views(
+        format,
+        CompareRelation::Equal,
+        operands,
+    ))
 }
 
 fn retained_comparison(
@@ -1101,6 +1232,145 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inline_array_decay_keeps_the_pointer_read_and_its_metadata() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        let cell = Address::symbolic(Variable(1_012_611));
+        let address = Address::symbolic(Variable(1_012_612));
+        let pointer = Pointer::new(address, ProgramType::UInt8Pointer)
+            .with_declared_object_class(Some(CAccessClass::Scalar(CScalarClass::Int)));
+        let root = KernelTerm::shared_pointer_read(
+            pointer.shared().clone(),
+            point.clone(),
+            cell.shared().clone(),
+        );
+        let expression = ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                root.clone(),
+            ))),
+            value_type: ProgramType::Int32Array(4),
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: Default::default(),
+        };
+        let paths = evaluate_expression_value_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        let [
+            ExecutionValuePath {
+                outcome: ExpressionOutcome::Value(value),
+                ..
+            },
+        ] = paths.as_slice()
+        else {
+            panic!("expected one array address");
+        };
+        let output = value.shared().expect("retained array address");
+        assert_eq!(value.program_type(), ProgramType::Int32Pointer);
+        let read = value.pointer_read_cell().expect("original pointer read");
+        let (read_point, read_cell) = read.parts();
+        assert!(read_point.is_exact_read());
+        assert_eq!(read_point.read_key(), point.read_key());
+        assert_eq!(read_cell, cell.shared());
+        assert!(!root.has_cached_native_argument());
+        assert!(!output.has_cached_native_argument());
+        assert_eq!(
+            value.native().as_ref(),
+            &ProgramValue::Pointer(pointer.with_type(ProgramType::Int32Pointer)),
+        );
+    }
+
+    #[test]
+    fn typed_load_returns_the_cells_retained_machine_match() {
+        use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let value_type = format.program_type();
+            let ty = KernelType::Program(value_type);
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let root = KernelMatch::new(
+                ty.clone(),
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![],
+                        binding_names: Default::default(),
+                    },
+                    KernelTerm::variable(ty, Variable(998_541)),
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let exports = KernelTermExport::machine_export_count();
+            let arms = KernelMatch::scalar_output_count();
+            let address = SymbolicMemory::local_pointer("typed_match");
+            let memory = SymbolicMemory::new()
+                .with_block(address.base.clone(), value_type.byte_width())
+                .store_retained(address.clone(), root.clone().into());
+            let state = ExecutionState::new().with_memory(memory);
+            let operand = ProgramExpression::value(ProgramValue::typed_pointer(
+                address,
+                ProgramType::pointer_to(value_type).unwrap(),
+            ));
+            let expression = ProgramExpression::TypedLoad {
+                pointer: Box::new(operand),
+                value_type,
+                volatile: false,
+                pointee_constant: false,
+                access_class: None,
+                source: Default::default(),
+            };
+            let read = || {
+                evaluate_expression_value_paths(
+                    &state,
+                    &expression,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap()
+            };
+            let paths = {
+                let _numeric = super::super::WordRepresentationScope::enter(false);
+                read()
+            };
+            let [path] = paths.as_slice() else {
+                panic!("expected one cell read");
+            };
+            let ExpressionOutcome::Value(value) = &path.outcome else {
+                panic!("expected a value from the owned cell");
+            };
+            assert_eq!(value.shared(), Some(&root));
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arms);
+            if format == MachineIntegerType::UInt64 {
+                let _representation = super::super::WordRepresentationScope::enter(true);
+                let paths = read();
+                assert!(matches!(
+                    paths.as_slice(),
+                    [ExecutionValuePath {
+                        outcome: ExpressionOutcome::Value(ExecutionValue::Native(
+                            ProgramValue::PointerInteger(record)
+                        )), ..
+                    }] if matches!(record.kind, PointerIntegerKind::Word { changed_bits: 0 })
+                        && matches!(record.numeric.as_ref(), ProgramValue::UInt64(OldMachineTerm::AlgebraicMatch { .. }))
+                ));
+            }
+        }
+    }
+
+    #[test]
     fn enum_constructor_keeps_written_match_fields_retained() {
         use crate::kernel::{AlgebraicValueType, KernelMatch, KernelMatchArm, TypeParameterName};
 
@@ -1210,7 +1480,9 @@ mod tests {
             )
             .unwrap()
             .into_term();
-            let condition = Box::new(ProgramExpression::value(ExecutionValue::Shared(matched)));
+            let condition = Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                matched.clone(),
+            )));
             let expression = ProgramExpression::Ternary {
                 condition: condition.clone(),
                 then_branch: Box::new(ProgramExpression::value(crate::kernel::int32(5))),
@@ -1218,6 +1490,31 @@ mod tests {
             };
             let exports = KernelTermExport::machine_export_count();
             let arm_outputs = KernelMatch::scalar_output_count();
+            let rust_bool = crate::kernel::program_expression::bool_value(*condition.clone());
+            let bool_paths = evaluate(&rust_bool);
+            let [
+                ExecutionValuePath {
+                    outcome: ExpressionOutcome::Value(value),
+                    ..
+                },
+            ] = bool_paths.as_slice()
+            else {
+                panic!("Rust Bool value");
+            };
+            let zero = OldMachineTerm::constant(0);
+            let expected = StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(&matched),
+                    MachineOperandView::Old(&zero),
+                ],
+            )
+            .negated();
+            assert_eq!(
+                value.boolean().unwrap(),
+                KernelTermImport::default().stored_condition(&expected)
+            );
             let paths = evaluate(&expression);
             assert_eq!(paths.len(), 2);
             for (path, expected) in paths.iter().zip([5, 8]) {
@@ -1226,6 +1523,52 @@ mod tests {
                 };
                 assert_eq!(value.machine().unwrap().1.word32_constant(), Some(expected));
                 assert!(!path.facts.is_empty());
+            }
+            let literal = KernelTerm::machine_word(format, 7);
+            let equality = StoredConditionTerm::machine_compare_views(
+                format,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(&matched),
+                    MachineOperandView::Shared(&literal),
+                ],
+            );
+            let right = Box::new(ProgramExpression::value(ExecutionValue::Shared(literal)));
+            let known = PureFactContext::new().assume_condition_field(equality.clone(), true);
+            for (expression, expected) in [
+                (
+                    ProgramExpression::Equal(condition.clone(), right.clone()),
+                    [1, 0],
+                ),
+                (
+                    ProgramExpression::NotEqual(condition.clone(), right),
+                    [0, 1],
+                ),
+            ] {
+                let unknown = evaluate(&expression);
+                assert_eq!(unknown.len(), 2);
+                for (path, (bits, truth)) in
+                    unknown.iter().zip(expected.into_iter().zip([true, false]))
+                {
+                    let ExpressionOutcome::Value(value) = &path.outcome else {
+                        panic!("machine equality result");
+                    };
+                    assert_eq!(value.machine().unwrap().1.word32_constant(), Some(bits));
+                    let premise = Proposition::condition_is(equality.clone(), truth);
+                    assert!(path.facts.iter().any(|fact| fact.proposition() == &premise));
+                }
+                let paths = evaluate_expression_value_paths(
+                    &ExecutionState::new(),
+                    &expression,
+                    &known,
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                assert!(matches!(
+                    paths.as_slice(),
+                    [ExecutionValuePath { outcome: ExpressionOutcome::Value(value), .. }]
+                        if value.machine().unwrap().1.word32_constant() == Some(expected[0])
+                ));
             }
             let constant = |bits| Box::new(ProgramExpression::value(crate::kernel::int32(bits)));
             let connectives = [
@@ -2977,6 +3320,140 @@ mod tests {
             );
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn local_call_output_equations_keep_call_and_match_producers() {
+        use crate::kernel::{
+            IntegerTerm, KernelMatch, KernelMatchArm, PureFunctionArgument,
+            SharedMachineIntegerTerm, WrittenWordSlot,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = ProgramType::Int32;
+        let format = MachineIntegerType::Int32;
+        let cell = SymbolicMemory::local_pointer("output");
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let declared = state.memory().clone().with_declared_scalar_block(
+            cell.base.clone(),
+            ty.byte_width(),
+            ty,
+        );
+        let output =
+            state.with_memory(declared.with_initialized_call_output(&cell, ty.byte_width()));
+        let mut state = output.clone().with_memory(
+            output
+                .memory()
+                .clone()
+                .with_block(SymbolicMemory::local_pointer("other").base.clone(), 4),
+        );
+        assert_ne!(state.program_point_id(), output.program_point_id());
+
+        let pure = KernelTerm::written_word_call(
+            format,
+            "pure".into(),
+            [WrittenWordSlot::from(OldMachineTerm::var(Variable(
+                996_032,
+            )))],
+        );
+        let mixed = KernelTerm::checked_call(
+            KernelType::Program(ty),
+            "mixed".into(),
+            vec![KernelTerm::variable(KernelType::Integer, Variable(996_033))],
+        );
+        let observed_pure = KernelTerm::machine_observation_leaf(
+            format,
+            SharedMachineIntegerTerm::intern(
+                format,
+                OldMachineTerm::PureFunctionApplication {
+                    name: "observed_pure".into(),
+                    arguments: vec![OldMachineTerm::var(Variable(996_032))],
+                },
+            ),
+        );
+        let observed_mixed = KernelTerm::machine_observation_leaf(
+            format,
+            SharedMachineIntegerTerm::intern(
+                format,
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "observed_mixed".into(),
+                    arguments: vec![PureFunctionArgument::Integer(
+                        IntegerTerm::constant_i64(1).into(),
+                    )],
+                },
+            ),
+        );
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched = KernelMatch::new(
+            KernelType::Program(ty),
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                KernelTerm::variable(KernelType::Program(ty), Variable(996_034)),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        for root in [pure, mixed, observed_pure, observed_mixed, matched] {
+            state.locals.set_retained_typed_with_all_qualifiers(
+                "output",
+                ExecutionValue::from(root.clone()),
+                ty,
+                false,
+                false,
+                false,
+                false,
+            );
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &ProgramExpression::Variable("output".into()),
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            let [path] = paths.as_slice() else {
+                panic!("one local output read");
+            };
+            assert!(matches!(&path.outcome, ExpressionOutcome::Value(value)
+                if value.shared() == Some(&root)));
+            let observation = path
+                .facts
+                .iter()
+                .find_map(|fact| {
+                    let Proposition::ConditionIs(condition, true) = fact.proposition() else {
+                        return None;
+                    };
+                    let KernelTermNode::BoolCompare {
+                        format: MachineIntegerType::Int32,
+                        relation: CompareRelation::Equal,
+                        arguments: [read, producer],
+                    } = condition.root()?.node()
+                    else {
+                        return None;
+                    };
+                    assert_eq!(producer, &root);
+                    super::super::scalar_read_observation(MachineOperandView::Shared(read))
+                })
+                .expect("the read equation names the retained producer");
+            assert_eq!(
+                observation.point.read_version_id(),
+                output.program_point_id()
+            );
+            assert_eq!(observation.pointer, cell);
+            assert_eq!(observation.kind, LoadKind::Int32);
+            assert!(!root.node().written_call_has_native_output());
+            if let Some(application) = root.captured_machine_application() {
+                assert!(!application.has_native_call_output());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
     }
 
     #[test]

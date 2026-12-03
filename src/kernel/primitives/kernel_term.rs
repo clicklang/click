@@ -2039,20 +2039,24 @@ impl KernelTerm {
             application: application.clone(),
             index,
         };
-        let ty = Self::native_argument_type(slot.value());
-        let node = if let Some((carrier, _)) = KernelImportedScalar::call_input(&slot) {
-            KernelTermNode::ImportedScalar(KernelImportedScalar {
+        let carrier = application
+            .written_scalar_argument(index)
+            .filter(|producer| !producer.is_pointer_integer())
+            .map(|producer| producer.program_type())
+            .or_else(|| KernelImportedScalar::call_input(&slot).map(|(carrier, _)| carrier));
+        if let Some(carrier) = carrier {
+            let node = KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier,
                 machine_key: None,
                 source: ImportedScalarSource::Call {
                     argument: slot,
                     observed: false,
                 },
-            })
-        } else {
-            KernelTermNode::CallArgument(slot)
-        };
-        Self::intern(ty, node)
+            });
+            return Self::intern(KernelType::Program(carrier), node);
+        }
+        let ty = Self::native_argument_type(slot.value());
+        Self::intern(ty, KernelTermNode::CallArgument(slot))
     }
 
     fn imported_scalar(ty: ProgramType, value: &OldMachineTerm) -> Self {
@@ -2118,16 +2122,27 @@ impl KernelTerm {
     pub(in crate::kernel) fn written_machine_slot(
         &self,
     ) -> Option<&crate::kernel::RetainedProgramValue> {
+        let producer = self.written_scalar_slot()?;
+        if producer.is_pointer_integer() {
+            return None;
+        }
+        MachineIntegerType::from_program_type(producer.program_type())?;
+        Some(producer)
+    }
+
+    pub(in crate::kernel) fn written_scalar_slot(
+        &self,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
         let slot = match self.node() {
             KernelTermNode::CallArgument(argument)
             | KernelTermNode::ImportedScalar(KernelImportedScalar {
                 source: ImportedScalarSource::Call { argument, .. },
                 ..
             }) => argument,
-            KernelTermNode::ObservedArgument(argument) => return argument.0.written_machine_slot(),
+            KernelTermNode::ObservedArgument(argument) => return argument.0.written_scalar_slot(),
             _ => return None,
         };
-        slot.application.written_machine_argument(slot.index)
+        slot.application.written_scalar_argument(slot.index)
     }
 
     /// Borrow an explicitly written argument or a still-native input.

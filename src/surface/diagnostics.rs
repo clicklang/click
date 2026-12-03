@@ -3657,7 +3657,6 @@ pub(super) fn describe_unseparated_write(
         resource_tracker::TrackedResource::Cell {
             pointer: &read.pointer,
             bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                origin.shared_memory(),
                 &read.pointer,
             )),
         },
@@ -4020,7 +4019,6 @@ pub(super) fn describe_two_sided_version_mismatch(
         resource_tracker::TrackedResource::Cell {
             pointer: &left_read.pointer,
             bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                left_origin.shared_memory(),
                 &left_read.pointer,
             )),
         },

@@ -807,7 +807,6 @@ fn wide_cached_load_canonicalization_preserves_kind_and_all_bits() {
             !crate::kernel::memory_history::wide_loads_have_same_canonical_value(
                 &changed,
                 &load(LoadKind::Bits64),
-                &PureFactContext::new()
             )
         );
     }

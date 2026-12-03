@@ -1112,7 +1112,8 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
         "arg-memory".into(),
         AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(42)), 4),
     );
-    let read = Address::loaded_value(&crate::kernel::intern_memory(SymbolicMemory::new()), &owner);
+    let state = ExecutionState::new();
+    let read = Address::loaded_value_at(&state.program_point(), &owner);
     let proposition = Proposition::condition_is(
         StoredConditionTerm::reduced_pointer_equal(
             &crate::kernel::Pointer::new(read, ProgramType::Int32Pointer),
@@ -1140,24 +1141,30 @@ fn synthesizes_loaded_pointer_equality_as_pointer_comparison() {
     let surface = super::proof::synthesize_surface_proposition(
         &proposition,
         ParameterBinding::new(&parameters, &arguments),
-        &ExecutionState::new(),
+        &state,
     )
     .expect("pointer-offset equality should have a surface form");
 
     // No field or declaration names the loaded cell and a load carries no
     // pointee type, so it spells at Click's untyped `Pointer`
     // (`design/loads.md`, "Raising"), never at a guessed `int32 *`.
-    assert!(matches!(
-        surface,
-        SyntaxProposition::Comparison {
-            left: SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
-                value_type: ProgramType::Pointer,
-                ..
-            }),
-            operator: ComparisonOperator::Equal,
-            right: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)),
-        } if name == ("data").into()
-    ));
+    assert!(
+        matches!(
+            &surface,
+            SyntaxProposition::Comparison {
+                left: SyntaxTerm::MemoryLoad {
+                    value_type: ProgramType::Pointer,
+                    ..
+                } | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
+                    value_type: ProgramType::Pointer,
+                    ..
+                }),
+                operator: ComparisonOperator::Equal,
+                right: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name)),
+            } if *name == ("data").into()
+        ),
+        "{surface:?}"
+    );
 }
 
 /// A pointer parameter the function has reassigned names its new value; the

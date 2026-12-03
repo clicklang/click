@@ -680,7 +680,6 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
         state.memory(),
         &pending_memory,
         &existing,
-        &PureFactContext::new(),
     ));
 
     let failed = resolve_pending_heap_allocations(
@@ -704,7 +703,6 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
         state.memory(),
         failed.memory(),
         &existing,
-        &PureFactContext::new(),
     ));
     assert_eq!(failed.memory(), state.memory());
 
@@ -731,7 +729,6 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
         &pending_memory,
         succeeded.memory(),
         &existing,
-        &PureFactContext::new(),
     ));
 }
 
@@ -3071,9 +3068,12 @@ fn viewability_alone_cannot_certify_initialization_of_external_storage() {
             if initialized {
                 memory = memory.with_initialized_object(&pointer, value_type.byte_width());
             }
+            let point = crate::kernel::ExecutionState::new()
+                .with_memory(memory.clone())
+                .program_point();
             let assumptions =
                 PureFactContext::new().assume_proposition(Proposition::MemoryLoadable {
-                    point: Default::default(),
+                    point: point.path_link().clone(),
                     memory: memory.clone(),
                     base: pointer.clone(),
                     bytes: (OldMachineTerm::constant(value_type.byte_width())).into(),
@@ -3082,7 +3082,7 @@ fn viewability_alone_cannot_certify_initialization_of_external_storage() {
             assert_eq!(
                 assumptions.proves_memory_read_defined(
                     &memory,
-                    &Default::default(),
+                    point.path_link(),
                     &pointer,
                     value_type
                 ),
@@ -3105,8 +3105,11 @@ fn typed_read_initialization_accepts_only_complete_cached_byte_coverage() {
             count,
             crate::kernel::intern_memory(SymbolicMemory::new()),
         );
+        let point = crate::kernel::ExecutionState::new()
+            .with_memory(memory.clone())
+            .program_point();
         let context = PureFactContext::new().assume_proposition(Proposition::MemoryLoadable {
-            point: Default::default(),
+            point: point.path_link().clone(),
             memory: memory.clone(),
             base: pointer.clone(),
             bytes: (OldMachineTerm::constant(8)).into(),
@@ -3115,7 +3118,7 @@ fn typed_read_initialization_accepts_only_complete_cached_byte_coverage() {
         assert_eq!(
             context.proves_memory_read_defined(
                 &memory,
-                &Default::default(),
+                point.path_link(),
                 &pointer,
                 ProgramType::Int32Pointer
             ),

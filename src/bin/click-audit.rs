@@ -1393,9 +1393,10 @@ fn run_audit(arguments: Arguments) -> Result<(), String> {
         }
     );
     let failures = site_failures + claim_failures + session_failures;
+    let checked_sites = audited_sites + site_failures;
     let headline = format!(
-        "expansion audit: {failures} failing of {} smart-tactic sites checked{}",
-        scoped_sites.len(),
+        "expansion audit: {site_failures} site failures in {checked_sites} checked sites; \
+         {claim_failures} claim failures; {session_failures} session failures{}",
         if out_of_time {
             " (stopped at the run bound)"
         } else {

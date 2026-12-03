@@ -48,7 +48,7 @@ impl AlgebraicStorageKey {
             && matches!(&key_var.0.node, Node::Atom(Atom::Variable(found)) if *found == variable)
     }
 
-    pub(super) fn matches_native_term(&self, value: &AlgebraicTerm) -> bool {
+    pub(in crate::kernel) fn matches_native_term(&self, value: &AlgebraicTerm) -> bool {
         match &value.node {
             AlgebraicTermNode::Variable(variable) => {
                 self.matches_native_variable(&value.algebraic_type, *variable)
@@ -57,7 +57,7 @@ impl AlgebraicStorageKey {
         }
     }
 
-    pub(super) fn matches_native_field(&self, value: &AlgebraicValue) -> bool {
+    pub(in crate::kernel) fn matches_native_field(&self, value: &AlgebraicValue) -> bool {
         if let Some((ty, variable)) = Self::native_program_variable(value) {
             let Node::List(parts) = &self.0.node else {
                 return false;

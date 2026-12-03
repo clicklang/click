@@ -65,7 +65,7 @@ theorem kilo_divide(x: uint64, d: uint32) {
     requires d <= 1024u32;
     ensures to_integer(x / d as uint64) * 1000 <= to_integer(x)
         and to_integer(x) < to_integer(x / d as uint64) * 1024 + 1024 by {
-        have d as uint64 != 0u64;
+        have d as uint64 != 0u64 by { deduce(1000u32 <= d); }
         have 1000 <= to_integer(d as uint64);
         have to_integer(d as uint64) <= 1024;
         have to_integer(d as uint64) != 0;
@@ -622,6 +622,14 @@ int32 string_get_size(uint64 size, uint64 blk_size, uint32 units, char buf[], in
                         } else {
                             step();
                             step();
+                        }
+                    }
+                }
+                otherwise {
+                    have size < 1024u64 by {
+                        cases {
+                            (units & 1u32) == 1u32 and 1024u64 > size => { close(); }
+                            1000u64 > size and remainder <= 999u32 => { deduce(1000u64 > size); }
                         }
                     }
                 }

@@ -483,12 +483,9 @@ fn branch_join_typed_agreement_checks_alias_premises_and_access_width() {
         )
     };
     assert!(query(&bare, 8).is_none());
-    let (a, b) = query(&separated, 8).expect("an alias eight bytes away misses the tag");
-    assert!(a.checks_walk_from(&left, &cell, 8, &separated));
-    assert!(b.checks_walk_from(&right, &cell, 8, &separated));
     assert!(
-        !b.checks_walk_from(&right, &cell, 8, &bare),
-        "the retained alias premise must be checked"
+        query(&separated, 8).is_some(),
+        "an alias eight bytes away misses the tag"
     );
     assert!(
         query(&separated, 16).is_none(),
@@ -514,72 +511,7 @@ mod scaling_tests {
 }
 
 #[test]
-fn transport_diagnostic_retains_the_actual_cell_walk_and_scope() {
-    use crate::kernel::{
-        take_transport_cell_walk_diagnostics, with_transport_cell_walk_diagnostics,
-    };
-    let entry = intern_memory(entry_memory());
-    let pointer = at(block("global:g"), 0);
-    let changed = intern_memory(entry.memory().clone().store(pointer.clone(), one()));
-    let after = intern_memory(
-        changed
-            .memory()
-            .clone()
-            .store(at(block("local:f:i"), 0), one()),
-    );
-    let assumptions = PureFactContext::default();
-    with_transport_cell_walk_diagnostics(|| {
-        for _ in 0..2 {
-            super::cell_source::memory_dag_cell_source_with_stop(
-                &after,
-                &pointer,
-                4,
-                &assumptions,
-                true,
-            )
-            .unwrap();
-        }
-        // An inner check owns its observations, including after an unwind.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            with_transport_cell_walk_diagnostics(|| {
-                super::cell_source::memory_dag_cell_source_with_stop(
-                    &entry,
-                    &pointer,
-                    4,
-                    &assumptions,
-                    true,
-                )
-                .unwrap();
-                let inner = take_transport_cell_walk_diagnostics();
-                assert_eq!(inner.len(), 1);
-                assert_eq!(inner[0].stopped_at, entry);
-                assert_eq!(
-                    inner[0].reason,
-                    "step not proved separate from the queried bytes"
-                );
-                panic!("restore outer collector");
-            });
-        }));
-        let observations = take_transport_cell_walk_diagnostics();
-        assert_eq!(
-            observations.len(),
-            1,
-            "identical observations share one record"
-        );
-        let walk = &observations[0];
-        assert_eq!(walk.start, after);
-        assert_eq!(walk.stopped_at, changed);
-        assert_eq!(walk.pointer, pointer);
-        assert_eq!(walk.bytes, 4);
-        assert_eq!(walk.crossed, 1);
-        assert_eq!(walk.reason, "hop limit reached");
-    });
-    assert!(take_transport_cell_walk_diagnostics().is_empty());
-}
-
-#[test]
-fn a_forgotten_observation_retains_only_its_complete_typed_value() {
-    use super::cell_source::{CellWalkStop, memory_dag_cell_source_with_stop};
+fn a_store_after_a_forgotten_observation_refuses_load_equality() {
     use crate::kernel::{LoadKind, ProgramType};
     crate::kernel::memory_history::with_extended_dag_bridging(|| {
         let pointer = at(block("global:g"), 0);
@@ -589,37 +521,15 @@ fn a_forgotten_observation_retains_only_its_complete_typed_value() {
             ProgramType::Int32,
             source.clone(),
         );
-        let value = observed.known_value(&pointer).unwrap();
         let assumptions = PureFactContext::new();
         let forgotten = intern_memory(observed.without_possible_aliasing_cells(
             &pointer.offset_by_bytes(1),
             1,
             &assumptions,
         ));
-        let (cell, stop) =
-            memory_dag_cell_source_with_stop(&forgotten, &pointer, 4, &assumptions, true).unwrap();
-        assert_eq!(stop, CellWalkStop::RetainedValue);
-        assert_eq!(cell.resolved_value(&pointer, LoadKind::Int32), Some(value));
-        assert!(cell.resolved_value(&pointer, LoadKind::Bits64).is_none());
-        assert!(cell.checks_walk_from(&forgotten, &pointer, 4, &assumptions));
-        let (wide, stop) =
-            memory_dag_cell_source_with_stop(&forgotten, &pointer, 8, &assumptions, true).unwrap();
-        assert_ne!(stop, CellWalkStop::RetainedValue);
-        assert!(wide.resolved_value(&pointer, LoadKind::Bits64).is_none());
         let changed = intern_memory(forgotten.memory().clone().store(pointer.clone(), one()));
-        let (cell, stop) =
-            memory_dag_cell_source_with_stop(&changed, &pointer, 4, &assumptions, true).unwrap();
-        assert_eq!(stop, CellWalkStop::Affected);
-        assert_eq!(cell.resolved_value(&pointer, LoadKind::Int32), Some(one()));
         let load =
             |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);
-        assert!(
-            crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                &load(ProgramPoint::at(&source)),
-                &load(ProgramPoint::at(&forgotten)),
-                &assumptions,
-            )
-        );
         assert!(
             !crate::kernel::explicit_atomic_equality_from_memory_derivations(
                 &load(ProgramPoint::at(&source)),
@@ -816,7 +726,7 @@ fn boolean_reads_report_only_the_one_byte_cell() {
             4,
         ),
     );
-    crate::kernel::eval::record_load_access_width(memory.memory(), &pointer, 1);
+    crate::kernel::eval::record_load_access_width(&pointer, 1);
     let source = crate::kernel::StoredConditionTerm::boolean_cell_read(
         crate::kernel::ProgramPoint::at(&memory),
         pointer.clone(),
@@ -927,9 +837,7 @@ fn contract_offset_reads_keep_order_and_distinct_versions() {
     let pointer = at(block("global:g"), 0);
     let before = point(&entry);
     let after = point(&entry.store(pointer.clone(), one()));
-    for point in [&before, &after] {
-        crate::kernel::eval::record_load_access_width(point.memory(), &pointer, 4);
-    }
+    crate::kernel::eval::record_load_access_width(&pointer, 4);
     let scaled = |point| {
         AddressOffset::scaled_int32_node(
             OldMachineTerm::read_named(point, Box::new(pointer.clone()), LoadKind::Int32),

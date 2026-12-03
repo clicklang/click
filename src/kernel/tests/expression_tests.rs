@@ -6,6 +6,64 @@ use crate::kernel::binary_node;
 use crate::kernel::constant_u32;
 
 #[test]
+fn pointer_expressions_refuse_retained_scalar_matches_without_export() {
+    use crate::kernel::{KernelMatch, KernelTermExport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let written = OldMachineTerm::AlgebraicMatch {
+        scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+        arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+            variant: "Arm".into(),
+            bindings: vec![],
+            binding_names: Default::default(),
+            body: OldMachineTerm::constant(3),
+        }],
+    };
+    let root = KernelTerm::retained_machine_operand(MachineIntegerType::Int32, (&written).into());
+    let operand = || {
+        Box::new(ProgramExpression::value(
+            crate::kernel::ExecutionValue::Shared(root.clone()),
+        ))
+    };
+    let exports = KernelTermExport::machine_export_count();
+    let arms = KernelMatch::scalar_output_count();
+    for (expression, expected) in [
+        (
+            ProgramExpression::Subobject {
+                pointer: operand(),
+                width: 4,
+            },
+            RuntimeError::TypeMismatch,
+        ),
+        (
+            ProgramExpression::PointerOffsetBytes {
+                pointer: operand(),
+                bytes: crate::kernel::LayoutOffset::Bytes(4),
+            },
+            RuntimeError::TypeMismatch,
+        ),
+        (
+            ProgramExpression::SliceData(operand()),
+            RuntimeError::SliceTypeMismatch {
+                operation: "`.as_ptr()`",
+            },
+        ),
+    ] {
+        let paths = evaluate_program_expression_paths(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].outcome, ExpressionOutcome::RuntimeError(expected));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arms);
+}
+
+#[test]
 fn logical_and_of_two_call_carriers_retains_both_operands() {
     let _session = crate::kernel::VerificationSession::enter();
     let _scope = crate::kernel::eval::ConditionValueScope::enter();
@@ -2610,7 +2668,7 @@ fn block_backed_missing_load_returns_symbolic_value_without_obligation() {
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
                 value: int32(crate::kernel::canonical_term(&OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                    state.program_point(),
                     Box::new(pointer),
                     crate::kernel::LoadKind::Int32
                 )))
@@ -3372,7 +3430,7 @@ fn viewed_memory_resource_permits_pointer_addition_load_beyond_memory_block() {
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
                 value: int32(crate::kernel::canonical_term(&OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                    state.program_point(),
                     Box::new(derived),
                     crate::kernel::LoadKind::Int32,
                 )))

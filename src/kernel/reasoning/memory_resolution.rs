@@ -164,12 +164,6 @@ thread_local! {
         std::collections::HashMap<(super::SharedMemory, Address), super::SharedMemory>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static LOAD_DEFINITION_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-    /// Every exact producer-known projection triple. Evidence checks this
-    /// durable set rather than requiring its selected source to remain the
-    /// preferred source if an older equivalent producer is registered later.
-    static CANONICAL_LOAD_PROJECTIONS: std::cell::RefCell<
-        std::collections::HashSet<(super::SharedMemory, super::SharedMemory, Address)>,
-    > = std::cell::RefCell::new(std::collections::HashSet::new());
 }
 
 pub(crate) fn clear_memory_resolution_memos() {
@@ -181,7 +175,6 @@ pub(crate) fn clear_canonical_memory_cache() {
     CANONICAL_MEMORY_CACHE.with(|cache| cache.borrow_mut().clear());
     SOURCE_OBSERVABLE_BY_BLOCK.with(|memo| memo.borrow_mut().clear());
     CANONICAL_LOAD_PROJECTION_SOURCES.with(|sources| sources.borrow_mut().clear());
-    CANONICAL_LOAD_PROJECTIONS.with(|projections| projections.borrow_mut().clear());
     advance_load_definition_generation();
 }
 
@@ -200,7 +193,9 @@ pub(in crate::kernel) fn load_definition_generation() -> u64 {
 /// evidence later names this exact edge and validates it by identity, without
 /// rescanning either state. A canonical projection can be interned from
 /// multiple equivalent sources, so all exact triples remain valid while the
-/// oldest arena node is kept as the constant-time lookup preference.
+/// oldest arena node is kept as the constant-time lookup preference. Only
+/// tests construct projections now.
+#[cfg(test)]
 pub(in crate::kernel) fn record_canonical_load_projection(
     source: &super::SharedMemory,
     projected: &super::SharedMemory,
@@ -209,11 +204,6 @@ pub(in crate::kernel) fn record_canonical_load_projection(
     if source == projected {
         return;
     }
-    CANONICAL_LOAD_PROJECTIONS.with(|projections| {
-        projections
-            .borrow_mut()
-            .insert((source.clone(), projected.clone(), pointer.clone()));
-    });
     let changed = CANONICAL_LOAD_PROJECTION_SOURCES.with(|sources| {
         let mut sources = sources.borrow_mut();
         let key = (projected.clone(), pointer.clone());
@@ -244,18 +234,6 @@ pub(in crate::kernel) fn canonical_load_projection_source(
             .borrow()
             .get(&(projected.clone(), pointer.clone()))
             .cloned()
-    })
-}
-
-pub(in crate::kernel) fn canonical_load_projection_recorded(
-    source: &super::SharedMemory,
-    projected: &super::SharedMemory,
-    pointer: &Address,
-) -> bool {
-    CANONICAL_LOAD_PROJECTIONS.with(|projections| {
-        projections
-            .borrow()
-            .contains(&(source.clone(), projected.clone(), pointer.clone()))
     })
 }
 
@@ -1147,11 +1125,7 @@ pub(in crate::kernel) fn pointer_in_block_for_memory_resolution(
         &read.defining_address,
         &target.defining_address,
         assumptions,
-    ) && crate::kernel::memory_history::pointer_reads_see_one_cell_source(
-        &read,
-        &target,
-        assumptions,
-    ))
+    ) && crate::kernel::memory_history::pointer_reads_see_one_cell_source(&read, &target))
     .then(|| Address::new(block.clone(), read.displacement))
 }
 
@@ -2175,7 +2149,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     // are equal after a bounded walk over named edges, with no state
     // comparison at all (see `atomic_loads_equal_along_memory_derivations`). The
     // walk applies only to two load terms of one pointer.
-    if crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right, assumptions) {
+    if crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right) {
         return true;
     }
     // Do not construct scaled query operands when there are no exact offset
@@ -2256,11 +2230,10 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
                     assumptions,
                 )
                 && !loads_lack_recorded_equality(
-                    left_memory.shared_memory(),
-                    right_memory.shared_memory(),
+                    left_memory,
+                    right_memory,
                     left_pointer,
                     *left_kind,
-                    assumptions,
                 )
                 && memory_states_match_for_resolution(
                     left_memory.shared_memory(),
@@ -2651,35 +2624,29 @@ pub(in crate::kernel) fn memory_load_terms_equal_for_fact_transport(
 }
 
 /// Structural state equality needs positive evidence that the selected
-/// reads agree. An undecided bounded history query is not preservation: its
-/// unvisited suffix can contain a write or a released allocation.
-/// Naming projections use their registered source, without discovering any
-/// older source by walking history.
+/// reads agree: the touch index at each read's point names one version of
+/// the cell, or shows it holding one value. A state comparison is not
+/// preservation: a store between the points may leave equal cell maps.
+/// Naming projections use their registered source state, without
+/// discovering any older source by walking history.
 pub(in crate::kernel) fn loads_lack_recorded_equality(
-    left: &SharedMemory,
-    right: &SharedMemory,
+    left: &ProgramPoint,
+    right: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
-    assumptions: &PureFactContext,
 ) -> bool {
-    let agrees = |left: &SharedMemory, right: &SharedMemory| {
-        matches!(
-            crate::kernel::api::with_extended_dag_bridging(|| {
-                crate::kernel::api::recorded_load_history(left, right, pointer, kind, assumptions)
-            }),
-            crate::kernel::api::LoadHistory::OneVersion(_)
-        )
-    };
-    if agrees(left, right) {
+    if crate::kernel::api::with_extended_dag_bridging(|| {
+        crate::kernel::api::touch_load_equality(left, right, pointer, kind)
+    })
+    .is_some()
+    {
         return false;
     }
-    let left_source = canonical_load_projection_source(left, pointer);
-    let right_source = canonical_load_projection_source(right, pointer);
+    let left_source = canonical_load_projection_source(left.shared_memory(), pointer);
+    let right_source = canonical_load_projection_source(right.shared_memory(), pointer);
     !(left_source.is_some() || right_source.is_some())
-        || !agrees(
-            left_source.as_ref().unwrap_or(left),
-            right_source.as_ref().unwrap_or(right),
-        )
+        || left_source.as_ref().unwrap_or(left.shared_memory())
+            != right_source.as_ref().unwrap_or(right.shared_memory())
 }
 
 /// Gate structural comparisons of load terms on positive recorded evidence.
@@ -2687,7 +2654,6 @@ pub(in crate::kernel) fn loads_lack_recorded_equality(
 pub(in crate::kernel) fn load_equality_lacks_recorded_evidence(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
-    assumptions: &PureFactContext,
 ) -> bool {
     let load = |term: &OldMachineTerm| match term {
         OldMachineTerm::MemoryLoad(_, _, _) => Some(term.clone()),
@@ -2708,13 +2674,7 @@ pub(in crate::kernel) fn load_equality_lacks_recorded_evidence(
     // the history says, so no structural route may call them equal.
     left_pointer.address() != right_pointer.address()
         || left_kind != right_kind
-        || loads_lack_recorded_equality(
-            left_memory.shared_memory(),
-            right_memory.shared_memory(),
-            &left_pointer,
-            left_kind,
-            assumptions,
-        )
+        || loads_lack_recorded_equality(&left_memory, &right_memory, &left_pointer, left_kind)
 }
 
 fn memory_states_match_for_resolution(
@@ -2754,7 +2714,7 @@ fn memory_states_match_for_resolution(
     // are other addresses by arithmetic, as for
     // `memories_match_for_pointer_load_under_assumptions`; spelling each of
     // them out would cost the run's whole length.
-    let load_bytes = crate::kernel::load_access_width_at_address_or_widest(pointer);
+    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     let differing = crate::instrumentation::measure_operation(
         "kernel",
         "resource context equality",
@@ -2979,7 +2939,7 @@ fn memory_has_materialized_load_from(
     };
     // The cell holds four bytes of the source; it answers for the read at
     // this address only when the read is no wider.
-    crate::kernel::load_access_width_at_address_or_widest(pointer) <= 4
+    crate::kernel::load_access_width_or_widest(pointer) <= 4
         && pointers_proven_equal_for_memory_resolution(&load_pointer, pointer, assumptions)
         && memory_states_match_for_resolution(source, retained_state.memory(), pointer, assumptions)
 }
@@ -5250,7 +5210,7 @@ pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
         return false;
     }
 
-    let load_bytes = crate::kernel::load_access_width_at_address_or_widest(pointer);
+    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     left.differing_cell_pointers_meeting_load(right, pointer, load_bytes)
         .into_iter()
         .filter(|cell_pointer| cell_is_observable_by_load(cell_pointer, pointer))

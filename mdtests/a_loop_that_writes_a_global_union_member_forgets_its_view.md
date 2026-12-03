@@ -55,5 +55,5 @@ int32 loop_writes_global() {
 ```
 
 ```expect
-fail: left side evaluated to at(<state A>, g.payload.number), right side evaluated to 3
+fail: left side evaluated to at(loop(0).exit, g.payload.number), right side evaluated to 3
 ```

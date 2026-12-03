@@ -3036,6 +3036,20 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             }
             if let Some((_, operands)) = leaf.machine_arguments() {
                 return operands.into_iter().any(|operand| {
+                    if let MachineOperandView::Shared(root) = operand
+                        && matches!(
+                            root.node(),
+                            KernelTermNode::MachineCast { .. }
+                                | KernelTermNode::IntegerToMachine { .. }
+                                | KernelTermNode::BoolCast { .. }
+                                | KernelTermNode::MachineIf { .. }
+                        )
+                    {
+                        // The written carrier check keeps every composite in
+                        // scope even if its Integer-variable scan finds no
+                        // match. These roots need no scan or native output.
+                        return true;
+                    }
                     integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
                 });
             }
@@ -4860,6 +4874,49 @@ fn lower_spec_sequence_membership_at_state_in(
     Ok(paths)
 }
 
+fn sequence_member_algebraic(value: &ExecutionValue) -> Option<KernelTerm> {
+    match value {
+        ExecutionValue::Native(ProgramValue::Parameter(term)) => {
+            Some(KernelTermImport::for_exact_field_inputs().algebraic(term))
+        }
+        ExecutionValue::Shared(_) => value.algebraic(),
+        _ => None,
+    }
+}
+
+/// A non-null wide pointer participates as a complete value, including its
+/// count. The other pointer comparisons retain their existing address rules.
+fn sequence_member_wide_pointer_equality(
+    element: &StoredProgramValue,
+    values: &SequenceValues,
+    index: usize,
+) -> Option<Proposition> {
+    let left = element.value().shared_pointer()?;
+    let right = if let Some(value) = values.retained_value_ref(index) {
+        value.shared_pointer()?
+    } else {
+        let ProgramValue::Pointer(pointer) = values.get(index)? else {
+            return None;
+        };
+        pointer.shared()
+    };
+    if left.node().address.is_null()
+        || right.node().address.is_null()
+        || !left
+            .node()
+            .program_type
+            .pointer_types_compatible(right.node().program_type)
+        || (left.element_count_operand().is_none() && right.element_count_operand().is_none())
+    {
+        return None;
+    }
+    let equality = KernelTerm::pointer_equal_raw([left.clone(), right.clone()]);
+    Some(Proposition::condition_is(
+        StoredConditionTerm::from_root(equality)?,
+        true,
+    ))
+}
+
 fn sequence_member_comparisons<'a>(
     element: &'a StoredProgramValue,
     sequence: &'a SequenceTerm,
@@ -4877,6 +4934,28 @@ fn sequence_member_comparisons<'a>(
             && left.format() == right.format()
         {
             return program_float_comparison(left, ComparisonOperator::Equal, right);
+        }
+        if matches!(element.program_type(), ProgramType::Parameter(_)) {
+            let left = sequence_member_algebraic(element.value())?;
+            let right = if let Some(value) = values.retained_value_ref(index) {
+                sequence_member_algebraic(value)?
+            } else {
+                let ProgramValue::Parameter(term) = values.get(index)? else {
+                    return None;
+                };
+                KernelTermImport::for_exact_field_inputs().algebraic(term)
+            };
+            if left.ty() != right.ty() {
+                return None;
+            }
+            let equality = KernelTerm::algebraic_equal_raw([left, right]);
+            return Some(Proposition::condition_is(
+                StoredConditionTerm::from_root(equality)?,
+                true,
+            ));
+        }
+        if let Some(equality) = sequence_member_wide_pointer_equality(element, values, index) {
+            return Some(equality);
         }
         program_value_comparison_proposition(
             element.old_form(),
@@ -8023,7 +8102,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 },
             )?
         }
-        SpecExpression::SliceLength(slice) => {
+        SpecExpression::SliceLength(slice) | SpecExpression::SliceData(slice) => {
             let mut results = Vec::new();
             for path in evaluate_spec_expression_paths_with_algebraic_bindings_in(
                 scope,
@@ -8031,7 +8110,12 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
                 assumptions,
                 budget,
             )? {
-                let outcome = match path.value.slice_length() {
+                let component = if matches!(expression, SpecExpression::SliceLength(_)) {
+                    path.value.slice_length()
+                } else {
+                    slice_data_value(path.value)
+                };
+                let outcome = match component {
                     Some(value) if budget.machine_result_production_disabled => {
                         ExpressionOutcome::Value(value.into_native().into())
                     }
@@ -8049,19 +8133,6 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             }
             results
         }
-        SpecExpression::SliceData(slice) => evaluate_spec_scalar_unary_paths_in(
-            SpecScope { state, ..scope },
-            slice,
-            assumptions,
-            budget,
-            |value, facts, obligations| {
-                vec![ExpressionPath {
-                    outcome: slice_component(value, |slice| ProgramValue::Pointer(slice.as_ptr())),
-                    facts,
-                    obligations,
-                }]
-            },
-        )?,
         SpecExpression::SliceFromRawParts { data, count } => {
             evaluate_spec_slice_from_raw_parts_paths_in(
                 SpecScope { state, ..scope },
@@ -9692,19 +9763,22 @@ fn evaluate_spec_scalar_unary_paths_retaining_type_in(
     Ok(paths)
 }
 
-/// A component of the slice `value`, read in place
-/// (`design/rust-slice-values.md`, step 2b-iii-c-i): `s.len()` or
-/// `s.as_ptr()` of any wide pointer, opaque or constructed, with no unfold.
-/// Anything but a wide pointer is a type mismatch.
-fn slice_component(
-    value: ProgramValue,
-    component: impl FnOnce(&Pointer) -> ProgramValue,
-) -> ExpressionOutcome {
-    match value {
+/// Project the thin pointer before asking for any written form of the count.
+fn slice_data_value(value: SpecValue) -> Option<SpecValue> {
+    if !value.program_type().is_slice_pointer() {
+        return None;
+    }
+    if let Some(root) = value.shared()
+        && let Some(slice) = root.pointer_payload()
+    {
+        return Some(KernelTerm::shared_pointer_value(slice.as_ptr()).into());
+    }
+    // Older inputs can carry a written pointer argument rather than a pointer producer.
+    match value.into_native() {
         ProgramValue::Pointer(slice) if slice.is_wide() => {
-            ExpressionOutcome::Value(component(&slice))
+            Some(ProgramValue::Pointer(slice.as_ptr()).into())
         }
-        _ => ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
+        _ => None,
     }
 }
 
@@ -9743,12 +9817,18 @@ fn evaluate_spec_slice_from_raw_parts_paths_in(
             ) else {
                 continue;
             };
-            let outcome = if !budget.machine_result_production_disabled
+            let data_type = data_path.value.program_type();
+            let outcome = if data_type.is_slice_pointer() {
+                ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
+                    operation: "`slice::from_raw_parts`",
+                })
+            } else if SliceElement::of_thin_pointer_type(data_type).is_none()
+                || count_path.value.program_type() != ProgramType::UInt64
+            {
+                ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+            } else if !budget.machine_result_production_disabled
                 && let Some(count) = count_path.value.shared()
-                && count.ty() == &KernelType::Program(ProgramType::UInt64)
                 && let Some(data) = data_path.value.shared_pointer()
-                && data.element_count_operand().is_none()
-                && SliceElement::of_thin_pointer_type(data.node().program_type).is_some()
             {
                 ExpressionOutcome::Value(
                     KernelTerm::shared_pointer_value(data.with_element_count(count.clone())).into(),

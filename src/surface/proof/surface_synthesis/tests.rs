@@ -1751,6 +1751,59 @@ fn non_external_named_range_still_uses_general_synthesis() {
 }
 
 #[test]
+fn named_range_raises_a_retained_compound_constant_as_its_written_start() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let origin = Address::new("shifted-range".into(), AddressOffset::constant(8));
+    let pointer = ProgramValue::typed_pointer(origin.clone(), ProgramType::UInt8Pointer);
+    let state = ExecutionState::new().with_local("p", pointer);
+    let word = MachineIntegerType::Int32;
+    let start = KernelTerm::machine_binary_shared(
+        word,
+        MachineBinaryOp::Add,
+        [KernelTerm::int32_literal(1), KernelTerm::int32_literal(2)],
+    );
+    let index = MachineOperandView::Shared(&start).retain(word);
+    let offset = AddressOffset::int32_scaled(index, 1);
+    let base = origin.with_offset(AddressOffset::raw_add(origin.offset.clone(), offset));
+    let width = OldMachineTerm::constant(2);
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let raised = synthesize_named_range_loadable_segment(
+        &base,
+        MachineOperandView::Old(&width),
+        ParameterBinding::default(),
+        &state,
+        &BTreeMap::new(),
+    )
+    .expect("named range from a closed compound start");
+    let SyntaxProposition::Loadable { segment } = &raised else {
+        panic!("loadable range");
+    };
+    let literal = |bits| ProgramExpression::value(int32(bits));
+    let add = |left, right| ProgramExpression::Add(Box::new(left), Box::new(right));
+    let written_start = add(literal(1), literal(2));
+    assert_eq!(segment.base, ProgramExpression::Variable("p".into()));
+    assert_eq!(segment.start, written_start);
+    assert_eq!(segment.end, add(written_start, literal(2)));
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    assert!(!start.has_cached_native_argument());
+    assert!(!start.has_cached_machine_leaf());
+    let lowered = relower_written_proposition(&raised, &state).expect("the raised range lowers");
+    let Proposition::MemoryLoadable { base, bytes, .. } = lowered else {
+        panic!("memory loadability");
+    };
+    assert_eq!(base.base, origin.base);
+    assert_eq!(
+        base.shared_element_index_from_base_with_width(&origin, 1)
+            .and_then(|index| index.operand_view().word32_constant()),
+        Some(3)
+    );
+    assert_eq!(bytes.operand_view().word32_constant(), Some(2));
+}
+
+#[test]
 fn strlen_quantified_element_range_requirement_round_trips() {
     let memory = SymbolicMemory::new().with_block("strlen:quantified-bytes", 16);
     let (parameters, arguments, state) = external_symbolic_element_context(memory.clone());
@@ -2500,7 +2553,7 @@ fn load_defining_equation_round_trips() {
         ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
     );
     let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(state.memory()))),
+        state.program_point(),
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
@@ -2692,7 +2745,7 @@ fn example_load_defining_requirement(
             ),
         );
     let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(state.memory()))),
+        state.program_point(),
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
@@ -2750,6 +2803,65 @@ fn owned_string_load_equation_round_trips_without_internal_names() {
     assert!(!format!("{spelled:?}").contains(&variable.0.to_string()));
 }
 
+/// A pointer load no place names raises as `load<Pointer>(address)`, at
+/// Click's untyped pointer type, whatever type the kernel decoded it at
+/// (`design/loads.md`, "Raising"), and lowers back to the same comparison.
+/// The read is named at the state's own point.
+#[test]
+fn an_unplaced_pointer_load_raises_untyped_and_round_trips() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let owner = Address::new(
+        AddressBase::Concrete("unplaced-pointer:owner".into()),
+        AddressOffset::constant(0),
+    );
+    let data = Address::new(
+        AddressBase::Concrete("unplaced-pointer:data".into()),
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new()
+        .with_memory(
+            SymbolicMemory::new()
+                .with_block("unplaced-pointer:owner", 8)
+                .with_block("unplaced-pointer:data", 4),
+        )
+        .with_local(
+            "owner",
+            ProgramValue::typed_pointer(owner.clone(), ProgramType::UInt8Pointer),
+        )
+        .with_local(
+            "data",
+            ProgramValue::typed_pointer(data.clone(), ProgramType::Int32Pointer),
+        );
+    let read = Address::loaded_value_at(&state.program_point(), &owner);
+    let requirement = Proposition::condition_is(
+        StoredConditionTerm::reduced_pointer_equal(
+            &crate::kernel::Pointer::new(read, ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(data, ProgramType::Int32Pointer),
+        ),
+        true,
+    );
+    let spelled = synthesize_surface_proposition(&requirement, ParameterBinding::default(), &state)
+        .expect("the pointer comparison has a spelling");
+    let SyntaxProposition::Comparison { left, .. } = &spelled else {
+        panic!("a pointer comparison: {spelled:?}");
+    };
+    assert!(
+        matches!(
+            left,
+            SyntaxTerm::MemoryLoad {
+                value_type: ProgramType::Pointer,
+                ..
+            }
+        ),
+        "{spelled:?}"
+    );
+    let lowered = relower_written_proposition(&spelled, &state).unwrap();
+    assert_eq!(
+        crate::kernel::canonical_condition_fact(&lowered),
+        crate::kernel::canonical_condition_fact(&requirement)
+    );
+}
+
 #[test]
 fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
     let (state, requirement, variable) =
@@ -2770,9 +2882,7 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
             CompareRelation::Equal,
             &left,
             &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(
-                    &(crate::kernel::intern_memory_ref(state.memory())),
-                ),
+                state.program_point(),
                 Box::new(wrong_pointer.clone()),
                 crate::kernel::LoadKind::Int32,
             ),
@@ -2794,7 +2904,9 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
             CompareRelation::Equal,
             &left,
             &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&wrong_memory))),
+                ExecutionState::new()
+                    .with_memory(wrong_memory.clone())
+                    .program_point(),
                 Box::new(Address::new(
                     AddressBase::Concrete("owned-string:wrong-retained_state".into()),
                     AddressOffset::constant(0),
@@ -3633,6 +3745,7 @@ fn wide_memory_selectors_preserve_width_and_signedness() {
 
 #[test]
 fn struct_loadable_spans_relower_without_widening_over_padding() {
+    let _session = crate::kernel::VerificationSession::enter();
     let function = syntax::parse_function(
         "struct item { int32 first; int32 last; }; int32 read(struct item *p) { return p->last; }",
     )
@@ -3643,8 +3756,39 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
         AddressOffset::constant(0),
     );
     let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
-    let state = ExecutionState::new().with_local("p", value.clone());
+    let state = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(
+        &SymbolicMemory::new(),
+    ))
+    .with_local("p", value.clone());
     let arguments = [ProgramExpression::value(value)];
+    let cell = Address::symbolic(Variable(982882));
+    let field = crate::kernel::StoredMachineTerm::read_at(&state, &cell, MachineIntegerType::Int32);
+    let read = field.root().unwrap();
+    let index = field.operand_view().retain(MachineIntegerType::Int32);
+    let displaced = pointer.with_offset(AddressOffset::int32_scaled(index, 1));
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    assert!(
+        synthesize_struct_loadable_segment(
+            &displaced,
+            (&OldMachineTerm::constant(4)).into(),
+            ParameterBinding::new(function.parameters(), &arguments),
+            &state,
+        )
+        .is_none()
+    );
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    let (point, address, kind) = field.operand_view().written_read_parts().unwrap();
+    assert_eq!(
+        point.read_version_id().unwrap(),
+        state.program_point().id().unwrap()
+    );
+    assert_eq!(address, &cell);
+    assert_eq!(kind, crate::kernel::LoadKind::Int32);
+    assert!(!read.has_cached_machine_leaf());
+    assert!(!read.has_cached_native_argument());
     let plain = synthesize_struct_loadable_segment(
         &pointer.offset_by_bytes(4),
         MachineOperandView::Old(&OldMachineTerm::constant(4)),
@@ -5006,7 +5150,7 @@ fn shared_scalar_load_raises_and_relowers_to_the_same_read_node() {
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
         );
     let raw = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(state.memory()))),
+        state.program_point(),
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
@@ -6208,7 +6352,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         );
     let detached = crate::kernel::StoredConditionTerm::boolean_cell_read(
-        crate::kernel::ProgramPoint::of_memory(state.memory()),
+        ExecutionState::new().program_point(),
         pointer.clone(),
     );
     assert!(

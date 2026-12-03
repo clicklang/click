@@ -186,8 +186,8 @@ fn shared_operand_leaf_pairs_with_policy(
                 || b.word_call().is_some()
                 || a.fold().is_some()
                 || b.fold().is_some()
-                || a.matched().is_some()
-                || b.matched().is_some()
+                || a.is_match()
+                || b.is_match()
             {
                 pairs.insert(
                     key,
@@ -328,6 +328,7 @@ pub(crate) fn machine_operand_syntax_cmp(
     left: MachineOperandView<'_>,
     right: MachineOperandView<'_>,
 ) -> std::cmp::Ordering {
+    use crate::kernel::execution_value::storage_keys::{AlgebraicStorageKey, algebraic_for_root};
     use MachineOperandView as V;
     use std::cmp::Ordering;
     // The first four native discriminants. Their fields are compared in
@@ -356,50 +357,140 @@ pub(crate) fn machine_operand_syntax_cmp(
             }
         }
     }
-    fn header(view: V<'_>) -> OldMachineTerm {
-        let zero = || Box::new(OldMachineTerm::constant(0));
-        if let Some((name, _)) = view.word_call() {
-            OldMachineTerm::PureFunctionApplication {
-                name: name.into(),
-                arguments: Vec::new(),
-            }
-        } else if view.conditional_view().is_some() {
-            OldMachineTerm::If {
-                condition: crate::kernel::StoredConditionTerm::constant(false),
-                then_term: zero(),
-                else_term: zero(),
-            }
-        } else if let Some(matched) = view.matched() {
-            OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(matched.scrutinee.into_owned()),
-                arms: vec![],
-            }
-        } else if view.fold().is_some() {
-            OldMachineTerm::RangeFold {
-                start: zero(),
-                end: zero(),
-                initial: zero(),
-                accumulator: Variable(0),
-                item: Variable(0),
-                body: zero(),
-            }
-        } else if let Some((spelling, from, to, _)) = view.cast() {
-            OldMachineTerm::Cast {
-                spelling,
-                from,
-                to,
-                value: zero(),
-            }
-        } else {
-            view.literal().unwrap_or_else(|| {
-                view.read_source()
-                    .expect("retained native leaf")
-                    .into_owned()
-            })
+    // The written word's discriminant order.
+    // A mixed-family comparison needs only this tag, even for a deep cast or
+    // conditional. In-family comparisons below preserve written field order.
+    #[derive(Eq, PartialEq, Ord, PartialOrd)]
+    enum Family {
+        Literal,
+        Variable,
+        Binary,
+        Unary,
+        Conditional,
+        Fold,
+        WordCall,
+        ClickCall,
+        Match,
+        Read,
+        Address,
+        IntegerConversion,
+        Cast,
+        FloatArithmetic,
+        BooleanCast,
+        SharedLeaf,
+        Count,
+    }
+
+    fn native_family(word: &OldMachineTerm) -> Family {
+        match word {
+            OldMachineTerm::If { .. } => Family::Conditional,
+            OldMachineTerm::RangeFold { .. } => Family::Fold,
+            OldMachineTerm::PureFunctionApplication { .. } => Family::WordCall,
+            OldMachineTerm::ClickFunctionApplication { .. } => Family::ClickCall,
+            OldMachineTerm::AlgebraicMatch { .. } => Family::Match,
+            OldMachineTerm::MemoryLoad(..) => Family::Read,
+            OldMachineTerm::IntegerAddress(..) => Family::Address,
+            OldMachineTerm::IntegerToMachine { .. } => Family::IntegerConversion,
+            OldMachineTerm::Cast { .. } => Family::Cast,
+            OldMachineTerm::FloatArithmetic(_) => Family::FloatArithmetic,
+            OldMachineTerm::BoolCast { .. } => Family::BooleanCast,
+            OldMachineTerm::SharedLeaf(_) => Family::SharedLeaf,
+            OldMachineTerm::PureApplicationCount(_) => Family::Count,
+            OldMachineTerm::RetainedLiteral(_) => Family::Literal,
+            OldMachineTerm::RetainedVariable(_) => Family::Variable,
+            OldMachineTerm::RetainedBinary { .. } => Family::Binary,
+            OldMachineTerm::RetainedUnary(_) => Family::Unary,
         }
     }
+
+    fn retained_family(view: V<'_>) -> Option<Family> {
+        if let V::Old(word) = view {
+            return Some(native_family(word));
+        }
+        if view.conditional_view().is_some() {
+            Some(Family::Conditional)
+        } else if view.fold().is_some() {
+            Some(Family::Fold)
+        } else if view.word_call().is_some() {
+            Some(Family::WordCall)
+        } else if view.is_match() {
+            Some(Family::Match)
+        } else if view.integer_conversion().is_some() {
+            Some(Family::IntegerConversion)
+        } else if view.cast().is_some() {
+            Some(Family::Cast)
+        } else if view.boolean_conversion().is_some() {
+            Some(Family::BooleanCast)
+        } else {
+            None
+        }
+    }
+
+    fn native(view: V<'_>) -> std::borrow::Cow<'_, OldMachineTerm> {
+        if let V::Shared(root) = view
+            && matches!(root.node(), KernelTermNode::FloatConvert { .. })
+        {
+            return std::borrow::Cow::Owned(
+                crate::kernel::KernelTermExport::machine(root).expect("machine syntax"),
+            );
+        }
+        view.literal()
+            .map(std::borrow::Cow::Owned)
+            .or_else(|| view.read_source())
+            .expect("retained native leaf")
+    }
+
+    fn scrutinee_key(view: V<'_>) -> AlgebraicStorageKey {
+        match view {
+            V::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => {
+                AlgebraicStorageKey::native(scrutinee)
+            }
+            V::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
+                algebraic_for_root(&matched.arguments[0])
+            }
+            _ => unreachable!("machine match scrutinee"),
+        }
+    }
+
+    fn match_arm<'a>(
+        view: V<'a>,
+        index: usize,
+    ) -> Option<(
+        &'a str,
+        impl Iterator<Item = AlgebraicStorageKey> + 'a,
+        V<'a>,
+    )> {
+        let (variant, written, retained, body) = match view {
+            V::Old(OldMachineTerm::AlgebraicMatch { arms, .. }) => {
+                let arm = arms.get(index)?;
+                (
+                    &arm.variant,
+                    arm.bindings.as_slice(),
+                    &[][..],
+                    V::Old(&arm.body),
+                )
+            }
+            V::Shared(root) if let KernelTermNode::Match(matched) = root.node() => {
+                let arm = matched.arms.get(index)?;
+                (
+                    &arm.variant,
+                    &[][..],
+                    arm.bindings.as_slice(),
+                    V::Shared(&matched.arguments[index + 1]),
+                )
+            }
+            _ => unreachable!("machine match arm"),
+        };
+        let bindings = written
+            .iter()
+            .map(AlgebraicStorageKey::native_field)
+            .chain(retained.iter().map(AlgebraicStorageKey::field));
+        Some((variant, bindings, body))
+    }
+
     enum Task<'a, 'b> {
         Pair(V<'a>, V<'b>),
+        MatchArms(V<'a>, V<'b>, usize),
         Order(Ordering),
     }
     let mut pending = vec![Task::Pair(left, right)];
@@ -408,6 +499,24 @@ pub(crate) fn machine_operand_syntax_cmp(
         let (a, b) = match task {
             Task::Order(order) if !order.is_eq() => return order,
             Task::Order(_) => continue,
+            Task::MatchArms(left, right, index) => {
+                let left_arm = match_arm(left, index);
+                let right_arm = match_arm(right, index);
+                let length_order = left_arm.is_some().cmp(&right_arm.is_some());
+                let (Some((lv, lb, lbody)), Some((rv, rb, rbody))) = (left_arm, right_arm) else {
+                    if !length_order.is_eq() {
+                        return length_order;
+                    }
+                    continue;
+                };
+                crate::instrumentation::record_deterministic_work(1);
+                let order = lv.cmp(rv).then_with(|| lb.cmp(rb));
+                if !order.is_eq() {
+                    return order;
+                }
+                pending.push(Task::MatchArms(left, right, index + 1));
+                (lbody, rbody)
+            }
             Task::Pair(a, b) => (a, b),
         };
         crate::instrumentation::record_deterministic_work(1);
@@ -443,17 +552,17 @@ pub(crate) fn machine_operand_syntax_cmp(
             Prefix::Literal(..) | Prefix::Variable(_) => continue,
             Prefix::Other => {}
         }
-        if matches!(a, V::Shared(root) if matches!(root.node(), KernelTermNode::FloatConvert { .. }))
-            || matches!(b, V::Shared(root) if matches!(root.node(), KernelTermNode::FloatConvert { .. }))
+        if let (Some((at, av)), Some((bt, bv))) =
+            (a.stored_integer_conversion(), b.stored_integer_conversion())
         {
-            // Native ordering is needed only at this explicit candidate-ordering boundary.
-            let native = |view: V<'_>| match view {
-                V::Old(value) => value.clone(),
-                V::Shared(root) => {
-                    crate::kernel::KernelTermExport::machine(root).expect("machine syntax")
-                }
-            };
-            let order = native(a).cmp(&native(b));
+            let order = av.cmp(&bv).then(at.cmp(&bt));
+            if !order.is_eq() {
+                return order;
+            }
+            continue;
+        }
+        if let (Some((at, av)), Some((bt, bv))) = (a.boolean_conversion(), b.boolean_conversion()) {
+            let order = at.cmp(&bt).then(av.cmp(&bv));
             if !order.is_eq() {
                 return order;
             }
@@ -484,18 +593,12 @@ pub(crate) fn machine_operand_syntax_cmp(
             );
             continue;
         }
-        if let (Some(a), Some(b)) = (a.matched(), b.matched()) {
-            let order = a.scrutinee.cmp(&b.scrutinee);
+        if a.is_match() && b.is_match() {
+            let order = scrutinee_key(a).cmp(&scrutinee_key(b));
             if !order.is_eq() {
                 return order;
             }
-            pending.push(Task::Order(a.arms.len().cmp(&b.arms.len())));
-            for (a, b) in a.arms.iter().zip(&b.arms).rev() {
-                pending.push(Task::Pair(a.body, b.body));
-                pending.push(Task::Order(
-                    a.variant.cmp(b.variant).then(a.bindings.cmp(&b.bindings)),
-                ));
-            }
+            pending.push(Task::MatchArms(a, b, 0));
             continue;
         }
         if let (Some((aa, ai, ac)), Some((ba, bi, bc))) = (a.fold(), b.fold()) {
@@ -516,10 +619,267 @@ pub(crate) fn machine_operand_syntax_cmp(
             pending.push(Task::Pair(av, bv));
             continue;
         }
-        let order = header(a).cmp(&header(b));
+        let a_family = retained_family(a);
+        let b_family = retained_family(b);
+        let order = match (a_family, b_family) {
+            (Some(left), Some(right)) if left != right => left.cmp(&right),
+            (Some(left), None) => {
+                let b = native(b);
+                left.cmp(&native_family(&b)).then_with(|| native(a).cmp(&b))
+            }
+            (None, Some(right)) => {
+                let a = native(a);
+                native_family(&a)
+                    .cmp(&right)
+                    .then_with(|| a.cmp(&native(b)))
+            }
+            _ => native(a).cmp(&native(b)),
+        };
         if !order.is_eq() {
             return order;
         }
     }
     Ordering::Equal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::{AlgebraicValueType, KernelMatch, KernelMatchArm, KernelType, ProgramType};
+
+    #[test]
+    fn retained_conversion_order_agrees_with_the_written_word() {
+        use crate::kernel::{KernelTermExport, MachineCastSpelling as S, MachineIntegerType as M};
+        let _session = crate::kernel::VerificationSession::enter();
+        let source = M::Int32;
+        let destination = M::Int64;
+        let word = KernelTerm::variable(
+            KernelType::Program(source.program_type()),
+            Variable(1_008_010),
+        );
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1_008_011));
+        let other_guard = KernelTerm::variable(KernelType::Bool, Variable(1_008_012));
+        let exact = KernelTerm::variable(KernelType::Integer, Variable(1_008_013));
+        let other_exact = KernelTerm::variable(KernelType::Integer, Variable(1_008_014));
+        let widen = |spelling, word: &KernelTerm| {
+            KernelTerm::machine_cast_shared(spelling, source, destination, word.clone())
+        };
+        let legacy = widen(S::Int64From32, &word);
+        let generic = widen(S::Generic, &word);
+        let roots = [
+            KernelTerm::int32_literal(0),
+            word,
+            legacy.clone(),
+            generic.clone(),
+            KernelTerm::bool_cast(destination, guard.clone()).unwrap(),
+            KernelTerm::bool_cast(destination, other_guard.clone()).unwrap(),
+            KernelTerm::bool_cast(source, guard.clone()).unwrap(),
+            KernelTerm::integer_to_machine(destination, exact.clone()).unwrap(),
+            KernelTerm::integer_to_machine(source, exact).unwrap(),
+            KernelTerm::integer_to_machine(destination, other_exact).unwrap(),
+            KernelTerm::machine_if_shared(destination, [guard, legacy.clone(), generic.clone()]),
+            KernelTerm::machine_if_shared(destination, [other_guard, generic, legacy]),
+        ];
+        let reference = roots
+            .each_ref()
+            .map(|root| KernelTermExport::machine(root).unwrap());
+        let exports = KernelTermExport::machine_export_count();
+        for (left, native_left) in roots.iter().zip(&reference) {
+            for (right, native_right) in roots.iter().zip(&reference) {
+                let expected = native_left.cmp(native_right);
+                let lhs = MachineOperandView::Shared(left);
+                let rhs = MachineOperandView::Shared(right);
+                assert_eq!(machine_operand_syntax_cmp(lhs, rhs), expected);
+                assert_eq!(
+                    machine_operand_syntax_cmp(lhs, MachineOperandView::Old(native_right)),
+                    expected
+                );
+                assert_eq!(
+                    machine_operand_syntax_cmp(MachineOperandView::Old(native_left), rhs),
+                    expected
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for root in roots {
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
+    fn mixed_read_order_keeps_the_selected_memory_version() {
+        use crate::kernel::{Address, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::symbolic(Variable(1_008_015));
+        let before = SymbolicMemory::new();
+        let after = before.clone().store(
+            Address::symbolic(Variable(1_008_016)),
+            crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(7)),
+        );
+        let reads = [before, after].map(|memory| {
+            let point = ProgramPoint::at(&crate::kernel::intern_memory(memory));
+            KernelTerm::scalar_read_descriptor(
+                MachineIntegerType::Int32,
+                &point,
+                &pointer,
+                LoadKind::Int32,
+            )
+            .unwrap()
+        });
+        let native = reads
+            .each_ref()
+            .map(|read| KernelTermExport::machine(read).unwrap());
+        let order = native[0].cmp(&native[1]);
+        assert!(!order.is_eq());
+        assert_eq!(
+            machine_operand_syntax_cmp(
+                MachineOperandView::Shared(&reads[0]),
+                MachineOperandView::Old(&native[1])
+            ),
+            order,
+        );
+        assert_eq!(
+            machine_operand_syntax_cmp(
+                MachineOperandView::Old(&native[0]),
+                MachineOperandView::Shared(&reads[1])
+            ),
+            order,
+        );
+    }
+
+    #[test]
+    fn different_machine_match_scrutinees_leave_arm_declarations_unread() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let work = [2u64, 256].map(|arity| {
+            let schema =
+                KernelMatch::test_scrutinee(vec![
+                    AlgebraicValueType::Program(ProgramType::UInt128);
+                    arity as usize
+                ]);
+            let make_match = |variable| {
+                KernelMatch::new(
+                    KernelType::Program(ProgramType::Int32),
+                    KernelTerm::variable(
+                        KernelType::Algebraic(schema.algebraic_type.clone()),
+                        variable,
+                    ),
+                    vec![(
+                        KernelMatchArm {
+                            variant: "Arm".into(),
+                            bindings: (0..arity)
+                                .map(|index| {
+                                    KernelTerm::variable(
+                                        KernelType::Program(ProgramType::UInt128),
+                                        Variable(1_008_000 + index),
+                                    )
+                                })
+                                .collect(),
+                            binding_names: Default::default(),
+                        },
+                        KernelTerm::int32_literal(1),
+                    )],
+                )
+                .unwrap()
+                .into_term()
+            };
+            let left = make_match(Variable(1_007_990));
+            let right = make_match(Variable(1_007_991));
+            let operands = [&left, &right].map(MachineOperandView::Shared);
+            let (order, work) = crate::instrumentation::measure_deterministic_work(|| {
+                machine_operand_syntax_cmp(operands[0], operands[1])
+            });
+            assert_eq!(order, std::cmp::Ordering::Less);
+            assert!(!left.has_cached_machine_leaf() && !right.has_cached_machine_leaf());
+            work
+        });
+        assert_eq!(work[0], work[1]);
+    }
+
+    #[test]
+    fn machine_match_order_leaves_later_arm_declarations_unread() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, AlgebraicTermNode, AlgebraicValue, KernelTermExport,
+            ProgramValue,
+        };
+
+        let work = [2u64, 256].map(|arity| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let carrier = MachineIntegerType::Int32;
+            let variable = |offset: u64| OldMachineTerm::var(Variable(1_007_410 + offset));
+            let arm = |variant: &str, bindings, body| AlgebraicBitvectorMatchArm {
+                variant: variant.into(),
+                bindings,
+                body,
+                binding_names: Default::default(),
+            };
+            let nested = OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+                arms: vec![arm("Arm", vec![], variable(0))],
+            };
+            let mut scrutinee = KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Program(ProgramType::Int32),
+                AlgebraicValueType::Program(ProgramType::Int128),
+                AlgebraicValueType::Program(ProgramType::UInt128),
+            ]);
+            scrutinee.node = AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![
+                    AlgebraicValue::Program(ProgramValue::Int32(nested)),
+                    AlgebraicValue::Program(ProgramValue::Int128(variable(1))),
+                    AlgebraicValue::Program(ProgramValue::UInt128(variable(2))),
+                ],
+            };
+            let native = |bits| OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(scrutinee.clone()),
+                arms: vec![
+                    arm(
+                        "Arm",
+                        vec![
+                            AlgebraicValue::Program(ProgramValue::Int32(variable(3))),
+                            AlgebraicValue::Program(ProgramValue::Int128(variable(4))),
+                            AlgebraicValue::Program(ProgramValue::UInt128(variable(5))),
+                        ],
+                        OldMachineTerm::constant(bits),
+                    ),
+                    arm(
+                        "Later",
+                        (0..arity)
+                            .map(|index| {
+                                AlgebraicValue::Program(ProgramValue::UInt128(variable(6 + index)))
+                            })
+                            .collect(),
+                        variable(6),
+                    ),
+                ],
+            };
+            let [a, b] = [native(3), native(4)];
+            let expected = a.cmp(&b);
+            let mut import = KernelTermImport::for_exact_field_inputs();
+            let [a_root, b_root] = [&a, &b].map(|word| import.machine(carrier, word));
+            let [a_view, b_view] = [&a_root, &b_root].map(MachineOperandView::Shared);
+            let machine_exports = KernelTermExport::machine_export_count();
+            let algebraic_exports = KernelTermExport::algebraic_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            let (actual, work) = crate::instrumentation::measure_deterministic_work(|| {
+                machine_operand_syntax_cmp(a_view, b_view)
+            });
+            assert_eq!(actual, expected);
+            assert_eq!(
+                machine_operand_syntax_cmp(a_view, MachineOperandView::Old(&b)),
+                expected
+            );
+            assert_eq!(
+                machine_operand_syntax_cmp(MachineOperandView::Old(&a), b_view),
+                expected
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+            assert_eq!(
+                KernelTermExport::algebraic_export_count(),
+                algebraic_exports
+            );
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+            work
+        });
+        assert_eq!(work[0], work[1]);
+    }
 }

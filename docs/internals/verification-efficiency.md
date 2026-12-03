@@ -1014,19 +1014,18 @@ callers move to point-named reads.
   memory walk. The link crosses cache-only observations, never actual
   writes. `LoadedPointer`, its registry, and initialization and lifetime
   checks are separate.
-- Bounded cell-source checking (`resource_tracker/cell_source.rs`) does not
-  consult the path cell-version memo. `MemoryDagHopJustification` has no
-  same-version hop: every retained hop is one actual transition, counted
-  against `max_hops`. A derivation edge named `CellsForgotten` is not by
+- `resource_tracker/cell_source.rs` keeps per-edge hop evidence and join-arm
+  agreement, not a bounded cell walk, and does not consult the path
+  cell-version memo. `MemoryDagHopJustification` has no same-version hop:
+  every retained hop is one actual transition. A derivation edge named `CellsForgotten` is not by
   itself an unbounded history search.
-- Complete-pointer equality and provenance comparison look at one immediate
-  predecessor per endpoint. Cold histories include writes to either pointer
-  half, and an undecided comparison refuses equality. Controls in
+- Complete-pointer equality and provenance comparison ask the touch index for
+  each endpoint's version of the cell and use no proof-context facts. A write
+  to either pointer half gives a new version, and an undecided comparison
+  refuses equality. An explicit `preserve(...)` of the complete pointer read
+  supplies a fact-based crossing. Controls in
   `src/scaling_tests/kernel/tests/memory_scaling_tests.rs`:
-  `adjacent_pointer_frame_checks_have_near_linear_total_work`,
-  `repeated_pointer_frame_queries_have_near_linear_total_work`,
-  `explicit_pointer_frame_composition_has_near_linear_total_work`,
-  `cold_pointer_frame_refusals_do_not_scan_history`, and
+  `cold_pointer_frame_refusals_do_not_scan_history` and
   `fresh_pointer_read_naming_across_store_history_has_near_linear_total_work`.
   Neither memoization nor a warmed history cache may hide
   the cost of a cold query.

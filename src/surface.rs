@@ -11476,8 +11476,8 @@ fn split_proof_context(reason: &str) -> (&str, Vec<&str>) {
 /// under the line before it. A `label: detail` line prints its label and its
 /// detail on two lines, as the headline's `context: detail` chain does. Two
 /// kinds of line are already laid out and stay whole: an entry the reason
-/// indents under a list heading (a cell walk's `address: ...; width: ...`
-/// fields), and a legend definition (`state#3 = loop effect: may write
+/// indents under a list heading (`address: ...; width: ...` fields), and a
+/// legend definition (`state#3 = loop effect: may write
 /// ...`), whose colon belongs to the definition. Splitting those at every
 /// colon scattered one entry over several lines.
 fn concise_reason_lines(reason: &str) -> Vec<(bool, &str)> {
@@ -11919,7 +11919,7 @@ impl ClickError {
                     }
                 }
                 if let Some(checks) = &diagnostic.checks
-                    && (!checks.reads.is_empty() || !checks.walks.is_empty())
+                    && !checks.reads.is_empty()
                 {
                     context.push(proof_diagnostics::render_check_observations(
                         checks,

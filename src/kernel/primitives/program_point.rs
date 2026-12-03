@@ -1555,10 +1555,15 @@ fn record_point_read_effect(
             clear_overlapping_cells(&mut block.cells, start, end);
             if record_writes
                 && (output_width.is_some()
-                    || integer_store_bits(step).is_some()
                     || matches!(step.as_ref(), MemoryDerivation::Store { value, .. }
-                        if matches!(value.native(), ProgramValue::Bool(_) | ProgramValue::Pointer(_))
-                            || (indexed_local(&pointer.base) && matches!(value.native(), ProgramValue::Parameter(_)))))
+                    if {
+                        let ty = value.program_type();
+                        (MachineIntegerType::from_program_type(ty).is_some()
+                            && !value.is_pointer_integer())
+                            || ty == ProgramType::Bool
+                            || ty.is_pointer()
+                            || (indexed_local(&pointer.base) && matches!(ty, ProgramType::Parameter(_)))
+                    }))
             {
                 block.cells.insert(
                     start,
@@ -1811,12 +1816,16 @@ impl ProgramPoint {
     /// it, or nowhere when no point did. Production points come from states.
     #[cfg(test)]
     pub fn unplaced(memory: &SharedMemory) -> Self {
-        Self {
-            memory: PointMemory::Snapshot(memory.clone()),
-            path: PathLink(memory.occurrence(), IndexedView::Recorded),
-            read: ReadSelection::Legacy,
-        }
-        .settled()
+        let point = match memory.occurrence() {
+            Some(node) => Self {
+                memory: PointMemory::Snapshot(memory.clone()),
+                path: PathLink(Some(node), IndexedView::Recorded),
+                read: ReadSelection::Legacy,
+            }
+            .settled(),
+            None => Self::starting_at(memory.memory()),
+        };
+        point.for_exact_read()
     }
 
     /// [`Self::unplaced`], for tests.
@@ -2810,8 +2819,7 @@ mod tests {
     }
 
     /// A point at the state its node recorded holds no memory of its own,
-    /// in a read term too: its memory is read through the node. A view of
-    /// that state, or a bare memory, still carries the memory it names.
+    /// in a read term too: its memory is read through the node.
     #[test]
     fn a_point_at_its_recorded_state_holds_no_memory() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -2830,9 +2838,6 @@ mod tests {
             panic!("a read term");
         };
         assert!(read_point.point().is_point_only());
-
-        let view = intern_memory(written.memory().clone().with_block("local:other", 4));
-        assert!(!ProgramPoint::unplaced(&view).is_point_only());
     }
 
     /// Two paths store different values and then the same one, so they end
@@ -3325,6 +3330,41 @@ mod tests {
         let rewritten = stored(&head, 7);
         exit.join_loop_exit_program_points(&[&head, &rewritten]);
         assert_eq!(version(&exit, &slot), None);
+    }
+
+    /// Seeding a run copied from one object into another, as a by-value
+    /// aggregate argument does, changes only the run's object.
+    #[test]
+    fn a_seeded_copy_keeps_the_source_object_version() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = slot();
+        let copy = Address::new("local:copy".into(), AddressOffset::constant(0));
+        let start = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block(slot.base.clone(), 4)
+                .with_block(copy.base.clone(), 4),
+        );
+        let written = stored(&start, 7);
+        let version = |state: &ExecutionState, pointer: &Address| {
+            state
+                .program_point()
+                .unchanged_since(pointer, 4)
+                .map(|point| point.id())
+        };
+        let expected = version(&written, &slot);
+        assert!(expected.is_some());
+        let memory = written.memory().clone().with_seeded_cells_at(
+            copy.clone(),
+            4,
+            ProgramType::Int32,
+            0,
+            1,
+            written.program_point(),
+        );
+        let seeded = written.clone().with_memory(memory);
+        assert_ne!(seeded.program_point_id(), written.program_point_id());
+        assert_eq!(version(&seeded, &slot), expected);
+        assert_ne!(version(&seeded, &copy), version(&written, &copy));
     }
 
     #[test]

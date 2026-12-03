@@ -213,6 +213,31 @@ enum PureApplicationArgumentKey {
 }
 
 impl PureApplicationArgumentKey {
+    fn from_written_slot(slot: &ApplicationSlot) -> Self {
+        slot.scalar_producer()
+            .and_then(Self::from_scalar_producer)
+            .unwrap_or_else(|| Self::from_descriptor(slot.written()))
+    }
+
+    fn from_scalar_producer(producer: &crate::kernel::RetainedProgramValue) -> Option<Self> {
+        use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
+
+        let ty = producer.program_type();
+        if producer.is_pointer_integer() {
+            return Some(Self::Descriptor(ArgumentKey::Program(
+                producer.storage_key().clone(),
+            )));
+        }
+        if KernelFloatType::from_program_type(ty).is_some()
+            && let ProgramStorageKey::Scalar(_, key) = producer.storage_key()
+        {
+            return Some(Self::Float(ty, key.clone()));
+        }
+        let format = MachineIntegerType::from_program_type(ty)?;
+        SharedMachineIntegerTerm::observe_shared(format, producer.producer_root()?)
+            .map(Self::Machine)
+    }
+
     fn from_descriptor(argument: &PureFunctionArgument) -> Self {
         if let PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
             to: MachineIntegerType::UInt8,
@@ -438,6 +463,19 @@ impl SharedPureApplication {
         Self::intern_identity(name, application_argument_keys(arguments))
     }
 
+    pub(in crate::kernel) fn identity_for_written_slots(
+        name: &str,
+        slots: &[ApplicationSlot],
+    ) -> Arc<PureApplicationIdentity> {
+        Self::intern_identity(
+            name,
+            slots
+                .iter()
+                .map(PureApplicationArgumentKey::from_written_slot)
+                .collect(),
+        )
+    }
+
     pub(crate) fn identity_for_boolean_call(
         name: &str,
         arguments: &[KernelTerm],
@@ -465,8 +503,25 @@ impl SharedPureApplication {
         let keys = arguments
             .iter()
             .map(|argument| {
+                if let Some(key) = argument
+                    .written_scalar_slot()
+                    .and_then(PureApplicationArgumentKey::from_scalar_producer)
+                {
+                    return Some(key);
+                }
                 if let Some(descriptor) = argument.written_argument() {
                     return Some(PureApplicationArgumentKey::from_descriptor(descriptor));
+                }
+                if argument.ty() == &KernelType::Bool
+                    && let Some(identity) = BooleanOperandView::Shared(argument).call_identity()
+                {
+                    return Some(PureApplicationArgumentKey::BooleanCall(identity));
+                }
+                if let Some(float) = FloatOperandView::from_shared(argument) {
+                    return Some(PureApplicationArgumentKey::Float(
+                        float.format().program_type(),
+                        argument.scalar_storage_key(),
+                    ));
                 }
                 if argument.ty() == &KernelType::Integer {
                     let key = ArgumentKey::Integer(SharedIntegerTerm::from_root(argument.clone()));

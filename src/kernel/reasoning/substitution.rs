@@ -4126,6 +4126,88 @@ fn collect_call_bound_variables(
     }
 }
 
+fn collect_written_call_bound_variables(
+    slots: &[crate::kernel::WrittenWordSlot],
+    variables: &mut BTreeSet<Variable>,
+) {
+    use crate::kernel::{ApplicationSlot, WrittenCompoundPart as Part, WrittenWordSlot as Slot};
+
+    let mut pending = vec![slots.iter()];
+    while let Some(slots) = pending.last_mut() {
+        if super::variable_collection::checked_collection_checkpoint() {
+            return;
+        }
+        let Some(slot) = slots.next() else {
+            pending.pop();
+            continue;
+        };
+        match slot {
+            Slot::Call(call) => pending.push(call.parts().1.iter()),
+            Slot::Produced(producer)
+                if let MachineOperandView::Shared(root) = producer.operand_view()
+                    && (root.node().written_word_slots().is_some()
+                        || matches!(
+                            root.node(),
+                            KernelTermNode::MachineWordCall { .. } | KernelTermNode::Match(_)
+                        )) =>
+            {
+                collect_shared_bound_variables(root, variables);
+            }
+            Slot::MixedCall(call) => {
+                for slot in call.parts().1 {
+                    match slot {
+                        ApplicationSlot::Scalar { producer, .. } => {
+                            if let Some(root) = producer.root()
+                                && matches!(root.node(), KernelTermNode::Match(_))
+                            {
+                                collect_shared_bound_variables(root, variables);
+                            } else {
+                                collect_program_value_bound_variables(
+                                    producer.old_form(),
+                                    variables,
+                                );
+                            }
+                        }
+                        ApplicationSlot::Input(argument) => {
+                            collect_call_argument_bound_variables(argument, variables);
+                        }
+                    }
+                }
+            }
+            Slot::Compound(compound) => {
+                for part in compound.parts() {
+                    match part {
+                        Part::Leaf(slot) => {
+                            collect_written_call_bound_variables(
+                                std::slice::from_ref(slot),
+                                variables,
+                            );
+                        }
+                        Part::Choice(condition) => collect_condition_view_bound_variables(
+                            condition.variable_collection_view(),
+                            variables,
+                        ),
+                        Part::Fold(accumulator, item) => variables.extend([*accumulator, *item]),
+                        Part::Match(scrutinee, declarations) => {
+                            collect_algebraic_bound_variables(scrutinee.old_form(), variables);
+                            for declaration in declarations {
+                                for binding in &declaration.bindings {
+                                    collect_algebraic_value_bound_variables(
+                                        &binding.written(),
+                                        variables,
+                                    );
+                                }
+                            }
+                        }
+                        Part::Cast(..) | Part::Atom(_) => {}
+                    }
+                }
+            }
+            _ => collect_bitvector_bound_variables(slot.written(), variables),
+        }
+    }
+}
+
 fn collect_application_bound_variables(
     application: &SharedPureApplication,
     variables: &mut BTreeSet<Variable>,
@@ -4183,7 +4265,27 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
             continue;
         }
         match root.node() {
+            KernelTermNode::Variable(variable)
+                if matches!(
+                    root.ty(),
+                    crate::kernel::KernelType::Algebraic(_) | crate::kernel::KernelType::Integer
+                ) =>
+            {
+                variables.insert(*variable);
+            }
+            _ if root.ty() == &crate::kernel::KernelType::Integer => {
+                let PureFunctionArgument::Integer(term) =
+                    crate::kernel::KernelTermExport::default()
+                        .argument(root)
+                        .expect("written Integer match field")
+                else {
+                    unreachable!("Integer match field");
+                };
+                collect_integer_bound_variables(&term, variables);
+            }
             KernelTermNode::BoolLiteral(_) | KernelTermNode::Variable(_) => {}
+            KernelTermNode::Constructor(constructor) => pending.extend(&constructor.fields),
+            KernelTermNode::ProgramParameter { operand } => pending.push(operand),
             KernelTermNode::MachineBinary { arguments, .. }
             | KernelTermNode::BoolOverflow { arguments, .. }
             | KernelTermNode::BoolCompare { arguments, .. }
@@ -4191,9 +4293,9 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
             KernelTermNode::MachineUnary { operand, .. }
             | KernelTermNode::MachineCast { operand, .. }
             | KernelTermNode::BoolCast { operand, .. } => pending.push(operand),
-            KernelTermNode::MachineIf { arguments } | KernelTermNode::BoolIf { arguments } => {
-                pending.extend(arguments)
-            }
+            KernelTermNode::MachineIf { arguments }
+            | KernelTermNode::BoolIf { arguments }
+            | KernelTermNode::AlgebraicIf { arguments } => pending.extend(arguments),
             KernelTermNode::AddressEqual { arguments, .. } => {
                 for address in arguments {
                     push_offset_indices(address.offset(), &mut pending);
@@ -4213,17 +4315,21 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
                 }
             }
             KernelTermNode::Call { arguments, .. }
-                if root.ty() == &crate::kernel::KernelType::Bool =>
+                if root.ty() == &crate::kernel::KernelType::Bool
+                    || root.is_shared_machine_operand() =>
             {
                 for argument in arguments {
                     if let Some(written) = argument.written_argument() {
                         collect_call_argument_bound_variables(written, variables);
-                    } else if argument.ty() == &crate::kernel::KernelType::Bool {
+                    } else if argument.ty() == &crate::kernel::KernelType::Bool
+                        || (root.is_shared_machine_operand()
+                            && argument.is_shared_machine_operand())
+                    {
                         pending.push(argument);
                     } else {
                         let descriptor = crate::kernel::KernelTermExport::default()
                             .argument(argument)
-                            .expect("Boolean call argument");
+                            .expect("typed call argument");
                         collect_call_argument_bound_variables(&descriptor, variables);
                     }
                 }
@@ -4240,27 +4346,35 @@ fn collect_shared_bound_variables(root: &KernelTerm, variables: &mut BTreeSet<Va
             KernelTermNode::ApplicationCount(count) => {
                 collect_application_bound_variables(&count.application, variables);
             }
+            KernelTermNode::MachineWordCall { arguments, .. } => pending.extend(arguments),
+            KernelTermNode::MachineObservationInput { observation, .. }
+                if let Some(application) = observation.captured_machine_application() =>
+            {
+                collect_application_bound_variables(application, variables);
+            }
+            KernelTermNode::MachineObservationInput { observation, .. }
+                if let Some((_, slots)) = observation.written_call_parts() =>
+            {
+                collect_written_call_bound_variables(slots, variables);
+            }
+            node if let Some((_, slots)) = node.written_word_slots() => {
+                collect_written_call_bound_variables(slots, variables);
+            }
             KernelTermNode::Fold(fold) => {
                 variables.extend([fold.accumulator, fold.item]);
                 pending.extend(&fold.arguments);
             }
             KernelTermNode::Match(matched) => {
-                let mut export = crate::kernel::KernelTermExport::default();
-                if let PureFunctionArgument::Algebraic(scrutinee) = export
-                    .argument(&matched.arguments[0])
-                    .expect("match scrutinee")
-                {
-                    collect_algebraic_bound_variables(&scrutinee, variables);
-                }
-                for arm in &matched.arms {
-                    for binding in arm
-                        .export_bindings(&mut export)
-                        .expect("match declarations")
-                    {
-                        collect_algebraic_value_bound_variables(&binding, variables);
-                    }
-                }
-                pending.extend(&matched.arguments[1..]);
+                pending.extend(&matched.arguments);
+                pending.extend(matched.arms.iter().flat_map(|arm| &arm.bindings));
+            }
+            _ if matches!(root.ty(), crate::kernel::KernelType::Algebraic(_))
+                || matches!(root.ty(), crate::kernel::KernelType::Program(ty) if ty.is_pointer()) =>
+            {
+                let field = crate::kernel::KernelTermExport::default()
+                    .argument(root)
+                    .expect("written match field");
+                collect_call_argument_bound_variables(&field, variables);
             }
             _ => {
                 // Freshness also reserves identities inside states and declarations.
@@ -6779,11 +6893,7 @@ fn substitute_through_load_variable(
     // it, a four-byte scalar at the rewritten address falls back to the
     // eight-byte footprint also used by 32-bit (`Int32`) pointer coordinates.
     if let Some(bytes) = bytes {
-        crate::kernel::eval::record_load_access_width(
-            registered.shared_memory().memory(),
-            &substituted_pointer,
-            bytes,
-        );
+        crate::kernel::eval::record_load_access_width(&substituted_pointer, bytes);
     }
     let point = registered.reread_at_site(&substituted_pointer, bytes.or(Some(kind.byte_width())));
     Some(crate::kernel::eval::canonical_term(
@@ -6825,11 +6935,7 @@ fn substitute_read<'r>(
         // The selected entry is empty, so only the address changes.
         // The rewritten read is an access at its new address, as a
         // read lowered there would record.
-        crate::kernel::eval::record_load_access_width(
-            entry.memory(),
-            &rewritten_pointer,
-            kind.byte_width(),
-        );
+        crate::kernel::eval::record_load_access_width(&rewritten_pointer, kind.byte_width());
         return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
     }
     if same_producer
@@ -9533,6 +9639,150 @@ mod integer_function_traversal_tests {
 #[cfg(test)]
 mod integer_match_substitution_scope_tests {
     use super::*;
+
+    #[test]
+    fn match_binder_lookup_borrows_the_scrutinee_fields_and_declarations() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, AlgebraicValueType, KernelMatch, KernelTermExport,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        for carrier in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+            let mut inner = KernelMatch::test_scrutinee(vec![]);
+            inner.node = AlgebraicTermNode::Variable(Variable(996_471));
+            let nested = OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(inner),
+                arms: vec![AlgebraicBitvectorMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                    body: OldMachineTerm::var(Variable(996_472)),
+                }],
+            };
+            let mut scrutinee = KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Program(carrier.program_type()),
+                AlgebraicValueType::Integer,
+            ]);
+            scrutinee.node = AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![
+                    AlgebraicValue::Program(carrier.value_from_term(nested)),
+                    AlgebraicValue::Integer(IntegerTerm::Variable(Variable(996_473))),
+                ],
+            };
+            let native = OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(scrutinee),
+                arms: vec![AlgebraicBitvectorMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![
+                        AlgebraicValue::Program(carrier.symbolic_value(Variable(996_474))),
+                        AlgebraicValue::Integer(IntegerTerm::Variable(Variable(996_475))),
+                    ],
+                    binding_names: Default::default(),
+                    body: OldMachineTerm::constant(7),
+                }],
+            };
+            let retained = KernelTermImport::for_exact_field_inputs()
+                .machine(MachineIntegerType::Int32, &native);
+            let mut expected = BTreeSet::new();
+            collect_bitvector_bound_variables(&native, &mut expected);
+            assert_eq!(
+                expected,
+                BTreeSet::from([Variable(996_471), Variable(996_473), Variable(996_475)])
+            );
+            let outputs = || {
+                (
+                    KernelTermExport::algebraic_export_count(),
+                    KernelTermExport::machine_export_count(),
+                    KernelMatch::scalar_output_count(),
+                )
+            };
+            let before = outputs();
+            let mut actual = BTreeSet::new();
+            collect_shared_bound_variables(&retained, &mut actual);
+            assert_eq!(actual, expected);
+            assert_eq!(outputs(), before);
+        }
+    }
+
+    #[test]
+    fn call_binder_lookup_keeps_nested_match_arguments_unexported() {
+        use crate::kernel::{KernelMatch, KernelTermExport, SharedMachineIntegerTerm};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let accumulator = Variable(996_475);
+        let item = Variable(996_476);
+        let scrutinee = KernelMatch::test_scrutinee(vec![]);
+        let AlgebraicTermNode::Variable(selector) = scrutinee.node else {
+            unreachable!();
+        };
+        let matched = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::RangeFold {
+                    start: Box::new(OldMachineTerm::constant(0)),
+                    end: Box::new(OldMachineTerm::constant(1)),
+                    initial: Box::new(OldMachineTerm::constant(2)),
+                    accumulator,
+                    item,
+                    body: Box::new(OldMachineTerm::var(accumulator)),
+                },
+            }],
+        };
+        let typed = KernelTerm::checked_call(
+            KernelType::Program(format.program_type()),
+            "inner".into(),
+            vec![
+                KernelTermImport::for_exact_field_inputs().machine(format, &matched),
+                KernelTerm::variable(KernelType::Integer, Variable(996_477)),
+            ],
+        );
+        let expected = BTreeSet::from([selector, accumulator, item]);
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let mut actual = BTreeSet::new();
+        collect_shared_bound_variables(&typed, &mut actual);
+        assert_eq!(actual, expected);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+
+        let mixed = OldMachineTerm::ClickFunctionApplication {
+            name: "inner".into(),
+            arguments: vec![
+                PureFunctionArgument::Value(ProgramValue::Int32(matched)),
+                PureFunctionArgument::Integer(IntegerTerm::constant_i64(13).into()),
+            ],
+        };
+        for written in [
+            mixed.clone(),
+            OldMachineTerm::PureFunctionApplication {
+                name: "outer".into(),
+                arguments: vec![mixed.clone()],
+            },
+        ] {
+            let mut written_binders = BTreeSet::new();
+            collect_bitvector_bound_variables(&written, &mut written_binders);
+            assert_eq!(written_binders, expected);
+            let observation = SharedMachineIntegerTerm::intern(format, written);
+            let application = observation.captured_machine_application().cloned();
+            let root = KernelTerm::machine_observation_leaf(format, observation);
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            let mut actual = BTreeSet::new();
+            collect_shared_bound_variables(&root, &mut actual);
+            assert_eq!(actual, expected);
+            assert!(!root.node().written_call_has_native_output());
+            if let Some(application) = application {
+                assert!(!application.has_native_call_output());
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        }
+    }
 
     fn symbolic_match(body: IntegerTerm, binding: Variable) -> IntegerTerm {
         symbolic_match_with_binding(

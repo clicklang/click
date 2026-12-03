@@ -10613,10 +10613,8 @@ impl MemoryDerivation {
     /// abstract type reaches its whole object, `sizeof(T)` bytes.
     pub(in crate::kernel) fn single_write_extent(&self) -> Option<(&Address, AccessExtent)> {
         match self {
-            Self::Store { pointer, value, .. }
-                if let ProgramValue::Parameter(term) = value.native() =>
-            {
-                Some((pointer, AccessExtent::of_algebraic(&term.algebraic_type)))
+            Self::Store { pointer, value, .. } => {
+                Some((pointer, AccessExtent::of_type(value.program_type())))
             }
             _ => self
                 .single_write()
@@ -10720,7 +10718,7 @@ struct MemoryArena {
     local_definedness_versions: Vec<LocalDefinednessVersions>,
     /// Block versions follow the same first-recorded edges as derivations.
     static_block_versions: Vec<Option<StaticBlockVersions>>,
-    /// Fixed-offset stores and checked call ranges on the cell walk's byte sources.
+    /// Fixed-offset stores and checked call ranges on each read's byte sources.
     static_cell_versions: Vec<Option<StaticCellVersions>>,
 }
 
@@ -10737,8 +10735,8 @@ impl MemoryArena {
     }
 
     fn record_static_cell_versions(&mut self, step: &MemoryDerivation, id: u32) {
-        // The cell walk normalizes the base to the retained bytes source
-        // after each hop. Index exactly that chain.
+        // Index the chain of retained bytes sources each step's base
+        // normalizes to.
         let before = self.read_identities[step.base().id as usize];
         let previous = &self.static_cell_versions[before as usize];
         let mut index = previous.clone().unwrap_or_else(|| StaticCellVersions {
@@ -15757,6 +15755,10 @@ pub struct FunctionContractRefinementContext {
     /// execution-relative: the refinement obligations continue from it
     /// rather than restarting the counter over arguments already issued.
     pub(super) next_kernel_variable: u64,
+    /// The entry both sides are judged at: one starting point, so a read of
+    /// the entry on the contract side and on the implementation side is the
+    /// same read.
+    pub(super) start: ProgramPoint,
 }
 
 /// Kernel-generated sufficient logical obligations for one contract relation.

@@ -6,13 +6,18 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
         "pointer-retained_state-cell".into(),
         AddressOffset::constant(0),
     );
-    let before = intern_memory(SymbolicMemory::new().with_block(cell.base.clone(), 8));
-    let after = intern_memory(before.memory().clone().with_block("other-local", 4));
-    let pointer = |memory: &SharedMemory| {
+    let start = crate::kernel::ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 8));
+    let declared = start
+        .clone()
+        .with_memory(start.memory().clone().with_block("other-local", 4));
+    let before = start.program_point();
+    let after = declared.program_point();
+    let pointer = |point: &crate::kernel::ProgramPoint| {
         Pointer::from_read(
-            Address::loaded_value(memory, &cell),
+            Address::loaded_value_at(point, &cell),
             ProgramType::Int32Pointer,
-            memory,
+            point.shared_memory(),
             &cell,
         )
     };
@@ -34,10 +39,13 @@ fn full_pointer_fact_transport_checks_provenance_and_the_whole_read() {
             .with_provenance(origin.clone())
             .with_bounds_owner(Some(origin)),
     );
-    let overwritten = intern_memory(after.memory().clone().store(
-        cell.clone().offset_by_bytes(4),
-        ProgramValue::UInt32(0u32.into()),
-    ));
+    let overwritten = declared
+        .clone()
+        .with_memory(declared.memory().clone().store(
+            cell.clone().offset_by_bytes(4),
+            ProgramValue::UInt32(0u32.into()),
+        ))
+        .program_point();
     let wrong_state = fact(pointer(&overwritten));
     let mut samples = Vec::new();
     for size in [4u64, 16, 64, 256] {

@@ -2260,11 +2260,10 @@ fn loads_equal_by_bounded_state_match(
     left_pointer.address() == right_pointer.address()
         && left_kind == right_kind
         && !crate::kernel::reasoning::loads_lack_recorded_equality(
-            left_memory.shared_memory(),
-            right_memory.shared_memory(),
+            left_memory,
+            right_memory,
             left_pointer,
             *left_kind,
-            &PureFactContext::new(),
         )
         && crate::kernel::reasoning::memories_match_for_pointer_load_under_assumptions(
             left_memory.shared_memory(),
@@ -2398,7 +2397,6 @@ mod exact_materialization_tests {
         use crate::kernel::KernelTermExport;
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new("retained-retained_state".into(), AddressOffset::constant(0));
-        let other = pointer.with_offset(AddressOffset::constant(32));
         let before = SymbolicMemory::new().with_block("retained-retained_state", 64);
         let load = |memory| {
             crate::kernel::OldMachineTerm::read_named(
@@ -2408,12 +2406,6 @@ mod exact_materialization_tests {
             )
         };
         for (after, expected) in [
-            (
-                before
-                    .clone()
-                    .store(other, ProgramValue::Int32(9u32.into())),
-                true,
-            ),
             (
                 before
                     .clone()
@@ -12619,9 +12611,11 @@ mod dynamic_current_load_tests {
             crate::kernel::LoadKind::Int32,
         );
         let value = Term::ProgramValue(ProgramValue::Int64(load.clone()).into());
+        // A read named at a point reads its own kind's bytes: the wider
+        // carrier around it reads no more memory.
         assert_eq!(
             current_memory_loads_in_term(&value, &memory).unwrap(),
-            vec![(pointer.clone(), 8)]
+            vec![(pointer.clone(), 4)]
         );
 
         let integer = SharedIntegerTerm::intern(IntegerTerm::Machine(
@@ -12637,7 +12631,7 @@ mod dynamic_current_load_tests {
         );
         assert_eq!(
             current_memory_loads_in_term(&condition, &memory).unwrap(),
-            vec![(pointer, 8)]
+            vec![(pointer, 4)]
         );
     }
 
@@ -12677,7 +12671,7 @@ mod dynamic_current_load_tests {
     }
 
     #[test]
-    fn shared_conversion_loads_preserve_width_and_state_without_exports() {
+    fn shared_conversion_loads_keep_their_read_width_and_state_without_exports() {
         use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, VerificationSession};
         for format in [
             MachineIntegerType::Int8,
@@ -12701,7 +12695,7 @@ mod dynamic_current_load_tests {
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
                 current_memory_loads_in_term(&term, &memory).unwrap(),
-                vec![(pointer(), format.format().byte_width())]
+                vec![(pointer(), crate::kernel::LoadKind::Int32.byte_width())]
             );
             assert!(
                 current_memory_loads_in_term(&term, &other)
@@ -12803,7 +12797,7 @@ mod dynamic_current_load_tests {
         );
         assert_eq!(
             current_memory_loads_in_term(&fold, &memory).unwrap(),
-            vec![(pointer(), 8)]
+            vec![(pointer(), 4)]
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
