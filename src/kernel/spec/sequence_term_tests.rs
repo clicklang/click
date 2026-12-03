@@ -416,3 +416,48 @@ fn mixed_sequence_slots_keep_the_written_read_and_equality_reductions() {
         assert!(!root.has_cached_native_argument());
     }
 }
+
+#[test]
+fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusal() {
+    use crate::kernel::{Pointer, PointerIntegerKind, PointerIntegerValue};
+    let _session = VerificationSession::enter();
+    let ty = ProgramType::UInt64;
+    let numeric = ProgramValue::UInt64(OldMachineTerm::uint64_constant(9));
+    let tagged = ProgramValue::PointerInteger(PointerIntegerValue {
+        numeric: Box::new(numeric.clone()),
+        pointer: Box::new(Pointer::new(
+            Address::symbolic(Variable(1_031_849)),
+            ProgramType::Int32Pointer,
+        )),
+        kind: PointerIntegerKind::Tagged,
+    });
+    let sequence = |values| SequenceTerm {
+        element_type: Some(ty),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
+    };
+    let lhs = sequence(SequenceValues::from(vec![numeric.clone()]));
+    let expected =
+        program_value_comparison_proposition(&numeric, ComparisonOperator::Equal, &tagged).unwrap();
+    for values in [
+        SequenceValues::from(vec![tagged.clone()]),
+        SequenceValues::from_values([ExecutionValue::Native(tagged)]),
+    ] {
+        let rhs = sequence(values);
+        assert_eq!(
+            finite_sequence_equalities(&lhs, &rhs),
+            Some(vec![expected.clone()])
+        );
+        assert_eq!(
+            paired_sequence_integer_equalities(&lhs, &rhs).collect::<Vec<_>>(),
+            vec![expected.clone()]
+        );
+        assert!(finite_sequence_equalities(&rhs, &lhs).is_none());
+        assert!(
+            paired_sequence_integer_equalities(&rhs, &lhs)
+                .next()
+                .is_none()
+        );
+    }
+    let longer = sequence(SequenceValues::from(vec![numeric.clone(), numeric]));
+    assert_eq!(paired_sequence_integer_equalities(&lhs, &longer).count(), 1);
+}

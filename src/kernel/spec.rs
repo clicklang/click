@@ -5094,18 +5094,10 @@ fn finite_sequence_equalities(
     loop {
         match (left.next_slot(), right.next_slot()) {
             (Some((left, left_index)), Some((right, right_index))) => {
-                equalities.push(
-                    sequence_machine_equality(
-                        left.machine_operand(left_index),
-                        right.machine_operand(right_index),
-                    )
-                    .or_else(|| {
-                        integer_sequence_element_equality(
-                            left.get(left_index)?,
-                            right.get(right_index)?,
-                        )
-                    })?,
-                );
+                equalities.push(integer_sequence_slot_equality(
+                    (left, left_index),
+                    (right, right_index),
+                )?);
             }
             (None, None) => break,
             _ => {
@@ -5151,16 +5143,33 @@ fn balance_sequence_equalities(mut equalities: Vec<Proposition>) -> Proposition 
     equalities.pop().expect("nonempty equality tree")
 }
 
-pub(super) fn integer_sequence_element_equality(
-    left: &ProgramValue,
-    right: &ProgramValue,
+fn integer_sequence_slot_equality(
+    (left, left_index): (&SequenceValues, usize),
+    (right, right_index): (&SequenceValues, usize),
 ) -> Option<Proposition> {
-    if left.program_type() != right.program_type()
-        || !matches!(left, crate::kernel::integer64_c_value!(_))
-    {
+    // The refinement rule admits a plain integer in its left slot. Once
+    // admitted, program comparison projects the numeric value on the right.
+    let left = left.machine_operand(left_index)?;
+    if left.0.format().bits() > 64 {
         return None;
     }
-    program_value_comparison_proposition(left, ComparisonOperator::Equal, right)
+    if let Some(right) = right.machine_operand(right_index) {
+        return sequence_machine_equality(Some(left), Some(right));
+    }
+    let numeric = right.pointer_integer_numeric(right_index)?;
+    sequence_machine_equality(Some(left), numeric.value().written_machine())
+}
+
+/// Scalar consequences of the paired prefix, in declaration order. The
+/// refinement premise may contain elements outside the scalar rule.
+pub(super) fn paired_sequence_integer_equalities<'a>(
+    left: &'a SequenceTerm,
+    right: &'a SequenceTerm,
+) -> impl Iterator<Item = Proposition> + 'a {
+    let mut left = sequence_elements(left);
+    let mut right = sequence_elements(right);
+    std::iter::from_fn(move || Some((left.next_slot()?, right.next_slot()?)))
+        .filter_map(|(a, b)| integer_sequence_slot_equality(a, b))
 }
 
 fn evaluate_spec_sequence_at_state_in(
