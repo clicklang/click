@@ -70,6 +70,8 @@ int32 tree_depth_ok(struct node* root) {
             branch { true => { step(); close(); } false => {} }
             // Preserve the int32 cell itself, excluding struct padding.
             have separate(l, memory((&root->value)[0..1])) by close();
+            have separate(l, memory(root->left)) by close();
+            have separate(l, memory(root->right)) by close();
             mark before_left;
             step(tree_depth_ok, { t: l });
             have contains(at(before_left, l), statement(1).call(tree_depth_ok, 0).footprint) by close();
@@ -77,6 +79,16 @@ int32 tree_depth_ok(struct node* root) {
             apply(separation::separate_restrict(at(before_left, l), memory((&root->value)[0..1]), statement(1).call(tree_depth_ok, 0).footprint, memory((&root->value)[0..1])));
             have root->value == at(before_left, root->value) by {
                 preserve(memory((&root->value)[0..1]), statement(1).call(tree_depth_ok, 0));
+            }
+            apply(separation::contains_refl(memory(root->left)));
+            apply(separation::separate_restrict(at(before_left, l), memory(root->left), statement(1).call(tree_depth_ok, 0).footprint, memory(root->left)));
+            have root->left == at(before_left, root->left) by {
+                preserve(memory(root->left), statement(1).call(tree_depth_ok, 0));
+            }
+            apply(separation::contains_refl(memory(root->right)));
+            apply(separation::separate_restrict(at(before_left, l), memory(root->right), statement(1).call(tree_depth_ok, 0).footprint, memory(root->right)));
+            have root->right == at(before_left, root->right) by {
+                preserve(memory(root->right), statement(1).call(tree_depth_ok, 0));
             }
             branch {
                 true => {
@@ -91,7 +103,27 @@ int32 tree_depth_ok(struct node* root) {
                 }
                 false => {}
             }
+            have separate(r, memory((&root->value)[0..1])) by close();
+            have separate(r, memory(root->left)) by close();
+            have separate(r, memory(root->right)) by close();
+            mark before_right;
             step(tree_depth_ok, { t: r });
+            have contains(at(before_right, r), statement(2).call(tree_depth_ok, 0).footprint) by close();
+            apply(separation::contains_refl(memory(root->left)));
+            apply(separation::separate_restrict(at(before_right, r), memory(root->left), statement(2).call(tree_depth_ok, 0).footprint, memory(root->left)));
+            have root->left == at(before_right, root->left) by {
+                preserve(memory(root->left), statement(2).call(tree_depth_ok, 0));
+            }
+            apply(separation::contains_refl(memory(root->right)));
+            apply(separation::separate_restrict(at(before_right, r), memory(root->right), statement(2).call(tree_depth_ok, 0).footprint, memory(root->right)));
+            have root->right == at(before_right, root->right) by {
+                preserve(memory(root->right), statement(2).call(tree_depth_ok, 0));
+            }
+            apply(separation::contains_refl(memory((&root->value)[0..1])));
+            apply(separation::separate_restrict(at(before_right, r), memory((&root->value)[0..1]), statement(2).call(tree_depth_ok, 0).footprint, memory((&root->value)[0..1])));
+            have root->value == at(before_right, root->value) by {
+                preserve(memory((&root->value)[0..1]), statement(2).call(tree_depth_ok, 0));
+            }
             step();
             have root->left == old(root->left) by { close(); }
             have root->right == old(root->right) by { close(); }
