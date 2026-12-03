@@ -9499,8 +9499,17 @@ impl ExecutionState {
         Ok(self)
     }
     /// A state at the start of an execution, whose memory holds nothing
-    /// yet.
+    /// yet: the first point of a new path, so its reads are named there.
     pub fn new() -> Self {
+        let mut state = Self::blank();
+        state.state_at_mut().point = super::ProgramPoint::starting_at(&state.state_at().memory)
+            .path_link()
+            .clone();
+        state
+    }
+
+    /// A fresh state with no place yet, for a constructor that places it.
+    fn blank() -> Self {
         Self {
             at: Some(super::StateAt::default()),
             ..Self::default()
@@ -11207,7 +11216,7 @@ impl ExecutionState {
     /// path. A state that evaluates something at a point (a resource body,
     /// a callee frame) starts here, so its reads stay on the point's path.
     pub(crate) fn at_point(point: &super::ProgramPoint) -> Self {
-        let mut state = Self::new();
+        let mut state = Self::blank();
         state.install_memory(point.memory().clone());
         state.state_at_mut().point = point.path_link().clone();
         state
@@ -11221,7 +11230,7 @@ impl ExecutionState {
     /// storage.
     pub(crate) fn at_state(state: &Self) -> Self {
         let point = state.program_point();
-        let mut fresh = Self::new();
+        let mut fresh = Self::blank();
         fresh.install_memory(state.state_at().memory.clone());
         fresh.state_at_mut().memory.pending_steps = None;
         fresh.state_at_mut().point = point.path_link().clone();

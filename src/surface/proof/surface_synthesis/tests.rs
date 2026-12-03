@@ -2500,7 +2500,7 @@ fn load_defining_equation_round_trips() {
         ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
     );
     let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(state.memory()))),
+        state.program_point(),
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
@@ -2692,7 +2692,7 @@ fn example_load_defining_requirement(
             ),
         );
     let load = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(state.memory()))),
+        state.program_point(),
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
@@ -2770,9 +2770,7 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
             CompareRelation::Equal,
             &left,
             &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(
-                    &(crate::kernel::intern_memory_ref(state.memory())),
-                ),
+                state.program_point(),
                 Box::new(wrong_pointer.clone()),
                 crate::kernel::LoadKind::Int32,
             ),
@@ -2794,7 +2792,9 @@ fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
             CompareRelation::Equal,
             &left,
             &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(&wrong_memory))),
+                ExecutionState::new()
+                    .with_memory(wrong_memory.clone())
+                    .program_point(),
                 Box::new(Address::new(
                     AddressBase::Concrete("owned-string:wrong-retained_state".into()),
                     AddressOffset::constant(0),
@@ -5006,7 +5006,7 @@ fn shared_scalar_load_raises_and_relowers_to_the_same_read_node() {
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
         );
     let raw = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory_ref(state.memory()))),
+        state.program_point(),
         Box::new(pointer),
         crate::kernel::LoadKind::Int32,
     );
@@ -6208,7 +6208,7 @@ fn a_boolean_cell_read_round_trips_as_a_typed_load() {
             ProgramValue::typed_pointer(pointer.clone(), ProgramType::UInt8Pointer),
         );
     let detached = crate::kernel::StoredConditionTerm::boolean_cell_read(
-        crate::kernel::ProgramPoint::of_memory(state.memory()),
+        ExecutionState::new().program_point(),
         pointer.clone(),
     );
     assert!(

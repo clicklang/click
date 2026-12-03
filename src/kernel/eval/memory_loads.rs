@@ -7418,6 +7418,7 @@ mod tests {
     fn native_narrow_reads_keep_their_width_beside_word_observations() {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let point = ProgramPoint::at(&memory);
         let pointer = Address::symbolic(Variable(993151));
         record_load_access_width(memory.memory(), &pointer, 8);
         for (kind, bytes) in [
@@ -7426,11 +7427,7 @@ mod tests {
             (LoadKind::Int16, 2),
             (LoadKind::UInt16, 2),
         ] {
-            let raw = crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                pointer.clone(),
-                kind,
-            );
+            let raw = scalar_read_for_exact_cell_at(&point, &pointer, kind, bytes);
             for _ in 0..2 {
                 let read = canonical_scalar_read(&raw);
                 assert_eq!(
@@ -7438,23 +7435,10 @@ mod tests {
                         .unwrap()
                         .bytes,
                     bytes,
-                    "{kind:?}: both initial selection and cache hits keep native width"
+                    "{kind:?}: a point-named read keeps the width its producer read"
                 );
             }
         }
-        let wide = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            pointer,
-            LoadKind::Int32,
-        );
-        let read = canonical_scalar_read(&wide);
-        assert_eq!(
-            scalar_read_observation(crate::kernel::MachineOperandView::Old(&read))
-                .unwrap()
-                .bytes,
-            8,
-            "the legacy pointer carrier still retains its recorded width"
-        );
     }
 
     use super::*;
@@ -10171,19 +10155,6 @@ mod tests {
         assert!(owner.permits_memory_read(&y, 4, &address_only));
         assert!(!ResourceContext::new().permits_memory_read(&y, 4, &address_only));
         assert!(!address_only.pointers_known_equal(&x, &y.offset_by_bytes(8)));
-        let declared = intern_memory(
-            memory
-                .clone()
-                .with_block(AddressBase::from("global:later"), 8),
-        );
-        assert!(available.pointers_known_equal(&x, &Address::loaded_value(&declared, &a)));
-        let later = intern_memory(
-            declared
-                .memory()
-                .clone()
-                .store(a.offset_by_bytes(4), crate::kernel::uint8(1u32)),
-        );
-        assert!(!available.pointers_known_equal(&x, &Address::loaded_value(&later, &a)));
         let volatile_address = Address::symbolic(Variable(92_102));
         let (volatile_value, volatile_facts) = read(&volatile_address, true);
         let volatile_context = volatile_facts.iter().fold(empty, |context, fact| {

@@ -170,9 +170,10 @@ fn stored_conditions_and_counts_check_current_dependency_without_export() {
 
         let raw_count =
             StoredMachineTerm::from_value(crate::kernel::ExecutionValue::Shared(wide)).unwrap();
+        // A read named at a point reads its own kind's bytes.
         assert_eq!(
-            crate::kernel::current_memory_loads_in_count(&raw_count, state.memory()).unwrap_err(),
-            "current memory load has no statically known byte width"
+            crate::kernel::current_memory_loads_in_count(&raw_count, state.memory()).unwrap(),
+            vec![(pointer.clone(), LoadKind::Bits64.byte_width())]
         );
         let opaque = StoredConditionTerm::from_root(KernelTerm::checked_call(
             KernelType::Bool,

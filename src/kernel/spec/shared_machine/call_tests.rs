@@ -325,12 +325,21 @@ fn call_expression(format: MachineIntegerType, arguments: Vec<SpecExpression>) -
 }
 
 fn produced_paths(expression: &SpecExpression, legacy: bool) -> Vec<SpecExpressionPath> {
+    produced_paths_at(&ExecutionState::new(), expression, legacy)
+}
+
+/// [`produced_paths`] at `state`, so that two evaluations read at one point.
+fn produced_paths_at(
+    state: &ExecutionState,
+    expression: &SpecExpression,
+    legacy: bool,
+) -> Vec<SpecExpressionPath> {
     let mut execution = ExecutionBudget::new();
     let mut budget = SpecEvaluation::logical(&mut execution);
     budget.machine_preparation_disabled = legacy;
     budget.machine_result_production_disabled = legacy;
     evaluate_spec_expression_paths_with_algebraic_bindings_in(
-        SpecScope::unbound(&ExecutionState::new(), None),
+        SpecScope::unbound(state, None),
         expression,
         &PureFactContext::new(),
         &mut budget,
@@ -591,8 +600,9 @@ fn pointer_call_producers_retain_nested_arguments_and_native_metadata() {
             result_object_class: Some(class.clone()),
         };
         let expression = call(call(SpecExpression::value(ProgramValue::Pointer(pointer))));
-        let retained = produced_paths(&expression, false);
-        let native = produced_paths(&expression, true);
+        let state = ExecutionState::new();
+        let retained = produced_paths_at(&state, &expression, false);
+        let native = produced_paths_at(&state, &expression, true);
         assert_eq!(retained.len(), 1, "mode={mode} null={null}");
         assert_eq!(retained.len(), native.len());
         for (actual, expected) in retained.iter().zip(&native) {

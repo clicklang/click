@@ -34,22 +34,6 @@ fn equal_memory_at_a_later_point_does_not_supply_entry_arguments() {
 }
 
 #[test]
-fn missing_point_ids_do_not_identify_independent_states() {
-    let entry = ExecutionState::new();
-    let other = ExecutionState::new();
-    assert!(entry.program_point_id().is_none());
-    assert!(other.program_point_id().is_none());
-    assert!(std::ptr::eq(
-        declared_resource_argument_state(&entry, &other, ResourceStateSource::Entry),
-        &entry,
-    ));
-    assert!(std::ptr::eq(
-        declared_resource_argument_state(&entry, &entry, ResourceStateSource::Entry),
-        &entry,
-    ));
-}
-
-#[test]
 fn selected_resource_load_raises_the_value_from_its_own_branch() {
     let _session = crate::kernel::VerificationSession::enter();
     let entry = ExecutionState::new().begin_function_entry_memory();

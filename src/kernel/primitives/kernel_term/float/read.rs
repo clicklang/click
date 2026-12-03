@@ -53,8 +53,9 @@ mod tests {
         let mut identities = std::collections::HashSet::new();
         for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
             for memory in [&first, &second] {
+                let point = ProgramPoint::at(memory);
                 let source = OldMachineTerm::read_named(
-                    ProgramPoint::at(memory),
+                    point.clone(),
                     Box::new(pointer.clone()),
                     format.load_kind(),
                 );
@@ -64,15 +65,11 @@ mod tests {
                 let KernelTermNode::FloatRead(read) = root.node() else {
                     panic!("float read")
                 };
-                assert_eq!(read.parts().0.shared_memory().arena_id(), memory.arena_id());
+                assert_eq!(read.parts().0.id(), point.id());
                 assert_eq!(read.parts().1, &address);
                 assert_eq!(
                     root,
-                    KernelTerm::float_read(
-                        format,
-                        crate::kernel::ProgramPoint::at(memory),
-                        address.clone()
-                    )
+                    KernelTerm::float_read(format, point.clone(), address.clone())
                 );
                 assert_eq!(
                     root.float_native_value(),

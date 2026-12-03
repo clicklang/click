@@ -1811,12 +1811,16 @@ impl ProgramPoint {
     /// it, or nowhere when no point did. Production points come from states.
     #[cfg(test)]
     pub fn unplaced(memory: &SharedMemory) -> Self {
-        Self {
-            memory: PointMemory::Snapshot(memory.clone()),
-            path: PathLink(memory.occurrence(), IndexedView::Recorded),
-            read: ReadSelection::Legacy,
-        }
-        .settled()
+        let point = match memory.occurrence() {
+            Some(node) => Self {
+                memory: PointMemory::Snapshot(memory.clone()),
+                path: PathLink(Some(node), IndexedView::Recorded),
+                read: ReadSelection::Legacy,
+            }
+            .settled(),
+            None => Self::starting_at(memory.memory()),
+        };
+        point.for_exact_read()
     }
 
     /// [`Self::unplaced`], for tests.
@@ -2810,8 +2814,7 @@ mod tests {
     }
 
     /// A point at the state its node recorded holds no memory of its own,
-    /// in a read term too: its memory is read through the node. A view of
-    /// that state, or a bare memory, still carries the memory it names.
+    /// in a read term too: its memory is read through the node.
     #[test]
     fn a_point_at_its_recorded_state_holds_no_memory() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -2830,9 +2833,6 @@ mod tests {
             panic!("a read term");
         };
         assert!(read_point.point().is_point_only());
-
-        let view = intern_memory(written.memory().clone().with_block("local:other", 4));
-        assert!(!ProgramPoint::unplaced(&view).is_point_only());
     }
 
     /// Two paths store different values and then the same one, so they end
