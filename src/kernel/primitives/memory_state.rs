@@ -9291,6 +9291,18 @@ impl ExecutionState {
         Some(identity)
     }
 
+    pub(crate) fn opened_iterated_clause_at_path(
+        &self,
+        identity: InstanceId,
+        children: &[String],
+    ) -> Option<&IteratedMemory> {
+        let identity = self.resource_path_identity(identity, children)?;
+        match self.resources.instance_consumption(identity)? {
+            InstanceConsumption::Opened { iterated, .. } => iterated.as_deref(),
+            _ => None,
+        }
+    }
+
     pub(crate) fn opened_resource_at_path(
         &self,
         identity: impl Into<InstanceRef>,

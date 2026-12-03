@@ -3100,8 +3100,9 @@ Both require its guard to hold. The resource arguments select the exact
 held clause. If C has reassigned an argument, an explicit point can select
 the old arguments, as in
 `fold(at(opened, arena_cells(data, occupied, capacity))[i]);`.
-The index and guard are still read in the current state.
-See `mdtests/indexed_iterated_ownership.md`.
+If the opened instance is named `arena`, `unfold(arena[i]);` and
+`fold(arena[i]);` select its clause directly. The index and guard are read
+in the current state. See `mdtests/indexed_iterated_ownership.md`.
 
 The `[..]` selector converts the whole iterated clause.
 

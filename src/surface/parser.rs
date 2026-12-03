@@ -9493,8 +9493,17 @@ impl Parser {
         named
     }
 
-    /// An application (or an `at` around one) followed by an iterated selector.
+    /// A resource path, application, or saved application followed by a selector.
     fn indexed_resource_target_follows(&self) -> bool {
+        if self.starts_named_resource_target() {
+            let mut end = self.position + 1;
+            while self.tokens.get(end) == Some(&Token::Dot)
+                && matches!(self.tokens.get(end + 1), Some(Token::Ident(_)))
+            {
+                end += 2;
+            }
+            return self.tokens.get(end) == Some(&Token::LBracket);
+        }
         self.peek_ident().is_some()
             && self.peek_next() == Some(&Token::LParen)
             && self.matching_parentheses[self.position + 1]
@@ -9502,7 +9511,7 @@ impl Parser {
     }
 
     fn parse_iterated_target(&mut self) -> Result<Box<IteratedTarget>, ClickError> {
-        let point = if self.peek_ident() == Some("at") {
+        let point = if self.peek_ident() == Some("at") && self.peek_next() == Some(&Token::LParen) {
             self.position += 1;
             self.expect(Token::LParen)?;
             let point = self.parse_program_point_selector()?;
@@ -9511,7 +9520,11 @@ impl Parser {
         } else {
             None
         };
-        let resource = self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
+        let resource = if point.is_none() && self.starts_named_resource_target() {
+            self.parse_owned_resource_target()?
+        } else {
+            self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?
+        };
         if point.is_some() {
             self.expect(Token::RParen)?;
         }
