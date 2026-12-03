@@ -2700,6 +2700,22 @@ fn allocation_size_validity_refusal(
     }
 }
 
+fn heap_pointer_argument(value: &ExecutionValue, null_type: ProgramType) -> Option<Pointer> {
+    if let Some(pointer) = value.pointer() {
+        return Some(pointer.clone());
+    }
+    let (MachineIntegerType::Int32, operand) = value.machine()? else {
+        return None;
+    };
+    if operand.word_call().is_some() {
+        return None;
+    }
+    let bits = operand
+        .written_word32()
+        .or_else(|| operand.word32_constant());
+    (bits == Some(0)).then(|| Pointer::new(Address::null(), null_type))
+}
+
 fn execute_program_realloc_result_paths(
     state: &ExecutionState,
     result_type: Option<ProgramType>,
@@ -2751,8 +2767,8 @@ fn execute_program_realloc_result_paths(
     let element_count_expression = heap_element_count_expression(size_expression, element_width);
 
     let mut paths = Vec::new();
-    for old_path in evaluate_program_expression_paths(state, old_expression, assumptions, budget)? {
-        let ExpressionPath {
+    for old_path in evaluate_expression_value_paths(state, old_expression, assumptions, budget)? {
+        let ExecutionValuePath {
             outcome,
             facts,
             obligations,
@@ -2771,19 +2787,13 @@ fn execute_program_realloc_result_paths(
 
         let effective_assumptions =
             assumptions_with_path_context(assumptions, &facts, &obligations);
-        let old_argument = match old_value {
-            ProgramValue::Pointer(pointer) => pointer,
-            ProgramValue::Int32(bits) if bits.as_const() == Some(0) => {
-                Pointer::new(Address::null(), target_type)
-            }
-            _ => {
-                paths.push(StatementExecutionPath::new(
-                    StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
-                    facts,
-                    obligations,
-                ));
-                continue;
-            }
+        let Some(old_argument) = heap_pointer_argument(&old_value, target_type) else {
+            paths.push(StatementExecutionPath::new(
+                StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                facts,
+                obligations,
+            ));
+            continue;
         };
 
         let old_pointer = old_argument.address().clone();
@@ -3216,22 +3226,15 @@ fn execute_program_heap_free_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let mut paths = Vec::new();
-    for path in evaluate_program_expression_paths(state, expression, assumptions, budget)? {
-        let ExpressionPath {
+    for path in evaluate_expression_value_paths(state, expression, assumptions, budget)? {
+        let ExecutionValuePath {
             outcome,
             mut facts,
             mut obligations,
         } = path;
-        let outcome = match outcome {
-            ExpressionOutcome::Value(ProgramValue::Int32(bits)) if bits.as_const() == Some(0) => {
-                ExpressionOutcome::Value(ProgramValue::typed_pointer(
-                    Address::null(),
-                    ProgramType::Int32Pointer,
-                ))
-            }
-            outcome => outcome,
-        };
-        let ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) = outcome else {
+        let outcome =
+            outcome.map_value(|value| heap_pointer_argument(&value, ProgramType::Int32Pointer));
+        let ExpressionOutcome::Value(Some(pointer)) = outcome else {
             let outcome = match outcome {
                 ExpressionOutcome::UndefinedBehavior(error) => {
                     StatementOutcome::UndefinedBehavior(error)
