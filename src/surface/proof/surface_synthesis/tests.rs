@@ -97,6 +97,58 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
 }
 
 #[test]
+fn parameter_naming_uses_the_selected_algebraic_variable() {
+    use crate::kernel::{
+        AlgebraicTermNode, ExecutionValue, KernelTerm, KernelTermExport, KernelType,
+    };
+    use crate::languages::interface::ImportedParameter;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let parameter = crate::kernel::TypeParameterName::intern("NamedAlgebraicParameter");
+    let ty = parameter.algebraic_type();
+    let selected = Variable(985_223);
+    let read = StoredMachineTerm::read_at(
+        &ExecutionState::new(),
+        &Address::symbolic(Variable(985_224)),
+        MachineIntegerType::Int32,
+    );
+    let read = read.root().expect("retained read");
+    let compound = KernelTerm::algebraic_call(
+        ty.clone(),
+        "other_result".to_owned(),
+        vec![(read.clone(), None)],
+    );
+    let variable = KernelTerm::variable(KernelType::Algebraic(ty.clone()), selected);
+    let arguments = [&compound, &variable].map(|root| {
+        ProgramExpression::value(ExecutionValue::Shared(KernelTerm::program_parameter(
+            root.clone(),
+        )))
+    });
+    let parameters = ["other", "selected"]
+        .map(|name| ImportedParameter::new(InterfaceType::Parameter(parameter), name.into(), None));
+    let term = crate::kernel::AlgebraicTerm {
+        algebraic_type: ty,
+        node: AlgebraicTermNode::Variable(selected),
+    };
+    let count = KernelTermExport::algebraic_export_count();
+    let raised = synthesize_surface_algebraic(
+        &term,
+        ParameterBinding::new(&parameters, &arguments),
+        &ExecutionState::new(),
+        &BTreeMap::new(),
+    )
+    .expect("the retained variable has its declared source name");
+    assert_eq!(
+        diagnostics::describe_contract_expression(&raised),
+        "selected"
+    );
+    assert_eq!(KernelTermExport::algebraic_export_count(), count);
+    assert!(!compound.has_cached_native_argument());
+    assert!(!variable.has_cached_native_argument());
+    assert!(!read.has_cached_machine_leaf());
+}
+
+#[test]
 fn separate_round_trips_without_generating_span_obligations() {
     use crate::kernel::{MemoryRange, Pointer, Resource};
     for wide in [false, true] {
