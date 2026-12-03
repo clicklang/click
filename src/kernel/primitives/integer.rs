@@ -3400,6 +3400,18 @@ mod tests {
         let observed_call = observation.captured_machine_application().unwrap();
         assert_eq!(observed_call.name(), call.name());
         assert_eq!(observed_call.argument(1), argument);
+        let observed_call = observed_call.clone();
+        let integer: SharedIntegerTerm = IntegerTerm::Machine(observation).into();
+        let observed_root = &integer.root().children()[0];
+        let operand = MachineOperandView::Shared(observed_root);
+        assert!(operand.written_leaf().is_none());
+        assert!(operand.word_call().is_none());
+        assert!(operand.conditional_view().is_none());
+        assert!(operand.integer_address_parts().is_none());
+        assert!(operand.counted_application().is_none());
+        assert!(operand.written_read_point().is_none());
+        assert!(operand.read_point().is_none());
+        assert!(observed_root.machine_literal().is_none());
         assert!(!observed_call.has_native_call_output());
     }
 

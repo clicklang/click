@@ -695,7 +695,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 node if let Some(slot) = node.written_word_slot() => return slot.written_leaf(),
                 node if node.written_word_slots().is_some() => return None,
-                _ => root.retained_machine_input()?,
+                _ => root.retained_non_call_input()?,
             },
             Self::Old(written) => written,
         };
@@ -767,7 +767,7 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::ImportedScalar(_) => root
-                    .retained_machine_input()
+                    .retained_non_call_input()
                     .or_else(|| root.written_machine_input())
                     .and_then(|word| Self::Old(word).word_call()),
                 _ => None,
@@ -800,7 +800,7 @@ impl<'a> MachineOperandView<'a> {
                 } => return Some((address, object_class.as_ref())),
                 _ => root
                     .written_machine_input()
-                    .or_else(|| root.retained_machine_input())?,
+                    .or_else(|| root.retained_non_call_input())?,
             },
         };
         match native {
@@ -933,7 +933,7 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
                 _ => root
                     .written_machine_input()
-                    .or_else(|| root.retained_machine_input())?,
+                    .or_else(|| root.retained_non_call_input())?,
             },
             Self::Old(written) => written,
         };
@@ -988,7 +988,7 @@ impl<'a> MachineOperandView<'a> {
                 )),
                 node if node.written_word_slots().is_some() => None,
                 _ => root
-                    .retained_machine_input()
+                    .retained_non_call_input()
                     .or_else(|| root.written_machine_input())
                     .and_then(|leaf| Self::Old(leaf).conditional_view()),
             },
@@ -1009,13 +1009,7 @@ impl<'a> MachineOperandView<'a> {
         let Self::Shared(root) = self else {
             return None;
         };
-        if root.node().written_word_slots().is_some()
-            || matches!(root.node(), KernelTermNode::MachineObservationInput { observation, .. }
-                if observation.captured_machine_application().is_some())
-        {
-            return None;
-        }
-        root.retained_machine_input()
+        root.retained_non_call_input()
     }
 
     /// Retain the guard as written, including the producer of a native input.
@@ -1130,7 +1124,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 if let Some(input) = root
                     .written_machine_input()
-                    .or_else(|| root.retained_machine_input())
+                    .or_else(|| root.retained_non_call_input())
                 {
                     Self::Old(input).written_read_point()
                 } else {
@@ -1165,7 +1159,7 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Shared(root) => root
                 .borrowed_read_descriptor()
-                .or_else(|| Self::Old(root.retained_machine_input()?).read_point()),
+                .or_else(|| Self::Old(root.retained_non_call_input()?).read_point()),
             Self::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
                 Some((point.point(), address.address(), *kind))
             }
