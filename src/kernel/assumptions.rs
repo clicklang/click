@@ -795,7 +795,7 @@ fn condition_match_key_for_view(
 
 /// Shallow word equality with one opaque match operand and one written
 /// literal. The result gives the match root in either written orientation.
-fn literal_machine_match_operand<'a>(
+pub(in crate::kernel) fn literal_machine_match_operand<'a>(
     format: MachineIntegerType,
     relation: CompareRelation,
     [left, right]: [MachineOperandView<'a>; 2],
@@ -8854,7 +8854,20 @@ impl PureFactContext {
             crate::kernel::load_variable_fact_census::observe(&proposition);
         }
         let retained = condition.stored_field();
-        let comparison = retained.written_comparison_operands();
+        // An opaque match contributes no variable widths to a comparison.
+        // A literal opposite it has no additions or cast carriers to publish,
+        // and an equality has no unsigned upper bound to project.
+        let comparison = if condition
+            .comparison()
+            .and_then(|(format, relation, operands)| {
+                literal_machine_match_operand(format, relation, operands)
+            })
+            .is_some()
+        {
+            None
+        } else {
+            retained.written_comparison_operands()
+        };
         let matches_written = |field: &StoredConditionTerm| field.matches_written_field(&retained);
         self.check_assumed_condition_widths(&condition, || {
             if let Some((format, relation, operands)) = comparison {

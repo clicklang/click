@@ -236,10 +236,18 @@ impl CheckedScalarFacts {
         }
         let equality = match producer.comparison() {
             Some((
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32),
                 CompareRelation::Equal,
-                _,
-            )) => condition.written_comparison_operands(),
+                operands,
+            )) if super::literal_machine_match_operand(
+                format,
+                CompareRelation::Equal,
+                operands,
+            )
+            .is_none() =>
+            {
+                condition.written_comparison_operands()
+            }
             _ => None,
         };
         let view = if let Some((format, relation, operands)) = equality {
