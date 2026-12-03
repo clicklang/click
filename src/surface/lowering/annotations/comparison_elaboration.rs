@@ -3230,7 +3230,10 @@ impl Elaborator<'_> {
             // with no known type stays `Untyped`.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => match self.program_name_type(name.as_str(), typing) {
+            )) => match self
+                .program_name_type(name.as_str(), typing)
+                .or_else(|| typing.point_local_type(&name))
+            {
                 Some(ty) => SurfaceTerm::Name {
                     name,
                     ty: LeafType::Program(ty),
