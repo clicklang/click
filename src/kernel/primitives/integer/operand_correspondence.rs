@@ -433,7 +433,10 @@ pub(crate) fn machine_operand_syntax_cmp(
                 crate::kernel::KernelTermExport::machine(root).expect("machine syntax"),
             );
         }
-        view.read_source().expect("retained native leaf")
+        view.literal()
+            .map(std::borrow::Cow::Owned)
+            .or_else(|| view.read_source())
+            .expect("retained native leaf")
     }
 
     enum Task<'a, 'b> {
@@ -560,8 +563,16 @@ pub(crate) fn machine_operand_syntax_cmp(
         let b_family = retained_family(b);
         let order = match (a_family, b_family) {
             (Some(left), Some(right)) if left != right => left.cmp(&right),
-            (Some(left), None) => left.cmp(&native_family(&native(b))),
-            (None, Some(right)) => native_family(&native(a)).cmp(&right),
+            (Some(left), None) => {
+                let b = native(b);
+                left.cmp(&native_family(&b)).then_with(|| native(a).cmp(&b))
+            }
+            (None, Some(right)) => {
+                let a = native(a);
+                native_family(&a)
+                    .cmp(&right)
+                    .then_with(|| a.cmp(&native(b)))
+            }
             _ => native(a).cmp(&native(b)),
         };
         if !order.is_eq() {
@@ -633,6 +644,47 @@ mod tests {
         for root in roots {
             assert!(!root.has_cached_machine_leaf());
         }
+    }
+
+    #[test]
+    fn mixed_read_order_keeps_the_selected_memory_version() {
+        use crate::kernel::{Address, KernelTermExport, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = crate::kernel::VerificationSession::enter();
+        let pointer = Address::symbolic(Variable(1_008_015));
+        let before = SymbolicMemory::new();
+        let after = before.clone().store(
+            Address::symbolic(Variable(1_008_016)),
+            crate::kernel::ProgramValue::Int32(OldMachineTerm::constant(7)),
+        );
+        let reads = [before, after].map(|memory| {
+            let point = ProgramPoint::at(&crate::kernel::intern_memory(memory));
+            KernelTerm::scalar_read_descriptor(
+                MachineIntegerType::Int32,
+                &point,
+                &pointer,
+                LoadKind::Int32,
+            )
+            .unwrap()
+        });
+        let native = reads
+            .each_ref()
+            .map(|read| KernelTermExport::machine(read).unwrap());
+        let order = native[0].cmp(&native[1]);
+        assert!(!order.is_eq());
+        assert_eq!(
+            machine_operand_syntax_cmp(
+                MachineOperandView::Shared(&reads[0]),
+                MachineOperandView::Old(&native[1])
+            ),
+            order,
+        );
+        assert_eq!(
+            machine_operand_syntax_cmp(
+                MachineOperandView::Old(&native[0]),
+                MachineOperandView::Shared(&reads[1])
+            ),
+            order,
+        );
     }
 
     #[test]
