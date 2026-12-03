@@ -150,3 +150,50 @@ fn heap_size_can_borrow_a_match_fixed_by_an_exact_wide_fact() {
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert_eq!(KernelMatch::scalar_output_count(), outputs);
 }
+
+#[test]
+fn heap_sizes_refuse_unbounded_word_matches_without_assembling_their_arms() {
+    for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+        for depth in [1, 4, 16] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let word = ProgramExpression::value(ExecutionValue::Shared(symbolic_heap_argument(
+                format, depth,
+            )));
+            let count = ProgramExpression::Multiply(
+                Box::new(word.clone()),
+                Box::new(ProgramExpression::value(int32(4))),
+            );
+            let before = (
+                KernelTermExport::machine_export_count(),
+                KernelMatch::scalar_output_count(),
+            );
+            for (expression, zeroed) in [(&word, false), (&count, true)] {
+                let paths = execute_program_heap_allocate_to_paths(
+                    &ExecutionState::new(),
+                    AllocationDestination::Value(ProgramType::UInt8Pointer),
+                    expression,
+                    zeroed,
+                    None,
+                    false,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::for_new_execution(),
+                )
+                .unwrap();
+                assert!(matches!(
+                    paths.as_slice(),
+                    [StatementExecutionPath {
+                        outcome: StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                        ..
+                    }]
+                ));
+            }
+            assert_eq!(
+                (
+                    KernelTermExport::machine_export_count(),
+                    KernelMatch::scalar_output_count(),
+                ),
+                before
+            );
+        }
+    }
+}
