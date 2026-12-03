@@ -193,9 +193,9 @@ pub(crate) fn missing_enumerated_obligation<'a>(
     }
 }
 
-/// Form the one alternate fact key for a positive equality leaf. Swap its
+/// Form the other orientation of a positive equality leaf. Swap its
 /// retained operands so the comparison keeps its exact type and program points.
-fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> {
+pub(super) fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> {
     if let Proposition::Equal(left, right) = leaf {
         return Some(Proposition::Equal(right.clone(), left.clone()));
     }

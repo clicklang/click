@@ -2868,7 +2868,6 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
     else {
         return true;
     };
-    let memory = registered.shared_memory().clone();
     if pointer_offset_contains_registered_load(&pointer.offset) {
         return true;
     }
@@ -2889,8 +2888,7 @@ fn integer_carrier_in_bitvector(term: &OldMachineTerm, variable: Variable) -> bo
         return true;
     };
     let selected_load =
-        crate::kernel::KernelMemoryRead::at(ProgramPoint::viewing(&memory, &registered), &pointer)
-            .written_scalar(kind);
+        crate::kernel::KernelMemoryRead::at(registered, &pointer).written_scalar(kind);
     let mut pointer_variables = BTreeSet::new();
     collect_bitvector_integer_variables(&selected_load, &mut pointer_variables);
     if pointer_variables.contains(&variable) {
