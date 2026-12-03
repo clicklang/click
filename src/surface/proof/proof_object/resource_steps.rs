@@ -1,7 +1,7 @@
 //! Predicate and resource unfold/fold/observation steps.
 
 use super::*;
-use crate::kernel::proof::InstanceUnfoldError;
+use crate::kernel::proof::{InstanceUnfoldError, ReturnCompositeRewrite};
 use crate::kernel::{IntegerTerm, SharedIntegerTerm};
 
 impl<'a> Proof<'a> {
@@ -3229,13 +3229,14 @@ impl<'a> Proof<'a> {
                 self.step_error("outcome resource unfold lost its execution state")
             })?;
         let mut data = (*goal.data).clone();
+        let before = data.core.state.clone();
         let checked = unfold_composite_resource_for_proof_with_access(
             context.resource_environment,
-            Some((context.function, &data.core.state)),
+            Some((context.function, &before)),
             &resource,
             source_resource,
             context.parameter_binding(),
-            (*data.core.state).clone(),
+            (*before).clone(),
             self.facts().clone(),
             &mut data.surface_propositions,
             context.spec_definitions,
@@ -3244,24 +3245,25 @@ impl<'a> Proof<'a> {
             access,
             access == ResourceBodyAccess::Open,
         )?;
-        {
-            execution
-                .core
-                .record_return_composite_resource_rewrite(
-                    context.function,
-                    goal.path_index,
-                    self.facts(),
-                    &checked.selected,
-                    &goal.data.core,
-                    &checked.state,
-                    &checked.facts,
-                    &checked.published_facts,
-                    checked.opening.as_ref(),
-                    false,
-                )
-                .map_err(|message| self.step_error(message))?;
-        }
-        data.core.state = checked.state.into();
+        let proposal = match &checked.opening {
+            Some(opening) => ReturnCompositeRewrite::Opening(opening, checked.state.resources()),
+            None => ReturnCompositeRewrite::Rewrite(&checked.state),
+        };
+        let successor = execution
+            .core
+            .record_return_composite_resource_rewrite(
+                context.function,
+                goal.path_index,
+                self.facts(),
+                &checked.selected,
+                &goal.data.core,
+                proposal,
+                &checked.facts,
+                &checked.published_facts,
+                false,
+            )
+            .map_err(|message| self.step_error(message))?;
+        data.core.state = successor.into();
         let mut updated = goal.clone();
         updated.data = Arc::new(data);
         Ok((
@@ -3450,10 +3452,9 @@ impl<'a> Proof<'a> {
                     self.facts(),
                     selected,
                     &goal.data.core,
-                    &state,
+                    ReturnCompositeRewrite::Rewrite(&state),
                     &checked.facts,
                     &[],
-                    None,
                     crate::surface::proof::execution_planning::collecting_step_requirements(),
                 )
                 .map_err(|message| self.step_error(message))?;

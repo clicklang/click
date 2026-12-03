@@ -46,8 +46,9 @@ pub(crate) use execution::{
     LoopControlExit, LoopPhaseSource, OpenedContractEntry, OpenedEntryFactSource,
     OutcomeEvidenceFork, PreparedResourceObservation, PreparedResourceOpening,
     ProofExecutionContinuation, ProofExecutionState, RejectedResourceRewriteFact,
-    ResourceRewriteCheckError, UnestablishedInterfaceGoal, checked_branch_fact_is_available,
-    exceptional_region, old_reference_state, take_unestablished_interface_goal,
+    ResourceRewriteCheckError, ReturnCompositeRewrite, UnestablishedInterfaceGoal,
+    checked_branch_fact_is_available, exceptional_region, old_reference_state,
+    take_unestablished_interface_goal,
 };
 pub(crate) use execution::{CheckedReturnSeed, OutcomeForkArm};
 #[allow(unused_imports)]

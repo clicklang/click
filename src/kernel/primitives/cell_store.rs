@@ -2034,12 +2034,25 @@ impl CellStore {
         first: u32,
         holes: &mut IndexIntervals,
     ) {
-        for pointer in run_slot_candidates_in(run, first, |low, high| {
+        let candidates = run_slot_candidates_in(run, first, |low, high| {
             self.concrete
                 .range::<_, Address>((low, high))
                 .map(|(pointer, _)| pointer)
-        }) {
+        });
+        let length = (run.count() - first) as usize;
+        for (visited, pointer) in candidates.enumerate() {
             crate::instrumentation::record_deterministic_work(1);
+            // A wide stride can put many unrelated bytes between two slots.
+            // Once probing the slots is cheaper, stop walking the interval.
+            if visited == length {
+                for index in first..run.count() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if self.concrete.contains_key(&run.slot_pointer(index)) {
+                        holes.insert(index);
+                    }
+                }
+                break;
+            }
             if let Some(index) = run.slot_index(pointer) {
                 holes.insert(index);
             }

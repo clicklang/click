@@ -206,9 +206,6 @@ pub(super) use memory_loads::{
     evaluate_logical_memory_load_paths_at, evaluate_retained_indexed_read,
     evaluate_retained_memory_load_paths, evaluate_spec_memory_load_paths, symbolic_load_value,
 };
-pub(in crate::kernel) use memory_loads::{
-    expected_point_named_cell_read, observe_entry_integer_cell, point_named_cell_load,
-};
 pub(crate) use memory_loads::{latest_pointer_read_observation, latest_wide_load_observation};
 pub(crate) use memory_loads::{
     load_access_width_at_address_or_widest, loaded_pointer_stored_address,
@@ -223,6 +220,7 @@ pub(crate) use memory_loads::{
     loaded_pointer_read_heap_identities, loaded_pointer_read_predates_block,
     record_pointer_load_source, typed_pointer_read_variable,
 };
+pub(in crate::kernel) use memory_loads::{observe_entry_integer_cell, point_named_cell_load};
 pub(crate) use memory_loads::{
     registered_load_kind_for_variable, registered_load_origin_term_for_variable,
     registered_load_term_for_variable,

@@ -9,7 +9,10 @@ pub(crate) use return_producer::CheckedReturnSeed;
 
 use super::{PersistentOrderedSet, PersistentSequence, PureFactStore, SharedValue};
 #[cfg(test)]
+use crate::kernel::LoadKind;
+#[cfg(test)]
 use crate::kernel::MemoryRange;
+use crate::kernel::StoredExecutionValue;
 use crate::kernel::population_authority::storage_creation::{
     CheckedPopulationAuthorityExchange, CheckedPopulationMemberExchange,
 };
@@ -23,7 +26,6 @@ use crate::kernel::{
 };
 use crate::kernel::{BindingName, InstanceId};
 use crate::kernel::{ExecutionFactSource, ExecutionFacts};
-use crate::kernel::{LoadKind, StoredExecutionValue};
 use crate::persistent::PersistentSet;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::{Deref, DerefMut};
@@ -1195,14 +1197,29 @@ fn cached_body_loadability(
     })
 }
 
+/// A prepared operation can be consumed only at its original input. Compare
+/// the path explicitly: ordinary state equality ignores the program point.
+fn same_resource_operation_input(input: &ExecutionState, reached: &ExecutionState) -> bool {
+    input.path_link().id() == reached.path_link().id()
+        && input.memory().same_storage_roots(reached.memory())
+        && input == reached
+}
+
 /// The selected private or authority body, opened at the input of the
 /// transition. Surface reads the named cells while lowering body facts.
 pub(crate) struct PreparedResourceOpening {
     before: ExecutionState,
     named: ExecutionState,
+    definition: CompositeResourceDefinition,
+    before_facts: PureFactStore,
     selected: ResourceFact,
     children: Vec<ResourceFact>,
     scoped: bool,
+}
+
+pub(crate) enum ReturnCompositeRewrite<'a> {
+    Opening(&'a PreparedResourceOpening, &'a ResourceContext),
+    Rewrite(&'a ExecutionState),
 }
 
 impl PreparedResourceOpening {
@@ -1210,7 +1227,7 @@ impl PreparedResourceOpening {
         function: &ProgramFunction,
         before: &ExecutionState,
         selected: &ResourceFact,
-        assumptions: &PureFactContext,
+        before_facts: &PureFactStore,
         scoped: bool,
     ) -> Result<Option<Self>, String> {
         let Resource::Composite { name, .. } = selected.resource() else {
@@ -1219,6 +1236,7 @@ impl PreparedResourceOpening {
         let Some(definition) = function.proof_composite_resource_definition(name) else {
             return Ok(None);
         };
+        let assumptions = before_facts.assumptions();
         let (children, named) = if definition.contains().iter().any(|spec| {
             matches!(
                 spec.term(),
@@ -1233,11 +1251,9 @@ impl PreparedResourceOpening {
             ));
             (children, named)
         } else if scoped && definition.is_authorized() {
-            let (expanded, raw) = private_member_body(before, selected, definition, assumptions)?;
-            let named = before.naming_resource_cells(crate::kernel::resource_body_cells(
-                definition.contains(),
-                &raw,
-            ));
+            let mut named = before.clone();
+            let expanded =
+                private_member_body(&mut named, true, selected, definition, assumptions)?;
             (expanded.facts().to_vec(), named)
         } else {
             return Ok(None);
@@ -1245,6 +1261,8 @@ impl PreparedResourceOpening {
         Ok(Some(Self {
             before: before.clone(),
             named,
+            definition: definition.clone(),
+            before_facts: before_facts.clone(),
             selected: selected.clone(),
             children,
             scoped,
@@ -1263,6 +1281,12 @@ impl PreparedResourceOpening {
         after_facts: &PureFactStore,
         calls: &CheckedCallEvents,
     ) -> Result<CheckedResourceRewrite, String> {
+        if !self.before_facts.shares_premises_with(before_facts)
+            || function.proof_composite_resource_definition(self.definition.name())
+                != Some(&self.definition)
+        {
+            return Err("resource opening belongs to another definition or premise context".into());
+        }
         let mut next = self.named.clone().with_resource_context(resources.clone());
         if self.scoped {
             let Resource::Composite { name, arguments } = self.selected.resource() else {
@@ -1288,23 +1312,35 @@ impl PreparedResourceOpening {
 }
 
 fn private_member_body(
-    state: &ExecutionState,
+    state: &mut ExecutionState,
+    opening: bool,
     selected: &ResourceFact,
     definition: &CompositeResourceDefinition,
     assumptions: &PureFactContext,
-) -> Result<(ResourceContext, Vec<ResourceFact>), &'static str> {
+) -> Result<ResourceContext, &'static str> {
     let singleton =
         ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(selected.clone());
-    let (expanded, _, children) =
-        crate::kernel::functions::expand_composite_resource_fact_with_children(
+    let definitions = std::slice::from_ref(definition);
+    if opening {
+        crate::kernel::functions::expand_composite_resource_naming_cells(
+            state,
             &singleton,
             selected,
-            std::slice::from_ref(definition),
-            Some(&state.program_point()),
+            definitions,
             assumptions,
         )
-        .ok_or("member body access cannot instantiate its private body")?;
-    Ok((expanded, children))
+        .map(|(expanded, _, _)| expanded)
+        .map_err(|_| "member body access cannot instantiate its private body")
+    } else {
+        crate::kernel::functions::expand_composite_resource_fact(
+            &singleton,
+            selected,
+            definitions,
+            &state.program_point(),
+            assumptions,
+        )
+        .ok_or("member body access cannot instantiate its private body")
+    }
 }
 
 impl CheckedResourceRewrite {
@@ -2075,15 +2111,15 @@ impl CheckedResourceRewrite {
                 let (children, after_state) = if let Some(opening) = opening {
                     (opening.children.as_slice(), after_state)
                 } else {
-                    let (expanded, raw_children) =
-                        private_member_body(before_state, selected, definition, assumptions)?;
-                    constructed = expanded;
+                    let mut named = before_state.clone();
+                    constructed = private_member_body(
+                        &mut named,
+                        now_open,
+                        selected,
+                        definition,
+                        assumptions,
+                    )?;
                     let after = if now_open {
-                        let named =
-                            before_state.naming_resource_cells(crate::kernel::resource_body_cells(
-                                definition.contains(),
-                                &raw_children,
-                            ));
                         named_state = {
                             let mut next = after_state.clone();
                             next.keep_memory_of(&named);
@@ -10409,6 +10445,14 @@ impl ExecutionProofCore {
         if self.evidence_completed {
             return Err("a resource observation was recorded after the trace completed");
         }
+        if let Some(definition) = observation.definition()
+            && function.composite_resource_definition(definition.name()) != Some(definition)
+        {
+            return Err("resource observation belongs to another definition");
+        }
+        if !same_resource_operation_input(&observation.before_state, self.reached_state()) {
+            return Err("resource observation belongs to another execution input");
+        }
         if self.frontier.is_at_function_entry() && !self.frontier.entry_member_prefix {
             observation.before_state = crate::kernel::program_function_entry_state(
                 &observation.before_state,
@@ -10566,6 +10610,9 @@ impl ExecutionProofCore {
     ) -> Result<ExecutionState, String> {
         if self.evidence_completed && !self.is_at_loop_resource_boundary() {
             return Err("a resource rewrite was recorded after the trace completed".into());
+        }
+        if !same_resource_operation_input(&opening.before, self.reached_state()) {
+            return Err("resource opening belongs to another execution input".into());
         }
         let rewrite = opening.finish(
             function,
@@ -11530,12 +11577,11 @@ impl ExecutionProofCore {
         before_facts: &PureFactStore,
         selected: &ResourceFact,
         outcome: &super::OutcomeProofCore,
-        after_state: &ExecutionState,
+        proposal: ReturnCompositeRewrite<'_>,
         after_facts: &PureFactStore,
         published_facts: &[Proposition],
-        opening: Option<&PreparedResourceOpening>,
         defer: bool,
-    ) -> Result<(), String> {
+    ) -> Result<ExecutionState, String> {
         // The checked outcome operation owns this goal's current logical
         // presentation, including expansions cached since the C return.
         // Retain it directly rather than reconstructing it from C history.
@@ -11552,6 +11598,34 @@ impl ExecutionProofCore {
             .cloned()
             .ok_or_else(|| "return resource rewrite selected an unknown path".to_string())?;
         let before_state = trace.retained_state()?.clone();
+        let presented = match proposal {
+            ReturnCompositeRewrite::Opening(opening, resources) => {
+                if !same_resource_operation_input(&opening.before, presented_before_state) {
+                    return Err("resource opening belongs to another return input".into());
+                }
+                opening.finish(
+                    function,
+                    before_facts,
+                    resources,
+                    after_facts,
+                    &self.checked_call_events,
+                )?
+            }
+            ReturnCompositeRewrite::Rewrite(after_state) => {
+                CheckedResourceRewrite::check_with_children(
+                    function,
+                    presented_before_state,
+                    before_facts,
+                    selected,
+                    after_state,
+                    after_facts,
+                    &self.checked_call_events,
+                    None,
+                )?
+            }
+        };
+        let successor = presented.after_state.clone();
+
         // An ordinary macro refold may exist only in the visible outcome;
         // unfolding it again does not change the retained C path's body.
         if matches!(selected.resource(), Resource::Composite { name, .. }
@@ -11566,42 +11640,12 @@ impl ExecutionProofCore {
                 .directly_supporting_fact(selected, before_facts.assumptions())
                 .is_none()
         {
-            CheckedResourceRewrite::check_with_children(
-                function,
-                presented_before_state,
-                before_facts,
-                selected,
-                after_state,
-                after_facts,
-                &self.checked_call_events,
-                None,
-            )?;
-            return Ok(());
+            return Ok(successor);
         }
         let context = self.return_context_for_path(path_index)?;
         if !matches!(&context.published, FunctionOutcome::Return { .. }) {
             return Err("return composite exchange requires a returning path".into());
         }
-        let presented = if let Some(opening) = opening {
-            opening.finish(
-                function,
-                before_facts,
-                after_state.resources(),
-                after_facts,
-                &self.checked_call_events,
-            )?
-        } else {
-            CheckedResourceRewrite::check_with_children(
-                function,
-                presented_before_state,
-                before_facts,
-                selected,
-                after_state,
-                after_facts,
-                &self.checked_call_events,
-                None,
-            )?
-        };
         // Publication ends automatic local lifetimes. Apply only this
         // logical resource exchange on the C-body state, retaining the local
         // cells that publication removed from its expression-facing outcome.
@@ -11615,7 +11659,7 @@ impl ExecutionProofCore {
                     .resources()
                     .contains_exact_representation(fact)
             });
-        let resources = after_state
+        let resources = successor
             .resources()
             .clone()
             .install_established_partition(frame, before_facts.assumptions())
@@ -11623,7 +11667,7 @@ impl ExecutionProofCore {
             .map_err(|error| {
                 format!("return resource exchange changed its retained frame: {error}")
             })?;
-        let mut retained_after_state = after_state.clone().with_resource_context(resources);
+        let mut retained_after_state = successor.clone().with_resource_context(resources);
         retained_after_state.keep_memory_of(&before_state);
         retained_after_state.locals = before_state.locals().clone();
         retained_after_state.enclosing_frame_holds_locals =
@@ -11678,10 +11722,10 @@ impl ExecutionProofCore {
                     .expect("a checked return fold extends its input facts"),
                 rewrite: Some(rewrite),
             }));
-            return Ok(());
+            return Ok(successor);
         }
         self.push_return_rewrite(path_index, rewrite)?;
-        Ok(())
+        Ok(successor)
     }
 
     /// Records a branch node only after [`CheckedExecutionBranch::check`]

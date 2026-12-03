@@ -14402,6 +14402,7 @@ impl ResourceSpec {
 impl PartialEq for ResourceSpec {
     fn eq(&self, other: &Self) -> bool {
         self.term == other.term
+            && self.cell_layout == other.cell_layout
             && self.resource_arguments == other.resource_arguments
             && self.mutex_authority_binding == other.mutex_authority_binding
             && self.access == other.access
@@ -14419,6 +14420,7 @@ impl Eq for ResourceSpec {}
 impl Hash for ResourceSpec {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.term.hash(state);
+        self.cell_layout.hash(state);
         self.resource_arguments.hash(state);
         self.mutex_authority_binding.hash(state);
         self.access.hash(state);
@@ -14435,6 +14437,7 @@ impl Ord for ResourceSpec {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         (
             &self.term,
+            &self.cell_layout,
             &self.resource_arguments,
             &self.mutex_authority_binding,
             self.access,
@@ -14447,6 +14450,7 @@ impl Ord for ResourceSpec {
         )
             .cmp(&(
                 &other.term,
+                &other.cell_layout,
                 &other.resource_arguments,
                 &other.mutex_authority_binding,
                 other.access,

@@ -3010,10 +3010,11 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
     access: ResourceBodyAccess,
     materialize_memory: bool,
 ) -> Result<CheckedResourceUnfold, ClickError> {
+    let before_facts = facts.clone();
     let mut facts = ProofResourcePureFacts::new(facts);
     let unfolded = unfold_composite_resource_with_facts(
         resource_environment,
-        kernel_source,
+        kernel_source.map(|(function, before)| (function, before, &before_facts)),
         resource,
         source_resource,
         parameter_binding,
@@ -3134,7 +3135,7 @@ pub(super) fn with_unfold_witness_names<R>(
 
 fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     resource_environment: &ResourceEnvironment,
-    kernel_source: Option<(&ProgramFunction, &ExecutionState)>,
+    kernel_source: Option<(&ProgramFunction, &ExecutionState, &PureFactStore)>,
     resource: &ResourceClause,
     source_resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
@@ -3306,12 +3307,12 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // Authenticate and project it before taking apart the folded resource;
     // this projection is used only to lower its invariant, while the kernel
     // independently checks the actual body exchange.
-    let opening = if let Some((function, before)) = kernel_source {
+    let opening = if let Some((function, before, before_facts)) = kernel_source {
         crate::kernel::proof::PreparedResourceOpening::prepare(
             function,
             before,
             &abstract_resource,
-            &assumptions,
+            before_facts,
             access == ResourceBodyAccess::Open,
         )
         .map_err(ClickError::new)?
@@ -6631,7 +6632,7 @@ mod guarded_unmatched_materialization_tests {
 
     #[test]
     fn guarded_cells_materialize_only_after_a_proved_active_guard() {
-        let file = crate::surface::parser::parse_file_items(
+        let mut file = crate::surface::parser::parse_file_items(
             r#"
 resource cell(p: int32*) {
     field number: int32;
@@ -6642,6 +6643,7 @@ resource cell(p: int32*) {
 }"#,
         )
         .unwrap();
+        crate::surface::lowering::check_resource_field_schemas(&mut file).unwrap();
         let resources = ResourceEnvironment::new(&file.resource_definitions);
         let functions = ClickFunctionEnvironment::new(&[]);
         let predicates = PredicateEnvironment::new(&[]);

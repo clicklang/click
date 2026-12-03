@@ -1333,7 +1333,7 @@ fn return_resource_observations_construct_successors_and_reject_other_paths() {
     assert_eq!(observation.after, produced.state);
     assert_eq!(observation.semantic_facts, produced.semantic_facts);
     let check = |after_facts: &PureFactStore, observation| {
-        CheckedResourceRewrite::check_with_return_observation(
+        CheckedResourceRewrite::check_with_children_recording(
             &function,
             &before,
             &facts,
@@ -1342,6 +1342,7 @@ fn return_resource_observations_construct_successors_and_reject_other_paths() {
             after_facts,
             &CheckedCallEvents::default(),
             None,
+            &mut None,
             Some(observation),
             &[],
             None,
