@@ -13,17 +13,20 @@ fn format(root: &KernelTerm) -> MachineIntegerType {
 pub(super) fn opaque_word(root: &KernelTerm) -> bool {
     use KernelTermNode as N;
     matches!(root.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
-        && matches!(
-            root.node(),
+        && match root.node() {
+            // The only operand is an already-selected read. Normalizing
+            // the written spelling would reconstruct that same read.
+            N::FloatConvert { operand, .. } => matches!(operand.node(), N::FloatRead(_)),
             N::Call { .. }
-                | N::MemoryLoad { .. }
-                | N::IntegerAddress { .. }
-                | N::Match(_)
-                | N::ThreadHandle(_)
-                | N::Variable(_)
-                | N::ApplicationCount(_)
-                | N::IntegerToMachine { .. }
-        )
+            | N::MemoryLoad { .. }
+            | N::IntegerAddress { .. }
+            | N::Match(_)
+            | N::ThreadHandle(_)
+            | N::Variable(_)
+            | N::ApplicationCount(_)
+            | N::IntegerToMachine { .. } => true,
+            _ => false,
+        }
 }
 
 /// The Surface word constructors leave the selected declaration or load

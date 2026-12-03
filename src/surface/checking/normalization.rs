@@ -600,6 +600,64 @@ mod tests {
     }
 
     #[test]
+    fn normalizing_numeric_conversions_keeps_the_selected_float_read() {
+        use crate::kernel::{ExecutionState, KernelFloatType, KernelTermExport, LoadKind};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(985_686));
+        let first = ExecutionState::new().begin_function_entry_memory();
+        let second = first.clone().begin_function_entry_memory();
+        let points = [&first, &second].map(|state| {
+            let name = StoredMachineTerm::read_at(state, &cell, MachineIntegerType::Int32);
+            name.root()
+                .unwrap()
+                .borrowed_read_descriptor()
+                .unwrap()
+                .0
+                .clone()
+        });
+        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+        let machine_exports = KernelTermExport::machine_export_count();
+        let float_exports = KernelTermExport::float_export_count();
+        for (format, kind) in [
+            (KernelFloatType::Float32, LoadKind::Float32),
+            (KernelFloatType::Float64, LoadKind::Float64),
+        ] {
+            for point in &points {
+                let read = KernelTerm::float_read(format, point.clone(), cell.shared().clone());
+                let converted = KernelTerm::numeric_float_convert(
+                    ProgramType::UInt64,
+                    format.program_type(),
+                    read.clone(),
+                )
+                .unwrap();
+                let stored = StoredMachineTerm::from_root(converted.clone()).unwrap();
+                assert_eq!(normalize_stored_bitvector(&stored).root(), Some(&converted));
+                let narrowed = KernelTerm::machine_cast_shared(
+                    crate::kernel::MachineCastSpelling::UInt32From64,
+                    MachineIntegerType::UInt64,
+                    MachineIntegerType::UInt32,
+                    converted.clone(),
+                );
+                let stored = StoredMachineTerm::from_root(narrowed.clone()).unwrap();
+                assert_eq!(normalize_stored_bitvector(&stored).root(), Some(&narrowed));
+                let KernelTermNode::FloatRead(read_cell) = read.node() else {
+                    panic!("selected float read");
+                };
+                assert_eq!(
+                    read_cell.parts().0.read_version_id(),
+                    point.read_version_id()
+                );
+                assert_eq!(read_cell.parts().1, cell.shared());
+                assert_eq!(format.load_kind(), kind);
+                assert!(!converted.has_cached_native_argument());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+        assert_eq!(KernelTermExport::float_export_count(), float_exports);
+    }
+
+    #[test]
     fn normalizing_other_program_carriers_leaves_their_output_cold() {
         use crate::kernel::{
             ExecutionValue, KernelFloatType, KernelTermExport, KernelType, ProgramType,
