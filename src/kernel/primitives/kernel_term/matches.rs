@@ -537,21 +537,26 @@ impl KernelConstructor {
         (schema.fields.len() == self.fields.len()).then_some(schema)
     }
 
-    /// Check fields requiring native typed replacements against the selected schema.
-    pub(crate) fn checked_native_fields(
+    /// Check a selected field whose replacement still has a native carrier.
+    pub(crate) fn checked_native_field(
         &self,
+        field: &KernelTerm,
+        expected: &AlgebraicValueType,
         export: &mut KernelTermExport,
-    ) -> Option<Vec<AlgebraicValue>> {
+    ) -> Option<AlgebraicValue> {
+        let value = export_value(export, field).ok()?;
+        value
+            .is_well_formed_for(expected, &self.algebraic_type.schemas)
+            .then_some(value)
+    }
+
+    #[cfg(test)]
+    fn checked_native_fields(&self, export: &mut KernelTermExport) -> Option<Vec<AlgebraicValue>> {
         let schema = self.checked_schema()?;
         self.fields
             .iter()
             .zip(&schema.fields)
-            .map(|(field, expected)| {
-                let value = export_value(export, field).ok()?;
-                value
-                    .is_well_formed_for(expected, &self.algebraic_type.schemas)
-                    .then_some(value)
-            })
+            .map(|(field, expected)| self.checked_native_field(field, expected, export))
             .collect()
     }
 

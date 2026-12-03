@@ -185,43 +185,41 @@ fn match_field_replacements(
     fields: &[AlgebraicValue],
     types: &[AlgebraicValueType],
 ) -> Option<MatchFieldReplacements> {
-    let mut program_replacements = BTreeMap::new();
-    let mut integer_replacements = BTreeMap::new();
-    let mut algebraic_replacements = BTreeMap::new();
+    let mut replacements = MatchFieldReplacements::default();
     for ((binding, field), expected) in bindings.iter().zip(fields).zip(types) {
-        if !field.has_type(expected) {
-            return None;
-        }
-        let (carrier, variable) = typed_binding_variable(expected, binding)?;
-        let duplicate = match (carrier, field) {
-            (BindingCarrier::Program, AlgebraicValue::Program(value)) => {
-                let replacement = typed_field_replacement(binding, value)?;
-                program_replacements.insert(variable, replacement).is_some()
-            }
-            (BindingCarrier::Integer, AlgebraicValue::Integer(value)) => integer_replacements
-                .insert(variable, value.clone())
-                .is_some(),
-            (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(value)) => algebraic_replacements
-                .insert(variable, value.clone())
-                .is_some(),
-            // A value of a Rust type parameter is a term of its type.
-            (
-                BindingCarrier::Algebraic,
-                AlgebraicValue::Program(ProgramValue::Parameter(value)),
-            ) => algebraic_replacements
-                .insert(variable, (**value).clone())
-                .is_some(),
-            _ => return None,
-        };
-        if duplicate {
-            return None;
-        }
+        insert_match_field(&mut replacements, binding, field, expected)?;
     }
-    Some((
-        program_replacements,
-        integer_replacements,
-        algebraic_replacements,
-    ))
+    Some(replacements)
+}
+
+fn insert_match_field(
+    (program, integer, algebraic): &mut MatchFieldReplacements,
+    binding: &AlgebraicValue,
+    field: &AlgebraicValue,
+    expected: &AlgebraicValueType,
+) -> Option<()> {
+    if !field.has_type(expected) {
+        return None;
+    }
+    let (carrier, variable) = typed_binding_variable(expected, binding)?;
+    let duplicate = match (carrier, field) {
+        (BindingCarrier::Program, AlgebraicValue::Program(value)) => {
+            let replacement = typed_field_replacement(binding, value)?;
+            program.insert(variable, replacement).is_some()
+        }
+        (BindingCarrier::Integer, AlgebraicValue::Integer(value)) => {
+            integer.insert(variable, value.clone()).is_some()
+        }
+        (BindingCarrier::Algebraic, AlgebraicValue::Algebraic(value)) => {
+            algebraic.insert(variable, value.clone()).is_some()
+        }
+        // A value of a Rust type parameter is a term of its type.
+        (BindingCarrier::Algebraic, AlgebraicValue::Program(ProgramValue::Parameter(value))) => {
+            algebraic.insert(variable, (**value).clone()).is_some()
+        }
+        _ => return None,
+    };
+    (!duplicate).then_some(())
 }
 
 struct TypedVariableReplacements<'a> {

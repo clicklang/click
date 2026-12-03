@@ -43,34 +43,37 @@ pub(super) fn collect_match_carriers(matched: &KernelMatch, variables: &mut Carr
     }
 }
 
-fn machine_match_replacements(
+fn retained_match_replacements(
     arm: &KernelMatchArm,
     constructor: &KernelConstructor,
     schema: &AlgebraicVariantType,
-) -> Option<BTreeMap<Variable, TypedProgramValueReplacement>> {
+    export: &mut KernelTermExport,
+) -> Option<MatchFieldReplacements> {
     if arm.bindings.len() != constructor.fields.len() {
         return None;
     }
-    let mut replacements = BTreeMap::new();
+    let mut replacements = MatchFieldReplacements::default();
     for ((binding, field), expected) in arm
         .bindings
         .iter()
         .zip(&constructor.fields)
         .zip(&schema.fields)
     {
-        let (KernelTermNode::Variable(variable), AlgebraicValueType::Program(carrier)) =
+        if let (KernelTermNode::Variable(variable), AlgebraicValueType::Program(carrier)) =
             (binding.node(), expected)
-        else {
-            return None;
-        };
-        let ty = KernelType::Program(*carrier);
-        if binding.ty() != &ty || field.ty() != &ty {
-            return None;
-        }
-        let value =
-            TypedProgramValueReplacement::Machine(StoredMachineTerm::from_root(field.clone())?);
-        if replacements.insert(*variable, value).is_some() {
-            return None;
+            && binding.ty() == &KernelType::Program(*carrier)
+            && field.ty() == binding.ty()
+            && field.is_shared_machine_operand()
+            && let Some(value) = StoredMachineTerm::from_root(field.clone())
+        {
+            let replacement = TypedProgramValueReplacement::Machine(value);
+            if replacements.0.insert(*variable, replacement).is_some() {
+                return None;
+            }
+        } else {
+            let field = constructor.checked_native_field(field, expected, export)?;
+            let binding = KernelMatchArm::export_binding(binding, export).ok()?;
+            insert_match_field(&mut replacements, &binding, &field, expected)?;
         }
     }
     Some(replacements)
@@ -180,15 +183,9 @@ impl TermRewrite<'_> {
             .position(|arm| arm.variant == constructor.variant)?;
         let arm = &matched.arms[index];
         let body = &matched.arguments[index + 1];
-        if let Some(replacements) = machine_match_replacements(arm, constructor, schema) {
-            return self.substitute_match_replacements(
-                (replacements, BTreeMap::new(), BTreeMap::new()),
-                |rewrite| rewrite.rewrite_retained_match_child(body),
-            );
-        }
-        let fields = constructor.checked_native_fields(&mut self.fold_integer_bridge)?;
-        let bindings = arm.export_bindings(&mut self.fold_integer_bridge).ok()?;
-        self.substitute_match_fields(&bindings, &fields, &schema.fields, |rewrite| {
+        let replacements =
+            retained_match_replacements(arm, constructor, schema, &mut self.fold_integer_bridge)?;
+        self.substitute_match_replacements(replacements, |rewrite| {
             rewrite.rewrite_retained_match_child(body)
         })
     }
@@ -483,24 +480,35 @@ mod tests {
             )
             .unwrap()
             .into_term();
-            let datatype = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(carrier)]);
-            let known = KernelConstructor {
-                algebraic_type: datatype.algebraic_type,
-                variant: "Arm".into(),
-                fields: vec![field.clone()],
-            }
-            .into_term();
             let binding = KernelTerm::variable(ty.clone(), Variable(996_023));
-            let matched =
-                KernelMatch::new(ty, known, vec![(arm(vec![binding.clone()]), binding)]).unwrap();
-            let exports = KernelTermExport::machine_export_count();
-            let match_outputs = KernelMatch::scalar_output_count();
-            let reduced = TermRewrite::empty()
-                .reduce_retained_match(&matched)
-                .unwrap();
-            assert_eq!(reduced, Some(field));
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(KernelMatch::scalar_output_count(), match_outputs);
+            for with_integer in [false, true] {
+                let mut types = vec![AlgebraicValueType::Program(carrier)];
+                let mut fields = vec![field.clone()];
+                let mut bindings = vec![binding.clone()];
+                if with_integer {
+                    types.push(AlgebraicValueType::Integer);
+                    fields.push(KernelTerm::variable(KernelType::Integer, Variable(996_024)));
+                    bindings.push(KernelTerm::variable(KernelType::Integer, Variable(996_025)));
+                }
+                let datatype = KernelMatch::test_scrutinee(types);
+                let known = KernelConstructor {
+                    algebraic_type: datatype.algebraic_type,
+                    variant: "Arm".into(),
+                    fields,
+                }
+                .into_term();
+                let matched =
+                    KernelMatch::new(ty.clone(), known, vec![(arm(bindings), binding.clone())])
+                        .unwrap();
+                let exports = KernelTermExport::machine_export_count();
+                let match_outputs = KernelMatch::scalar_output_count();
+                let reduced = TermRewrite::empty()
+                    .reduce_retained_match(&matched)
+                    .unwrap();
+                assert_eq!(reduced, Some(field.clone()));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(KernelMatch::scalar_output_count(), match_outputs);
+            }
         }
     }
 
