@@ -955,7 +955,7 @@ impl OriginLoadEndpoint {
     fn for_term(term: &OldMachineTerm) -> Option<Self> {
         if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
             return Some(Self {
-                point: memory.clone(),
+                point: memory.clone().into(),
                 pointer: pointer.as_ref().clone(),
                 kind: *kind,
             });
