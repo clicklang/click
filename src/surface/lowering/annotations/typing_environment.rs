@@ -92,6 +92,12 @@ pub(super) trait TypeScope {
     fn contract_exception_type(&self) -> Option<ProgramType> {
         None
     }
+    /// The declared object type of the C local `name` at the recorded
+    /// program point this scope reads, where it is one: a local out of
+    /// scope at the clause's own point, or a callee's, named under `at`.
+    fn point_local_type(&self, _name: &str) -> Option<ProgramType> {
+        None
+    }
 }
 
 /// The lowering context answers from the values lowering bound each name to,
@@ -503,6 +509,15 @@ impl<'a> TypingEnvironment<'a> {
     }
 
     /// Whether bare `result` names the contract's return value here.
+    /// The declared type of the C local `name` at the recorded point the
+    /// scope reads, unless a binder here hides the name.
+    pub(super) fn point_local_type(&self, name: &str) -> Option<ProgramType> {
+        if self.binders.get(name).is_some() {
+            return None;
+        }
+        self.outer.point_local_type(name)
+    }
+
     pub(super) fn contract_result_in_scope(&self) -> bool {
         self.outer.contract_result_in_scope()
     }

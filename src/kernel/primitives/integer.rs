@@ -214,26 +214,28 @@ enum PureApplicationArgumentKey {
 
 impl PureApplicationArgumentKey {
     fn from_written_slot(slot: &ApplicationSlot) -> Self {
-        if let Some(producer) = slot.scalar_producer() {
-            use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
+        slot.scalar_producer()
+            .and_then(Self::from_scalar_producer)
+            .unwrap_or_else(|| Self::from_descriptor(slot.written()))
+    }
 
-            let ty = producer.program_type();
-            if producer.is_pointer_integer() {
-                return Self::Descriptor(ArgumentKey::Program(producer.storage_key().clone()));
-            }
-            if KernelFloatType::from_program_type(ty).is_some()
-                && let ProgramStorageKey::Scalar(_, key) = producer.storage_key()
-            {
-                return Self::Float(ty, key.clone());
-            }
-            if let Some(format) = MachineIntegerType::from_program_type(ty)
-                && let Some(root) = producer.producer_root()
-                && let Some(identity) = SharedMachineIntegerTerm::observe_shared(format, root)
-            {
-                return Self::Machine(identity);
-            }
+    fn from_scalar_producer(producer: &crate::kernel::RetainedProgramValue) -> Option<Self> {
+        use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
+
+        let ty = producer.program_type();
+        if producer.is_pointer_integer() {
+            return Some(Self::Descriptor(ArgumentKey::Program(
+                producer.storage_key().clone(),
+            )));
         }
-        Self::from_descriptor(slot.written())
+        if KernelFloatType::from_program_type(ty).is_some()
+            && let ProgramStorageKey::Scalar(_, key) = producer.storage_key()
+        {
+            return Some(Self::Float(ty, key.clone()));
+        }
+        let format = MachineIntegerType::from_program_type(ty)?;
+        SharedMachineIntegerTerm::observe_shared(format, producer.producer_root()?)
+            .map(Self::Machine)
     }
 
     fn from_descriptor(argument: &PureFunctionArgument) -> Self {
@@ -501,6 +503,12 @@ impl SharedPureApplication {
         let keys = arguments
             .iter()
             .map(|argument| {
+                if let Some(key) = argument
+                    .written_scalar_slot()
+                    .and_then(PureApplicationArgumentKey::from_scalar_producer)
+                {
+                    return Some(key);
+                }
                 if let Some(descriptor) = argument.written_argument() {
                     return Some(PureApplicationArgumentKey::from_descriptor(descriptor));
                 }
@@ -518,6 +526,27 @@ impl SharedPureApplication {
                 if argument.ty() == &KernelType::Integer {
                     let key = ArgumentKey::Integer(SharedIntegerTerm::from_root(argument.clone()));
                     return Some(PureApplicationArgumentKey::Descriptor(key));
+                }
+                if let KernelType::Algebraic(ty) = argument.ty() {
+                    return Some(match argument.node() {
+                        KernelTermNode::Variable(variable) => {
+                            PureApplicationArgumentKey::AlgebraicVariable(ty.clone(), *variable)
+                        }
+                        _ => PureApplicationArgumentKey::Descriptor(ArgumentKey::shared(argument)),
+                    });
+                }
+                if matches!(argument.node(), KernelTermNode::ArrayReference { .. }) {
+                    let ArgumentKey::Array(key) = ArgumentKey::shared(argument) else {
+                        unreachable!("retained array argument key");
+                    };
+                    return Some(PureApplicationArgumentKey::Array(key));
+                }
+                if argument.pointer_payload().is_some()
+                    || matches!(argument.node(), KernelTermNode::ProgramParameter { .. })
+                {
+                    return Some(PureApplicationArgumentKey::Descriptor(ArgumentKey::shared(
+                        argument,
+                    )));
                 }
                 if !argument.is_shared_machine_operand() {
                     return None;

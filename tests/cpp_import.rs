@@ -7,10 +7,9 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use click::cli::{VerificationInput, parse_mdtest, read_click_project, read_verification_inputs};
 use click::kernel::{
-    Address, AddressOffset, ExecutionState, FunctionOutcome, MemoryRange, OldMachineTerm,
-    ProgramExpression, ProgramStatement, ProgramType, Proposition, PureFactContext,
-    ResourceContext, ResourceFact, SymbolicMemory, UndefinedBehavior, int32,
-    prove_symbolic_program_function_execution,
+    Address, AddressOffset, ExecutionState, FunctionOutcome, MemoryRange, ProgramExpression,
+    ProgramStatement, ProgramType, Proposition, PureFactContext, ResourceContext, ResourceFact,
+    SymbolicMemory, UndefinedBehavior, int32, prove_symbolic_program_function_execution,
 };
 use click::languages::cpp::{
     CppBinaryOperator, CppExceptionBehavior, CppExpression, CppInitializer, CppStatement, CppType,
@@ -6744,12 +6743,11 @@ fn locked_cpp_artifact_lowers_directly_and_executes_reference_semantics() {
     ));
 
     let pointer = Address::new("cpp-reference".into(), AddressOffset::constant(0));
-    let resources =
-        ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-            pointer.clone(),
-            OldMachineTerm::constant(0),
-            OldMachineTerm::constant(1),
-        )));
+    let range = MemoryRange::from_int32_bounds(pointer.clone(), 0u32.into(), 1u32.into())
+        .expect("the reference's single Int32 cell");
+    assert_eq!(range.base(), &pointer);
+    assert_eq!(range.element_width(), 4);
+    let resources = ResourceContext::new().unchecked_with_fact(ResourceFact::own_memory(range));
     let arguments = vec![click::kernel::program_expression::typed_pointer_value(
         pointer.clone(),
         ProgramType::Int32Pointer,

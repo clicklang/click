@@ -1727,24 +1727,27 @@ impl Printer<'_> {
             let child = self.bitvector_operand(child, hint, depth)?;
             return Some(spelled(format!("~{}", operand(child, UNARY)), UNARY));
         }
-        if let Some(matched) = view.matched() {
+        if view.is_match() {
             if !self.source_mode() {
                 return None;
             }
-            let scrutinee = self.algebraic(&matched.scrutinee, depth)?;
-            if let [arm] = matched.arms.as_slice()
-                && let Some(body) = arm.body.variable()
-                && let Some(index) = projected_binding(&arm.variant, &arm.bindings, *body)
-            {
-                return Some(atom(crate::surface::tuples::spell_projection(
-                    &scrutinee.text,
-                    index,
-                )));
-            }
+            let matched = view.matched()?;
+            let scrutinee = self.algebraic(matched.scrutinee, depth)?;
+            let arms = matched.arms();
+            let single_arm = arms.len() == 1;
             let mut spelled_arms = Vec::new();
-            for arm in matched.arms {
-                let (pattern, bound) =
-                    self.arm_pattern(arm.variant, &arm.bindings, arm.binding_names);
+            for arm in arms {
+                let bindings = arm.written_bindings()?;
+                if single_arm
+                    && let Some(body) = arm.body.variable()
+                    && let Some(index) = projected_binding(arm.variant, &bindings, *body)
+                {
+                    return Some(atom(crate::surface::tuples::spell_projection(
+                        &scrutinee.text,
+                        index,
+                    )));
+                }
+                let (pattern, bound) = self.arm_pattern(arm.variant, &bindings, arm.binding_names);
                 let body = self.bitvector_operand(arm.body, hint, depth);
                 self.bound.truncate(self.bound.len() - bound);
                 spelled_arms.push(format!("{pattern} => {}", body?.text));

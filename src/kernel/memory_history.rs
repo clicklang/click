@@ -4970,8 +4970,15 @@ fn collect_float_read_points(
     predicate: FloatCondition<FloatOperandView<'_>>,
     points: &mut Vec<ProgramPoint>,
 ) {
-    let mut pending: Vec<_> = predicate.operands().rev().collect();
-    let mut seen = BTreeSet::new();
+    collect_float_operand_read_points(predicate.operands(), points, &mut BTreeSet::new());
+}
+
+fn collect_float_operand_read_points<'a>(
+    operands: impl DoubleEndedIterator<Item = FloatOperandView<'a>>,
+    points: &mut Vec<ProgramPoint>,
+    seen: &mut BTreeSet<u64>,
+) {
+    let mut pending: Vec<_> = operands.rev().collect();
     while let Some(operand) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
         if let FloatOperandView::Shared(root) = operand {
@@ -4997,13 +5004,25 @@ fn collect_float_read_points(
                     pending.extend(arguments.iter().rev().map(FloatOperandView::Shared));
                     continue;
                 }
+                KernelTermNode::Match(matched) => {
+                    // Candidate search visits the written arm bodies, in order.
+                    pending.extend(
+                        matched.arguments[1..]
+                            .iter()
+                            .rev()
+                            .map(FloatOperandView::Shared),
+                    );
+                    continue;
+                }
                 KernelTermNode::FloatConvert { operand, .. } => {
                     if let Some(source) = FloatOperandView::from_shared(operand) {
                         pending.push(source);
                     } else {
-                        let written =
-                            KernelTermExport::machine(operand).expect("integer conversion source");
-                        collect_bitvector_read_points(&written, points);
+                        collect_operand_read_points(
+                            MachineOperandView::Shared(operand),
+                            points,
+                            seen,
+                        );
                     }
                     continue;
                 }
@@ -5127,11 +5146,17 @@ fn collect_operand_read_points(
                 node => node.written_word_slots(),
             } {
                 collect_written_call_read_points(slots, points, seen);
-            } else if root.captured_machine_application().is_some() {
+            } else if root.captured_machine_application().is_some()
+                || matches!(root.node(), KernelTermNode::Call { .. })
+            {
                 // The written mixed application is opaque to this search.
                 continue;
-            } else if let crate::kernel::KernelTermNode::Match(matched) = root.node() {
+            } else if let KernelTermNode::Match(matched) = root.node() {
                 pending.extend(matched.arguments[1..].iter().rev().map(V::Shared));
+            } else if let KernelTermNode::FloatConvert { operand, .. } = root.node()
+                && let Some(source) = FloatOperandView::from_shared(operand)
+            {
+                collect_float_operand_read_points(std::iter::once(source), points, seen);
             } else if let Some((_, _, children)) = operand.fold() {
                 pending.extend(children.into_iter().rev());
             } else if let Some(leaf) = root.machine_conversion_leaf() {
@@ -8040,6 +8065,79 @@ fn retained_pure_call_read_candidates_keep_the_written_order() {
     assert!(!root.node().written_call_has_native_output());
     assert_eq!(KernelTermExport::machine_export_count(), before);
     assert_eq!(KernelMatch::scalar_output_count(), outputs);
+}
+
+#[test]
+fn retained_float_match_and_conversion_keep_the_written_read_points() {
+    use crate::kernel::{KernelFloatType, KernelMatch, KernelMatchArm, KernelType};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = SymbolicMemory::new();
+    let first = ProgramPoint::starting_at(&memory).for_exact_read();
+    let second = ProgramPoint::starting_at(&memory).for_indexed_cell_read();
+    let third = ProgramPoint::starting_at(&memory).for_exact_read();
+    let cell = Address::symbolic(Variable(989_796));
+    let mut import = KernelTermImport::default();
+    let first_read = OldMachineTerm::read_named(first.clone(), cell.clone(), LoadKind::Float32);
+    let second_read = OldMachineTerm::read_named(second.clone(), cell.clone(), LoadKind::Int32);
+    let third_read = OldMachineTerm::read_named(third.clone(), cell, LoadKind::Float32);
+    let first_body = import.float(KernelFloatType::Float32, &first_read);
+    let from_float = KernelTerm::numeric_float_convert(
+        ProgramType::Int32,
+        ProgramType::Float32,
+        import.float(KernelFloatType::Float32, &third_read),
+    )
+    .unwrap();
+    let second_body = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        crate::kernel::MachineBinaryOp::Add,
+        [
+            import.machine(MachineIntegerType::Int32, &second_read),
+            from_float,
+        ],
+    );
+    let scrutinee = import.algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = |body: KernelTerm| {
+        KernelMatch::new(
+            body.ty().clone(),
+            scrutinee.clone(),
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                body,
+            )],
+        )
+        .unwrap()
+        .into_term()
+    };
+    let left = matched(first_body);
+    let machine = matched(second_body);
+    assert_eq!(machine.ty(), &KernelType::Program(ProgramType::Int32));
+    let right = KernelTerm::numeric_float_convert(
+        ProgramType::Float32,
+        ProgramType::Int32,
+        machine.clone(),
+    )
+    .unwrap();
+    let predicate = FloatCondition::Comparison {
+        operator: ComparisonOperator::LessThan,
+        left: FloatOperandView::Shared(&left),
+        right: FloatOperandView::Shared(&right),
+    };
+    let before = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    let mut actual = Vec::new();
+    collect_float_read_points(predicate, &mut actual);
+    assert_eq!(actual, [first, second, third]);
+    assert!(actual[0].is_exact_read());
+    assert!(!actual[1].is_exact_read());
+    assert!(!left.has_cached_native_argument());
+    assert!(!machine.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
 }
 
 #[test]

@@ -530,14 +530,11 @@ impl ExternalEntryWrites {
         {
             return None;
         }
-        Some(
-            ProgramPoint {
-                memory: PointMemory::Snapshot(entry.memory.clone()),
-                path: PathLink(Some(entry), IndexedView::Recorded),
-                read: ReadSelection::Entry,
-            }
-            .settled(),
-        )
+        Some(ProgramPoint {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(entry), IndexedView::Recorded),
+            read: ReadSelection::Entry,
+        })
     }
 }
 
@@ -2237,14 +2234,11 @@ impl ProgramPoint {
         let versions = current.array_block_versions.as_ref()?;
         if let Some(write) = versions.writes.get(block) {
             let version = write.point.upgrade()?;
-            return Some(
-                Self {
-                    memory: PointMemory::Snapshot(version.memory.clone()),
-                    path: PathLink(Some(version), IndexedView::Recorded),
-                    read: ReadSelection::Exact,
-                }
-                .settled(),
-            );
+            return Some(Self {
+                memory: PointMemory::OfPoint,
+                path: PathLink(Some(version), IndexedView::Recorded),
+                read: ReadSelection::Exact,
+            });
         }
         if !block.is_static_storage_block() {
             return None;
@@ -2329,10 +2323,10 @@ impl ProgramPoint {
         {
             return None;
         }
-        entry.memory = PointMemory::Snapshot(node.memory.clone());
+        entry.memory = PointMemory::OfPoint;
         entry.path.1 = IndexedView::Recorded;
         entry.read = ReadSelection::Entry;
-        Some(entry.settled())
+        Some(entry)
     }
 
     pub(crate) fn is_entry_read(&self) -> bool {
@@ -2660,24 +2654,21 @@ impl ProgramPoint {
             return None;
         }
         let version = write.version.upgrade()?;
-        Some(
-            Self {
-                memory: PointMemory::Snapshot(version.memory.clone()),
-                path: PathLink(Some(version), IndexedView::Recorded),
-                read: if matches!(
-                    write.source.as_ref(),
-                    MemoryDerivation::ObjectInitializationRecorded {
-                        call_output: Some(_),
-                        ..
-                    }
-                ) {
-                    ReadSelection::CallOutput
-                } else {
-                    ReadSelection::IndexedWrite(write.source.clone())
-                },
-            }
-            .settled(),
-        )
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(version), IndexedView::Recorded),
+            read: if matches!(
+                write.source.as_ref(),
+                MemoryDerivation::ObjectInitializationRecorded {
+                    call_output: Some(_),
+                    ..
+                }
+            ) {
+                ReadSelection::CallOutput
+            } else {
+                ReadSelection::IndexedWrite(write.source.clone())
+            },
+        })
     }
 
     /// A whole-object scalar can use the block's recorded version directly.

@@ -34,6 +34,7 @@ void probe(struct node *g, struct node *n) {
 ```
 
 ```click
+import click::separation;
 verifying "retained_field_fact_unlisted.c";
 
 resource word_at(p: struct node*) {
@@ -116,7 +117,14 @@ void probe(struct node* g, struct node* n) {
                     let { after: after } =
                         step(set_word, { w: w });
 
-                    have n->right == at(before_call, n->right);
+                    have separate(at(before_call, w), memory(n->right)) by close();
+                    have contains(at(before_call, w), loop(0).statement(4).footprint) by close();
+                    apply(separation::contains_refl(memory(n->right)));
+                    apply(separation::separate_restrict(at(before_call, w), memory(n->right),
+                        loop(0).statement(4).footprint, memory(n->right)));
+                    have n->right == at(before_call, n->right) by {
+                        preserve(memory(n->right), loop(0).statement(4));
+                    }
                     have n->right == saved by {
                         have n->right == saved by {
                             close();

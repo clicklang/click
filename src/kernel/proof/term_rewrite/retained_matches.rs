@@ -523,6 +523,90 @@ mod tests {
     }
 
     #[test]
+    fn machine_match_comparison_rewrites_the_selected_payload_without_legacy_arms() {
+        let _session = VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
+            let carrier = format.program_type();
+            let ty = KernelType::Program(carrier);
+            let symbolic = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(carrier)]);
+            let payload_id = Variable(996_026);
+            let payload = KernelTerm::variable(ty.clone(), payload_id);
+            let binding = KernelTerm::variable(ty.clone(), Variable(996_027));
+            let other = if format == MachineIntegerType::UInt32 {
+                KernelTerm::written_machine_literal(format, 3)
+            } else {
+                KernelTerm::variable(ty.clone(), Variable(996_028))
+            };
+            let mut known = symbolic.clone();
+            known.node = AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![AlgebraicValue::Program(
+                    format.value_from_term(OldMachineTerm::var(payload_id)),
+                )],
+            };
+            for (scrutinee, expected) in [(&known, &payload), (&symbolic, &binding)] {
+                let matched = KernelMatch::new(
+                    ty.clone(),
+                    KernelTermImport::default().algebraic(scrutinee),
+                    vec![(
+                        KernelMatchArm {
+                            variant: "Arm".into(),
+                            bindings: vec![binding.clone()],
+                            binding_names: Default::default(),
+                        },
+                        binding.clone(),
+                    )],
+                )
+                .unwrap()
+                .into_term();
+                let predicate = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    format,
+                    CompareRelation::LessThan,
+                    [&matched, &other].map(MachineOperandView::Shared),
+                );
+                let exports = KernelTermExport::machine_export_count();
+                let arm_outputs = KernelMatch::scalar_output_count();
+                let result = TermRewrite::empty().rewrite_written_field(&predicate);
+                let (actual_format, relation, [MachineOperandView::Shared(left), right]) = result
+                    .producer_view()
+                    .comparison()
+                    .expect("rewritten comparison")
+                else {
+                    panic!("expected a retained machine comparison");
+                };
+                assert_eq!(
+                    (actual_format, relation),
+                    (format, CompareRelation::LessThan)
+                );
+                if format == MachineIntegerType::UInt32 {
+                    assert_eq!(
+                        right.written_literal_bits(),
+                        Some((MachineIntegerType::Int32, 3))
+                    );
+                } else {
+                    assert_eq!(right.variable(), Some(&Variable(996_028)));
+                }
+                if scrutinee == &known {
+                    assert_eq!(left, expected);
+                } else {
+                    let KernelTermNode::Match(matched) = left.node() else {
+                        panic!("unknown scrutinee must preserve its arms");
+                    };
+                    assert_eq!(matched.arms[0].bindings, [binding.clone()]);
+                    assert_eq!(&matched.arguments[1], expected);
+                }
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+            }
+        }
+    }
+
+    #[test]
     fn int32_match_computation_uses_the_selected_arm_without_exporting_the_match() {
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;

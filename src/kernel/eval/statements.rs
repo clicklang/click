@@ -392,7 +392,7 @@ fn execute_program_lvalue_update_paths(
             continue;
         }
 
-        for current_path in read_program_lvalue_paths(
+        for current_path in read_retained_lvalue_paths(
             state,
             LValueOutcome::LValue(lvalue.clone()),
             facts,
@@ -425,7 +425,7 @@ fn execute_program_lvalue_update_paths(
             let operand_assumptions =
                 assumptions_with_path_context(assumptions, &current_facts, &current_obligations);
             for operand_path in
-                evaluate_program_expression_paths(state, operand, &operand_assumptions, budget)?
+                evaluate_expression_value_paths(state, operand, &operand_assumptions, budget)?
             {
                 let ExpressionPath {
                     outcome: operand_outcome,
@@ -456,10 +456,10 @@ fn execute_program_lvalue_update_paths(
                 };
 
                 if supported_pointer_update
-                    && !matches!(
-                        operand_value,
-                        crate::kernel::integer64_c_value!(_) | ProgramValue::Bool(_)
-                    )
+                    && operand_value.program_type() != ProgramType::Bool
+                    && !operand_value
+                        .written_machine()
+                        .is_some_and(|(format, _)| format.carrier_bytes() <= 8)
                 {
                     paths.push(StatementExecutionPath::new(
                         StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
@@ -475,7 +475,7 @@ fn execute_program_lvalue_update_paths(
                 );
                 let update_assumptions =
                     assumptions_with_path_context(assumptions, &facts, &obligations);
-                for result_path in evaluate_program_expression_paths(
+                for result_path in evaluate_expression_value_paths(
                     state,
                     &update_expression,
                     &update_assumptions,
@@ -497,7 +497,7 @@ fn execute_program_lvalue_update_paths(
                     };
                     match outcome {
                         ExpressionOutcome::Value(value) => {
-                            paths.extend(write_program_lvalue_paths(
+                            paths.extend(write_program_lvalue_paths_for_initialization(
                                 state,
                                 lvalue.clone(),
                                 value,
@@ -505,6 +505,7 @@ fn execute_program_lvalue_update_paths(
                                 obligations,
                                 assumptions,
                                 budget,
+                                false,
                                 Default::default(),
                             )?)
                         }
@@ -650,29 +651,6 @@ fn memory_write_ownership_outcome(
         ));
     }
     None
-}
-
-pub(in crate::kernel) fn write_program_lvalue_paths(
-    state: &ExecutionState,
-    lvalue: LValue,
-    value: ProgramValue,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-    store_source: StatementStoreSource,
-) -> ExecutionResult<Vec<StatementExecutionPath>> {
-    write_program_lvalue_paths_for_initialization(
-        state,
-        lvalue,
-        value.into(),
-        facts,
-        obligations,
-        assumptions,
-        budget,
-        false,
-        store_source,
-    )
 }
 
 fn write_program_lvalue_paths_for_initialization(

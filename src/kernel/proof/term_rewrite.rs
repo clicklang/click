@@ -6901,15 +6901,19 @@ impl<'a> TermRewrite<'a> {
         &self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        operands: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
         self.machine_citations
             .and_then(|citations| {
                 let [left, right] = operands;
                 let lookup = |left, right| {
-                    citations
-                        .written_comparison_fact(format, relation, left, right)
-                        .map(|(_, value)| value)
+                    match (left, right) {
+                        (MachineOperandView::Old(left), MachineOperandView::Old(right)) => {
+                            citations.written_comparison_fact(format, relation, left, right)
+                        }
+                        _ => citations.retained_comparison_fact(format, relation, [left, right]),
+                    }
+                    .map(|(_, value)| value)
                 };
                 lookup(left, right).or_else(|| {
                     if relation == CompareRelation::Equal
@@ -6929,12 +6933,7 @@ impl<'a> TermRewrite<'a> {
                 [true, false]
                     .into_iter()
                     .find(|value| {
-                        graph.knows_machine_comparison(
-                            format,
-                            relation,
-                            operands.map(MachineOperandView::Old),
-                            *value,
-                        )
+                        graph.knows_machine_comparison(format, relation, operands, *value)
                     })
                     .or_else(|| {
                         if relation != CompareRelation::Equal
@@ -6946,7 +6945,7 @@ impl<'a> TermRewrite<'a> {
                             return None;
                         }
                         // Selected equalities can fix both words to different constants.
-                        let [left, right] = operands.map(MachineOperandView::Old);
+                        let [left, right] = operands;
                         let left = graph.uint64_constant_view(left)?;
                         let right = graph.uint64_constant_view(right)?;
                         Some(left == right)
@@ -7105,8 +7104,33 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         field: &StoredConditionTerm,
     ) -> Option<StoredConditionTerm> {
-        let (format, relation, operands) = field.written_comparison_operands()?;
         let view = field.producer_view();
+        let (format, relation, operands) = view.comparison()?;
+        let bits = format.format().bits();
+        let retained_format = bits == 128 || (bits == 32 && !self.preserves_algebraic_matches());
+        let roots = match operands {
+            [
+                MachineOperandView::Shared(left),
+                MachineOperandView::Shared(right),
+            ] if retained_format
+                && self.comparison_reads.is_none()
+                && !renaming()
+                && left.is_shared_machine_operand()
+                && right.is_shared_machine_operand()
+                && [left, right]
+                    .iter()
+                    .any(|root| matches!(root.node(), KernelTermNode::Match(_))) =>
+            {
+                Some([left, right])
+            }
+            _ => None,
+        };
+        let written = if roots.is_none() {
+            Some(field.written_comparison_operands()?.2)
+        } else {
+            None
+        };
+        let operands = written.map_or(operands, |pair| pair.map(MachineOperandView::Old));
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
@@ -7123,7 +7147,33 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
-        Some(self.rewrite_machine_comparison(format, relation, operands))
+        if let Some(operands) = written {
+            return Some(self.rewrite_machine_comparison(format, relation, operands));
+        }
+        let [Some(left), Some(right)] = roots?.map(|root| {
+            let rewritten = self.shared_machine_operand(root)?;
+            if bits == 32
+                && let Some((MachineIntegerType::UInt32, bits)) =
+                    MachineOperandView::Shared(&rewritten).written_literal_bits()
+            {
+                return Some(
+                    KernelTerm::int32_literal(bits as u32).with_machine_observation_type(format),
+                );
+            }
+            Some(rewritten)
+        }) else {
+            if self.refusal_status().is_none() {
+                self.unsupported_integer_scope = true;
+            }
+            return Some(StoredConditionTerm::constant(false));
+        };
+        Some(
+            self.finish_condition(StoredConditionTerm::written_machine_comparison(
+                format,
+                relation,
+                [&left, &right].map(MachineOperandView::Shared),
+            )),
+        )
     }
 
     fn rewrite_algebraic_equality(
@@ -7700,39 +7750,49 @@ impl<'a> TermRewrite<'a> {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<StoredConditionTerm> {
-        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
-        // Resolving a read can expose a closed comparison. Leave symbolic
-        // comparisons as written for later checking.
+        // A symbolic match cannot be a truncated index or its literal bound.
+        let needs_index_guards = format == MachineIntegerType::Int32
+            && operands.iter().all(|operand| {
+                !matches!(operand, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+            });
         if self.comparison_reads.is_some()
-            && left.as_ref().written_literal_bits().is_some()
-            && right.as_ref().written_literal_bits().is_some()
+            || (format == MachineIntegerType::Int64 && relation == CompareRelation::Equal)
+            || needs_index_guards
         {
-            return Some(StoredConditionTerm::machine_compare(
-                format,
-                relation,
-                left.into_owned(),
-                right.into_owned(),
-            ));
-        }
-        if format == MachineIntegerType::Int64
-            && relation == CompareRelation::Equal
-            && self.uint64_equality_from_order(&left, &right)
-        {
-            return Some(StoredConditionTerm::constant(true));
-        }
-        if format == MachineIntegerType::Int32
-            && let Some(guards) = relation.uint64_index_order_guards(&left, &right)
-        {
-            if let Some(conditions) = &mut self.collected_conditions {
-                conditions.extend(guards.iter().cloned());
+            let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+            // Resolving a read can expose a closed comparison. Leave symbolic
+            // comparisons as written for later checking.
+            if self.comparison_reads.is_some()
+                && left.as_ref().written_literal_bits().is_some()
+                && right.as_ref().written_literal_bits().is_some()
+            {
+                return Some(StoredConditionTerm::machine_compare(
+                    format,
+                    relation,
+                    left.into_owned(),
+                    right.into_owned(),
+                ));
             }
-            if self.conditions.is_some()
-                && guards.iter().all(|guard| {
-                    guard.producer_view().constant() == Some(true)
-                        || self.exact_guard_value(guard) == Some(true)
-                })
+            if format == MachineIntegerType::Int64
+                && relation == CompareRelation::Equal
+                && self.uint64_equality_from_order(&left, &right)
             {
                 return Some(StoredConditionTerm::constant(true));
+            }
+            if needs_index_guards
+                && let Some(guards) = relation.uint64_index_order_guards(&left, &right)
+            {
+                if let Some(conditions) = &mut self.collected_conditions {
+                    conditions.extend(guards.iter().cloned());
+                }
+                if self.conditions.is_some()
+                    && guards.iter().all(|guard| {
+                        guard.producer_view().constant() == Some(true)
+                            || self.exact_guard_value(guard) == Some(true)
+                    })
+                {
+                    return Some(StoredConditionTerm::constant(true));
+                }
             }
         }
         if self.proves_arithmetic_guards(view) {
