@@ -1105,6 +1105,7 @@ thread_local! {
 /// progress. The set of lookups in progress changes an answer only through
 /// such a refusal, so an answer computed while this count stayed put is the
 /// one any set of lookups in progress would allow, or stronger.
+#[cfg(test)]
 pub(in crate::kernel) fn memory_dag_cell_lookup_refusals() -> u64 {
     CELL_LOOKUP_REFUSALS.with(std::cell::Cell::get)
 }

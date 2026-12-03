@@ -2029,30 +2029,6 @@ fn evaluate_retained_memory_load_case(
     }
 
     if memory.is_loadable_concretely(&pointer, value_type.byte_width()) {
-        if let Some(value) = cell_value_recorded_on_path(
-            if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
-                written
-            } else {
-                &memory
-            },
-            &pointer,
-            value_type,
-            &mut facts,
-            assumptions,
-            source,
-            purpose,
-            ReadContext {
-                site,
-                naming: origin,
-                step: origin,
-            },
-        ) {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(value),
-                facts,
-                obligations,
-            }];
-        }
         let Some(value) = symbolic_value(
             if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
                 written
@@ -2158,33 +2134,6 @@ fn evaluate_retained_memory_load_case(
         )];
     }
 
-    // Query the actual program state. The reduced cache above is a
-    // hypothetical view for this read, not another execution transition.
-    if let Some(value) = cell_value_recorded_on_path(
-        if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
-            written
-        } else {
-            &memory
-        },
-        &pointer,
-        value_type,
-        &mut facts,
-        assumptions,
-        source,
-        purpose,
-        ReadContext {
-            site,
-            naming: origin,
-            step: origin,
-        },
-    ) {
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(value),
-            facts,
-            obligations,
-        }];
-    }
-
     let Some(value) = symbolic_value(
         if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
             written
@@ -2242,93 +2191,6 @@ pub(in crate::kernel) fn abstract_value_source(
         source = Some(loaded.into());
     }
     source
-}
-
-/// The value a C read finds for its cell in the recorded history on this
-/// path, when no cached cell of `memory` answers it.
-///
-/// This is the cached-cell read above, asked one state further back: a
-/// store at an address the facts could not place when it ran drops the cells
-/// it may write, and a path that later learns the store missed this cell
-/// (`u != 0` for `buf[u] = 7` and a read of `buf[0]`) reads the value the
-/// cell held before it. The answer depends on the path's facts exactly as the
-/// distinct-cell reduction above does, and like it is spent only on this
-/// path's value; nothing is named by it. Only a program read asks: a
-/// specification read denotes the named state's value, and a volatile one
-/// may observe a write no recorded step made.
-#[allow(clippy::too_many_arguments)]
-fn cell_value_recorded_on_path(
-    memory: &SymbolicMemory,
-    pointer: &Address,
-    value_type: ProgramType,
-    facts: &mut ExecutionFacts,
-    assumptions: &PureFactContext,
-    source: Option<&LoadSourceId>,
-    purpose: LoadPurpose,
-    read: ReadContext<'_>,
-) -> Option<ExecutionValue> {
-    let origin = read.naming;
-    if purpose != LoadPurpose::Program {
-        return None;
-    }
-    let at = crate::kernel::intern_memory_ref(memory);
-    let Some(value) = crate::kernel::resource_tracker::cell_value_on_path(
-        &at,
-        pointer,
-        value_type.byte_width(),
-        assumptions,
-    ) else {
-        // Static storage holds no entry placeholder: a cell the path's facts
-        // carry unwritten back to function entry reads its entry load.
-        let (entry, root) =
-            crate::kernel::resource_tracker::static_cell_unwritten_since_entry_on_path(
-                &at,
-                pointer,
-                value_type.byte_width(),
-                assumptions,
-            )?;
-        if ProgramPoint::supports_static_entry_version(pointer, value_type)
-            && let Some(version) = origin.and_then(|point| {
-                point
-                    .static_entry_matching_resolved_read(pointer, value_type, &entry)
-                    .or_else(|| {
-                        point.static_entry_matching_resolved_read(pointer, value_type, &root)
-                    })
-            })
-        {
-            let path = evaluate_retained_indexed_read(
-                version.clone(),
-                &version,
-                pointer.clone(),
-                value_type,
-                ExecutionFacts::new(),
-                Vec::new(),
-            );
-            if let ExpressionOutcome::Value(value) = path.outcome {
-                facts.extend_shared(&path.facts);
-                return Some(value);
-            }
-        }
-        // A bare walk endpoint cannot name a read. Leave the load at its
-        // original site when the checked entry point is unavailable.
-        return None;
-    };
-    if let Some(value) = canonicalized_pointer_value_from_int_cell(
-        memory,
-        pointer,
-        &value.native(),
-        value_type,
-        facts,
-        assumptions,
-        source,
-        purpose,
-        read.site,
-    ) {
-        return Some(value.into());
-    }
-    value_type
-        .read_cell(&value.native())
-        .map(|converted| retained_cell_conversion(&value, converted))
 }
 
 /// The state whose read of the whole pointer cell at `pointer` `memory`

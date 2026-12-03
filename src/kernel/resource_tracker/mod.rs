@@ -17,10 +17,6 @@
 //!   resource, and if not, was it **changed** (a step wrote it) or is it
 //!   merely **unknown** (a step could not be shown separate from it).
 //!
-//! A C read whose cell no cached value answers also asks
-//! [`cell_value_on_path`], the one question answered under one path's facts;
-//! it names nothing, so its answer never enters a term shared across paths.
-//!
 //! Everything else is built on those. Naming a term that reads memory embeds
 //! the oldest point its resource is the same as, so equal names mean equal
 //! terms; that is [`last_same_version_point`], and it is the only form on the hot
@@ -62,6 +58,7 @@
 //! `docs/internals/resource-tracker.md`.
 
 pub(in crate::kernel) mod cell_source;
+#[cfg(test)]
 pub(crate) mod legacy_walk_audit;
 pub(in crate::kernel) mod step_effect;
 
@@ -1008,6 +1005,7 @@ fn recorded_steps_between(from: &ProgramPoint, to: &ProgramPoint) -> usize {
 /// The tracker's memo tables, cleared with the other per-verification
 /// canonical-form caches (`VerificationSession`).
 pub(crate) fn clear_version_memos() {
+    #[cfg(test)]
     CELL_VERSION_MEMO.with(|memo| memo.borrow_mut().clear());
     PATH_CELL_VERSION_MEMO.with(|memo| memo.borrow_mut().clear());
     BLOCK_VERSION_MEMO.with(|memo| memo.borrow_mut().clear());
@@ -1103,6 +1101,7 @@ thread_local! {
 /// The walk is assumption-free and terminates: state ids strictly decrease
 /// along `base`. It always reports a version, because a subject it can separate
 /// from nothing crosses nothing and so answers `memory` itself.
+#[cfg(test)]
 fn block_last_same_version_point(memory: &SharedMemory, block: &AddressBase) -> SharedMemory {
     let indexed;
     let memory = if block.is_static_storage_block() {
@@ -1192,6 +1191,7 @@ thread_local! {
     > = std::cell::RefCell::new(std::collections::HashMap::new());
 }
 
+#[cfg(test)]
 #[derive(Clone)]
 struct NamedCellVersion {
     memory: SharedMemory,
@@ -1207,6 +1207,7 @@ pub(super) fn cell_last_same_version_point(
     cell_last_same_version(memory, pointer, bytes).map(|version| version.memory)
 }
 
+#[cfg(test)]
 fn cell_last_same_version(
     memory: &SharedMemory,
     pointer: &Address,
@@ -1342,71 +1343,7 @@ fn cell_last_same_version(
     )
 }
 
-/// The value one cell holds at `at` on the querying path, when its recorded
-/// history pins one down: the cached value at the point the cell was last the
-/// same, where the steps the naming walk could not cross are crossed with the
-/// path's own facts.
-///
-/// A store at a symbolic address — `buf[u] = 7` — drops the cached cells it
-/// may write, so a later `buf[0]` finds no cell even on a path that knows
-/// `u != 0`. The naming walk is assumption-free (its answer is embedded in a
-/// name shared by every path), so it stops at that store. This read names
-/// nothing: it answers for this path only, through the fact-aware cell walk
-/// ([`cell_source::memory_dag_cell_source`]), which resumes the memoized
-/// naming walk and applies `assumptions` only at the steps it stopped at.
-/// The value is the store the walk reached, or the cell the state it
-/// stopped at caches at exactly `pointer`; every step in between is proven
-/// separate from the cell, so that is the cell's value at `at` wherever
-/// `assumptions` hold.
-pub(crate) fn cell_value_on_path(
-    at: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-) -> Option<crate::kernel::ExecutionValue> {
-    match cell_source::memory_dag_cell_source(at, pointer, bytes, assumptions, false)? {
-        cell_source::MemoryDagCell::Stored { value, .. } => Some(value.into_value()),
-        cell_source::MemoryDagCell::Unwritten { node, .. } => node.known_retained_value(pointer),
-    }
-}
-
-/// The state a static-storage cell is read at on the querying path, when
-/// that path's facts carry the cell unwritten from `at` back to the root
-/// (`function.entry`) and nothing on the way caches its value. A store the
-/// naming walk could not place, such as `g[u] = 7` on a path that knows
-/// `u != 0`, leaves an untouched `g[0]` its entry value: the read is the load
-/// at the root, as it is with no store at all. The path's facts cross the
-/// steps the naming walk cannot (as in [`cell_value_on_path`]); from the
-/// state they reach, the memoized naming walk must run to the root. The
-/// state is returned, and a load there is named at the root.
-#[track_caller]
-pub(crate) fn static_cell_unwritten_since_entry_on_path(
-    at: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-) -> Option<(SharedMemory, SharedMemory)> {
-    if !pointer.base.is_static_storage_block() {
-        return None;
-    }
-    let cell_source::MemoryDagCell::Unwritten { node, .. } =
-        cell_source::memory_dag_cell_source(at, pointer, bytes, assumptions, false)?
-    else {
-        return None;
-    };
-    if node == *at || node.known_value(pointer).is_some() {
-        return None;
-    }
-    let root = legacy_walk_audit::counted(
-        &TrackedResource::Cell {
-            pointer,
-            bytes: bytes.into(),
-        },
-        || cell_last_same_version(&node, pointer, bytes.into()),
-    )?;
-    (root.reason == StopReason::HistoryEnds).then_some((node, root.memory))
-}
-
+#[cfg(test)]
 thread_local! {
     static CELL_VERSION_MEMO: std::cell::RefCell<
         std::collections::HashMap<
