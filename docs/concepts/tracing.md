@@ -527,13 +527,13 @@ checked prefix and the remaining goal and premises after those steps, rather
 than the state at script entry. This includes execution `have` bodies and pure
 theorem scripts.
 
-Written `close()` failures retain a bounded sample of the read-value queries and
-cell walks actually performed during that attempt. Load equality reads the
-touch index and performs no cell walk, so a failure that only compared loads
-lists none. Ordinary errors summarize
-up to two observations of each kind and eight available premises; traces show
-up to sixteen observations of each kind, with shared
-memory and address labels, access widths, stopping reasons and query modes.
+Written `close()` failures retain a bounded sample of the read-value queries
+actually performed during that attempt. Load equality reads the touch index and
+records no query, so a failure that only compared loads lists none. Ordinary
+errors summarize up to two observations and eight available premises; traces
+show up to sixteen, each with its read, the producing state, the touch-index
+version the read names and why (`touch-index version: <state>: <reason>`),
+the recovered value and the comparison.
 These records include speculative search queries and are not additional proof
 facts or a claim that one observed stop explains the entire search failure.
 A check with no instrumented memory query says so in its trace. The capture

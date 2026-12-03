@@ -193,15 +193,11 @@ pub(crate) struct ProofFailureDiagnostic {
 #[derive(Clone)]
 pub(crate) struct CheckObservations {
     pub reads: Vec<crate::kernel::ReadResolutionDiagnostic>,
-    pub walks: Vec<crate::kernel::TransportCellWalkDiagnostic>,
 }
 
 pub(crate) fn capture_check_observations<T>(run: impl FnOnce() -> T) -> (T, CheckObservations) {
-    crate::kernel::with_bounded_cell_walk_diagnostics(|| {
-        let (result, reads) = crate::kernel::capture_read_resolutions(run);
-        let walks = crate::kernel::take_transport_cell_walk_diagnostics();
-        (result, CheckObservations { reads, walks })
-    })
+    let (result, reads) = crate::kernel::capture_read_resolutions(run);
+    (result, CheckObservations { reads })
 }
 
 pub(crate) fn render_check_observations(
@@ -229,28 +225,14 @@ pub(crate) fn render_check_observations(
             ));
         }
     }
-    for walk in checks.walks.iter().take(limit) {
-        result.push_str("\n  cell walk: ");
-        if traced {
-            result.push_str(&render::render_transport_cell_walk(walk, labels));
-        } else {
-            result.push_str(&format!(
-                "{}-byte read; {}; from {} to {}",
-                walk.bytes,
-                walk.reason,
-                labels.state_phrase(walk.start.memory()),
-                labels.state_phrase(walk.stopped_at.memory())
-            ));
-        }
+    if checks.reads.is_empty() {
+        result.push_str("\n  no instrumented memory query was recorded; the failure may precede a read-value check or use another rule");
     }
-    if checks.reads.is_empty() && checks.walks.is_empty() {
-        result.push_str("\n  no instrumented memory query was recorded; the failure may precede a cell walk or use another rule");
-    }
-    if checks.reads.len() > limit || checks.walks.len() > limit {
+    if checks.reads.len() > limit {
         result.push_str("\n  … additional observations omitted");
     }
-    if checks.reads.len() >= 16 || checks.walks.len() >= 16 {
-        result.push_str("\n  capture limited to 16 distinct cell walks and 16 read queries");
+    if checks.reads.len() >= 16 {
+        result.push_str("\n  capture limited to 16 read queries");
     }
     result
 }
@@ -629,7 +611,7 @@ fn render_diagnostic_labeled(
         rendered.push_str("\n    … <additional premises omitted>");
     }
     if let Some(checks) = &diagnostic.checks
-        && (summary.is_none() || !checks.reads.is_empty() || !checks.walks.is_empty())
+        && (summary.is_none() || !checks.reads.is_empty())
     {
         rendered.push_str("\n  ");
         rendered.push_str(&render_check_observations(
@@ -1064,7 +1046,6 @@ mod tests {
                     origin: None,
                     chosen: None,
                     forgotten_cells: Vec::new(),
-                    history_stops: Vec::new(),
                 },
             );
             let diagnostic = ProofFailureDiagnostic {

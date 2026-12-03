@@ -391,13 +391,11 @@ store and read to have the same width. It does not scan unrelated facts or
 infer an alias from matching offsets in different blocks.
 
 The internal memory-resolution check can recover the value of a recorded
-full-width pointer read. The query follows its exact retained canonical
-projection source, when present, then at most 64 derivation edges in either
-equality orientation. It uses the cited conditions to justify crossings and
-compare the recovered value. If the cheap walk stops at a store whose address
-needs recorded load identities, the bounded query checks that one endpoint with
-the full pointer matcher and the exact typed width; it never searches older
-writes at that point. Frame search uses the same read-value rule for
+full-width pointer read. The query reads the cell at the version the touch
+index names for the read (`version_read_value`). If that version is a store
+whose address needs recorded load identities, the explicit query checks that
+one store with the full pointer matcher and the exact typed width; it never
+searches older writes. Frame search uses the same read-value rule for
 pointer and pointer-offset equalities. Whole-pointer equality checks the
 complete stored pointer, including its block. Same-block pointer comparisons lower to offset
 equality; that form uses an exact typed-read offset definition, including its
@@ -506,18 +504,19 @@ The [historical implementation record](https://github.com/clicklang/click/blob/2
 preserves the original measurements and rejected experiments. It is not the
 current architecture contract.
 
-## Cell walks in failure diagnostics
+## Read-value queries in failure diagnostics
 
-A failed memory check can report the cell walks performed while checking
-that operation. Each observation identifies
-the queried address and byte width, starting and stopping states, number of
-crossed edges, stopping reason, and the extended/explicit DAG modes used by the
-query. The address and state identities share the checked source, target,
-and execution facts' exact formatter and construction legend.
+A failed memory check can report the wide read-value queries performed while
+checking that operation (`ReadResolutionDiagnostic`). Each observation
+identifies the read, its producing state, the state the touch index names as
+the read's version and why (no step changed the bytes, a store of the whole
+cell, a narrower store, a call or loop havoc, and so on), the recovered value
+and whether the comparison was proved. The address and state identities share
+the checked source, target, and execution facts' exact formatter and
+construction legend.
 
-These observations are captured as each walk returns, not reconstructed by
-walking memory again while rendering the error. They describe checker queries,
-not additional facts or a proposed missing premise. Repeated identical
-observations are shown once; memo hits perform no new walk. Capture is scoped
-to the explicit check and restored on return or unwind; ordinary memory
-queries retain no diagnostic history.
+These observations are captured as each query returns, not reconstructed by
+querying memory again while rendering the error. They describe checker queries,
+not additional facts or a proposed missing premise. Capture is bounded to
+sixteen queries, scoped to the explicit check and restored on return or
+unwind; ordinary memory queries retain no diagnostic history.

@@ -39,11 +39,9 @@ checks in `src/kernel/memory_history.rs`, which read a cell's value with
 `memory_shown_cell_value` at the version the index names. Two loads of one
 cell are one value when the index names one version for both
 (`touch_load_equality`); a cell a fact keeps across a step is carried with an
-explicit `preserve`. The remaining legacy route is the cell walk
-`memory_dag_cell_source_with_hop_limit_and_stop`
-(`src/kernel/resource_tracker/cell_source.rs`), whose only production caller
-is the bounded walk behind `wide_read_observations_have_value` and its
-read-resolution diagnostic.
+explicit `preserve`. Wide-read observations
+(`wide_read_observations_have_value`) and their read-resolution diagnostic use
+the same touch-index versions.
 
 The walk is deleted, not kept as a fallback. Two defects motivate it:
 

@@ -346,9 +346,6 @@ fn failed_solve_reports_actual_cell_queries_separately_from_history_explanations
             trace.contains("checks observed during the failed attempt"),
             "{trace}"
         );
-        // Load equality reads the touch index, which records no cell walk;
-        // the fact-free history walk stays a supplemental explanation.
-        assert!(!trace.contains("cell walk:"), "{trace}");
         assert!(
             trace.contains("no instrumented memory query was recorded"),
             "{trace}"
@@ -394,7 +391,6 @@ fn failed_written_have_keeps_its_goal_and_actual_queries() {
         );
         assert!(trace.contains("premises in scope"), "{trace}");
         assert!(trace.contains("goal:"), "{trace}");
-        assert!(!trace.contains("cell walk:"), "{trace}");
         assert!(trace.contains("proof refusal:"), "{trace}");
     });
 }
@@ -4657,8 +4653,7 @@ fn explicit_call_constant_proofs_reject_changed_values() {
 
 /// A store the implicit tail could not keep a cached element across is
 /// marked in the trace with the index fact it lacked, and the refusal names
-/// the statement and the fact the store search spelled. The read after it
-/// uses the touch index and prints no history stop.
+/// the statement and the fact the store search spelled.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.71s alone; the failing implicit tail's closing search dominates"]
@@ -4687,15 +4682,11 @@ fn trace_marks_a_dropped_cell_beside_a_store() {
         let trace = error
             .trace_context_report()
             .expect("the checked steps are traced");
-        let (store, read) = trace
+        let (store, _) = trace
             .split_once("steps through: r = a[0]")
             .unwrap_or_else(|| panic!("the read is traced: {trace}"));
         assert!(
             store.contains("forgets cached `a` beside the store to `a[…]`: the store keeps it only on the stated fact "),
-            "{trace}"
-        );
-        assert!(
-            !read.contains("read history stopped"),
             "{trace}"
         );
     });
