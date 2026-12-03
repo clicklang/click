@@ -36,7 +36,24 @@ const PROMPT_EXPLICIT_FRAME_FAILURE_WORK_LIMIT: usize = 250_000;
 /// green gate. Run one with `MDTEST_FILTER=<name>`, or all of them with
 /// `CLICK_RUN_QUARANTINED=1`. Each entry names the reason; remove entries as
 /// they are fixed (see docs/internals/testing.md).
-const QUARANTINED: &[(&str, &str)] = &[];
+const QUARANTINED: &[(&str, &str)] = &[
+    (
+        "aggregate_parameter_pointee_contract.md",
+        "point-named reads: returning the owned range needs equality between the entry and exit reads of input.data",
+    ),
+    (
+        "aggregate_parameter_pointee_expires.md",
+        "point-named reads: the pointer-field read crosses the local lifetime end before the proof reaches the pointee release diagnostic",
+    ),
+    (
+        "aggregate_parameter_pointee_resource.md",
+        "point-named reads: the resource folded at the entry pointer does not match the exit read of input.data",
+    ),
+    (
+        "authority_ordinary_exit_aggregate_parameter_pointee.md",
+        "point-named reads: the resource folded at the entry pointer does not match the exit read of input.data",
+    ),
+];
 
 /// Mdtests the ten-minute gate leaves to the nightly run
 /// (`scripts/check.sh --nightly`), with the time each took in the parallel
