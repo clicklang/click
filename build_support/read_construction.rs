@@ -57,7 +57,7 @@ impl Form {
             Self::Bits64 => "`LoadKind::Bits64` spellings",
             Self::PointerWordRead => "`legacy_pointer_word_read(..)` calls",
             Self::UnplacedPoint => {
-                "`ProgramPoint::unplaced(..)`, `ProgramPoint::of_memory(..)`, `canonical_form_of_load(..)` and `memory_read(..)` calls"
+                "`ProgramPoint::unplaced(..)`, `ProgramPoint::of_memory(..)`, `ProgramPoint::detached(..)`, `canonical_form_of_load(..)` and `memory_read(..)` calls"
             }
             Self::ProofPointInstall => {
                 "point-creating memory installs (`with_memory`, `set_memory`, ...)"
@@ -79,7 +79,7 @@ impl Form {
                 "name, compare and key a pointer load as a `Load` (design/loads.md, step 3b)"
             }
             Self::UnplacedPoint => {
-                "place the memory: `ProgramPoint::viewing` for a state or a view of one, `ProgramPoint::walked` for a legacy walk's memory (design/point-named-reads.md)"
+                "read at a state's own point, or at the version `ProgramPoint::unchanged_since` / `point_for_read` names (design/point-named-reads.md)"
             }
             Self::ProofPointInstall => {
                 "only C execution creates a program point: a proof step or a lowering installs memory as a view of its point (`with_materialized_memory_at_current_point`), and a state with no code location starts at `ProgramPoint::starting_at` (design/point-named-reads.md)"
@@ -124,7 +124,7 @@ const BASELINE: &[(&str, Form, usize)] = &[
     ),
     ("src/kernel/equality_graph.rs", Form::Bits64, 1),
     ("src/kernel/equality_graph/terms.rs", Form::Bits64, 2),
-    ("src/kernel/eval/memory_loads.rs", Form::Bits64, 6),
+    ("src/kernel/eval/memory_loads.rs", Form::Bits64, 5),
     (
         "src/kernel/eval/memory_loads/read_observations.rs",
         Form::Bits64,
@@ -292,7 +292,7 @@ impl<'ast> Visit<'ast> for Counter {
                     self.add(Form::PointerWordRead)
                 }
                 [.., owner, last]
-                    if (*last == "unplaced" || *last == "of_memory")
+                    if (*last == "unplaced" || *last == "of_memory" || *last == "detached")
                         && (*owner == "ProgramPoint" || *owner == "Self") =>
                 {
                     self.add(Form::UnplacedPoint)
@@ -302,8 +302,6 @@ impl<'ast> Visit<'ast> for Counter {
                 [.., last] if *last == "canonical_form_of_load" || *last == "memory_read" => {
                     self.add(Form::UnplacedPoint)
                 }
-                // An optional read site falls back to an unplaced point.
-                [.., last] if *last == "read_at_optional" => self.add(Form::UnplacedPoint),
                 [.., owner, last]
                     if *last == "Load"
                         && (*owner == "AddressBase"

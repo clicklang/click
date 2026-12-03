@@ -62,6 +62,63 @@ fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
 }
 
 #[test]
+fn mixed_call_construction_reuses_retained_match_arguments() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let result = MachineIntegerType::Int32;
+    for format in [
+        MachineIntegerType::Int32,
+        MachineIntegerType::Int128,
+        MachineIntegerType::UInt128,
+    ] {
+        let scrutinee = KernelMatch::test_scrutinee(vec![]);
+        let written = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::var(Variable(996_108)),
+            }],
+        };
+        let arguments = vec![
+            PureFunctionArgument::Value(format.value_from_term(written)),
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
+        ];
+        let application = SharedPureApplication::intern("use_match".into(), arguments.clone());
+        let producer = application
+            .written_machine_argument(0)
+            .unwrap()
+            .root()
+            .unwrap();
+        let before = (
+            KernelTermExport::machine_export_count(),
+            KernelMatch::scalar_output_count(),
+        );
+        let normal = KernelTermImport::default().machine_call(result, &application);
+        let exact = KernelTermImport::for_exact_field_inputs().machine_call(result, &application);
+        assert_eq!(normal.children()[0], *producer);
+        assert_eq!(exact.children()[0], *producer);
+        assert!(!application.has_native_call_output());
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                KernelMatch::scalar_output_count()
+            ),
+            before
+        );
+        for call in [normal, exact] {
+            assert_eq!(
+                KernelTermExport::machine(&call).unwrap(),
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "use_match".into(),
+                    arguments: arguments.clone(),
+                }
+            );
+        }
+    }
+}
+
+#[test]
 fn machine_call_roots_preserve_opaque_producer_payloads() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Pointer::new(Address::symbolic(Variable(995801)), ProgramType::VoidPointer);

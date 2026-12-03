@@ -55,10 +55,7 @@ pub(in crate::kernel) fn checked_value(
 ) -> Option<Pointer> {
     // The opaque bounds owner identifies the complete written read. A member
     // selection or other pointer conversion may have supplied different bounds.
-    if cast.bounds_are_known() || cast.bounds_owner() != Some(cast.provenance()) {
-        return None;
-    }
-    let origin = cast.provenance().as_loaded_value()?;
+    let origin = cast.complete_word_read_origin()?;
     let operand = cast.integer_cast_operand()?;
     let root = operand.producer_root();
     let bits = match &root {
@@ -86,9 +83,23 @@ pub(in crate::kernel) fn checked_value(
     if cell != origin.defining_address || Some(kind) != LoadKind::of_type(ProgramType::UInt64) {
         return None;
     }
-    let ExecutionValue::Native(value @ ProgramValue::PointerInteger(_)) =
-        crate::kernel::memory_history::complete_pointer_carrier_read_at(point, &cell, assumptions)?
-    else {
+    let stored = crate::kernel::memory_history::complete_pointer_carrier_read_at(point, &cell)
+        .or_else(|| {
+            // The immediately recorded store supplies the complete word when
+            // the checked premises identify its destination with this read.
+            let edge = point.shared_memory().derivation()?;
+            let MemoryDerivation::Store { pointer, value, .. } = edge.as_ref() else {
+                return None;
+            };
+            if value.byte_width() != C_POINTER_BYTE_WIDTH {
+                return None;
+            }
+            let alias =
+                Proposition::condition_is(StoredConditionTerm::address_equal(pointer, &cell), true);
+            assumptions.consult_pointer_equality_premise(&alias)?;
+            Some(value.value().clone())
+        })?;
+    let ExecutionValue::Native(value @ ProgramValue::PointerInteger(_)) = stored else {
         return None;
     };
     let mut obligations = Vec::new();
@@ -215,7 +226,6 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn checked_pointer_word_cast_keeps_the_selected_cell_and_recovers_its_complete_pointer() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -223,8 +233,10 @@ mod tests {
         let selected = Address::symbolic(Variable(1_099_734));
         let target = Address::symbolic(Variable(1_099_735));
         let pointee = ProgramType::UInt64Pointer;
-        let pointer = Pointer::new(target.clone(), pointee)
+        let pointer = Pointer::new(target.offset_by_bytes(8), pointee)
+            .with_provenance(target.clone())
             .with_bounds(Some(SubobjectBounds::constant(target, 24)));
+        assert_ne!(pointer.address(), pointer.provenance());
         let bits = OldMachineTerm::integer_address(pointer.address().clone());
         let word = ProgramValue::UInt64(bits.clone());
         let complete = ProgramValue::PointerInteger(PointerIntegerValue {
@@ -248,6 +260,7 @@ mod tests {
             let (read_point, cell, kind) = MachineOperandView::Shared(&root)
                 .written_read_point()
                 .unwrap();
+            assert_eq!(read_point.read_version_id(), point.read_version_id());
             assert_eq!(read_point.shared_memory(), point.shared_memory());
             assert_eq!(cell, selected);
             assert_eq!(kind, word_kind);

@@ -1129,11 +1129,7 @@ fn load_carrier(
     pointer: &crate::kernel::Address,
     algebraic_type: &crate::kernel::AlgebraicType,
 ) -> AlgebraicValue {
-    AlgebraicTermNode::memory_load_carrier_value(
-        &crate::kernel::ProgramPoint::viewing(point.shared_memory(), point),
-        pointer,
-        algebraic_type,
-    )
+    AlgebraicTermNode::memory_load_carrier_value(point, pointer, algebraic_type)
 }
 
 fn collect_algebraic_term_bitvector_variables(
@@ -2670,10 +2666,20 @@ pub(in crate::kernel) fn collect_boolean_bitvector_variables(
             );
         } else if let Some(predicate) = leaf.float_predicate() {
             for operand in predicate.operands() {
-                collect_bitvector_variables(
-                    operand.written_operand().expect("float operand"),
-                    variables,
-                );
+                if let crate::kernel::FloatOperandView::Shared(root) = operand
+                    && let KernelTermNode::Match(matched) = root.node()
+                {
+                    retained_matches::collect_match_variables(
+                        matched,
+                        retained_folds::FoldVariableRead::ExpressionFree,
+                        variables,
+                    );
+                } else {
+                    collect_bitvector_variables(
+                        operand.written_operand().expect("float operand"),
+                        variables,
+                    );
+                }
             }
         } else if let Some(sides) = leaf.written_algebraic_equality() {
             for side in sides {

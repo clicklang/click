@@ -3,15 +3,16 @@
 # (docs/reference/cli/audit.md). Each checks a promise Click makes about every
 # proof and ends with one headline: how many of the items it checked fail.
 #
-#   scripts/audit.sh [expansion|raise-lower|fact-stability|legacy-walk] [PATH] [click audit options]
+#   scripts/audit.sh [expansion|raise-lower|fact-stability] [PATH] [click audit options]
 #
-# With no audit named, the first three run; `legacy-walk` runs only when named. PATH defaults to the repository root,
+# With no audit named, all three run. PATH defaults to the repository root,
 # which covers `examples/` and `mdtests/`. Records go to
 # `$CLICK_NIGHTLY_REPORT_DIR` when it is set, otherwise `target/click-audit`.
-# With `CLICK_NIGHTLY_REPORT_DIR`, each lowering audit also appends, for
+# With `CLICK_NIGHTLY_REPORT_DIR`, the audit also appends, for
 # `scripts/nightly-report.py`:
 #
-#   phases.tsv  `<audit><TAB>seconds<TAB>status`, `click audit`'s status
+#   phases.tsv  `<audit><TAB>seconds<TAB>status`, even if the CLI emits no
+#               counts. The all-audits invocation uses `audit` for its status.
 #   counts.tsv  `<audit><TAB>outcome<TAB>count`: `failing`, `checked`,
 #               `tracked`, `unexpected` and each outcome's count
 #
@@ -20,7 +21,7 @@ set -euo pipefail
 
 kind=""
 case "${1:-}" in
-    expansion | raise-lower | fact-stability | legacy-walk)
+    expansion | raise-lower | fact-stability)
         kind="$1"
         shift
         ;;
@@ -48,10 +49,11 @@ status=$?
 set -e
 
 if [[ -n "$report" ]]; then
+    printf '%s\t%s\t%s\n' "${kind:-audit}" $((SECONDS - started)) "$status" >> "$report/phases.tsv"
     for audit in raise-lower fact-stability; do
+        [[ -z "$kind" || "$kind" == "$audit" ]] || continue
         counts="$records/$audit.counts.tsv"
         [[ -f "$counts" ]] || continue
-        printf '%s\t%s\t%s\n' "$audit" $((SECONDS - started)) "$status" >> "$report/phases.tsv"
         awk -F'\t' -v audit="$audit" '{ printf "%s\t%s\t%s\n", audit, $1, $2 }' "$counts" \
             >> "$report/counts.tsv"
     done

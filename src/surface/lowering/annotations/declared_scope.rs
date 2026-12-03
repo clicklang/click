@@ -18,6 +18,8 @@ pub(super) struct DeclaredScope<'a> {
     pub(super) values: &'a PersistentBinderMap<SpecExpression>,
     /// Whether bare `result` names the function's return value here.
     pub(super) contract_result_in_scope: bool,
+    /// The type of the exception bare `exception` names here.
+    pub(super) contract_exception_type: Option<ProgramType>,
 }
 
 impl<'a> DeclaredScope<'a> {
@@ -33,6 +35,7 @@ impl<'a> DeclaredScope<'a> {
             algebraic_values: &context.algebraic_values,
             values: &context.values,
             contract_result_in_scope: context.contract_result_in_scope,
+            contract_exception_type: TypeScope::contract_exception_type(context),
         }
     }
 }
@@ -208,5 +211,8 @@ impl TypeScope for DeclaredScope<'_> {
     }
     fn contract_result_in_scope(&self) -> bool {
         self.contract_result_in_scope
+    }
+    fn contract_exception_type(&self) -> Option<ProgramType> {
+        self.contract_exception_type
     }
 }

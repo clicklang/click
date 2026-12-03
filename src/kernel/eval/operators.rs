@@ -5959,13 +5959,12 @@ pub(in crate::kernel) fn evaluate_program_not_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     let mut paths = Vec::new();
-    for path in evaluate_program_condition_paths(state, expression, assumptions, budget)? {
+    for path in evaluate_retained_condition_paths(state, expression, assumptions, budget)? {
         match path.outcome {
             // A Rust `Bool` value (decision D5): `not c`, with no split.
             ExpressionOutcome::Value(value)
                 if super::ConditionValueScope::is_active()
-                    && let Some(condition) =
-                        crate::kernel::StoredConditionTerm::nonzero_test(&value) =>
+                    && let Some(condition) = retained_program_nonzero_test(&value) =>
             {
                 paths.push(ExpressionPath {
                     outcome: ExpressionOutcome::Value(ProgramValue::Int32(
@@ -5980,17 +5979,22 @@ pub(in crate::kernel) fn evaluate_program_not_paths(
             }
             ExpressionOutcome::Value(value) => {
                 paths.extend(
-                    program_truthiness_paths(value, path.facts, path.obligations, assumptions)
-                        .into_iter()
-                        .map(|truthiness| ExpressionPath {
-                            outcome: ExpressionOutcome::Value(int32(if truthiness.is_true {
-                                0
-                            } else {
-                                1
-                            })),
-                            facts: truthiness.facts,
-                            obligations: truthiness.obligations,
-                        }),
+                    retained_program_truthiness_paths(
+                        value,
+                        path.facts,
+                        path.obligations,
+                        assumptions,
+                    )
+                    .into_iter()
+                    .map(|truthiness| ExpressionPath {
+                        outcome: ExpressionOutcome::Value(int32(if truthiness.is_true {
+                            0
+                        } else {
+                            1
+                        })),
+                        facts: truthiness.facts,
+                        obligations: truthiness.obligations,
+                    }),
                 );
             }
             ExpressionOutcome::UndefinedBehavior(undefined_behavior) => {
@@ -6035,8 +6039,8 @@ fn connective_bool_value_paths(
     if !simple(left) || !simple(right) {
         return Ok(None);
     }
-    let left_paths = evaluate_program_expression_paths(state, left, assumptions, budget)?;
-    let right_paths = evaluate_program_expression_paths(state, right, assumptions, budget)?;
+    let left_paths = evaluate_expression_value_paths(state, left, assumptions, budget)?;
+    let right_paths = evaluate_expression_value_paths(state, right, assumptions, budget)?;
     let ([left_path], [right_path]) = (left_paths.as_slice(), right_paths.as_slice()) else {
         return Ok(None);
     };
@@ -6046,8 +6050,8 @@ fn connective_bool_value_paths(
         return Ok(None);
     };
     let (Some(left_condition), Some(right_condition)) = (
-        crate::kernel::StoredConditionTerm::nonzero_test(left_value),
-        crate::kernel::StoredConditionTerm::nonzero_test(right_value),
+        retained_program_nonzero_test(left_value),
+        retained_program_nonzero_test(right_value),
     ) else {
         return Ok(None);
     };
@@ -6091,10 +6095,10 @@ pub(in crate::kernel) fn evaluate_program_logical_and_paths(
         return Ok(paths);
     }
     let mut paths = Vec::new();
-    for left_path in evaluate_program_condition_paths(state, left, assumptions, budget)? {
+    for left_path in evaluate_retained_condition_paths(state, left, assumptions, budget)? {
         match left_path.outcome {
             ExpressionOutcome::Value(left_value) => {
-                for left_truthiness in program_truthiness_paths(
+                for left_truthiness in retained_program_truthiness_paths(
                     left_value,
                     left_path.facts,
                     left_path.obligations,
@@ -6115,7 +6119,7 @@ pub(in crate::kernel) fn evaluate_program_logical_and_paths(
                         &left_truthiness.obligations,
                     );
                     for mut right_path in evaluate_conditional_operand(|| {
-                        evaluate_program_condition_paths(state, right, &right_assumptions, budget)
+                        evaluate_retained_condition_paths(state, right, &right_assumptions, budget)
                     })? {
                         guard_conditional_arithmetic(
                             &left_truthiness.facts,
@@ -6133,7 +6137,7 @@ pub(in crate::kernel) fn evaluate_program_logical_and_paths(
 
                         match right_path.outcome {
                             ExpressionOutcome::Value(value) => {
-                                paths.extend(program_truthiness_as_program_int32_paths(
+                                paths.extend(retained_truthiness_as_program_int32_paths(
                                     value,
                                     facts,
                                     obligations,
@@ -6193,10 +6197,10 @@ pub(in crate::kernel) fn evaluate_program_logical_or_paths(
         return Ok(paths);
     }
     let mut paths = Vec::new();
-    for left_path in evaluate_program_condition_paths(state, left, assumptions, budget)? {
+    for left_path in evaluate_retained_condition_paths(state, left, assumptions, budget)? {
         match left_path.outcome {
             ExpressionOutcome::Value(left_value) => {
-                for left_truthiness in program_truthiness_paths(
+                for left_truthiness in retained_program_truthiness_paths(
                     left_value,
                     left_path.facts,
                     left_path.obligations,
@@ -6217,7 +6221,7 @@ pub(in crate::kernel) fn evaluate_program_logical_or_paths(
                         &left_truthiness.obligations,
                     );
                     for mut right_path in evaluate_conditional_operand(|| {
-                        evaluate_program_condition_paths(state, right, &right_assumptions, budget)
+                        evaluate_retained_condition_paths(state, right, &right_assumptions, budget)
                     })? {
                         guard_conditional_arithmetic(
                             &left_truthiness.facts,
@@ -6235,7 +6239,7 @@ pub(in crate::kernel) fn evaluate_program_logical_or_paths(
 
                         match right_path.outcome {
                             ExpressionOutcome::Value(value) => {
-                                paths.extend(program_truthiness_as_program_int32_paths(
+                                paths.extend(retained_truthiness_as_program_int32_paths(
                                     value,
                                     facts,
                                     obligations,

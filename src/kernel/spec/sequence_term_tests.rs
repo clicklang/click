@@ -358,3 +358,243 @@ mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/spec/sequence_term_tests.rs");
 }
+
+#[test]
+fn mixed_sequence_slots_keep_the_written_read_and_equality_reductions() {
+    use MachineIntegerType as T;
+    let _session = VerificationSession::enter();
+    let base = SymbolicMemory::global_pointer("mixed-sequence-slot");
+    let point = ExecutionState::new().program_point().for_exact_read();
+    for format in [
+        T::Int8,
+        T::UInt8,
+        T::Int16,
+        T::UInt16,
+        T::Int32,
+        T::UInt32,
+        T::Int64,
+        T::UInt64,
+    ] {
+        let ty = format.program_type();
+        let kind = LoadKind::of_type(ty).unwrap();
+        let root =
+            crate::kernel::KernelMemoryRead::at(point.clone(), &base).scalar_operand(format, kind);
+        let native_read = crate::kernel::wrap_exact_machine_value(
+            format,
+            OldMachineTerm::read_named(point.clone(), base.clone(), kind),
+        );
+        let zero = crate::kernel::wrap_exact_machine_value(
+            format,
+            OldMachineTerm::narrow_constant(format, 0),
+        );
+        let sequence = |values| SequenceTerm {
+            element_type: Some(ty),
+            node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
+        };
+        let selected = sequence(SequenceValues::from_values([ExecutionValue::Shared(
+            root.clone(),
+        )]));
+        let literal = sequence(SequenceValues::from(vec![zero.clone()]));
+        let exports = KernelTermExport::machine_export_count();
+        for (lhs, rhs, a, b) in [
+            (&selected, &literal, &native_read, &zero),
+            (&literal, &selected, &zero, &native_read),
+        ] {
+            let components = finite_sequence_equalities(lhs, rhs).unwrap();
+            assert_eq!(components.len(), 1);
+            let expected =
+                program_value_comparison_proposition(a, ComparisonOperator::Equal, b).unwrap();
+            assert_eq!(components[0], expected);
+        }
+        let member: StoredProgramValue = ExecutionValue::Shared(root.clone()).into();
+        let membership = sequence_membership_disjunction(&member, &literal);
+        assert_eq!(
+            membership,
+            finite_sequence_equalities(&selected, &literal).unwrap()[0]
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+}
+
+#[test]
+fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls() {
+    use crate::kernel::{KernelMemoryRead, KernelTermExport, MachineIntegerType as T};
+    let _session = VerificationSession::enter();
+    let state = ExecutionState::new();
+    let point = state.program_point().for_exact_read();
+    let address = Address::symbolic(Variable(1_031_860));
+    for format in [T::Int128, T::UInt128] {
+        let ty = format.program_type();
+        let read = KernelMemoryRead::at(point.clone(), &address)
+            .scalar_operand(format, LoadKind::of_type(ty).unwrap());
+        let member: StoredProgramValue = ExecutionValue::Shared(read.clone()).into();
+        let literal = crate::kernel::wrap_exact_machine_value(
+            format,
+            OldMachineTerm::narrow_constant(format, 27),
+        );
+        let sequence = |values| SequenceTerm {
+            element_type: Some(ty),
+            node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
+        };
+        let native_read = crate::kernel::wrap_exact_machine_value(
+            format,
+            OldMachineTerm::read_named(
+                point.clone(),
+                address.clone(),
+                LoadKind::of_type(ty).unwrap(),
+            ),
+        );
+        let expected =
+            program_value_comparison_proposition(&native_read, ComparisonOperator::Equal, &literal)
+                .unwrap();
+        let call =
+            KernelTerm::checked_call(KernelType::Program(ty), "wide_member".into(), Vec::new());
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            sequence_membership_disjunction(
+                &member,
+                &sequence(SequenceValues::from(vec![literal]))
+            ),
+            expected
+        );
+        let calls = sequence(SequenceValues::from_values([ExecutionValue::Shared(
+            call.clone(),
+        )]));
+        assert!(
+            sequence_member_comparisons(&member, &calls)
+                .next()
+                .is_none()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_native_argument());
+        assert!(!call.has_cached_native_argument());
+    }
+}
+
+#[test]
+fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusal() {
+    use crate::kernel::{Pointer, PointerIntegerKind, PointerIntegerValue};
+    let _session = VerificationSession::enter();
+    let ty = ProgramType::UInt64;
+    let numeric = ProgramValue::UInt64(OldMachineTerm::uint64_constant(9));
+    let tagged = ProgramValue::PointerInteger(PointerIntegerValue {
+        numeric: Box::new(numeric.clone()),
+        pointer: Box::new(Pointer::new(
+            Address::symbolic(Variable(1_031_849)),
+            ProgramType::Int32Pointer,
+        )),
+        kind: PointerIntegerKind::Tagged,
+    });
+    let sequence = |values| SequenceTerm {
+        element_type: Some(ty),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
+    };
+    let lhs = sequence(SequenceValues::from(vec![numeric.clone()]));
+    let expected =
+        program_value_comparison_proposition(&numeric, ComparisonOperator::Equal, &tagged).unwrap();
+    for values in [
+        SequenceValues::from(vec![tagged.clone()]),
+        SequenceValues::from_values([ExecutionValue::Native(tagged)]),
+    ] {
+        let rhs = sequence(values);
+        assert_eq!(
+            finite_sequence_equalities(&lhs, &rhs),
+            Some(vec![expected.clone()])
+        );
+        assert_eq!(
+            paired_sequence_integer_equalities(&lhs, &rhs).collect::<Vec<_>>(),
+            vec![expected.clone()]
+        );
+        assert!(finite_sequence_equalities(&rhs, &lhs).is_none());
+        assert!(
+            paired_sequence_integer_equalities(&rhs, &lhs)
+                .next()
+                .is_none()
+        );
+    }
+    let longer = sequence(SequenceValues::from(vec![numeric.clone(), numeric]));
+    assert_eq!(paired_sequence_integer_equalities(&lhs, &longer).count(), 1);
+}
+
+#[test]
+fn float_sequence_membership_preserves_read_points_and_ieee_reductions() {
+    let _session = VerificationSession::enter();
+    let address = Address::symbolic(Variable(1_031_861));
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        let ty = format.program_type();
+        let word = |n| match format {
+            KernelFloatType::Float32 => OldMachineTerm::uint32_constant(n as u32),
+            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(n),
+        };
+        let (sign, nan) = match format {
+            KernelFloatType::Float32 => (1 << 31, u64::from(f32::NAN.to_bits())),
+            KernelFloatType::Float64 => (1 << 63, f64::NAN.to_bits()),
+        };
+        let value = |n| format.value(word(n));
+        let zero = value(0);
+        let memory = SymbolicMemory::new();
+        let selected = std::array::from_fn::<_, 2, _>(|_| {
+            let point = ProgramPoint::starting_at(&memory).for_exact_read();
+            KernelTerm::float_read(format, point, address.shared().clone())
+        });
+        assert_ne!(selected[0], selected[1]);
+        let compare = |element: ExecutionValue, values| {
+            let sequence = SequenceTerm {
+                element_type: Some(ty),
+                node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
+            };
+            sequence_membership_disjunction(&element.into(), &sequence)
+        };
+        let exports = KernelTermExport::float_export_count();
+        for (left, right) in [(&selected[0], &selected[1]), (&selected[1], &selected[0])] {
+            let claim = compare(
+                ExecutionValue::Shared(left.clone()),
+                SequenceValues::from_values([ExecutionValue::Shared(right.clone())]),
+            );
+            let Proposition::ConditionIs(condition, true) = claim else {
+                panic!("expected a float equality")
+            };
+            let (actual_format, op, [a, b]) = condition.producer_view().float_comparison().unwrap();
+            assert_eq!(actual_format, format);
+            assert_eq!(op, ComparisonOperator::Equal);
+            assert_eq!(a.retained_operand(), *left);
+            assert_eq!(b.retained_operand(), *right);
+        }
+        // Build an explicitly supplied conditional without applying a constructor reduction.
+        let conditional = format.value(OldMachineTerm::If {
+            condition: StoredConditionTerm::constant(true),
+            then_term: Box::new(word(sign)),
+            else_term: Box::new(word(nan)),
+        });
+        for (left, right, equal) in [
+            (conditional, zero.clone(), true),
+            (value(nan), value(nan), false),
+        ] {
+            let root = FloatOperandView::from_value(&left)
+                .unwrap()
+                .retained_operand();
+            let expected = Proposition::condition_is(StoredConditionTerm::constant(equal), true);
+            assert_eq!(
+                compare(
+                    ExecutionValue::Shared(root.clone()),
+                    SequenceValues::from(vec![right.clone()])
+                ),
+                expected
+            );
+            assert_eq!(
+                compare(
+                    ExecutionValue::Native(right),
+                    SequenceValues::from_values([ExecutionValue::Shared(root)])
+                ),
+                expected
+            );
+        }
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        assert!(
+            selected
+                .iter()
+                .all(|root| !root.has_cached_native_argument())
+        );
+    }
+}

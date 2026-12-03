@@ -36,13 +36,14 @@ fn adjacent_cell_preservation_costs_only_the_selected_edge() {
                 memory = memory
                     .clone()
                     .store(at(block("global:unrelated"), index * 4), one());
-                let source = cell_source::memory_dag_cell_source(
+                let source = cell_source::memory_dag_cell_source_with_stop(
                     &intern_memory(memory.clone()),
                     &cell,
                     4,
                     &assumptions,
                     false,
                 )
+                .map(|(cell, _)| cell)
                 .expect("no lookup of this cell is in progress");
                 let cell_source::MemoryDagCell::Unwritten { node, path } = source else {
                     panic!("one selected edge cannot recover the older stored value");
@@ -170,7 +171,9 @@ fn cold_cell_source_lookup_does_not_search_older_stores() {
         let memory = intern_memory(memory);
         let facts = PureFactContext::new();
         let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            cell_source::memory_dag_cell_source(&memory, &cell, 4, &facts, false).unwrap()
+            cell_source::memory_dag_cell_source_with_stop(&memory, &cell, 4, &facts, false)
+                .map(|(cell, _)| cell)
+                .unwrap()
         });
         assert!(
             matches!(answer, cell_source::MemoryDagCell::Unwritten { ref path, .. } if path.len() == 1)
@@ -185,7 +188,9 @@ fn cold_cell_source_lookup_does_not_search_older_stores() {
         let (_, total) = crate::instrumentation::measure_deterministic_work(|| {
             for query in &queries {
                 let answer =
-                    cell_source::memory_dag_cell_source(&memory, query, 4, &facts, false).unwrap();
+                    cell_source::memory_dag_cell_source_with_stop(&memory, query, 4, &facts, false)
+                        .map(|(cell, _)| cell)
+                        .unwrap();
                 assert!(
                     matches!(answer, cell_source::MemoryDagCell::Unwritten { ref path, .. }
                     if path.len() == 1)
@@ -216,10 +221,11 @@ fn cold_cell_source_lookup_does_not_search_older_stores() {
                 .store(cell.clone(), ProgramValue::Int32(2u32.into())),
         );
         assert!(
-            matches!(cell_source::memory_dag_cell_source(&latest, &cell, 4, &facts, false), Some(cell_source::MemoryDagCell::Stored { value, .. }) if value == ProgramValue::Int32(2u32.into()))
+            matches!(cell_source::memory_dag_cell_source_with_stop(&latest, &cell, 4, &facts, false).map(|(cell, _)| cell), Some(cell_source::MemoryDagCell::Stored { value, .. }) if value == ProgramValue::Int32(2u32.into()))
         );
         assert!(!matches!(
-            cell_source::memory_dag_cell_source(&latest, &cell, 8, &facts, false),
+            cell_source::memory_dag_cell_source_with_stop(&latest, &cell, 8, &facts, false)
+                .map(|(cell, _)| cell),
             Some(cell_source::MemoryDagCell::Stored { .. })
         ));
     }

@@ -4185,6 +4185,36 @@ impl RecordedStates {
         }
     }
 
+    /// The one recorded effect among `effects` that is not an empty step,
+    /// when there is exactly one and it is complete. An empty step records
+    /// no member and leaves memory and resources unchanged.
+    fn single_effect_among_no_ops(
+        effects: &imbl::Vector<crate::kernel::Resource>,
+    ) -> Option<&std::sync::Arc<crate::kernel::RegionFootprint>> {
+        let mut found = None;
+        for effect in effects {
+            crate::instrumentation::record_deterministic_work(1);
+            let crate::kernel::Resource::Footprint(effect) = effect else {
+                return None;
+            };
+            let empty = effect.complete
+                && effect.members.is_empty()
+                && crate::kernel::intern_memory_ref(&effect.before)
+                    == crate::kernel::intern_memory_ref(&effect.after)
+                && effect
+                    .before_resources
+                    .shares_storage_with(&effect.after_resources);
+            if empty {
+                continue;
+            }
+            if found.is_some() || !effect.complete {
+                return None;
+            }
+            found = Some(effect);
+        }
+        found
+    }
+
     fn footprint(&self, region: &CodeRegionRef) -> Result<crate::kernel::Resource, String> {
         let before = self.recorded_spelling(ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: region.clone(),
@@ -4262,7 +4292,7 @@ impl RecordedStates {
         // A state comparison cannot establish that an unrecorded region had
         // no effects: a write may restore the same value. Only the matching
         // producer's atomic region is currently a complete footprint.
-        let complete = match (&before, &after, members.front()) {
+        let mut complete = match (&before, &after, members.front()) {
             (
                 ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region: CodeRegionRef::Region(a),
@@ -4276,6 +4306,15 @@ impl RecordedStates {
             ) => a == b && members.len() == 1 && effect.source == format!("region({a}).footprint"),
             _ => false,
         };
+        // A recorded atomic effect that writes nothing and leaves memory and
+        // resources as they were adds nothing to a statement's footprint, so
+        // a statement whose other effects are all such steps has exactly the
+        // members of its one complete effect (a store into owned global
+        // storage records an empty step before its write).
+        if !complete && let Some(effect) = Self::single_effect_among_no_ops(&members) {
+            members = effect.members.clone();
+            complete = true;
+        }
         let value = crate::kernel::Resource::Footprint(crate::kernel::RegionFootprint::sequence(
             format!(
                 "{}.footprint",
@@ -6233,6 +6272,9 @@ struct SpecElaborationContext {
     contract_result_in_scope: bool,
     /// A fixed return value, separate from all lexical bindings.
     contract_result: Option<RetainedProgramValue>,
+    /// The type of the exception an exceptional postcondition's
+    /// `exception` names, where the context binds it.
+    contract_exception_type: Option<ProgramType>,
     /// Preserve native address checks inside the `defined(...)` special form.
     checking_definedness: bool,
 }
@@ -6254,6 +6296,7 @@ impl Default for SpecElaborationContext {
             call_result_point: None,
             contract_result_in_scope: false,
             contract_result: None,
+            contract_exception_type: None,
             checking_definedness: false,
         }
     }
@@ -6311,6 +6354,7 @@ impl SpecElaborationContext {
                 call_result_point: None,
                 contract_result_in_scope: false,
                 contract_result: None,
+                contract_exception_type: self.contract_exception_type,
                 checking_definedness: self.checking_definedness,
             });
         }
@@ -6351,6 +6395,7 @@ impl SpecElaborationContext {
             // Historical C reads still use their own entry bindings.
             contract_result_in_scope: self.contract_result_in_scope,
             contract_result: self.contract_result.clone(),
+            contract_exception_type: self.contract_exception_type,
             checking_definedness: self.checking_definedness,
         })
     }

@@ -56,6 +56,62 @@ impl SequenceValues {
         self.retained_element(index)
             .map(RetainedProgramValue::value)
     }
+    pub(in crate::kernel) fn float_operand(&self, index: usize) -> Option<FloatOperandView<'_>> {
+        match self.0.as_ref() {
+            SequenceValuesStorage::Input(values) => {
+                FloatOperandView::from_value(values.get(index)?)
+            }
+            SequenceValuesStorage::Retained(values) => values.get(index)?.value().float(),
+        }
+    }
+    pub(in crate::kernel) fn machine_operand(
+        &self,
+        index: usize,
+    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+        match self.0.as_ref() {
+            SequenceValuesStorage::Retained(values) => {
+                let item = values.get(index)?;
+                if item.is_pointer_integer() {
+                    return None;
+                }
+                item.value().written_machine()
+            }
+            SequenceValuesStorage::Input(values) => {
+                let value = values.get(index)?;
+                let (crate::kernel::integer_c_value!(word)) = value else {
+                    return None;
+                };
+                Some((
+                    MachineIntegerType::from_program_type(value.program_type())?,
+                    word.into(),
+                ))
+            }
+        }
+    }
+    /// The scalar comparison of an admitted integer may project the numeric
+    /// component of a pointer-sized word in the opposite slot.
+    pub(in crate::kernel) fn pointer_integer_numeric(
+        &self,
+        index: usize,
+    ) -> Option<RetainedProgramValue> {
+        match self.0.as_ref() {
+            SequenceValuesStorage::Input(values) => {
+                let value @ ProgramValue::PointerInteger(_) = values.get(index)? else {
+                    return None;
+                };
+                Some(value.numeric_value().clone().into())
+            }
+            SequenceValuesStorage::Retained(values) => {
+                let value = values.get(index)?;
+                (value.is_pointer_integer()
+                    || matches!(
+                        value.root().and_then(KernelTerm::written_argument),
+                        Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+                    ))
+                .then(|| value.numeric_value())
+            }
+        }
+    }
     pub(crate) fn map_values(
         &self,
         mut native: impl FnMut(&ProgramValue) -> ProgramValue,

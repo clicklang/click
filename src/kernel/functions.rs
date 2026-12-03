@@ -10741,11 +10741,9 @@ pub(crate) fn with_static_pointer_read_cached(
     {
         return memory;
     }
-    // The read is of this working copy of the state's memory: a view of
-    // that state, placed where the state stands.
-    let source = crate::kernel::intern_memory(memory.clone());
-    let site = crate::kernel::ProgramPoint::viewing(&source, &state.program_point());
-    memory.materialize_cell_at(slot.clone(), program_type, &site)
+    // The working copy holds no value for the pointer's cell (checked
+    // above): the read is the state's own, named where the state stands.
+    memory.materialize_cell_at(slot.clone(), program_type, &state.program_point())
 }
 
 /// Constructs a fresh startup state, never an ordinary call transition.

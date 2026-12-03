@@ -13,6 +13,37 @@ enum CallArgument<'a> {
     Scalar(ProgramType, &'a OldMachineTerm),
 }
 
+enum CallArguments<'a> {
+    Native(&'a [A]),
+    Shared(&'a [KernelTerm]),
+    Captured(&'a crate::kernel::SharedPureApplication),
+}
+
+impl<'a> CallArguments<'a> {
+    fn len(&self) -> usize {
+        match self {
+            Self::Native(arguments) => arguments.len(),
+            Self::Shared(arguments) => arguments.len(),
+            Self::Captured(application) => application.arity(),
+        }
+    }
+
+    fn argument(&self, index: usize) -> CallArgument<'a> {
+        match self {
+            Self::Native(arguments) => CallArgument::Native(&arguments[index]),
+            Self::Shared(arguments) => CallArgument::Shared(&arguments[index]),
+            Self::Captured(application) => application.retained_match_argument(index).map_or_else(
+                || CallArgument::Native(application.argument(index)),
+                CallArgument::Shared,
+            ),
+        }
+    }
+
+    fn uses_retained_width_rules(&self) -> bool {
+        matches!(self, Self::Shared(_))
+    }
+}
+
 impl<'a> CallArgument<'a> {
     fn retained(self) -> Self {
         let Self::Shared(root) = self else {
@@ -133,28 +164,10 @@ impl Comparison {
         };
         a == b
             && ar == br
-            && (0..2).all(|i| {
-                let (av, bv) = (lhs[i], rhs[i]);
-                if let (Operand::Old(a), Operand::Old(b)) = (av, bv) {
-                    return self.machine(Operand::Old(a), Operand::Old(b));
-                }
-                if let (Some(a), Some(b)) = (av.written_literal_bits(), bv.written_literal_bits()) {
-                    return a == b;
-                }
-                if let (Some(a), Some(b)) = (av.variable(), bv.variable()) {
-                    return a == b;
-                }
-                if let (Some(a), Some(b)) = (av.written_read_point(), bv.written_read_point()) {
-                    return self.same_read(a, b);
-                }
-                // Compound operands retain the written comparison's admission rules.
-                let (_, _, a) = left
-                    .written_comparison_operands()
-                    .expect("machine comparison");
-                let (_, _, b) = right
-                    .written_comparison_operands()
-                    .expect("machine comparison");
-                self.machine(Operand::Old(a[i]), Operand::Old(b[i]))
+            && lhs.into_iter().zip(rhs).all(|(left, right)| {
+                // A comparison admits the same written operands as a bounds width.
+                // In particular, sharing a compound root cannot admit a refused operation.
+                self.machine_operands(left, right, true)
             })
     }
 
@@ -181,6 +194,22 @@ impl Comparison {
                         continue;
                     }
                 }
+            }
+            // An opaque observation has the same argument admission as the
+            // native mixed call it represents. Pair it before generic shape
+            // probes request the complete written word.
+            let observed_call = |operand| {
+                matches!(operand, Operand::Shared(root)
+                    if matches!(root.node(), N::MachineObservationInput { observation, .. }
+                        if observation.captured_machine_application().is_some()))
+            };
+            if (observed_call(left) || observed_call(right))
+                && let (Some(a), Some(b)) = (numeric_call(left), numeric_call(right))
+            {
+                if !self.numeric_calls_equal(a, b, width) {
+                    return false;
+                }
+                continue;
             }
             if !width
                 && let (Some((a, left_arms)), Some((b, right_arms))) =
@@ -269,20 +298,10 @@ impl Comparison {
                             if MachineIntegerType::from_program_type(*ty).is_some()))
             };
             if retained_call(left) || retained_call(right) {
-                let (Some((an, aa)), Some((bn, ba))) = (numeric_call(left), numeric_call(right))
-                else {
+                let (Some(a), Some(b)) = (numeric_call(left), numeric_call(right)) else {
                     return false;
                 };
-                if an != bn
-                    || aa.len() != ba.len()
-                    || !aa.into_iter().zip(ba).all(|(a, b)| {
-                        if width {
-                            self.width_call_argument(a, b)
-                        } else {
-                            self.call_argument(a, b)
-                        }
-                    })
-                {
+                if !self.numeric_calls_equal(a, b, width) {
                     return false;
                 }
                 continue;
@@ -307,11 +326,9 @@ impl Comparison {
                     Some(view)
                 }
                 Operand::Shared(root)
-                    if crate::kernel::FloatOperandView::from_shared(root).is_some() =>
+                    if let Some(float) = crate::kernel::FloatOperandView::from_shared(root) =>
                 {
-                    crate::kernel::FloatOperandView::from_shared(root)?
-                        .old_form()
-                        .map(Operand::Old)
+                    float.written_input().map(Operand::Old)
                 }
                 view => Some(view),
             };
@@ -429,6 +446,26 @@ impl Comparison {
             }
         }
         true
+    }
+
+    fn numeric_calls_equal(
+        &mut self,
+        (left, a): (&str, CallArguments<'_>),
+        (right, b): (&str, CallArguments<'_>),
+        width: bool,
+    ) -> bool {
+        let retained_width =
+            width && (a.uses_retained_width_rules() || b.uses_retained_width_rules());
+        left == right
+            && a.len() == b.len()
+            && (0..a.len()).all(|index| {
+                let (a, b) = (a.argument(index), b.argument(index));
+                if retained_width {
+                    self.width_call_argument(a, b)
+                } else {
+                    self.call_argument(a, b)
+                }
+            })
     }
 
     fn same_read(
@@ -700,23 +737,24 @@ fn boolean_argument_word(root: &KernelTerm) -> Option<OldMachineTerm> {
     None
 }
 
-fn numeric_call(view: Operand<'_>) -> Option<(&str, Vec<CallArgument<'_>>)> {
+fn numeric_call(view: Operand<'_>) -> Option<(&str, CallArguments<'_>)> {
     match view {
         Operand::Shared(root) => match root.node() {
-            N::FloatCall(call) => Some((
-                &call.name,
-                call.arguments.iter().map(CallArgument::Shared).collect(),
-            )),
+            N::FloatCall(call) => Some((&call.name, CallArguments::Shared(&call.arguments))),
             N::Call { name, arguments }
                 if matches!(root.ty(), KernelType::Program(ty)
                     if MachineIntegerType::from_program_type(*ty).is_some()) =>
             {
-                Some((name, arguments.iter().map(CallArgument::Shared).collect()))
+                Some((name, CallArguments::Shared(arguments)))
+            }
+            N::MachineObservationInput { observation, .. } => {
+                let application = observation.captured_machine_application()?;
+                Some((application.name(), CallArguments::Captured(application)))
             }
             _ => None,
         },
         Operand::Old(OldMachineTerm::ClickFunctionApplication { name, arguments }) => {
-            Some((name, arguments.iter().map(CallArgument::Native).collect()))
+            Some((name, CallArguments::Native(arguments)))
         }
         _ => None,
     }
@@ -1064,6 +1102,51 @@ mod tests {
     }
 
     #[test]
+    fn compound_comparison_replay_checks_operand_order_and_refuses_unadmitted_children() {
+        use crate::kernel::{Address, KernelMemoryRead, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let cell = Address::symbolic(Variable(999765));
+        let memory = SymbolicMemory::new();
+        let index =
+            |point| KernelMemoryRead::at(point, &cell).scalar_operand(format, LoadKind::Int32);
+        let read = index(ProgramPoint::starting_at(&memory).for_exact_read());
+        let other = index(ProgramPoint::starting_at(&memory).for_exact_read());
+        let var = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999766));
+        let sum = |left, right| {
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
+        };
+        let guard = |word| {
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessEqual,
+                [word, KernelTerm::int32_literal(8)],
+            ))
+            .unwrap()
+        };
+        let original = guard(sum(read.clone(), var.clone()));
+        let unsupported = KernelTerm::integer_to_machine(
+            format,
+            KernelTerm::variable(KernelType::Integer, Variable(999767)),
+        )
+        .unwrap();
+        let refused = guard(sum(read.clone(), unsupported));
+        let count = KernelTermExport::machine_export_count();
+        assert!(conditions_equal(&original, &original));
+        assert!(!conditions_equal(
+            &original,
+            &guard(sum(other.clone(), var.clone()))
+        ));
+        assert!(!conditions_equal(&original, &guard(sum(var, read.clone()))));
+        assert!(!conditions_equal(&refused, &refused));
+        assert_eq!(KernelTermExport::machine_export_count(), count);
+        assert!(!original.root().unwrap().has_cached_machine_leaf());
+        assert!(!refused.root().unwrap().has_cached_machine_leaf());
+        assert!(!read.has_cached_native_argument());
+        assert!(!other.has_cached_native_argument());
+    }
+
+    #[test]
     fn float_read_certification_keeps_the_selected_point_and_cold_native_cache() {
         use crate::kernel::{Address, KernelFloatType, LoadKind, ProgramPoint, SymbolicMemory};
         let _session = VerificationSession::enter();
@@ -1326,6 +1409,115 @@ mod tests {
                 assert_eq!(Comparison::default().machine(left, right), expected);
             }
             assert_eq!(KernelTermExport::float_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn mixed_observation_certification_keeps_its_native_call_cold() {
+        use crate::kernel::{IntegerTerm, SharedIntegerTerm, SharedMachineIntegerTerm};
+
+        let _session = VerificationSession::enter();
+        let make_call = |first, arity| OldMachineTerm::ClickFunctionApplication {
+            name: "observed_certification".into(),
+            arguments: std::iter::once(A::Value(ProgramValue::Int32(OldMachineTerm::constant(
+                first,
+            ))))
+            .chain((1..arity).map(|_| A::Integer(IntegerTerm::constant_i64(7).into())))
+            .collect(),
+        };
+        let mut costs = Vec::new();
+        for arity in [2, 32, 256] {
+            let source = make_call(17, arity);
+            let other = make_call(19, arity);
+            let observation =
+                SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, source.clone());
+            let application = observation.captured_machine_application().unwrap().clone();
+            let integer: SharedIntegerTerm = IntegerTerm::Machine(observation).into();
+            let root = &integer.root().children()[0];
+            let observed = Operand::Shared(root);
+            for width in [false, true] {
+                for (left, right) in [
+                    (observed, Operand::Old(&other)),
+                    (Operand::Old(&other), observed),
+                ] {
+                    let (admitted, work) =
+                        crate::instrumentation::measure_deterministic_work(|| {
+                            Comparison::default().machine_operands(left, right, width)
+                        });
+                    assert!(!admitted);
+                    costs.push(work);
+                }
+                let written = Operand::Old(&source);
+                let expected = Comparison::default().machine_operands(written, written, width);
+                assert_eq!(
+                    Comparison::default().machine_operands(observed, written, width),
+                    expected
+                );
+            }
+            assert!(!application.has_native_call_output());
+        }
+        assert!(costs.iter().all(|work| *work == costs[0]), "{costs:?}");
+    }
+
+    #[test]
+    fn mixed_observation_certification_borrows_the_selected_match() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, AlgebraicValue, AlgebraicValueType, BindingNames,
+            IntegerTerm, KernelMatch, SharedIntegerTerm,
+        };
+
+        let _session = VerificationSession::enter();
+        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+            let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
+                format.program_type(),
+            )]);
+            let call = |binding| OldMachineTerm::ClickFunctionApplication {
+                name: "certify_match_slot".into(),
+                arguments: vec![
+                    A::Value(format.value_from_term(OldMachineTerm::AlgebraicMatch {
+                        scrutinee: Box::new(scrutinee.clone()),
+                        arms: vec![AlgebraicBitvectorMatchArm {
+                            variant: "Arm".into(),
+                            bindings: vec![AlgebraicValue::Program(
+                                format.value_from_term(OldMachineTerm::var(binding)),
+                            )],
+                            binding_names: BindingNames::written(&["field".into()]),
+                            body: OldMachineTerm::var(binding),
+                        }],
+                    })),
+                    A::Value(ProgramValue::bool_constant(true)),
+                ],
+            };
+            let written = call(Variable(999_985));
+            let changed = call(Variable(999_986));
+            let stored =
+                SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, written.clone());
+            let application = stored.captured_machine_application().unwrap().clone();
+            assert!(application.retained_match_argument(0).is_some());
+            let observation: SharedIntegerTerm = IntegerTerm::Machine(stored).into();
+            let retained = Operand::Shared(&observation.root().children()[0]);
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            for width in [false, true] {
+                for (call, expected) in [(&written, true), (&changed, false)] {
+                    let old = Operand::Old(call);
+                    assert_eq!(
+                        Comparison::default().machine_operands(Operand::Old(&written), old, width),
+                        expected,
+                    );
+                    assert_eq!(
+                        Comparison::default().machine_operands(retained, old, width),
+                        expected,
+                    );
+                    assert_eq!(
+                        Comparison::default().machine_operands(old, retained, width),
+                        expected,
+                    );
+                }
+            }
+            assert!(!application.has_native_call_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
         }
     }
 

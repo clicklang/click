@@ -240,6 +240,9 @@ pub(crate) use contracts::{
     memory_range_span_guard_spellings, memory_range_span_guards, scaled_span_element_width,
     stated_loadable_span_guard_spellings, stated_loadable_span_guards, wide_loadable_element_count,
 };
+pub(in crate::kernel) use contracts::{
+    memory_range_byte_count_span_views, memory_range_element_count_guard_views,
+};
 mod integer;
 pub(in crate::kernel) use integer::ApplicationSlot;
 pub(crate) use integer::clear_machine_observation_memo;
@@ -1712,7 +1715,7 @@ impl<'a> ConditionIdentity<'a> {
         let word = |operand| match operand {
             MachineOperandView::Old(word) => PredicateWord::Native(word),
             MachineOperandView::Shared(root) => {
-                PredicateWord::from_view(operand).unwrap_or(PredicateWord::Root(root))
+                PredicateWord::from_predicate_view(operand).unwrap_or(PredicateWord::Root(root))
             }
         };
         match operator {
@@ -2602,6 +2605,14 @@ impl Pointer {
         value
             .with_provenance(address.clone())
             .with_array_object(ArrayObject::opaque(Some(address)))
+    }
+
+    /// The cell read that supplied an opaque pointer's provenance and bounds.
+    pub(crate) fn complete_word_read_origin(&self) -> Option<LoadedPointerView> {
+        if self.bounds_are_known() || self.bounds_owner() != Some(self.provenance()) {
+            return None;
+        }
+        self.provenance().as_loaded_value()
     }
 
     /// The read that introduced this complete pointer's opaque domain when
@@ -6322,7 +6333,7 @@ pub struct Global {
     pub(super) source_name: String,
     pub(super) kernel_name: BindingDeclaration,
     pub(super) program_type: ProgramType,
-    pub(super) initial_value: ProgramValue,
+    pub(super) initial_value: StoredProgramValue,
     /// The value is supplied by a linked declaration of a const library
     /// object and is available independently of a function's memory frame.
     pub(super) linked_library_value: bool,
@@ -6384,7 +6395,7 @@ pub struct StaticLocal {
     pub(super) source_name: String,
     pub(super) kernel_name: BindingDeclaration,
     pub(super) program_type: ProgramType,
-    pub(super) initial_value: ProgramValue,
+    pub(super) initial_value: StoredProgramValue,
     pub(super) volatile: bool,
     pub(super) pointee_volatile: bool,
     pub(super) constant: bool,
@@ -16851,7 +16862,7 @@ pub struct CertifiedExecutionFactTransport {
 pub(super) struct CertifiedMemoryStore {
     pub(super) before: SymbolicMemory,
     pub(super) after: SymbolicMemory,
-    /// `after`, named by its memory and placed at the store's point.
+    /// The point the store's own state stands at.
     pub(super) after_point: ProgramPoint,
     pub(super) pointer: Address,
     pub(super) value: ProgramValue,

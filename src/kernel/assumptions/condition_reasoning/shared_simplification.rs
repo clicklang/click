@@ -48,7 +48,13 @@ impl PureFactContext {
                     Some(truth) => S::intern(format, OldMachineTerm::constant(u32::from(truth))),
                     None => retain(root.clone()),
                 }
-            } else if matches!(root.node(), KernelTermNode::IntegerToMachine { .. }) {
+            } else if matches!(
+                root.node(),
+                KernelTermNode::IntegerToMachine { .. } | KernelTermNode::Call { .. }
+            ) || root.captured_machine_application().is_some()
+            {
+                // Exact class substitution above may settle an opaque call.
+                // Otherwise its written application stays intact through checking.
                 retain(root.clone())
             } else if let Some(native) = root.machine_conversion_leaf() {
                 S::intern(format, facts.simplify_bitvector_under_assumptions(native))
@@ -248,6 +254,55 @@ mod tests {
     use crate::kernel::{
         KernelTermExport, MachineBinaryOp as B, MachineIntegerType as T, Variable,
     };
+
+    #[test]
+    fn checking_an_opaque_mixed_call_keeps_its_original_application() {
+        use crate::kernel::{
+            ExecutionState, KernelTermExport, KernelTermImport, SharedPureApplication,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let cell = Address::symbolic(Variable(995_764));
+        let read = OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16);
+        let arguments = [
+            PureFunctionArgument::SharedMachine(S::intern(
+                MachineIntegerType::UInt16,
+                read.clone(),
+            )),
+            PureFunctionArgument::Value(ProgramValue::UInt16(read)),
+        ];
+        for (argument, captured) in arguments.into_iter().zip([true, false]) {
+            let application = SharedPureApplication::intern(
+                "opaque_checked_scalar".into(),
+                vec![
+                    argument,
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                ],
+            );
+            let root = KernelTermImport::default().machine_call(format, &application);
+            assert_eq!(root.captured_machine_application().is_some(), captured);
+            let exports = KernelTermExport::machine_export_count();
+            let value = PureFactContext::new()
+                .simplify_machine_operand_under_assumptions(V::Shared(&root), format);
+            assert_eq!(value.ty(), format);
+            assert_eq!(value.shared_operand(), Some(&root));
+            if !captured {
+                let (read_point, address, kind) = V::Shared(&root.children()[0])
+                    .written_read_point()
+                    .expect("exact call argument read");
+                assert!(read_point.written_read_key() == point.written_read_key());
+                assert_eq!((address, kind), (cell.clone(), LoadKind::UInt16));
+                assert!(!root.has_cached_machine_leaf());
+            }
+            assert!(!application.has_native_call_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn machine_fold_checks_outer_facts_only_outside_its_callback() {

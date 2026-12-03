@@ -265,6 +265,28 @@ impl MemoryStateLabels {
         format!("{base_name} + {}", self.legend_offset(&pointer.offset, 4))
     }
 
+    fn legend_transform_argument(
+        &mut self,
+        operation: &str,
+        value: &crate::kernel::ExecutionValue,
+    ) -> String {
+        let Some((format, word)) = value.written_machine() else {
+            return self.legend_value(&value.native());
+        };
+        // A scalar substitution spells its replacement as a word even at a
+        // narrow observation type. Other transforms display the carrier.
+        if operation == "substitute scalar variable" || matches!(format.format().bits(), 32 | 64) {
+            self.legend_word(word)
+        } else {
+            self.render_legend_value(|renderer| {
+                renderer.push(format.name());
+                renderer.push("(");
+                renderer.bitvector_operand(word);
+                renderer.push(")");
+            })
+        }
+    }
+
     fn legend_value(&mut self, value: &ProgramValue) -> String {
         match value {
             ProgramValue::Pointer(pointer) => self.pointer_value_name(pointer.address()),
@@ -390,18 +412,7 @@ impl MemoryStateLabels {
                     .join(", ");
                 let args = arguments
                     .iter()
-                    .map(|value| {
-                        let argument = value.native();
-                        // A scalar substitution describes its replacement as a word
-                        // even when the selected producer has a narrow observation type.
-                        if *operation == "substitute scalar variable"
-                            && let crate::kernel::integer_c_value!(word) = argument.as_ref()
-                        {
-                            self.legend_bits(word)
-                        } else {
-                            self.legend_value(&argument)
-                        }
-                    })
+                    .map(|value| self.legend_transform_argument(operation, value))
                     .collect::<Vec<_>>()
                     .join(", ");
                 return format!("{point}{operation}({args}), based on {bases}");
@@ -843,6 +854,49 @@ mod tests {
         assert!(text.contains("value#2 = zid"), "{text}");
         assert!(text.contains("state#1 = initial empty memory"), "{text}");
         assert_eq!(text, labels.trace_legend());
+    }
+
+    #[test]
+    fn substitution_legend_distinguishes_a_declared_replacement_from_its_registered_read() {
+        use crate::kernel::{
+            ExecutionValue, KernelTerm, KernelTermExport, KernelType, ProgramPoint,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_099_856));
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let format = MachineIntegerType::UInt8;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let variable = crate::kernel::load_variable_for_cell_with_origin(
+            &point,
+            &cell,
+            kind,
+            kind.byte_width(),
+            &point,
+        );
+        let declared = ExecutionValue::Shared(KernelTerm::variable(
+            KernelType::Program(format.program_type()),
+            variable,
+        ));
+        let read = ExecutionValue::Shared(KernelTerm::shared_scalar_read_descriptor(
+            format,
+            &point,
+            cell.shared(),
+            kind,
+        ));
+        let mut labels = MemoryStateLabels::default();
+        labels.source_name(variable, "replacement".into());
+        let exports = KernelTermExport::machine_export_count();
+        let operation = "substitute scalar variable";
+        assert_eq!(
+            labels.legend_transform_argument(operation, &declared),
+            "replacement"
+        );
+        assert!(
+            labels
+                .legend_transform_argument(operation, &read)
+                .starts_with("1-byte read(")
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

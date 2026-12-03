@@ -247,6 +247,13 @@ impl Declarations<'_> {
         if self.source_bindings.is_some() && typing.declares(&name) {
             return None;
         }
+        // An exceptional postcondition's `exception` names the thrown value,
+        // which lowering binds by that spelling.
+        if name.is_named("exception")
+            && let Some(exception_type) = typing.contract_exception_type()
+        {
+            return Some(exception_type);
+        }
         let name = self.source_binding(name);
         if name == crate::kernel::CONTRACT_RESULT {
             return Some(self.result_type);
@@ -281,7 +288,7 @@ impl Declarations<'_> {
                         // local, including one that keeps an enum in memory.
                         .or_else(|| typing.bound_enum_value_type(&name))
                         // A global or static scalar has its declared type.
-                        .or_else(|| self.global_declarations.as_ref()?.object_type(&name))
+                        .or_else(|| self.global_object_type(&name))
                         // A global array names its first element.
                         .or_else(|| {
                             self.global_declarations
@@ -526,6 +533,38 @@ impl Declarations<'_> {
                     .aggregate_layout(crate::kernel::BindingName::Named(name.to_owned()))
                     .is_some()
             })
+    }
+
+    /// Whether an index through the projection root `root` may project an
+    /// aggregate's entry value, as lowering decides for `root[i]`. Only the
+    /// carrier of a reference parameter to a scalar is known not to, from
+    /// its declaration alone, so elaboration answers it alike with or
+    /// without an entry state; the entry state, where there is one, agrees.
+    pub(super) fn may_project_aggregate(&self, root: &crate::kernel::BindingName) -> bool {
+        if !self.is_scalar_reference_parameter_carrier(root) {
+            return true;
+        }
+        debug_assert!(
+            self.entry_state
+                .is_none_or(|entry_state| entry_state.locals().aggregate_layout(root).is_none()),
+            "a scalar reference parameter's carrier has no aggregate layout"
+        );
+        false
+    }
+
+    /// Whether `root` carries a reference parameter whose referent is a
+    /// scalar: the parameter is a typed pointer to no struct.
+    fn is_scalar_reference_parameter_carrier(&self, root: &crate::kernel::BindingName) -> bool {
+        let Some(referent) = root
+            .reference_referent()
+            .and_then(|referent| referent.named())
+        else {
+            return false;
+        };
+        self.program_parameter_types
+            .get(referent)
+            .is_some_and(|ty| ty.pointee_type().is_some())
+            && !self.parameter_pointer_structs.contains_key(referent)
     }
 
     /// Whether the resolved C declaration `name` is a struct object, local

@@ -1960,7 +1960,7 @@ fn execute_program_heap_allocate_to_paths(
     let evaluated_size_expression = element_count_expression.unwrap_or(bytes_expression);
     let mut paths = Vec::new();
     for size_path in
-        evaluate_program_expression_paths(state, evaluated_size_expression, assumptions, budget)?
+        evaluate_expression_value_paths(state, evaluated_size_expression, assumptions, budget)?
     {
         let ExpressionPath {
             outcome,
@@ -1982,14 +1982,36 @@ fn execute_program_heap_allocate_to_paths(
         };
         let effective_assumptions =
             assumptions_with_path_context(assumptions, &facts, &obligations);
-        let refusal = allocation_size_refusal(&value);
-        let Some(size) = allocation_size_value(value, &effective_assumptions) else {
+        if let Some(root) = value.shared()
+            && matches!(root.node(), KernelTermNode::Match(_))
+            && let Some((format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), word)) =
+                value.machine()
+            && let Some(refusal) = word_allocation_size_validity_refusal(
+                word,
+                format == MachineIntegerType::UInt32,
+                format == MachineIntegerType::UInt32,
+                count_width,
+                element_count_expression.is_some(),
+                &effective_assumptions,
+            )
+        {
             paths.push(StatementExecutionPath::new(
                 StatementOutcome::RuntimeError(refusal),
                 facts,
                 obligations,
             ));
             continue;
+        }
+        let size = match requested_allocation_input(value, &effective_assumptions) {
+            Ok(size) => size,
+            Err(refusal) => {
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::RuntimeError(refusal),
+                    facts,
+                    obligations,
+                ));
+                continue;
+            }
         };
         // calloc's `n * w` is not a `size_t` product (it returns null when
         // the product is not representable), so it is never evaluated as
@@ -2356,6 +2378,37 @@ fn realloc_zeroed_prefix(
     u32::try_from(prefix).ok()
 }
 
+/// Borrow a wide size at the evaluator boundary. A size already fixed to a
+/// number only needs that number in the allocation token.
+fn requested_allocation_input(
+    value: ExecutionValue,
+    assumptions: &PureFactContext,
+) -> Result<RequestedAllocationSize, RuntimeError> {
+    if value.shared().is_some()
+        && let Some((format, operand)) = value.written_machine()
+    {
+        match format {
+            MachineIntegerType::Int64 => {
+                if let Some(size) = exact_signed_size_value(operand, assumptions) {
+                    return Ok(fixed_allocation_size(size as u64, false));
+                }
+            }
+            MachineIntegerType::UInt64 => {
+                if let Some(size) = exact_unsigned_size_value(operand, assumptions) {
+                    return Ok(fixed_allocation_size(size, true));
+                }
+            }
+            MachineIntegerType::Int128 | MachineIntegerType::UInt128 => {
+                return Err(RuntimeError::TypeMismatch);
+            }
+            _ => {}
+        }
+    }
+    let value = value.into_native();
+    let refusal = allocation_size_refusal(&value);
+    allocation_size_value(value, assumptions).ok_or(refusal)
+}
+
 /// The refusal for a size [`allocation_size_value`] does not accept, or
 /// `realloc` does not resize to: a 64-bit size is named as such, not as a
 /// type error.
@@ -2388,17 +2441,7 @@ fn allocation_size_value(
         ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(term, true, true)),
         ProgramValue::Int64(term) => {
             Some(match exact_signed_size_value((&term).into(), assumptions) {
-                Some(value) => match u32::try_from(value) {
-                    Ok(value) => RequestedAllocationSize::int32(
-                        OldMachineTerm::constant(value),
-                        false,
-                        false,
-                    ),
-                    Err(_) => RequestedAllocationSize::uint64(
-                        OldMachineTerm::uint64_constant(value as u64),
-                        false,
-                    ),
-                },
+                Some(value) => fixed_allocation_size(value as u64, false),
                 None => {
                     RequestedAllocationSize::uint64(OldMachineTerm::uint64_from_int64(term), false)
                 }
@@ -2423,15 +2466,15 @@ fn uint64_size_value(
     assumptions: &PureFactContext,
 ) -> RequestedAllocationSize {
     match exact_unsigned_size_value((&term).into(), assumptions) {
-        Some(value) => match u32::try_from(value) {
-            Ok(value) => {
-                RequestedAllocationSize::int32(OldMachineTerm::constant(value), false, false)
-            }
-            Err(_) => {
-                RequestedAllocationSize::uint64(OldMachineTerm::uint64_constant(value), wraps)
-            }
-        },
+        Some(value) => fixed_allocation_size(value, wraps),
         None => RequestedAllocationSize::uint64(term, wraps),
+    }
+}
+
+fn fixed_allocation_size(value: u64, wraps: bool) -> RequestedAllocationSize {
+    match u32::try_from(value) {
+        Ok(value) => RequestedAllocationSize::int32(OldMachineTerm::constant(value), false, false),
+        Err(_) => RequestedAllocationSize::uint64(OldMachineTerm::uint64_constant(value), wraps),
     }
 }
 
@@ -2521,39 +2564,6 @@ fn exact_unsigned_size_value(
         exact_unsigned_size_value(left, assumptions)?,
         exact_unsigned_size_value(right, assumptions)?,
     ))
-}
-
-fn allocation_size_is_positive(
-    size: &RequestedAllocationSize,
-    assumptions: &PureFactContext,
-) -> bool {
-    let condition = if size.unsigned {
-        StoredConditionTerm::unsigned_greater_than(size.term.clone(), OldMachineTerm::constant(0))
-    } else {
-        StoredConditionTerm::signed_greater_than(size.term.clone(), OldMachineTerm::constant(0))
-    };
-    assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
-}
-
-/// Whether `size` elements of `element_width` bytes fit the checked signed
-/// 32-bit allocation size. The block's token and range store the size as an
-/// `int32`, so an unsigned size is bounded by `INT32_MAX` too: a `uint32`
-/// at or above 2^31 would read there as a negative count.
-fn allocation_size_fits_element_width(
-    size: &RequestedAllocationSize,
-    element_width: u32,
-    assumptions: &PureFactContext,
-) -> bool {
-    let maximum = i32::MAX as u32 / element_width;
-    let condition = if size.unsigned {
-        StoredConditionTerm::unsigned_less_equal(
-            size.term.clone(),
-            OldMachineTerm::constant(maximum),
-        )
-    } else {
-        StoredConditionTerm::signed_less_equal(size.term.clone(), OldMachineTerm::constant(maximum))
-    };
-    assumptions.decide_boolean_operand(condition.producer_view()) == Some(true)
 }
 
 /// Whether the facts decide that a 64-bit size is exact: an element count
@@ -2660,21 +2670,69 @@ fn allocation_size_validity_refusal(
         return (!uint64_allocation_size_is_exact(size, element_width, element_count, assumptions))
             .then_some(RuntimeError::HeapAllocationSize);
     }
-    if !allocation_size_is_positive(size, assumptions) {
+    word_allocation_size_validity_refusal(
+        (&size.term).into(),
+        size.unsigned,
+        size.needs_size_bound,
+        element_width,
+        element_count,
+        assumptions,
+    )
+}
+
+fn word_allocation_size_validity_refusal(
+    term: MachineOperandView<'_>,
+    unsigned: bool,
+    needs_size_bound: bool,
+    element_width: u32,
+    element_count: bool,
+    assumptions: &PureFactContext,
+) -> Option<RuntimeError> {
+    let format = if unsigned {
+        MachineIntegerType::UInt32
+    } else {
+        MachineIntegerType::Int32
+    };
+    let holds = |relation, bound| {
+        let bound = OldMachineTerm::constant(bound);
+        let check = StoredConditionTerm::machine_compare_views(
+            format,
+            relation,
+            [term, MachineOperandView::Old(&bound)],
+        );
+        assumptions.decide_boolean_operand(check.producer_view()) == Some(true)
+    };
+    if !holds(CompareRelation::GreaterThan, 0) {
         return Some(RuntimeError::TypeMismatch);
     }
-    let fits = if element_count || size.needs_size_bound {
-        allocation_size_fits_element_width(size, element_width, assumptions)
-    } else {
-        true
-    };
-    if fits {
-        None
-    } else if size.needs_size_bound {
-        Some(RuntimeError::HeapAllocationSizeAboveInt32)
-    } else {
-        Some(RuntimeError::TypeMismatch)
+    // Block tokens store a word size as Int32. A count must fit after
+    // multiplication by its element width, even if the input was unsigned.
+    if (element_count || needs_size_bound)
+        && !holds(CompareRelation::LessEqual, i32::MAX as u32 / element_width)
+    {
+        return Some(if needs_size_bound {
+            RuntimeError::HeapAllocationSizeAboveInt32
+        } else {
+            RuntimeError::TypeMismatch
+        });
     }
+    None
+}
+
+fn heap_pointer_argument(value: &ExecutionValue, null_type: ProgramType) -> Option<Pointer> {
+    if let Some(pointer) = value.pointer() {
+        return Some(pointer.clone());
+    }
+    let (MachineIntegerType::Int32, operand) = value.machine()? else {
+        return None;
+    };
+    if operand.word_call().is_some() {
+        return None;
+    }
+    let bits = operand
+        .written_word32()
+        .or_else(|| operand.word32_constant());
+    (bits == Some(0)).then(|| Pointer::new(Address::null(), null_type))
 }
 
 fn execute_program_realloc_result_paths(
@@ -2728,8 +2786,8 @@ fn execute_program_realloc_result_paths(
     let element_count_expression = heap_element_count_expression(size_expression, element_width);
 
     let mut paths = Vec::new();
-    for old_path in evaluate_program_expression_paths(state, old_expression, assumptions, budget)? {
-        let ExpressionPath {
+    for old_path in evaluate_expression_value_paths(state, old_expression, assumptions, budget)? {
+        let ExecutionValuePath {
             outcome,
             facts,
             obligations,
@@ -2748,19 +2806,13 @@ fn execute_program_realloc_result_paths(
 
         let effective_assumptions =
             assumptions_with_path_context(assumptions, &facts, &obligations);
-        let old_argument = match old_value {
-            ProgramValue::Pointer(pointer) => pointer,
-            ProgramValue::Int32(bits) if bits.as_const() == Some(0) => {
-                Pointer::new(Address::null(), target_type)
-            }
-            _ => {
-                paths.push(StatementExecutionPath::new(
-                    StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
-                    facts,
-                    obligations,
-                ));
-                continue;
-            }
+        let Some(old_argument) = heap_pointer_argument(&old_value, target_type) else {
+            paths.push(StatementExecutionPath::new(
+                StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                facts,
+                obligations,
+            ));
+            continue;
         };
 
         let old_pointer = old_argument.address().clone();
@@ -2825,7 +2877,7 @@ fn execute_program_realloc_result_paths(
         let (old_complete_range, old_range_width) =
             heap_block_range(old_pointer.clone(), &old_bytes, element_width);
         let old_allocation_range = old_bytes.byte_range(old_pointer.clone());
-        for new_size_path in evaluate_program_expression_paths(
+        for new_size_path in evaluate_expression_value_paths(
             state,
             element_count_expression.unwrap_or(size_expression),
             &effective_assumptions,
@@ -2869,14 +2921,16 @@ fn execute_program_realloc_result_paths(
                 &size_facts,
                 &size_obligations,
             );
-            let refusal = allocation_size_refusal(&new_size_value);
-            let Some(size) = allocation_size_value(new_size_value, &size_assumptions) else {
-                paths.push(StatementExecutionPath::new(
-                    StatementOutcome::RuntimeError(refusal),
-                    size_facts,
-                    size_obligations,
-                ));
-                continue;
+            let size = match requested_allocation_input(new_size_value, &size_assumptions) {
+                Ok(size) => size,
+                Err(refusal) => {
+                    paths.push(StatementExecutionPath::new(
+                        StatementOutcome::RuntimeError(refusal),
+                        size_facts,
+                        size_obligations,
+                    ));
+                    continue;
+                }
             };
             let new_bytes = if element_count_expression.is_some() {
                 if let Some(refusal) =
@@ -3191,22 +3245,15 @@ fn execute_program_heap_free_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let mut paths = Vec::new();
-    for path in evaluate_program_expression_paths(state, expression, assumptions, budget)? {
-        let ExpressionPath {
+    for path in evaluate_expression_value_paths(state, expression, assumptions, budget)? {
+        let ExecutionValuePath {
             outcome,
             mut facts,
             mut obligations,
         } = path;
-        let outcome = match outcome {
-            ExpressionOutcome::Value(ProgramValue::Int32(bits)) if bits.as_const() == Some(0) => {
-                ExpressionOutcome::Value(ProgramValue::typed_pointer(
-                    Address::null(),
-                    ProgramType::Int32Pointer,
-                ))
-            }
-            outcome => outcome,
-        };
-        let ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) = outcome else {
+        let outcome =
+            outcome.map_value(|value| heap_pointer_argument(&value, ProgramType::Int32Pointer));
+        let ExpressionOutcome::Value(Some(pointer)) = outcome else {
             let outcome = match outcome {
                 ExpressionOutcome::UndefinedBehavior(error) => {
                     StatementOutcome::UndefinedBehavior(error)
@@ -5588,17 +5635,21 @@ fn execute_execution_statement_leaf_paths(
         ProgramStatement::If { condition, .. } | ProgramStatement::LoopTest { condition, .. } => {
             let mut paths = Vec::new();
             for condition_path in
-                evaluate_program_condition_paths(state, condition, assumptions, budget)?
+                evaluate_retained_condition_paths(state, condition, assumptions, budget)?
             {
-                let ExpressionPath {
+                let ExecutionValuePath {
                     outcome,
                     facts,
                     obligations,
                 } = condition_path;
                 match outcome {
                     ExpressionOutcome::Value(value) => {
-                        let truthiness_paths =
-                            program_truthiness_paths(value, facts, obligations, assumptions);
+                        let truthiness_paths = retained_program_truthiness_paths(
+                            value,
+                            facts,
+                            obligations,
+                            assumptions,
+                        );
                         for mut truthiness_path in truthiness_paths {
                             let path_assumptions = assumptions_with_path_context(
                                 assumptions,
@@ -6135,8 +6186,9 @@ pub(in crate::kernel) fn execute_program_assert_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let mut paths = Vec::new();
-    for condition_path in evaluate_program_condition_paths(state, condition, assumptions, budget)? {
-        let ExpressionPath {
+    for condition_path in evaluate_retained_condition_paths(state, condition, assumptions, budget)?
+    {
+        let ExecutionValuePath {
             outcome,
             facts,
             obligations,
@@ -6145,7 +6197,7 @@ pub(in crate::kernel) fn execute_program_assert_paths(
             ExpressionOutcome::Value(value) => {
                 let assertion_obligation = assertion_truthiness_obligation(&value, label);
                 for truthiness_path in
-                    program_truthiness_paths(value, facts, obligations, assumptions)
+                    retained_program_truthiness_paths(value, facts, obligations, assumptions)
                 {
                     let mut obligations = truthiness_path.obligations;
                     if !truthiness_path.is_true {
@@ -6177,10 +6229,7 @@ pub(in crate::kernel) fn execute_program_assert_paths(
     Ok(paths)
 }
 
-pub(in crate::kernel) fn assertion_truthiness_obligation(
-    value: &ProgramValue,
-    label: Option<&str>,
-) -> ProofObligation {
+fn assertion_truthiness_obligation(value: &ExecutionValue, label: Option<&str>) -> ProofObligation {
     let obligation = ProofObligation::verification_condition(Proposition::Equal(
         Term::ProgramValue(value.clone().into()),
         Term::ProgramValue(int32(1).into()),
@@ -7245,3 +7294,7 @@ pub(in crate::kernel) fn rebase_resolved_allocation(
         resolved_value
     }
 }
+
+#[cfg(test)]
+#[path = "../../scaling_tests/kernel/eval/statements/heap_allocation.rs"]
+mod heap_allocation_scaling_tests;

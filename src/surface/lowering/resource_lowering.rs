@@ -526,8 +526,14 @@ pub(in crate::surface) fn initial_call_state(
 
     // Install ordinary function storage before adding symbolic loadable
     // cells. Otherwise a loadable clause can create a block first and leave
-    // entry initialization unable to install its stable typed cells.
-    let initial = ExecutionState::new().with_population_creation_tracking();
+    // entry initialization unable to install its stable typed cells. The
+    // setup starts a path, so reads made while it builds the entry state
+    // (input objects copied from by-value arguments) are named at points
+    // rather than by a bare memory.
+    let initial = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(
+        &crate::kernel::SymbolicMemory::new(),
+    ))
+    .with_population_creation_tracking();
     let mut state = crate::kernel::initialize_program_function_globals(&initial, function);
     if function.contract_interface().aggregate_return_mode()
         == crate::kernel::AggregateReturnMode::Construction
@@ -1362,11 +1368,9 @@ fn materialize_access_segment_cells(
             return Ok(memory);
         };
         let entry = entry_frame.program_point();
-        // The memory being filled is a view of the entry state's.
-        let fallback = crate::kernel::ProgramPoint::viewing(
-            &crate::kernel::intern_memory_ref(&memory),
-            &state.program_point(),
-        );
+        // The memory being filled is a materialized view of the entry
+        // state's, and `state` stands at that view.
+        let fallback = state.program_point();
         for field in 0..layout.field_count() {
             let Some(field_type) = layout
                 .field_type(field)
@@ -1396,11 +1400,9 @@ fn materialize_access_segment_cells(
     }
 
     let entry = entry_frame.program_point();
-    // The memory being filled is a view of the entry state's.
-    let fallback = crate::kernel::ProgramPoint::viewing(
-        &crate::kernel::intern_memory_ref(&memory),
-        &state.program_point(),
-    );
+    // The memory being filled is a materialized view of the entry state's,
+    // and `state` stands at that view.
+    let fallback = state.program_point();
 
     // A complete object (`*p`) is one struct at the base: its cells
     // take the field types of the layout, so a `uint64` or pointer field

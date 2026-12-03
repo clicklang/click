@@ -429,33 +429,19 @@ impl CGlobal {
             );
         }
         let initializer = self.initializer.as_ref()?;
-        let value = match self.interface_type {
-            InterfaceType::Float32 => match initializer {
-                CExpression::Float32Literal(bits) => {
-                    crate::kernel::float32(crate::kernel::OldMachineTerm::constant(*bits))
-                }
-                _ => return None,
-            },
-            InterfaceType::Float64 => match initializer {
-                CExpression::Float64Literal(bits) => {
-                    crate::kernel::float64(crate::kernel::OldMachineTerm::uint64_constant(*bits))
-                }
-                _ => return None,
-            },
-            _ => kernel_integer_literal_value(self.interface_type, initializer)?,
-        };
+        let value = kernel_stored_literal_value(self.interface_type, initializer)?;
         Some(self.to_kernel_global_with_value(value))
     }
 
     fn to_kernel_global_with_value(
         &self,
-        value: crate::kernel::ProgramValue,
+        value: impl Into<crate::kernel::StoredProgramValue>,
     ) -> crate::kernel::Global {
-        crate::kernel::Global::new_with_kernel_name(
+        crate::kernel::Global::with_stored_initializer(
             self.name.clone(),
             self.kernel_name.clone(),
             self.interface_type.to_kernel_type(),
-            value,
+            value.into(),
         )
         .with_volatile(self.is_volatile())
         .with_pointee_volatile(self.pointee_is_volatile())
@@ -1061,84 +1047,68 @@ fn kernel_integer_literal_value(
     interface_type: InterfaceType,
     initializer: &CExpression,
 ) -> Option<crate::kernel::ProgramValue> {
-    Some(match interface_type {
+    kernel_stored_literal_value(interface_type, initializer).map(Into::into)
+}
+
+fn kernel_stored_literal_value(
+    interface_type: InterfaceType,
+    initializer: &CExpression,
+) -> Option<crate::kernel::StoredProgramValue> {
+    use crate::kernel::{ExecutionValue, KernelFloatType, KernelTerm, MachineIntegerType};
+    let root = match interface_type {
         InterfaceType::Bool => {
-            crate::kernel::ProgramValue::bool_constant(initializer_integer_bits(initializer)? != 0)
+            KernelTerm::boolean_literal(initializer_integer_bits(initializer)? != 0)
         }
         InterfaceType::Float32 => match initializer {
             CExpression::Float32Literal(bits) => {
-                crate::kernel::float32(crate::kernel::OldMachineTerm::constant(*bits))
+                KernelFloatType::Float32.literal_from_bits(u64::from(*bits))
             }
             _ => return None,
         },
         InterfaceType::Float64 => match initializer {
-            CExpression::Float64Literal(bits) => {
-                crate::kernel::float64(crate::kernel::OldMachineTerm::uint64_constant(*bits))
-            }
+            CExpression::Float64Literal(bits) => KernelFloatType::Float64.literal_from_bits(*bits),
             _ => return None,
         },
-        InterfaceType::Int8 => crate::kernel::int8(initializer_integer_bits(initializer)?),
-        InterfaceType::Int16 => crate::kernel::int16(initializer_integer_bits(initializer)?),
-        InterfaceType::Int32 => crate::kernel::int32(initializer_integer_bits(initializer)?),
-        InterfaceType::Char(plain) => kernel_integer_literal_value(plain.byte_type(), initializer)?,
-        InterfaceType::UInt8 => crate::kernel::uint8(initializer_integer_bits(initializer)?),
-        InterfaceType::UInt16 => crate::kernel::uint16(initializer_integer_bits(initializer)?),
-        InterfaceType::UInt32 => crate::kernel::uint32(initializer_integer_bits(initializer)?),
-        InterfaceType::Int64(_) => match initializer {
-            CExpression::Int64Literal(value) => {
-                crate::kernel::int64(crate::kernel::OldMachineTerm::int64_constant(*value))
-            }
-            CExpression::Int32Literal(value) => {
-                crate::kernel::int64(crate::kernel::OldMachineTerm::int64_from_32(
-                    crate::kernel::OldMachineTerm::constant(*value),
-                ))
-            }
-            CExpression::UInt8Literal(value) => {
-                crate::kernel::int64(crate::kernel::OldMachineTerm::int64_from_uint32(
-                    crate::kernel::OldMachineTerm::constant(u32::from(*value)),
-                ))
-            }
-            CExpression::UInt32Literal(value) => {
-                crate::kernel::int64(crate::kernel::OldMachineTerm::int64_from_uint32(
-                    crate::kernel::OldMachineTerm::constant(*value),
-                ))
-            }
-            _ => return None,
-        },
-        InterfaceType::UInt64(_) => match initializer {
-            CExpression::UInt64Literal(value) => {
-                crate::kernel::uint64(crate::kernel::OldMachineTerm::uint64_constant(*value))
-            }
-            CExpression::Int64Literal(value) if *value >= 0 => crate::kernel::uint64(
-                crate::kernel::OldMachineTerm::uint64_constant(*value as u64),
-            ),
-            CExpression::Int32Literal(value) => {
-                crate::kernel::uint64(crate::kernel::OldMachineTerm::uint64_from_int32(
-                    crate::kernel::OldMachineTerm::constant(*value),
-                ))
-            }
-            CExpression::UInt8Literal(value) => {
-                crate::kernel::uint64(crate::kernel::OldMachineTerm::uint64_from_32(
-                    crate::kernel::OldMachineTerm::constant(u32::from(*value)),
-                ))
-            }
-            CExpression::UInt32Literal(value) => {
-                crate::kernel::uint64(crate::kernel::OldMachineTerm::uint64_from_32(
-                    crate::kernel::OldMachineTerm::constant(*value),
-                ))
-            }
-            _ => return None,
-        },
+        InterfaceType::Int8
+        | InterfaceType::UInt8
+        | InterfaceType::Int16
+        | InterfaceType::UInt16
+        | InterfaceType::Int32
+        | InterfaceType::UInt32
+        | InterfaceType::Char(_) => {
+            let format = MachineIntegerType::from_program_type(interface_type.to_kernel_type())?;
+            let bits = u128::from(initializer_integer_bits(initializer)?) & format.format().mask();
+            KernelTerm::written_machine_literal(format, bits)
+        }
+        InterfaceType::Int64(_) | InterfaceType::UInt64(_) => {
+            let format = MachineIntegerType::from_program_type(interface_type.to_kernel_type())?;
+            let bits = match initializer {
+                CExpression::Int64Literal(value)
+                    if format == MachineIntegerType::Int64 || *value >= 0 =>
+                {
+                    *value as u64
+                }
+                CExpression::UInt64Literal(value) if format == MachineIntegerType::UInt64 => *value,
+                CExpression::Int32Literal(value) => i64::from(*value as i32) as u64,
+                CExpression::UInt8Literal(value) => u64::from(*value),
+                CExpression::UInt32Literal(value) => u64::from(*value),
+                _ => return None,
+            };
+            KernelTerm::written_machine_literal(format, u128::from(bits))
+        }
         InterfaceType::VoidPointer
         | InterfaceType::VoidPointerPointer
         | InterfaceType::Int8Pointer
         | InterfaceType::Int8PointerPointer
             if matches!(initializer, CExpression::Int32Literal(0)) =>
         {
-            crate::kernel::ProgramValue::typed_pointer(
-                crate::kernel::Address::null(),
-                interface_type.to_kernel_type(),
-            )
+            return Some(
+                crate::kernel::ProgramValue::typed_pointer(
+                    crate::kernel::Address::null(),
+                    interface_type.to_kernel_type(),
+                )
+                .into(),
+            );
         }
         InterfaceType::Int16Pointer
         | InterfaceType::UInt16Pointer
@@ -1166,13 +1136,17 @@ fn kernel_integer_literal_value(
         | InterfaceType::Float64PointerPointer
             if matches!(initializer, CExpression::Int32Literal(0)) =>
         {
-            crate::kernel::ProgramValue::typed_pointer(
-                crate::kernel::Address::null(),
-                interface_type.to_kernel_type(),
-            )
+            return Some(
+                crate::kernel::ProgramValue::typed_pointer(
+                    crate::kernel::Address::null(),
+                    interface_type.to_kernel_type(),
+                )
+                .into(),
+            );
         }
         _ => return None,
-    })
+    };
+    Some(ExecutionValue::Shared(root).into())
 }
 
 fn kernel_aggregate_initializer_value(
@@ -1423,60 +1397,34 @@ impl CStaticLocal {
     }
 
     pub(crate) fn to_kernel_static(&self) -> Option<crate::kernel::StaticLocal> {
-        let value = match self.interface_type {
-            InterfaceType::Float32 => match &self.initializer {
-                CExpression::Float32Literal(bits) => {
-                    crate::kernel::float32(crate::kernel::OldMachineTerm::constant(*bits))
-                }
-                _ => return None,
-            },
-            InterfaceType::Float64 => match &self.initializer {
-                CExpression::Float64Literal(bits) => {
-                    crate::kernel::float64(crate::kernel::OldMachineTerm::uint64_constant(*bits))
-                }
-                _ => return None,
-            },
-            InterfaceType::Bool => crate::kernel::ProgramValue::bool_constant(
-                initializer_integer_bits(&self.initializer)? != 0,
-            ),
-            InterfaceType::Int8 => {
-                crate::kernel::int8(initializer_integer_bits(&self.initializer)?)
-            }
-            InterfaceType::Int16 => {
-                crate::kernel::int16(initializer_integer_bits(&self.initializer)?)
-            }
-            InterfaceType::Int32 => {
-                crate::kernel::int32(initializer_integer_bits(&self.initializer)?)
-            }
-            InterfaceType::Char(PlainChar::Signed) => {
-                crate::kernel::int8(initializer_integer_bits(&self.initializer)?)
-            }
-            InterfaceType::Char(PlainChar::Unsigned) => {
-                crate::kernel::uint8(initializer_integer_bits(&self.initializer)?)
-            }
-            InterfaceType::UInt8 => {
-                crate::kernel::uint8(initializer_integer_bits(&self.initializer)?)
-            }
-            InterfaceType::UInt16 => {
-                crate::kernel::uint16(initializer_integer_bits(&self.initializer)?)
-            }
-            InterfaceType::UInt32 => {
-                crate::kernel::uint32(initializer_integer_bits(&self.initializer)?)
-            }
-            _ => return None,
-        };
+        if !matches!(
+            self.interface_type,
+            InterfaceType::Bool
+                | InterfaceType::Char(_)
+                | InterfaceType::Int8
+                | InterfaceType::Int16
+                | InterfaceType::Int32
+                | InterfaceType::UInt8
+                | InterfaceType::UInt16
+                | InterfaceType::UInt32
+                | InterfaceType::Float32
+                | InterfaceType::Float64
+        ) {
+            return None;
+        }
+        let value = kernel_stored_literal_value(self.interface_type, &self.initializer)?;
         Some(self.to_kernel_static_with_value(value))
     }
 
     fn to_kernel_static_with_value(
         &self,
-        value: crate::kernel::ProgramValue,
+        value: impl Into<crate::kernel::StoredProgramValue>,
     ) -> crate::kernel::StaticLocal {
-        crate::kernel::StaticLocal::new(
+        crate::kernel::StaticLocal::with_stored_initializer(
             self.source_name.clone(),
             self.kernel_name.clone(),
             self.interface_type.to_kernel_type(),
-            value,
+            value.into(),
         )
         .with_volatile(self.is_volatile())
         .with_pointee_volatile(self.pointee_is_volatile())

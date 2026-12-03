@@ -250,13 +250,7 @@ pub(super) fn uint64_read(term: &crate::kernel::OldMachineTerm) -> Option<(Progr
                 && crate::kernel::registered_load_bytes_for_variable(variable.variable())
                     == Some(8) =>
         {
-            let variable = variable.variable();
-            let (point, address) =
-                crate::kernel::eval::registered_load_point_for_variable(variable)?;
-            Some((
-                ProgramPoint::viewing(point.shared_memory(), &point),
-                address,
-            ))
+            crate::kernel::eval::registered_load_point_for_variable(variable.variable())
         }
         _ => None,
     }

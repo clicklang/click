@@ -816,6 +816,8 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_expression_to_spec(syntax, environment)
             }
+            // Elaboration refused the term: report its reason.
+            SurfaceTerm::Refused { message } => Err(message.clone()),
             SurfaceTerm::Old { operand } => {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
@@ -999,6 +1001,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::NatToInteger { .. }
             | SurfaceTerm::AlgebraicResourceField { .. }
             | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
@@ -1325,6 +1328,8 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_integer_to_spec(syntax, environment)
             }
+            // Elaboration refused the term: report its reason.
+            SurfaceTerm::Refused { message } => Err(message.clone()),
             // As the Syntax lowering reaches a state reference: one unit of
             // integer work, then the operand in that point's context.
             // As the Syntax lowering reaches `to_integer`: one unit of
@@ -1462,6 +1467,21 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_integer(operand, environment)
                 }
             }
+            // As the Syntax lowering converts a natural number: its
+            // algebraic value, when that is the conversion `Nat`.
+            SurfaceTerm::NatToInteger { operand } => {
+                check_integer_lowering_work(1)?;
+                let nat = self.lower_surface_algebraic(operand, environment)?;
+                if !crate::kernel::is_conversion_nat_type(&nat.algebraic_type) {
+                    return Err(
+                        "`to_integer` of an algebraic value needs a natural number".to_string()
+                    );
+                }
+                Ok(SpecIntegerExpression::PureFunctionApplication {
+                    name: "to_integer".to_string(),
+                    arguments: vec![crate::kernel::SpecPureFunctionArgument::Algebraic(nat)],
+                })
+            }
             SurfaceTerm::Old { operand } => {
                 check_integer_lowering_work(1)?;
                 let entry = self.entry_scope(environment)?;
@@ -1553,6 +1573,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::NatToInteger { .. }
             | SurfaceTerm::AlgebraicResourceField { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
@@ -1651,6 +1672,10 @@ impl AnnotationLowerer<'_> {
         term: &SurfaceTerm,
         environment: &SpecElaborationContext,
     ) -> Result<SpecAlgebraicExpression, String> {
+        // Elaboration refused the term: report its reason.
+        if let SurfaceTerm::Refused { message } = term {
+            return Err(message.clone());
+        }
         // As the Syntax lowering reads an enum program value.
         if let SurfaceTerm::EnumValue { enum_type, value } = term {
             return Ok(SpecAlgebraicExpression {
@@ -2198,6 +2223,8 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::Untyped(syntax) => {
                 self.lower_contract_sequence_to_spec(syntax, environment)
             }
+            // Elaboration refused the term: report its reason.
+            SurfaceTerm::Refused { message } => Err(message.clone()),
             _ => unreachable!("a sequence operand elaborates to a sequence form: {term:?}"),
         }
     }
@@ -2208,14 +2235,14 @@ impl AnnotationLowerer<'_> {
 /// stays `Untyped`. A negated literal stays `Untyped`: lowering reads it as
 /// the literal `-n`, not as a negation.
 impl Elaborator<'_> {
-    fn integer_surface_term(
+    pub(super) fn integer_surface_term(
         &self,
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        // A generated binder the clause declares as an Integer.
+        // A generated binder bound as an Integer, by the clause or an
+        // enclosing scope such as a witness's `let` alias.
         if let Some(binder) = term.generated_binder()
-            && typing.declares(&crate::surface::binders::SurfaceBinder::Generated(binder))
             && typing.is_integer_binding(&crate::surface::binders::SurfaceBinder::Generated(binder))
         {
             return SurfaceTerm::GeneratedInteger { binder };
@@ -2378,13 +2405,14 @@ impl Elaborator<'_> {
                     right: Box::new(self.integer_surface_term(right, typing)),
                 }
             }
-            // `to_integer` of an Integer is that Integer, and of a native
-            // operand the machine integer it reads, as lowering decides; an
-            // algebraic operand stays `Untyped`, so lowering converts it.
+            // `to_integer` of an Integer is that Integer, of a natural number
+            // its Integer, and of a native operand the machine integer it
+            // reads, in the order lowering tries them.
             SyntaxTerm::Call { name, arguments }
                 if name == "to_integer"
                     && arguments.len() == 1
                     && (self.contract_expression_is_integer(&arguments[0], typing)
+                        || self.is_nat_operand(&arguments[0], typing)
                         || self.native_operand(&arguments[0], typing).is_some()) =>
             {
                 let [argument] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
@@ -2392,6 +2420,10 @@ impl Elaborator<'_> {
                     SurfaceTerm::ToInteger {
                         operand: Box::new(self.integer_surface_term(argument, typing)),
                         native: false,
+                    }
+                } else if self.is_nat_operand(&argument, typing) {
+                    SurfaceTerm::NatToInteger {
+                        operand: Box::new(self.algebraic_surface_term(argument, typing)),
                     }
                 } else {
                     SurfaceTerm::ToInteger {
@@ -2518,8 +2550,8 @@ impl Elaborator<'_> {
     }
 
     /// Whether declarations decide a range fold's index here: an Integer
-    /// endpoint does, and otherwise each endpoint must be a literal or have
-    /// a declared type. An endpoint typed only by the value lowering binds
+    /// endpoint does, and otherwise each endpoint must be a literal, have
+    /// a declared type, or be a C cast, which has the type it names. An endpoint typed only by the value lowering binds
     /// it to, such as a pure function's parameter, leaves the fold
     /// `Untyped`, so lowering decides its index as before.
     fn range_fold_index_is_known(
@@ -2539,7 +2571,18 @@ impl Elaborator<'_> {
                 ) || self
                     .contract_expression_click_type(endpoint, typing)
                     .is_some()
+                    || generics::explicit_cast_click_type(endpoint).is_some()
             })
+    }
+
+    /// Whether `operand` is a natural number: an algebraic value of the
+    /// built-in `Nat`, which `to_integer` converts.
+    fn is_nat_operand(&self, operand: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
+        matches!(
+            self.contract_expression_click_type(operand, typing),
+            Some(ClickType::Algebraic(application))
+                if application == crate::surface::AlgebraicTypeApplication::concrete("Nat")
+        )
     }
 
     /// Whether a range fold's endpoint makes its index an Integer, as
@@ -2586,8 +2629,8 @@ impl Elaborator<'_> {
     /// bitwise operators are native arithmetic, and every other construct
     /// stays `Untyped`. A `-` is a backward pointer step when its left
     /// operand is a pointer with an element width and its right is not, as
-    /// lowering decides; a `-` that lowering would refuse as an untyped
-    /// pointer step stays `Untyped`, so lowering refuses it as before. A `+`
+    /// lowering decides. An access through a pointer with no pointee type
+    /// is refused with the reason lowering reports. A `+`
     /// is elaborated by `native_addition`.
     pub(super) fn native_surface_term(
         &self,
@@ -2600,12 +2643,12 @@ impl Elaborator<'_> {
         match lambdas::reduce_head(&term) {
             Ok(Some(reduced)) => return self.native_surface_term(reduced, typing),
             Ok(None) => {}
-            Err(_) => return SurfaceTerm::Untyped(term),
+            Err(message) => return SurfaceTerm::Refused { message },
         }
-        if matches!(term, SyntaxTerm::Subtract(..))
-            && self.refuse_untyped_pointer_access(&term, typing).is_err()
-        {
-            return SurfaceTerm::Untyped(term);
+        // An access through a pointer with no pointee type is refused, as
+        // lowering refuses it before reading the term.
+        if let Err(message) = self.refuse_untyped_pointer_access(&term, typing) {
+            return SurfaceTerm::Refused { message };
         }
         if matches!(term, SyntaxTerm::Add(..)) {
             return self.native_addition(term, typing);
@@ -2727,7 +2770,6 @@ impl Elaborator<'_> {
             lowered:
                 lowered @ (ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)),
         } = &term
-            && self.refuse_untyped_pointer_access(&term, typing).is_ok()
             && let Ok(expression) = {
                 let values = if typing.contract_result_in_scope() {
                     BTreeMap::from([(
@@ -2790,7 +2832,6 @@ impl Elaborator<'_> {
             operand,
             lowered: ProgramExpression::Load(_),
         } = &term
-            && self.refuse_untyped_pointer_access(&term, typing).is_ok()
             && let Some(value_type) = self.pointee_element_type(operand, typing)
             && let Some(pointer) = self.native_operand(operand, typing)
         {
@@ -2956,16 +2997,16 @@ impl Elaborator<'_> {
                 }
             }
             // A region's result, at the type of the value its call
-            // recorded; one with no recorded value here stays `Untyped`.
-            SyntaxTerm::RegionResult(region)
-                if let Some(ty) = self.retained_states.and_then(|states| {
-                    states
-                        .region_result_value_at(&region, typing.call_result_point())
-                        .ok()
-                        .map(|value| value.value().program_type())
-                }) =>
-            {
-                SurfaceTerm::RegionResult { region, ty }
+            // recorded; one the execution has no value for is refused with
+            // the reason. With no execution here it stays `Untyped`.
+            SyntaxTerm::RegionResult(region) if let Some(states) = self.retained_states => {
+                match states.region_result_value_at(&region, typing.call_result_point()) {
+                    Ok(value) => SurfaceTerm::RegionResult {
+                        region,
+                        ty: value.value().program_type(),
+                    },
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
             }
             // A C name the program binds, at the type its declaration
             // gives it; one with no known type stays `Untyped`.
@@ -3023,16 +3064,13 @@ impl Elaborator<'_> {
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
             },
-            // A generated binder the clause declares is read at the type
-            // its binder declares. One the clause does not declare has no
-            // declaration here: only a value lowering bound it to types it,
-            // so it stays `Untyped`.
+            // A generated binder bound to a native value, by the clause or
+            // an enclosing scope, is read at that value's type.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 name @ crate::kernel::BindingName::Generated(_),
-            )) if typing.declares(&name)
-                && typing
-                    .program_binding_click_type(&name)
-                    .is_some_and(|click_type| click_type.interface_type().is_some()) =>
+            )) if typing
+                .program_binding_click_type(&name)
+                .is_some_and(|click_type| click_type.interface_type().is_some()) =>
             {
                 SurfaceTerm::Program {
                     expression: ProgramExpression::Variable(name),
@@ -3095,15 +3133,8 @@ impl Elaborator<'_> {
                 Err(_) => SurfaceTerm::Untyped(SyntaxTerm::IntegerLiteral(text)),
             },
             // A state reference's operand is typed where it is read, in
-            // that point's scope; one lowering would refuse stays
-            // `Untyped`, so lowering reports it.
+            // that point's scope.
             SyntaxTerm::Old(operand) => {
-                if self
-                    .refuse_untyped_pointer_access(&SyntaxTerm::Old(operand.clone()), typing)
-                    .is_err()
-                {
-                    return SurfaceTerm::Untyped(SyntaxTerm::Old(operand));
-                }
                 // Where the entry has no scope of its own here, the operand
                 // is typed in this one: its names' types do not depend on
                 // the point, and lowering resolves the point itself.
@@ -3124,9 +3155,6 @@ impl Elaborator<'_> {
                     selector,
                     expression,
                 };
-                if self.refuse_untyped_pointer_access(&term, typing).is_err() {
-                    return SurfaceTerm::Untyped(term);
-                }
                 let SyntaxTerm::At {
                     selector,
                     expression,
@@ -3174,10 +3202,10 @@ impl Elaborator<'_> {
     }
 
     /// A pointer-valued base lowering reads as a pointer at the current
-    /// state, at the element type its pointer's declaration gives it. A
-    /// base lowering reads otherwise (a name, `old`, `at`, a step or a
-    /// call), one projecting a by-value aggregate, and one with no known
-    /// element type stay `Untyped`.
+    /// state, at the element type its pointer's declaration gives it, such
+    /// as a C++ reference's carrier. A base lowering reads otherwise (a
+    /// name, `old`, `at`, a step or a call), one that may project a by-value
+    /// aggregate, and one with no known element type stay `Untyped`.
     fn pointer_array(
         &self,
         base: &SyntaxTerm,
@@ -3198,7 +3226,7 @@ impl Elaborator<'_> {
             | SyntaxTerm::ProgramExpression(lowered) => super::aggregate_projection_root(lowered),
             _ => None,
         };
-        if projection_root.is_some() {
+        if projection_root.is_some_and(|root| self.declarations.may_project_aggregate(root)) {
             return None;
         }
         // A read through a region's result or parameter is lowered from
@@ -3242,6 +3270,16 @@ impl Elaborator<'_> {
                     .interface_type()?
                     .to_kernel_type()
                     .pointee_type()?,
+            )),
+            // The contract result is read as lowering reads it: the result
+            // pointer's pointee, from the declared result type or else the
+            // one the context carries.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if name == "result" && typing.contract_result_in_scope() => Some((
+                SurfaceArray::Name(name.clone()),
+                self.name_pointee_element_type(name, typing)?,
             )),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -3309,13 +3347,14 @@ impl Elaborator<'_> {
             typing,
             &mut Vec::new(),
         ) {
+            // The body sees the name at its stated algebraic type, or else
+            // at the type of its value, as an algebraic body's `let` does.
+            let declared = self.let_algebraic_type(value, click_type, typing);
             return Some((
                 crate::surface::SurfaceLetValue::Algebraic(
                     self.algebraic_surface_term(value.clone(), typing),
                 ),
-                click_type
-                    .filter(|declared| matches!(declared, ClickType::Algebraic(_)))
-                    .cloned(),
+                declared,
             ));
         }
         if matches!(click_type, Some(ClickType::Integer))
@@ -3331,6 +3370,33 @@ impl Elaborator<'_> {
             },
             click_type.cloned(),
         ))
+    }
+
+    /// The algebraic type a `let` binds its name at: the stated one, or
+    /// else its value's. A call's value is of its definition's result
+    /// instantiated for its arguments, as lowering applies it, so a
+    /// generic function's `Vec<T>` result is the `Vec<uint32>` it returns
+    /// here.
+    fn let_algebraic_type(
+        &self,
+        value: &SyntaxTerm,
+        click_type: Option<&ClickType>,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ClickType> {
+        if let Some(declared @ ClickType::Algebraic(_)) = click_type {
+            return Some(declared.clone());
+        }
+        let inferred = match value {
+            SyntaxTerm::Call { name, arguments } => {
+                let definition = self.definitions.functions.get(name)?;
+                self.instantiate_click_function_for_call(definition, arguments, typing)
+                    .ok()?
+                    .return_type()
+                    .clone()
+            }
+            _ => self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())?,
+        };
+        matches!(inferred, ClickType::Algebraic(_)).then_some(inferred)
     }
 
     /// The value an algebraic body's `let` binds, classified as lowering
@@ -3363,12 +3429,7 @@ impl Elaborator<'_> {
                 &mut Vec::new(),
             )
         {
-            let declared = match click_type {
-                Some(declared @ ClickType::Algebraic(_)) => Some(declared.clone()),
-                _ => self
-                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-                    .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
-            };
+            let declared = self.let_algebraic_type(value, click_type, typing);
             return Some((
                 crate::surface::SurfaceLetValue::Algebraic(
                     self.algebraic_surface_term(value.clone(), typing),
@@ -3763,7 +3824,36 @@ impl Elaborator<'_> {
                 left: self.native_operand(left, typing)?,
                 right: self.native_operand(right, typing)?,
             }),
-            _ => self.user_predicate(name, arguments, typing),
+            // A call lowering refuses for its name or its number of
+            // arguments is refused with lowering's reason.
+            ("held", _) => Some(SurfaceProposition::Refused {
+                message: format!("held expects one mutex pointer, got {}", arguments.len()),
+            }),
+            ("little_endian", _) => Some(SurfaceProposition::Refused {
+                message: "little_endian expects no arguments".to_string(),
+            }),
+            ("same_allocation", _) => Some(SurfaceProposition::Refused {
+                message: format!(
+                    "same_allocation expects two pointer arguments, got {}",
+                    arguments.len()
+                ),
+            }),
+            _ => match self.definitions.predicates.get(name) {
+                None => Some(SurfaceProposition::Refused {
+                    message: format!("unknown predicate `{name}`"),
+                }),
+                Some(definition) if definition.parameters().len() != arguments.len() => {
+                    Some(SurfaceProposition::Refused {
+                        message: format!(
+                            "predicate `{}` expects {} argument(s), got {}",
+                            definition.name(),
+                            definition.parameters().len(),
+                            arguments.len()
+                        ),
+                    })
+                }
+                Some(_) => self.user_predicate(name, arguments, typing),
+            },
         }
     }
 
@@ -3772,7 +3862,7 @@ impl Elaborator<'_> {
     /// the parameter's own elements when its elements are of the other
     /// signedness, or a native value. A predicate with any other parameter
     /// is inlined by lowering, and stays `Untyped`, as does a call lowering
-    /// refuses: the wrong number of arguments, or incompatible elements.
+    /// refuses for incompatible elements.
     fn user_predicate(
         &self,
         name: &str,
@@ -4315,15 +4405,22 @@ impl Elaborator<'_> {
         arms: &[crate::surface::AlgebraicMatchArm],
         typing: &TypingEnvironment<'_>,
     ) -> Option<Vec<Vec<AlgebraicValueType>>> {
-        let ClickType::Algebraic(application) =
-            self.contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
-        else {
-            return None;
+        // A program value that holds a Rust enum or tuple is matched as
+        // the algebraic value it holds, of that value's own type.
+        let kernel = match self.enum_program_value_type(scrutinee, typing) {
+            Some(enum_type) => enum_type.algebraic_type(),
+            None => {
+                let ClickType::Algebraic(application) = self
+                    .contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
+                else {
+                    return None;
+                };
+                if application.rigid {
+                    return None;
+                }
+                super::algebraic_kernel_type(self.definitions.functions, &application).ok()?
+            }
         };
-        if application.rigid {
-            return None;
-        }
-        let kernel = super::algebraic_kernel_type(self.definitions.functions, &application).ok()?;
         let mut seen = std::collections::BTreeSet::new();
         let field_types = arms
             .iter()
@@ -4391,7 +4488,7 @@ impl Elaborator<'_> {
         match lambdas::reduce_head(&term) {
             Ok(Some(reduced)) => return self.algebraic_surface_term(reduced, typing),
             Ok(None) => {}
-            Err(_) => return SurfaceTerm::Untyped(term),
+            Err(message) => return SurfaceTerm::Refused { message },
         }
         // A program value of an enum type is read as the algebraic value it
         // holds, as lowering decides before reading any other form.
@@ -4450,7 +4547,7 @@ impl Elaborator<'_> {
         }
         // A Click binder, or a C-variable spelling of one, whose algebraic
         // type is known here: lowering reads it among the algebraic
-        // bindings or refuses it.
+        // bindings.
         if let SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
@@ -4461,6 +4558,18 @@ impl Elaborator<'_> {
             return SurfaceTerm::AlgebraicName {
                 name: name.clone(),
                 algebraic_type,
+            };
+        }
+        // A name with no algebraic binding here, other than a generated
+        // binder lowering looks up among its values, is refused.
+        if let SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) = &term
+            && term.generated_binder().is_none()
+        {
+            return SurfaceTerm::Refused {
+                message: format!("`{name}` is not an algebraic binding in this scope"),
             };
         }
         // A `let` lowering does not reduce first binds an Integer, an
@@ -4727,8 +4836,9 @@ impl Elaborator<'_> {
     /// The native Surface form of `left + right`, decided as lowering decides
     /// it, with the same checks in the same order:
     ///
-    /// - one lowering refuses as an untyped pointer step, or reads as a chain
-    ///   of literal additions to a non-pointer base, stays `Untyped`;
+    /// - one lowering reads as a chain of literal additions to a
+    ///   non-pointer base stays `Untyped` (an untyped pointer step is
+    ///   refused before this, by `native_surface_term`);
     /// - a call result's pointer element width on either side, then a
     ///   pointer element width on the left, then on the right, makes a
     ///   forward pointer step from that side;
@@ -4742,9 +4852,6 @@ impl Elaborator<'_> {
         let SyntaxTerm::Add(left, right) = &term else {
             unreachable!("native_addition elaborates an addition");
         };
-        if self.refuse_untyped_pointer_access(&term, typing).is_err() {
-            return SurfaceTerm::Untyped(term);
-        }
         // The literal chain `base + 1 + 2 + ...` lowering reads iteratively.
         let mut literals = 0;
         let mut base = &term;

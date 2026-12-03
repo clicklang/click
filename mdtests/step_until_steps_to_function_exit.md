@@ -40,6 +40,7 @@ int32 clamp(int32 x) {
 } by {
     if x > 10 {
         step_until(function.exit);
+        step_until(function.exit);
         have result == 10;
     } else {
         step_until(function.exit);

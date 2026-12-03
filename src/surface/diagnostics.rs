@@ -1049,7 +1049,7 @@ pub(super) fn describe_missing_resource_fact(
 /// same item limit as every other fact list.
 pub(super) fn describe_undecided_statement_successors(
     transitions: &[crate::surface::CertifiedStatementTransition],
-    parameter_binding: ParameterBinding<'_>,
+    describe_fact: impl Fn(&Proposition) -> String,
 ) -> String {
     let item_limit = diagnostic_item_limit();
     let mut lines = Vec::new();
@@ -1063,7 +1063,7 @@ pub(super) fn describe_undecided_statement_successors(
                     .all(|other| other.path_facts.contains(fact))
             })
             .take(item_limit)
-            .map(|fact| format!("`{}`", describe_stated_fact(fact, parameter_binding)))
+            .map(|fact| format!("`{}`", describe_fact(fact)))
             .collect::<Vec<_>>();
         if distinguishing.is_empty() {
             continue;
@@ -5285,34 +5285,40 @@ fn describe_source_range(
     range: &MemoryRange,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
+    let (lower, upper) = range.retained_bounds();
+    let spelled =
+        |word: MachineOperandView<'_>| bitvector_is_source_spelled(word, parameter_binding);
     if let Some((_, base_index)) = parameter_relative_base(range, parameter_binding) {
-        let (start, end) = parameter_relative_endpoints(&base_index, range);
-        if bitvector_is_source_spelled(&start, parameter_binding)
-            && bitvector_is_source_spelled(&end, parameter_binding)
-        {
+        let both_named = if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
+            spelled(lower.operand_view()) && spelled(upper.operand_view())
+        } else {
+            let (start, end) = parameter_relative_endpoints(&base_index, range);
+            spelled(MachineOperandView::Old(&start)) && spelled(MachineOperandView::Old(&end))
+        };
+        if both_named {
             return Some(describe_memory_range(range, parameter_binding));
         }
     }
-    if !matches!(range.base().offset.view(), OffsetView::Constant(0))
-        || !bitvector_is_source_spelled(range.bound_terms().0, parameter_binding)
-        || !bitvector_is_source_spelled(range.bound_terms().1, parameter_binding)
-    {
+    if !matches!(range.base().offset.view(), OffsetView::Constant(0)) {
         return None;
     }
     let declared = describe_memory_block(&range.base().base, parameter_binding)?;
-    Some(format!(
-        "{declared}[{}..{}]",
-        describe_bitvector_with_context(range.bound_terms().0, parameter_binding),
-        describe_bitvector_with_context(range.bound_terms().1, parameter_binding)
-    ))
+    let (start, end) = (lower.operand_view(), upper.operand_view());
+    (spelled(start) && spelled(end)).then(|| {
+        format!(
+            "{declared}[{}..{}]",
+            describe_machine_operand(start, parameter_binding),
+            describe_machine_operand(end, parameter_binding)
+        )
+    })
 }
 
 /// True when every variable in this term has one of the caller's own names. A
 /// kernel variable — a loop counter, a lowering temporary — has none, and a
 /// term that mentions one is not shown to the reader at all: a repair written
 /// over a name nobody wrote is not a repair.
-fn bitvector_is_source_spelled(
-    term: &OldMachineTerm,
+fn bitvector_is_source_spelled<'a>(
+    term: impl Into<MachineOperandView<'a>>,
     parameter_binding: ParameterBinding<'_>,
 ) -> bool {
     let mut variables = std::collections::BTreeSet::new();
@@ -9905,11 +9911,45 @@ mod wide_pointer_description_tests {
         .unwrap();
         let binding = ParameterBinding::default();
         let exports = KernelTermExport::machine_export_count();
+        assert!(describe_source_range(&range, binding).is_none());
         assert!(struct_byte_bounds(&range, binding).is_none());
         assert!(describe_loaded_pointer_range(&range, binding).is_none());
         assert_eq!(range.constant_end(), Some(2));
         assert_eq!(range.retained_bounds().1.root(), Some(&bound));
         assert!(!bound.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn source_range_reports_a_named_global_with_its_retained_conditional_endpoint() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = KernelTerm::machine_if_shared(
+            MachineIntegerType::Int32,
+            [
+                KernelTerm::boolean_literal(false),
+                KernelTerm::int32_literal(2),
+                KernelTerm::int32_literal(3),
+            ],
+        );
+        let base = Address::new(
+            AddressBase::Concrete("global:words".into()),
+            AddressOffset::constant(0),
+        );
+        let range = MemoryRange::from_retained_address_bounds(
+            base,
+            ExecutionValue::Shared(KernelTerm::int32_literal(0)),
+            ExecutionValue::Shared(word.clone()),
+            4,
+        )
+        .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            describe_source_range(&range, ParameterBinding::default()).as_deref(),
+            Some("words[0..(if false { 2 } else { 3 })]")
+        );
+        assert!(!word.has_cached_native_argument());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 

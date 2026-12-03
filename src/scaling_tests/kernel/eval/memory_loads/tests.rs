@@ -5,176 +5,6 @@ use crate::kernel::assumptions::PointerDomain;
 
 use super::*;
 
-#[test]
-fn logical_cached_pointer_read_carries_its_current_cell_equation() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let empty = PureFactContext::new();
-    let base = SymbolicMemory::new();
-    let address = Address::symbolic(Variable(955_901));
-    let alias = Address::symbolic(Variable(955_902));
-    let model = Address::symbolic(Variable(955_903));
-    let mut samples = Vec::new();
-    for size in [4u64, 16, 64, 256] {
-        let mut memory = base.clone();
-        let mut context = empty.clone().assume_condition_field(
-            StoredConditionTerm::address_equal(&address.clone(), &alias.clone()),
-            true,
-        );
-        for i in 0..size {
-            memory = memory.store(Address::symbolic(Variable(956_000 + i)), int32(7));
-            context = context.assume_condition_field(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::var(Variable(958_000 + i)),
-                    OldMachineTerm::constant(7),
-                ),
-                true,
-            );
-        }
-        // Build the ambient state before observing the pointer. Stores
-        // through unrelated symbolic names after the observation might alias
-        // either half of the pointer and cannot preserve its complete value.
-        let cached = logical_pointer_read(&memory, &address, &empty);
-        let cached_value = Pointer::from_read(
-            cached.clone(),
-            ProgramType::Int64Pointer,
-            &intern_memory_ref(&memory),
-            &address,
-        );
-        assert_eq!(
-            cached
-                .as_loaded_value()
-                .expect("typed cached load")
-                .defining_address,
-            address
-        );
-        memory = memory
-            .materialize_named_cell(address.clone(), ProgramValue::Pointer(cached_value.clone()));
-        context = context.assume_condition_field(
-            StoredConditionTerm::reduced_pointer_equal(
-                &cached_value.clone(),
-                &Pointer::new(model.clone(), ProgramType::Int64Pointer),
-            ),
-            true,
-        );
-        let required = Address::loaded_value(&intern_memory_ref(&memory), &alias);
-        let equal = |facts: &PureFactContext| {
-            crate::kernel::resource_arguments_proven_equal(
-                &AlgebraicValue::Program(ProgramValue::typed_pointer(
-                    model.clone(),
-                    ProgramType::Int64Pointer,
-                )),
-                &AlgebraicValue::Program(ProgramValue::typed_pointer(
-                    required.clone(),
-                    ProgramType::Int64Pointer,
-                )),
-                facts,
-            )
-        };
-        let before_equal = equal(&context);
-        let ((paths, work), map_work) = crate::persistent::measure_persistent_work(|| {
-            crate::instrumentation::measure_deterministic_work(|| {
-                evaluate_logical_memory_load_paths(
-                    &memory,
-                    address.clone(),
-                    ProgramType::Int64Pointer,
-                    ExecutionFacts::new(),
-                    Vec::new(),
-                    &context,
-                )
-            })
-        });
-        samples.push((work, map_work));
-        let [path] = paths.as_slice() else {
-            panic!("one logical read");
-        };
-        assert_eq!(
-            path.outcome,
-            ExpressionOutcome::Value(ProgramValue::Pointer(cached_value.clone()))
-        );
-        assert!(path.obligations.is_empty());
-        // A materialized read needs its current-cell equation, and may
-        // also carry the complete stored-value equation.
-        assert!((1..=2).contains(&path.facts.len()));
-        assert!(
-            path.facts
-                .iter()
-                .all(ExecutionPureFact::is_logical_read_equation)
-        );
-        assert!(!path.facts.has_path_conditions());
-        assert_eq!(
-            equal(&context),
-            before_equal,
-            "constructing the result must not mutate caller evidence"
-        );
-        let retained = assumptions_with_path_context(&context, &path.facts, &path.obligations);
-        assert!(equal(&retained));
-        assert_eq!(equal(&context), before_equal);
-        assert!(!equal(&retained.restricted_to_facts(&[], &[])));
-        assert!(!ResourceContext::new().permits_memory_read(&alias, 8, &retained));
-        let missing_alias = empty.clone().assume_condition_field(
-            StoredConditionTerm::reduced_pointer_equal(
-                &cached_value.clone(),
-                &Pointer::new(model.clone(), ProgramType::Int64Pointer),
-            ),
-            true,
-        );
-        assert!(!equal(&assumptions_with_path_context(
-            &missing_alias,
-            &path.facts,
-            &[]
-        )));
-
-        let replacement = Address::symbolic(Variable(955_904));
-        let changed = memory.clone().store(
-            address.clone(),
-            ProgramValue::typed_pointer(replacement.clone(), ProgramType::Int64Pointer),
-        );
-        let changed_paths = evaluate_logical_memory_load_paths(
-            &changed,
-            address.clone(),
-            ProgramType::Int64Pointer,
-            ExecutionFacts::new(),
-            Vec::new(),
-            &retained,
-        );
-        let changed_context =
-            assumptions_with_path_context(&retained, &changed_paths[0].facts, &[]);
-        let changed_read = Address::loaded_value(&intern_memory_ref(&changed), &alias);
-        assert!(changed_context.pointers_known_equal(&changed_read, &replacement));
-        assert!(!changed_context.pointers_known_equal(&changed_read, &cached));
-    }
-    assert!(samples[3].0 <= samples[0].0 * 3 + 128, "{samples:?}");
-    assert!(samples[3].1 <= samples[0].1 * 6 + 512, "{samples:?}");
-    {
-        let costs = samples.iter().map(|x| x.0).collect::<Vec<_>>();
-        let indexed = |costs: &[usize]| costs.iter().all(|work| *work <= costs[0] + 64);
-        assert!(indexed(&costs), "indexed work: {costs:?}");
-        let scanned = costs
-            .iter()
-            .zip([4u64, 16, 64, 256])
-            .map(|(work, size)| work + usize::try_from(size).unwrap())
-            .collect::<Vec<_>>();
-        assert!(
-            !indexed(&scanned),
-            "the smaller fixture must detect a visit per unrelated item: {costs:?}"
-        );
-    }
-    {
-        let costs = samples.iter().map(|x| x.1).collect::<Vec<_>>();
-        let indexed = |costs: &[usize]| costs.iter().all(|work| *work <= costs[0] + 128);
-        assert!(indexed(&costs), "indexed work: {costs:?}");
-        let scanned = costs
-            .iter()
-            .zip([4u64, 16, 64, 256])
-            .map(|(work, size)| work + usize::try_from(size).unwrap())
-            .collect::<Vec<_>>();
-        assert!(
-            !indexed(&scanned),
-            "the smaller fixture must detect a visit per unrelated item: {costs:?}"
-        );
-    }
-}
-
 /// Naming a load after a call whose kept memory shares the load's block
 /// asks whether the load's address is one of the kept ranges' bases. A
 /// load through a pointer read out of memory registers that read, and the
@@ -1367,7 +1197,12 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
         let projected = memory;
         let read = Address::symbolic(Variable(98_000 + u64::from(count)));
         record_load_access_width(&projected, &address, 8);
-        context.register_pointer_read(&read, &intern_memory(projected.clone()), &address);
+        let at = |memory: SymbolicMemory| {
+            crate::kernel::ExecutionState::new()
+                .with_memory(memory)
+                .program_point()
+        };
+        context.register_pointer_read_at(&read, &at(projected.clone()), &address);
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::memory_history::pointer_read_has_stored_value(&read, &stored, &context)
         });
@@ -1390,7 +1225,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
             );
         let changed_read = Address::symbolic(Variable(99_000 + u64::from(count)));
         record_load_access_width(&changed, &address, 8);
-        context.register_pointer_read(&changed_read, &intern_memory(changed), &address);
+        context.register_pointer_read_at(&changed_read, &at(changed), &address);
         assert!(
             !crate::kernel::memory_history::pointer_read_has_stored_value(
                 &changed_read,
@@ -1428,7 +1263,12 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
         }
         let read = Address::symbolic(Variable(99_200 + u64::from(count)));
         record_load_access_width(&memory, &address, 8);
-        assumptions.register_pointer_read(&read, &intern_memory(memory.clone()), &address);
+        let at = |memory: SymbolicMemory| {
+            crate::kernel::ExecutionState::new()
+                .with_memory(memory)
+                .program_point()
+        };
+        assumptions.register_pointer_read_at(&read, &at(memory.clone()), &address);
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::memory_history::pointer_read_has_recorded_value(
                 &read,
@@ -1447,13 +1287,13 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
         );
         let read = Address::symbolic(Variable(101_000 + u64::from(count)));
         record_load_access_width(&memory, &address, 8);
-        let memory = intern_memory(memory);
-        assumptions.register_pointer_read(&read, &memory, &address);
+        let point = at(memory);
+        assumptions.register_pointer_read_at(&read, &point, &address);
         for index in 0..count {
             let unrelated = Address::symbolic(Variable(
                 120_000 + u64::from(count) * 2048 + u64::from(index),
             ));
-            assumptions.register_pointer_read(&unrelated, &memory, &address);
+            assumptions.register_pointer_read_at(&unrelated, &point, &address);
         }
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::memory_history::pointer_read_has_recorded_value(

@@ -891,10 +891,6 @@ impl PathLink {
         Some(())
     }
 
-    pub(in crate::kernel) fn shares_point_and_view(&self, other: &Self) -> bool {
-        self.id() == other.id() && self.1 == other.1
-    }
-
     pub(in crate::kernel) fn matches_indexed_view(&self, memory: &SharedMemory) -> bool {
         match self.1 {
             IndexedView::Recorded => self
@@ -1726,27 +1722,11 @@ pub struct ProgramPoint {
     read: ReadSelection,
 }
 
-/// Where a memory-named point's memory belongs.
-#[derive(Clone)]
-enum LegacyPlace {
-    /// On the point's own path, which it has.
-    OwnPath,
-    /// The memory is the state at this point, or a view of that state.
-    /// The point alone, without a link's view, keeps every read term small.
-    TrueAt(Arc<PointNode>),
-    /// The legacy walk's memory for a read made at this point. It is the
-    /// state of an earlier point the walk does not name, not this one's.
-    WalkedFrom(Arc<PointNode>),
-    /// Built from a bare memory ([`ProgramPoint::unplaced`]): no claim.
-    Unplaced,
-}
-
 #[derive(Clone)]
 enum ReadSelection {
-    /// Named by its memory (`ReadKey::Memory`), with the point that memory
-    /// belongs to ([`LegacyPlace`]). The place is no part of the point's
-    /// identity.
-    Legacy(LegacyPlace),
+    /// Named by its memory (`ReadKey::Memory`). Reads through it still use
+    /// its path's recorded cell versions.
+    Legacy,
     Exact,
     /// Selected for one cell by its last possible write on the observation path.
     CellVersion,
@@ -1817,20 +1797,24 @@ impl Ord for ProgramPoint {
 }
 
 impl ProgramPoint {
-    /// A point built from a bare memory state, with no place on a path: it
-    /// claims nothing about where its memory is true. Only tests still build
-    /// one; production reads are placed with [`Self::viewing`] or
-    /// [`Self::walked`].
+    /// A test point for a bare memory with no place on a path.
+    #[cfg(test)]
+    pub fn detached(memory: &SharedMemory) -> Self {
+        Self {
+            memory: PointMemory::Snapshot(memory.clone()),
+            path: PathLink::default(),
+            read: ReadSelection::Legacy,
+        }
+    }
+
+    /// A test point for a bare memory, placed at the first point that held
+    /// it, or nowhere when no point did. Production points come from states.
     #[cfg(test)]
     pub fn unplaced(memory: &SharedMemory) -> Self {
         Self {
             memory: PointMemory::Snapshot(memory.clone()),
-            path: PathLink::default(),
-            read: ReadSelection::Legacy(
-                memory
-                    .occurrence()
-                    .map_or(LegacyPlace::Unplaced, LegacyPlace::TrueAt),
-            ),
+            path: PathLink(memory.occurrence(), IndexedView::Recorded),
+            read: ReadSelection::Legacy,
         }
         .settled()
     }
@@ -1841,119 +1825,25 @@ impl ProgramPoint {
         Self::unplaced(memory)
     }
 
-    /// A memory-named read of `memory` made at `site`: [`Self::viewing`]
-    /// when `memory` is `site`'s own state, else [`Self::walked`], which
-    /// claims nothing about where `memory` is true.
-    pub(crate) fn read_at(memory: &SharedMemory, site: &ProgramPoint) -> Self {
-        if memory == site.shared_memory() {
-            Self::viewing(memory, site)
-        } else {
-            Self::walked(memory, site)
-        }
-    }
-
-    /// [`Self::read_at`] when the caller has a site, else
-    /// [`Self::unplaced`].
-    #[cfg(test)]
-    pub(crate) fn read_at_optional(memory: &SharedMemory, site: Option<&ProgramPoint>) -> Self {
-        match site {
-            Some(site) => Self::read_at(memory, site),
-            None => Self::unplaced(memory),
-        }
-    }
-
-    /// `memory`, a state equal to `source`'s or a view of it (a
-    /// substitution, a materialization, a projection), placed where
-    /// `source`'s memory is placed. Named by `memory`.
-    pub(crate) fn viewing(memory: &SharedMemory, source: &ProgramPoint) -> Self {
-        Self {
-            memory: PointMemory::Snapshot(memory.clone()),
-            path: PathLink::default(),
-            read: ReadSelection::Legacy(source.place()),
-        }
-        .settled()
-    }
-
-    /// The legacy walk's memory for a read made at `read_at`. The memory
-    /// belongs to an earlier point the walk does not name, so it is placed
-    /// as walked from `read_at`, not as true there. Named by `memory`.
-    pub(crate) fn walked(memory: &SharedMemory, read_at: &ProgramPoint) -> Self {
-        // A memory some point held is true there, whoever walked to it.
-        let place = match memory.occurrence() {
-            Some(node) => LegacyPlace::TrueAt(node),
-            None => match read_at.place() {
-                LegacyPlace::TrueAt(path) | LegacyPlace::WalkedFrom(path) => {
-                    LegacyPlace::WalkedFrom(path)
-                }
-                LegacyPlace::Unplaced => LegacyPlace::Unplaced,
-                LegacyPlace::OwnPath => unreachable!("a place is never the own path"),
-            },
-        };
-        Self {
-            memory: PointMemory::Snapshot(memory.clone()),
-            path: PathLink::default(),
-            read: ReadSelection::Legacy(place),
-        }
-        .settled()
-    }
-
-    /// The caller has walked or projected this exact cell from `source`
-    /// without changing its bytes. A snapshot with no node of its own
-    /// can take the version of this cell at the source of that operation.
-    pub(crate) fn for_unchanged_cell(self, source: &Self, address: &Address, bytes: u32) -> Self {
-        if matches!(self.read, ReadSelection::Legacy(LegacyPlace::WalkedFrom(_))) {
-            source.unchanged_since(address, bytes).unwrap_or(self)
-        } else {
-            self
-        }
-    }
-
-    /// Where this point's memory belongs, for a point built from it.
-    fn place(&self) -> LegacyPlace {
-        if let Some(node) = &self.path.0 {
-            return LegacyPlace::TrueAt(node.clone());
-        }
-        match &self.read {
-            ReadSelection::Legacy(
-                place @ (LegacyPlace::TrueAt(_) | LegacyPlace::WalkedFrom(_)),
-            ) => place.clone(),
-            // A state never placed on a path (a scratch state) stands nowhere.
-            _ => LegacyPlace::Unplaced,
-        }
-    }
-
     /// The first point whose state `memory` is, or of which it is a view.
     pub(crate) fn memory_occurrence_id(memory: &SharedMemory) -> Option<ProgramPointId> {
         memory.occurrence().map(|node| node.id)
     }
 
-    /// The point this point's memory is the state at: its own path's point,
-    /// or the point a memory-named point is placed as true at. `None` when
-    /// it is only walked from a read, or has no place.
+    /// The point this point's memory is the state at: its own path's point.
+    /// `None` for a point with no path.
     pub(crate) fn memory_point_id(&self) -> Option<ProgramPointId> {
         Some(self.memory_node()?.id)
     }
 
     fn memory_node(&self) -> Option<&PointNode> {
-        self.path.0.as_deref().or_else(|| match &self.read {
-            ReadSelection::Legacy(LegacyPlace::TrueAt(node)) => Some(node.as_ref()),
-            _ => None,
-        })
+        self.path.0.as_deref()
     }
 
     /// The point on a path a read through this point was made at: the
-    /// point's own path when it has one, else the place its memory was
-    /// given. `None` for an unplaced point.
+    /// point's own path. `None` for a point with no path.
     pub(crate) fn read_site(&self) -> Option<PathLink> {
-        if self.path.id().is_some() {
-            return Some(self.path.clone());
-        }
-        match &self.read {
-            ReadSelection::Legacy(LegacyPlace::TrueAt(node) | LegacyPlace::WalkedFrom(node)) => {
-                Some(PathLink(Some(node.clone()), IndexedView::Recorded))
-            }
-            _ => None,
-        }
+        self.path.id().is_some().then(|| self.path.clone())
     }
 
     /// A memory-only point for a bare `SymbolicMemory` value. Only tests
@@ -1961,7 +1851,7 @@ impl ProgramPoint {
     /// this goes.
     #[cfg(test)]
     pub(crate) fn of_memory(memory: &SymbolicMemory) -> Self {
-        Self::unplaced(&intern_memory(memory.clone()))
+        Self::at(&intern_memory(memory.clone()))
     }
 
     /// The first point of a new path, standing at `memory`: a place no other
@@ -1974,7 +1864,7 @@ impl ProgramPoint {
         Self {
             memory: PointMemory::Snapshot(shared),
             path,
-            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+            read: ReadSelection::Legacy,
         }
         .settled()
     }
@@ -1985,7 +1875,7 @@ impl ProgramPoint {
         Self {
             memory: PointMemory::Snapshot(intern_memory_ref(memory)),
             path: path.clone(),
-            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+            read: ReadSelection::Legacy,
         }
         .settled()
     }
@@ -2005,7 +1895,7 @@ impl ProgramPoint {
         Self {
             memory: PointMemory::Snapshot(intern_memory_ref(memory)),
             path: path.clone(),
-            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+            read: ReadSelection::Legacy,
         }
         .settled()
     }
@@ -2081,7 +1971,7 @@ impl ProgramPoint {
 
     /// The point in a read's key, whether selected exactly or as a version.
     pub(crate) fn read_version_id(&self) -> Option<ProgramPointId> {
-        if !matches!(self.read, ReadSelection::Legacy(_)) {
+        if !matches!(self.read, ReadSelection::Legacy) {
             self.id()
         } else {
             None
@@ -2098,25 +1988,15 @@ impl ProgramPoint {
     /// A retained read can be raised back into a proof with its producer's
     /// view, place and selection. Two such reads can still name the same value.
     pub(in crate::kernel) fn written_read_key(&self) -> impl Eq + std::hash::Hash + '_ {
-        let mut place = None;
-        let mut write = None;
-        match &self.read {
-            ReadSelection::Legacy(origin) => {
-                let site = match origin {
-                    LegacyPlace::TrueAt(node) | LegacyPlace::WalkedFrom(node) => Some(node.id),
-                    LegacyPlace::OwnPath | LegacyPlace::Unplaced => None,
-                };
-                place = Some((std::mem::discriminant(origin), site));
-            }
-            ReadSelection::IndexedWrite(source) => write = Some(Arc::as_ptr(source)),
-            _ => {}
-        }
+        let write = match &self.read {
+            ReadSelection::IndexedWrite(source) => Some(Arc::as_ptr(source)),
+            _ => None,
+        };
         (
             self.shared_memory().arena_id(),
             self.path.id(),
             &self.path.1,
             std::mem::discriminant(&self.read),
-            place,
             write,
         )
     }
@@ -2157,17 +2037,14 @@ impl ProgramPoint {
     /// point's memory is known to hold, as a C read there is named, else
     /// [`Self::unchanged_since`].
     pub(crate) fn point_for_read(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
-        let node = if self.path.id().is_some() {
-            self.path.clone()
-        } else if let ReadSelection::Legacy(LegacyPlace::TrueAt(node)) = &self.read {
-            PathLink(Some(node.clone()), IndexedView::Recorded)
-        } else {
+        if self.path.id().is_none() {
             return None;
-        };
+        }
+        let node = self.path.clone();
         let at = Self {
             memory: PointMemory::OfPoint,
             path: node,
-            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+            read: ReadSelection::Legacy,
         };
         kind.scalar_read_type()
             .and_then(|value_type| at.read_version(pointer, value_type))
@@ -2191,7 +2068,7 @@ impl ProgramPoint {
         let at = Self {
             memory: PointMemory::OfPoint,
             path: site,
-            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+            read: ReadSelection::Legacy,
         };
         bytes
             .and_then(|bytes| at.unchanged_since(pointer, bytes))
@@ -2279,13 +2156,6 @@ impl ProgramPoint {
         self
     }
 
-    /// The same view identified by its memory, as an unselected point is.
-    /// Reads through it still use the recorded path's cell versions.
-    pub(in crate::kernel) fn for_legacy_read(mut self) -> Self {
-        self.read = ReadSelection::Legacy(LegacyPlace::OwnPath);
-        self
-    }
-
     /// This point selected as an indexed cell read, as an unwritten static
     /// cell's entry version is: for tests that build one cell's load from
     /// two selection kinds of one point.
@@ -2322,7 +2192,7 @@ impl ProgramPoint {
             return Self {
                 memory: PointMemory::Snapshot(anchor.memory.clone()),
                 path: PathLink(Some(point), anchor.view.clone()),
-                read: ReadSelection::Legacy(LegacyPlace::OwnPath),
+                read: ReadSelection::Legacy,
             }
             .settled();
         }
@@ -2588,51 +2458,6 @@ impl ProgramPoint {
             .static_entry
             .as_ref()?
             .read(ReadSelection::IndexedCell)
-    }
-
-    /// Connect an entry read already established by the legacy path resolver
-    /// to the recorded entry on this execution path. The resolved view can
-    /// be the entry itself or the recorded input of the last block write.
-    /// The view only certifies the choice; the entry point identifies the read.
-    pub(in crate::kernel) fn static_entry_matching_resolved_read(
-        &self,
-        pointer: &Address,
-        value_type: ProgramType,
-        resolved: &SharedMemory,
-    ) -> Option<Self> {
-        if !self.has_certified_read_view() {
-            return None;
-        }
-        let entry = self
-            .path
-            .0
-            .as_ref()?
-            .array_block_versions
-            .as_ref()?
-            .static_entry
-            .as_ref()?;
-        if entry.memory.arena_id() == resolved.arena_id() {
-            return entry.read(ReadSelection::IndexedCell);
-        }
-        let latest = self.indexed_array_version(&pointer.base)?;
-        let transition = latest.path.0.as_ref()?;
-        let [before] = transition.predecessors.as_ref() else {
-            return None;
-        };
-        let steps = transition.steps.as_ref()?;
-        if !steps.contiguous
-            || steps.first_base.arena_id() != resolved.arena_id()
-            || !before.matches_indexed_view(&steps.first_base)
-        {
-            return None;
-        }
-        Self {
-            memory: PointMemory::Snapshot(steps.first_base.clone()),
-            path: before.clone(),
-            read: ReadSelection::Legacy(LegacyPlace::OwnPath),
-        }
-        .settled()
-        .unwritten_static_scalar_version(pointer, value_type)
     }
 
     /// The version a read of `pointer` as `value_type` is named at from this
@@ -2984,45 +2809,6 @@ mod tests {
         state.clone().with_memory(memory)
     }
 
-    #[test]
-    fn a_walked_scalar_read_observes_the_cell_before_the_later_store() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let start = ExecutionState::new().with_memory(memory_holding(0));
-        let address = slot();
-        let value = |n| ProgramValue::Int32(OldMachineTerm::constant(n));
-        // Two memory updates in a single execution transition. The walk can
-        // name the intermediate snapshot even though it has no path node.
-        let before = start.memory().clone().store(address.clone(), value(7));
-        let after = before.clone().store(address.clone(), value(9));
-        let site = start.with_memory(after).program_point();
-        let before = intern_memory(before);
-        let walked = ProgramPoint::walked(&before, &site);
-        assert!(walked.memory_point_id().is_none());
-        assert_eq!(walked.memory().known_value(&address), Some(value(7)));
-        assert_eq!(site.memory().known_value(&address), Some(value(9)));
-
-        let read = crate::kernel::KernelMemoryRead::at(walked, &address);
-        let native = read.written_scalar(LoadKind::Int32);
-        let shared = read.scalar_operand(MachineIntegerType::Int32, LoadKind::Int32);
-        let observed = [
-            MachineOperandView::Old(&native),
-            MachineOperandView::Shared(&shared),
-        ]
-        .map(|operand| {
-            let (point, cell, kind) = operand.written_read_point().unwrap();
-            assert_eq!(kind, LoadKind::Int32);
-            point.memory().known_value(&cell)
-        });
-        assert_eq!(observed, [Some(value(7)), Some(value(7))]);
-        let current =
-            crate::kernel::KernelMemoryRead::at(site, &address).written_scalar(LoadKind::Int32);
-        assert_ne!(
-            crate::kernel::eval::canonical_scalar_read(&native),
-            crate::kernel::eval::canonical_scalar_read(&current),
-            "a store changed the cell between the two reads",
-        );
-    }
-
     /// A point at the state its node recorded holds no memory of its own,
     /// in a read term too: its memory is read through the node. A view of
     /// that state, or a bare memory, still carries the memory it names.
@@ -3046,7 +2832,6 @@ mod tests {
         assert!(read_point.point().is_point_only());
 
         let view = intern_memory(written.memory().clone().with_block("local:other", 4));
-        assert!(!ProgramPoint::viewing(&view, &point).is_point_only());
         assert!(!ProgramPoint::unplaced(&view).is_point_only());
     }
 
@@ -3082,89 +2867,6 @@ mod tests {
         assert!(left.memory().pending_steps.is_none());
     }
 
-    /// A legacy read records where its memory belongs, and the record is no
-    /// part of its identity: the read placed at a site is the same term as
-    /// the read of the same memory built from that memory alone. A view of
-    /// a state is placed as true there; the legacy walk's memory, and any
-    /// view of it, only as walked from there.
-    /// A memory a point held is true at the first point that held it,
-    /// whoever builds a point from it: an earlier state reached by a walk is
-    /// placed at its own point, not the read's. A memory no point held has
-    /// no place. Identity stays the memory.
-    #[test]
-    fn a_memory_is_placed_at_the_point_that_held_it() {
-        let earlier = stored(&ExecutionState::default().with_memory(memory_holding(0)), 1);
-        let earlier_point = earlier.program_point();
-        let later = stored(&earlier, 2);
-        let read_at = later.program_point();
-        let walked = ProgramPoint::walked(earlier_point.shared_memory(), &read_at);
-        assert!(matches!(
-            walked.read,
-            super::ReadSelection::Legacy(super::LegacyPlace::TrueAt(_))
-        ));
-        assert!(
-            walked
-                .read_site()
-                .is_some_and(|path| path.id() == earlier_point.id())
-        );
-        assert_eq!(walked, ProgramPoint::at(earlier_point.shared_memory()));
-        let never_held = crate::kernel::intern_memory(memory_holding(9));
-        assert!(ProgramPoint::at(&never_held).read_site().is_none());
-    }
-
-    #[test]
-    fn a_legacy_read_records_its_place_without_changing_its_term() {
-        let state = stored(&ExecutionState::default().with_memory(memory_holding(0)), 1);
-        let site = state.program_point();
-        let memory = site.shared_memory().clone();
-        let bare = ProgramPoint::at(&memory);
-        let sited = ProgramPoint::read_at(&memory, &site);
-        // The memory is the state at the site, so even a point built from
-        // it alone is placed there.
-        assert!(bare.read_site().is_some_and(|path| path.id() == site.id()));
-        assert!(sited.read_site().is_some_and(|path| path.id() == site.id()));
-        assert_eq!(sited.read_key(), bare.read_key());
-        assert_eq!(sited, bare);
-        assert_eq!(
-            OldMachineTerm::read_named(sited.clone(), slot(), LoadKind::Int32),
-            OldMachineTerm::read_named(bare.clone(), slot(), LoadKind::Int32)
-        );
-        let rebuilt = ProgramPoint::read_at(&memory, &sited);
-        assert!(
-            rebuilt
-                .read_site()
-                .is_some_and(|path| path.id() == site.id())
-        );
-        assert!(matches!(
-            sited.read,
-            super::ReadSelection::Legacy(super::LegacyPlace::TrueAt(_))
-        ));
-        // A walked memory no point held is placed only as walked from the
-        // read, and a view of it inherits that.
-        let never_held = crate::kernel::intern_memory(memory_holding(9));
-        let walked = ProgramPoint::walked(&never_held, &site);
-        assert!(matches!(
-            walked.read,
-            super::ReadSelection::Legacy(super::LegacyPlace::WalkedFrom(_))
-        ));
-        assert!(
-            walked
-                .read_site()
-                .is_some_and(|path| path.id() == site.id())
-        );
-        assert_eq!(walked, ProgramPoint::at(&never_held));
-        assert!(matches!(
-            ProgramPoint::viewing(&never_held, &walked).read,
-            super::ReadSelection::Legacy(super::LegacyPlace::WalkedFrom(_))
-        ));
-        // A point with no path has no point for an exact selection to keep,
-        // so it keeps its read site, and its term is unchanged.
-        let exact = sited.clone().for_exact_read();
-        assert!(exact.read_site().is_some_and(|path| path.id() == site.id()));
-        assert_eq!(exact.read_key(), bare.read_key());
-        assert!(!exact.is_exact_read());
-    }
-
     /// A state set up by steps before its first point begins at the memory
     /// those steps started from, so a walk back can cross them.
     #[test]
@@ -3185,7 +2887,7 @@ mod tests {
         let point = ProgramPoint::starting_at(&SymbolicMemory::new());
         assert!(point.id().is_some());
         assert!(
-            ProgramPoint::of_memory(&SymbolicMemory::new())
+            ProgramPoint::detached(&crate::kernel::intern_memory(SymbolicMemory::new()))
                 .id()
                 .is_none()
         );
@@ -3271,7 +2973,7 @@ mod tests {
             new_version.indexed_integer_store_bits(),
             Some(&OldMachineTerm::constant(7))
         );
-        let detached = ProgramPoint::at(new_version.shared_memory());
+        let detached = ProgramPoint::detached(new_version.shared_memory());
         assert!(new_version.names_detached_store_read(&detached, &pointer, LoadKind::Int32));
         assert!(!new_version.names_detached_store_read(&detached, &pointer, LoadKind::UInt32));
         assert!(!new_version.names_detached_store_read(
@@ -3312,25 +3014,6 @@ mod tests {
                     ProgramValue::Int32(OldMachineTerm::constant(7)),
                 ));
         assert_eq!(select(&after_external_store), None);
-    }
-
-    #[test]
-    fn int32_through_an_unanchored_pointer_does_not_claim_an_entry_version() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let entry = ExecutionState::new().begin_function_entry_memory();
-        let point = entry.program_point();
-        let slot = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let pointer = Pointer::from_point_read(
-            point.clone().for_legacy_read(),
-            ProgramType::Int32Pointer,
-            &slot,
-        );
-        assert!(matches!(pointer.address().base, AddressBase::Load(_)));
-        assert!(
-            point
-                .ordinary_typed_version(pointer.address(), ProgramType::Int32)
-                .is_none()
-        );
     }
 
     #[test]

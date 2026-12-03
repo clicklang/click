@@ -793,6 +793,27 @@ fn condition_match_key_for_view(
     })
 }
 
+/// Shallow word equality with one opaque match operand and one written
+/// literal. The result gives the match root in either written orientation.
+pub(in crate::kernel) fn literal_machine_match_operand<'a>(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [left, right]: [MachineOperandView<'a>; 2],
+) -> Option<&'a crate::kernel::KernelMatch> {
+    if format.format().bits() != 32 || relation != CompareRelation::Equal {
+        return None;
+    }
+    for (matched, literal) in [(left, right), (right, left)] {
+        if let MachineOperandView::Shared(root) = matched
+            && let KernelTermNode::Match(matched) = root.node()
+            && literal.written_word32().is_some()
+        {
+            return Some(matched);
+        }
+    }
+    None
+}
+
 fn machine_comparison_match_key(
     format: MachineIntegerType,
     relation: CompareRelation,
@@ -4624,7 +4645,7 @@ impl PureFactContext {
             {
                 return None;
             }
-            crate::kernel::memory_history::complete_pointer_read_value(value.provenance(), self)
+            crate::kernel::memory_history::complete_pointer_read_value(value.provenance())
         };
         pointer_checks::complete_match(
             left,
@@ -7671,6 +7692,13 @@ impl PureFactContext {
         if view.overflow().is_some() {
             return self.fast_overflow_decision(view);
         }
+        if let Some((format, relation, operands)) = view.comparison()
+            && literal_machine_match_operand(format, relation, operands).is_some()
+        {
+            // The literal and the opaque match are unchanged by native read
+            // canonicalization. The graph accepts their retained endpoints.
+            return graph().decide_comparison_operands(format, relation, operands);
+        }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             return self
                 .fast_machine_comparison(view, format, relation, operands, graph)
@@ -8833,7 +8861,20 @@ impl PureFactContext {
             crate::kernel::load_variable_fact_census::observe(&proposition);
         }
         let retained = condition.stored_field();
-        let comparison = retained.written_comparison_operands();
+        // An opaque match contributes no variable widths to a comparison.
+        // A literal opposite it has no additions or cast carriers to publish,
+        // and an equality has no unsigned upper bound to project.
+        let comparison = if condition
+            .comparison()
+            .and_then(|(format, relation, operands)| {
+                literal_machine_match_operand(format, relation, operands)
+            })
+            .is_some()
+        {
+            None
+        } else {
+            retained.written_comparison_operands()
+        };
         let matches_written = |field: &StoredConditionTerm| field.matches_written_field(&retained);
         self.check_assumed_condition_widths(&condition, || {
             if let Some((format, relation, operands)) = comparison {
@@ -12091,7 +12132,7 @@ impl ExecutionPureFact {
         let value_equation =
             super::memory_history::store_value_equation_at(&after, &pointer, &value)
                 .map(std::sync::Arc::new);
-        let after_point = crate::kernel::ProgramPoint::viewing(after.shared_memory(), &after);
+        let after_point = after.clone();
         let after = after.memory().clone();
         // A store's fact claims nothing: the store payload is the record.
         // Its value equation stays in the payload, which the readers that

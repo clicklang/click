@@ -156,7 +156,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                     k == at(region(4).entry, j),
                                     p[k] == at(statement(3).statement(0).statement(1).entry, p[j + 1]),
                                     p[j] == at(region(7).entry, tmp),
-                                    at(region(7).entry, p[(j + 1)]) < at(region(7).entry, tmp)
+                                    at(statement(3).statement(0).entry, p[j + 1]) < at(statement(3).statement(0).entry, p[j])
                                 );
                             }
                         }

@@ -223,11 +223,32 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
     step();
     step();
     step();
+    have owner->data[index] == value by { close(); }
+    mark stored_value;
     step();
+    have separate(memory(owner->len), memory(owner->data[index])) by { close(); }
+    have separate(statement(3).footprint, memory(owner->data[index])) by {
+        deduce(separate(memory(owner->len), memory(owner->data[index])));
+    }
+    have owner->data[index] == at(stored_value, owner->data[index]) by {
+        preserve(memory(owner->data[index]), statement(3));
+    }
+    have owner->data[index] == value by { close(); }
     have 0 <= to_integer(index + 1);
     have to_integer(index + 1) < to_integer(owner->cap);
+    mark stored_length;
     step();
     have owner->len == at(region(4).entry, (index + 1));
+    have separate(memory(owner->data[index + 1]), memory(owner->data[index])) by {
+        apply(click::separation::separate_elements(owner->data, index + 1, index));
+    }
+    have separate(statement(4).footprint, memory(owner->data[index])) by {
+        deduce(separate(memory(owner->data[index + 1]), memory(owner->data[index])));
+    }
+    have owner->data[index] == at(stored_length, owner->data[index]) by {
+        preserve(memory(owner->data[index]), statement(4));
+    }
+    have owner->data[index] == value by { close(); }
     step();
     have 0 <= old(owner->len) + 1 by {
         apply(click::integer::int32_increment_lower_bound(old(owner->len), 0, old(owner->cap)));

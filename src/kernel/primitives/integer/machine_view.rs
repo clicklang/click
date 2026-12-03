@@ -664,6 +664,20 @@ impl<'a> MachineCallWords<'a> {
         Some((name, Self::Written(children)))
     }
 
+    pub(crate) fn retained_untyped_mixed_call(
+        &self,
+        index: usize,
+    ) -> Option<&'a super::super::kernel_term::WrittenMixedCall> {
+        let Self::Written(slots) = self else {
+            return None;
+        };
+        let WrittenWordSlot::MixedCall(call) = slots.get(index)? else {
+            return None;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        Some(call)
+    }
+
     pub(crate) fn iter(
         &self,
     ) -> impl ExactSizeIterator<Item = MachineOperandView<'a>> + DoubleEndedIterator + '_ {
@@ -695,7 +709,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 node if let Some(slot) = node.written_word_slot() => return slot.written_leaf(),
                 node if node.written_word_slots().is_some() => return None,
-                _ => root.retained_machine_input()?,
+                _ => root.retained_non_call_input()?,
             },
             Self::Old(written) => written,
         };
@@ -764,10 +778,15 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     Some((name, MachineCallWords::Shared(arguments)))
                 }
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if let Some((name, slots)) = observation.written_call_parts() =>
+                {
+                    Some((name, MachineCallWords::Written(slots)))
+                }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::ImportedScalar(_) => root
-                    .retained_machine_input()
+                    .retained_non_call_input()
                     .or_else(|| root.written_machine_input())
                     .and_then(|word| Self::Old(word).word_call()),
                 _ => None,
@@ -800,7 +819,7 @@ impl<'a> MachineOperandView<'a> {
                 } => return Some((address, object_class.as_ref())),
                 _ => root
                     .written_machine_input()
-                    .or_else(|| root.retained_machine_input())?,
+                    .or_else(|| root.retained_non_call_input())?,
             },
         };
         match native {
@@ -854,24 +873,28 @@ impl<'a> MachineOperandView<'a> {
     }
 
     /// The selected scrutinee alone; equality-premise selection does not need arms.
-    pub(crate) fn match_scrutinee(self) -> Option<std::borrow::Cow<'a, AlgebraicTerm>> {
-        use std::borrow::Cow;
+    pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
         match self {
-            Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => {
-                Some(Cow::Borrowed(scrutinee))
+            Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => Some(scrutinee),
+            Self::Shared(root) if let Some(slot) = root.node().written_word_slot() => {
+                Some(slot.match_scrutinee()?.old_form())
             }
-            Self::Shared(root) => {
-                let KernelTermNode::Match(matched) = root.node() else {
-                    return None;
-                };
-                let PureFunctionArgument::Algebraic(value) = KernelTermExport::default()
-                    .argument(&matched.arguments[0])
-                    .ok()?
-                else {
-                    return None;
-                };
-                Some(Cow::Owned(value))
+            Self::Shared(root) if let KernelTermNode::WrittenMachine(input) = root.node() => root
+                .retained_address_index(input.format())?
+                .match_scrutinee(),
+            Self::Shared(root)
+                if let KernelTermNode::MachineObservationInput { observation, .. } =
+                    root.node() =>
+            {
+                observation.match_scrutinee()
             }
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::Match(matched) => matched.arguments[0].algebraic_native_term(),
+                _ => match root.written_machine_slot().and_then(|value| value.root()) {
+                    Some(producer) => Self::Shared(producer).match_scrutinee(),
+                    None => Self::Old(root.written_machine_input()?).match_scrutinee(),
+                },
+            },
             _ => None,
         }
     }
@@ -933,7 +956,7 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::ApplicationCount(count) => return Some(&count.application),
                 _ => root
                     .written_machine_input()
-                    .or_else(|| root.retained_machine_input())?,
+                    .or_else(|| root.retained_non_call_input())?,
             },
             Self::Old(written) => written,
         };
@@ -988,7 +1011,7 @@ impl<'a> MachineOperandView<'a> {
                 )),
                 node if node.written_word_slots().is_some() => None,
                 _ => root
-                    .retained_machine_input()
+                    .retained_non_call_input()
                     .or_else(|| root.written_machine_input())
                     .and_then(|leaf| Self::Old(leaf).conditional_view()),
             },
@@ -1009,7 +1032,7 @@ impl<'a> MachineOperandView<'a> {
         let Self::Shared(root) = self else {
             return None;
         };
-        root.retained_machine_input()
+        root.retained_non_call_input()
     }
 
     /// Retain the guard as written, including the producer of a native input.
@@ -1124,7 +1147,7 @@ impl<'a> MachineOperandView<'a> {
                 }
                 if let Some(input) = root
                     .written_machine_input()
-                    .or_else(|| root.retained_machine_input())
+                    .or_else(|| root.retained_non_call_input())
                 {
                     Self::Old(input).written_read_point()
                 } else {
@@ -1159,7 +1182,7 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Shared(root) => root
                 .borrowed_read_descriptor()
-                .or_else(|| Self::Old(root.retained_machine_input()?).read_point()),
+                .or_else(|| Self::Old(root.retained_non_call_input()?).read_point()),
             Self::Old(OldMachineTerm::MemoryLoad(point, address, kind)) => {
                 Some((point.point(), address.address(), *kind))
             }

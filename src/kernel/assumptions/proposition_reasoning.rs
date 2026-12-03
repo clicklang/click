@@ -193,6 +193,17 @@ pub(super) fn normalized_contradiction_condition(
         }
     }
 
+    if let Some((format, relation, mut operands)) = condition.producer_view().comparison()
+        && super::literal_machine_match_operand(format, relation, operands).is_some()
+    {
+        // The written literal sorts before the match in the word order.
+        if operands[1].written_word32().is_some() {
+            operands.swap(0, 1);
+        }
+        return Some(StoredConditionTerm::machine_compare_views(
+            format, relation, operands,
+        ));
+    }
     if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
         return Some(match (format, relation) {
             (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {

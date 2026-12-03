@@ -1388,9 +1388,10 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
             Some(PostExecutionTactic::Apply(application.clone()))
         }
         ProofTactic::Have(have) => Some(PostExecutionTactic::Have(have.clone())),
-        ProofTactic::IntroBlock { .. } | ProofTactic::Close | ProofTactic::Finish => {
-            Some(PostExecutionTactic::Leaf(tactic.clone()))
-        }
+        ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT)
+        | ProofTactic::IntroBlock { .. }
+        | ProofTactic::Close
+        | ProofTactic::Finish => Some(PostExecutionTactic::Leaf(tactic.clone())),
         ProofTactic::Both(_) | ProofTactic::All(_) => {
             Some(PostExecutionTactic::Both(tactic.clone()))
         }
@@ -3037,6 +3038,9 @@ fn try_check_structural_function_proof_inner<'a>(
                     // The split's trace and refusals name the `if` itself, so
                     // `--trace-to` a line in one arm finds that arm.
                     .at_source_tactic(*source_index);
+                // A following proof `if` can be the continuing arm of an
+                // earlier return. Keep that continuation in this cursor:
+                // the C branch route would recurse once per finished case.
                 if expanded_execution_if_has_branch_prefix(
                     then_branch,
                     else_branch,
@@ -6028,7 +6032,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     then_branch,
                     else_branch,
                     ensuring.is_none(),
-                ) && expanded_execution_if_steps(then_branch, else_branch).is_none()
+                ) && matches!(continuation.as_ref(), InternalProofNode::Done)
+                    && expanded_execution_if_steps(then_branch, else_branch).is_none()
                     && proof_at_if.frontier_is_execution_branch(condition)?
                 {
                     let (split, record) = proof_at_if.split_focused_execution_branch()?;
@@ -6192,7 +6197,8 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                     if take_then
                         && next.is_at_function_exit()
                         && ensuring.is_none()
-                        && matches!(continuation.as_ref(), InternalProofNode::Done)
+                        && (matches!(continuation.as_ref(), InternalProofNode::Done)
+                            || consumed_leading_steps)
                     {
                         // A completed first case needs only its checked join
                         // record. Run the remaining case in this cursor, then
@@ -6215,6 +6221,14 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                                 owning_source_index,
                             ));
                             proof = advanced;
+                            region = continuation;
+                        }
+                        if !matches!(continuation.as_ref(), InternalProofNode::Done) {
+                            // The source-successor split already advanced the
+                            // C frontier through this arm's entry steps.
+                            if !matches!(region, InternalProofNode::Done) {
+                                return decline();
+                            }
                             region = continuation;
                         }
                         terminal_cases.push((record, owner));
@@ -7687,6 +7701,11 @@ pub(in crate::surface::proof) fn post_exit_execution_tactic_error(
         ProofTactic::StepBind(name) => format!("let {{ result: {name} }} = step()"),
         ProofTactic::StepCall(transport) => transport.to_string(),
         ProofTactic::SmartExecute => "the implicit tail".to_string(),
+        ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT) => {
+            return crate::surface::proof::implicit_solve_scope::checked_only().then(|| {
+                "checked-only verification forbids step_until; write its execution steps explicitly".to_owned()
+            });
+        }
         ProofTactic::ExecuteUntil(point) => format!(
             "step_until({})",
             crate::surface::diagnostics::describe_execution_point(point)

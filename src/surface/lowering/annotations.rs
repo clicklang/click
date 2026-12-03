@@ -3523,6 +3523,10 @@ fn function_contract_summary_with_source(
             crate::kernel::CONTRACT_EXCEPTION,
         )),
     );
+    exceptional_context.contract_exception_type = function_block
+        .signature()
+        .exceptional_type()
+        .map(|exceptional_type| exceptional_type.to_kernel_type());
     for clause in function_block.exceptional_ensures() {
         let Ensure::Proposition(proposition) = clause.ensure() else {
             opaque_contract_supported = false;
@@ -12055,6 +12059,7 @@ fn point_environment(
         call_result_point: Some(selector.clone()),
         contract_result_in_scope: environment.contract_result_in_scope,
         contract_result: environment.contract_result.clone(),
+        contract_exception_type: environment.contract_exception_type,
         checking_definedness: environment.checking_definedness,
     }))
 }

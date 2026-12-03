@@ -1,4 +1,8 @@
 # A do-while exports its rebound resource-model fields
+
+The empty proof arms rejoin before the loop test. The implicit tail must split on
+the read of `p->next` selected before the assignment and replay both successors.
+
 ```c filename=walk.c
 struct Node { struct Node *next; };
 void walk(struct Node *p) {

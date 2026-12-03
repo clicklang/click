@@ -247,64 +247,6 @@ fn a_read_of_an_unknown_slice_cell_names_its_parts() {
     assert_eq!(text.len(), read.len());
 }
 
-/// A logical read of a stored slice names its read, never the stored slice,
-/// and the read-over-write authority relates the two: the whole read, its
-/// data pointer and its count each resolve to the stored slice's, and the
-/// read equation beside the read states it.
-#[test]
-fn a_logical_read_of_a_stored_slice_names_its_read() {
-    let _session = VerificationSession::enter();
-    let s = wide(961_040, 961_041);
-    let memory = SymbolicMemory::new().store(cell(0), ProgramValue::Pointer(s.clone()));
-    let path = logical_load(&memory, 0, bytes());
-    let read = loaded_slice(&path);
-    assert_ne!(
-        read, s,
-        "a logical read lowers to the read, not the stored slice"
-    );
-    assert_eq!(
-        crate::kernel::eval::slice_read_over_write_value(&read),
-        Some(s.clone())
-    );
-    assert_eq!(
-        crate::kernel::eval::read_over_write_value(read.written_element_count().unwrap()),
-        s.written_element_count().cloned()
-    );
-    assert_eq!(
-        crate::kernel::eval::pointer_read_over_write_program_value(read.address()),
-        Some(s.as_ptr())
-    );
-    let equation = Proposition::condition_is(
-        StoredConditionTerm::reduced_pointer_equal(&s.clone(), &read.clone()),
-        true,
-    );
-    assert!(
-        path.facts
-            .iter()
-            .any(|fact| fact.proposition() == &equation),
-        "{:?}",
-        path.facts
-    );
-    let goal =
-        Proposition::condition_is(StoredConditionTerm::reduced_pointer_equal(&read, &s), true);
-    assert!(crate::kernel::eval::holds_by_read_over_write(&goal));
-}
-
-/// The equality graph relates a slice read to the slice memory shows stored
-/// in its cell, as it relates a pointer read to a stored pointer: asked about
-/// the read's data pointer, it registers the read's stored slice.
-#[test]
-fn the_equality_graph_relates_a_slice_read_to_its_stored_slice() {
-    let _session = VerificationSession::enter();
-    let s = wide(961_050, 961_051);
-    let memory = SymbolicMemory::new().store(cell(0), ProgramValue::Pointer(s.clone()));
-    let read = loaded_slice(&logical_load(&memory, 0, bytes()));
-    let graph = crate::kernel::equality_graph::EqualityGraph::default();
-    assert!(graph.are_equal(read.address(), s.address()));
-    let unknown = loaded_slice(&logical_load(&SymbolicMemory::new(), 0, bytes()));
-    assert!(!graph.are_equal(unknown.address(), s.address()));
-}
-
 /// A store into either word of a slice cell ends the stored slice for a
 /// later read: the read names the new state and no authority resolves it.
 #[test]

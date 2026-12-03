@@ -8,18 +8,35 @@ use crate::kernel::binary_node;
 use crate::kernel::{CompareRelation, MachineBinaryOp, MachineIntegerType};
 
 impl Renderer<'_> {
-    pub(super) fn resource_arguments(&mut self, arguments: &[AlgebraicValue]) {
+    pub(super) fn resource_arguments(&mut self, arguments: &ResourceFieldValues) {
         self.push("(");
-        for (index, argument) in arguments.iter().enumerate() {
+        for index in 0..arguments.len() {
             if !self.visit() {
                 break;
             }
             if index > 0 {
                 self.push(", ");
             }
-            self.algebraic_value(argument);
+            self.resource_field(arguments, index);
         }
         self.push(")");
+    }
+
+    pub(super) fn resource_field(&mut self, fields: &ResourceFieldValues, index: usize) {
+        if !self.visit() {
+            return;
+        }
+        self.depth += 1;
+        if let Some(value) = fields.retained_program_slot(index) {
+            self.stored_cvalue(value);
+        } else {
+            match fields.get(index).expect("displayed resource field") {
+                ResourceFieldValue::Program(value) => self.cvalue(value),
+                ResourceFieldValue::Integer(value) => self.integer(value),
+                ResourceFieldValue::Algebraic(value) => self.algebraic(value),
+            }
+        }
+        self.depth -= 1;
     }
 
     pub(super) fn resource_composition(&mut self, context: &crate::kernel::ResourceContext) {

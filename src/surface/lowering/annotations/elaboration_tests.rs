@@ -284,22 +284,25 @@ fn connectives_elaborate_around_each_comparison_and_a_refused_one_carries_its_re
 }
 
 #[test]
-fn a_step_through_an_untyped_pointer_parameter_stays_untyped_for_lowering_to_refuse() {
+fn a_step_through_an_untyped_pointer_parameter_is_refused_with_its_reason() {
     // Elaboration refuses `p - 1` for a `Pointer` `p` from its declared type
-    // alone: the step has no pointee type, so it stays `Untyped` and lowering
-    // reports the refusal where it reaches it.
+    // alone: the step has no pointee type, so it is `Refused` with the reason
+    // lowering reports where it reaches it.
     let declared = Declared {
         binders: vec![],
         c_parameters: vec![("p", ProgramType::Pointer)],
     };
     let step = SyntaxTerm::Subtract(Box::new(c_variable("p")), Box::new(literal("1")));
     let Ok(SurfaceProposition::Comparison { kind, left, .. }) =
-        declared.elaborate_comparison(step.clone(), ComparisonOperator::Equal, c_variable("p"))
+        declared.elaborate_comparison(step, ComparisonOperator::Equal, c_variable("p"))
     else {
         panic!("a pointer comparison elaborates to a comparison");
     };
     assert_eq!(kind, ComparisonKind::Native);
-    assert_eq!(left, SurfaceTerm::Untyped(step));
+    let SurfaceTerm::Refused { message } = left else {
+        panic!("the untyped pointer step is refused: {left:?}");
+    };
+    assert!(message.contains("has no pointee type"), "{message}");
 }
 
 #[test]
@@ -892,6 +895,50 @@ fn a_cast_of_a_native_operand_casts_its_typed_operand() {
             integer_mode: Default::default(),
         }
     );
+}
+
+#[test]
+fn a_range_fold_ending_at_a_uint64_cast_ranges_over_uint64() {
+    // `(0..(uint64)x).fold(0, |acc, k| acc)`, as an unfolded call
+    // `total(lo, hi + 1u64)` gives it: the cast endpoint has the type it
+    // names, so the fold is typed and ranges over `uint64`.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("x", ProgramType::Int32)],
+    };
+    let end = SyntaxTerm::CUnary {
+        operand: Box::new(c_variable("x")),
+        lowered: ProgramExpression::Cast {
+            expression: Box::new(ProgramExpression::Variable("x".into())),
+            target_type: ProgramType::UInt64,
+            integer_mode: Default::default(),
+            pointee_struct: None,
+            pointee_struct_size: None,
+            pointee_volatile: false,
+            pointee_constant: false,
+            explicit_qualification: false,
+        },
+    };
+    let fold = SyntaxTerm::RangeFold {
+        start: Box::new(literal("0")),
+        end: Box::new(end),
+        initial: Box::new(literal("0")),
+        accumulator: "acc".into(),
+        item: "k".into(),
+        body: Box::new(binder("acc")),
+    };
+    let surface = declared.run(|elaborator, typing| elaborator.integer_surface_term(fold, typing));
+    let SurfaceTerm::RangeFold { index, end, .. } = surface else {
+        panic!("the fold elaborates to a range fold, not {surface:?}");
+    };
+    assert_eq!(index, crate::surface::typed_surface::RangeFoldIndex::UInt64);
+    assert!(matches!(
+        *end,
+        SurfaceTerm::Cast {
+            target_type: ProgramType::UInt64,
+            ..
+        }
+    ));
 }
 
 #[test]

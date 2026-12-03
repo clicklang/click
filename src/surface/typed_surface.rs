@@ -198,6 +198,9 @@ pub(crate) enum SurfaceTerm {
     },
     /// `to_nat(operand)`: the natural number of an Integer operand.
     ToNat { operand: Box<SurfaceTerm> },
+    /// `to_integer(operand)` of a natural number: the Integer of its
+    /// algebraic `Nat` operand.
+    NatToInteger { operand: Box<SurfaceTerm> },
     /// `let name = value in body` of an algebraic body: the value an
     /// Integer, an algebraic value or a native value, as lowering classifies
     /// it, and the body elaborated with `name` at the value's type where it
@@ -392,6 +395,9 @@ pub(crate) enum SurfaceTerm {
     /// A term elaboration has not typed yet; lowering reads it the old way,
     /// as the surrounding typed node says.
     Untyped(SyntaxTerm),
+    /// A term elaboration refused, with the reason; lowering reports it
+    /// where it reaches the term.
+    Refused { message: String },
 }
 
 /// An arm of a typed `match`: the variant it matches, the names it binds
@@ -1764,6 +1770,12 @@ where
         | (
             T::ToNat { operand },
             T::ToNat {
+                operand: context_operand,
+            },
+        )
+        | (
+            T::NatToInteger { operand },
+            T::NatToInteger {
                 operand: context_operand,
             },
         )

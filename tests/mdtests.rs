@@ -43,7 +43,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "an_interface_resource_argument_reads_through_a_model_pointer.md",
         UNFOLD_POINTER_READ,
     ),
-    ("do_while_rebinds_exit_resources.md", UNFOLD_POINTER_READ),
 ];
 
 /// Mdtests the ten-minute gate leaves to the nightly run

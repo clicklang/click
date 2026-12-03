@@ -358,8 +358,10 @@ pub(super) fn pointer_definition(pointer: &Address) -> Option<OldMachineTerm> {
             crate::kernel::OffsetView::Constant(0)
         )
         .then(|| {
+            // Named by the version of the whole pointer cell at the read's
+            // point, as the pointer's own read is.
             crate::kernel::KernelMemoryRead::at(
-                crate::kernel::ProgramPoint::viewing(&read.defining_memory, &read.point),
+                read.point.pointer_read_point(&read.defining_address),
                 &read.defining_address,
             )
             .written_scalar(crate::kernel::LoadKind::Int32)
