@@ -731,6 +731,60 @@ impl ArrayBlockVersions {
     }
 }
 
+/// The session's path graph: every node a path reached in the current
+/// verification session, owned here until the session ends or a reusable
+/// session restores an earlier capture (`design/point-named-reads.md`,
+/// "Step 4: the path-graph context"). Nodes are registered when built; the
+/// table is the owner terms will reach their point's node through by id.
+pub(in crate::kernel) mod session_nodes {
+    use super::PointNode;
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    /// The nodes in the order they were built.
+    #[derive(Clone, Default)]
+    pub(in crate::kernel) struct PointNodes(Vec<Arc<PointNode>>);
+
+    impl Drop for PointNodes {
+        /// Newest first: each node then releases only itself, since every
+        /// predecessor is still held by an older entry.
+        fn drop(&mut self) {
+            while self.0.pop().is_some() {}
+        }
+    }
+
+    thread_local! {
+        static NODES: RefCell<PointNodes> = RefCell::new(PointNodes::default());
+    }
+
+    pub(super) fn register(node: &Arc<PointNode>) {
+        NODES.with(|nodes| nodes.borrow_mut().0.push(node.clone()));
+    }
+
+    /// Empties the table for a fresh session.
+    pub(in crate::kernel) fn clear() {
+        let released = NODES.with(|nodes| std::mem::take(&mut *nodes.borrow_mut()));
+        drop(released);
+    }
+
+    /// The table as it stands, for a session capture: one handle per node.
+    pub(in crate::kernel) fn capture() -> PointNodes {
+        NODES.with(|nodes| nodes.borrow().clone())
+    }
+
+    /// Reinstalls a capture; nodes built since are released.
+    pub(in crate::kernel) fn restore(captured: &PointNodes) {
+        let released =
+            NODES.with(|nodes| std::mem::replace(&mut *nodes.borrow_mut(), captured.clone()));
+        drop(released);
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn len() -> usize {
+        NODES.with(|nodes| nodes.borrow().0.len())
+    }
+}
+
 impl Drop for PointNode {
     /// A long path is a long chain; dropping it one link at a time keeps the
     /// stack flat however many transitions the path made.
@@ -1065,37 +1119,36 @@ impl PathLink {
                 memory: anchor.shared_memory().clone(),
             })
         });
-        Self(
-            Some(Arc::new_cyclic(|joined| PointNode {
-                id,
-                touch_index: {
-                    let touch = touches::Touch::at(joined, path_depth(&predecessors));
-                    // An arm without a recorded view restarts history.
-                    match points
-                        .iter()
-                        .map(ProgramPoint::recorded_touch_index)
-                        .collect::<Option<Vec<_>>>()
-                    {
-                        Some(arms) => touches::TouchIndex::joining(&arms, &touch),
-                        None => touches::TouchIndex::starting(&touch),
-                    }
-                },
-                depth: path_depth(&predecessors),
-                function_entry: false,
-                call_effect: false,
-                memory,
-                steps: None,
-                predecessors,
-                split: split.filter(|point| point.0.is_some()).cloned(),
-                point_read_index,
-                external_read_start,
-                array_version_after_call: None,
-                array_block_versions: ArrayBlockVersions::joining(points, joined),
-                external_entry_writes: ExternalEntryWrites::joining(points),
-                point_writes: None,
-            })),
-            IndexedView::Recorded,
-        )
+        let node = Arc::new_cyclic(|joined| PointNode {
+            id,
+            touch_index: {
+                let touch = touches::Touch::at(joined, path_depth(&predecessors));
+                // An arm without a recorded view restarts history.
+                match points
+                    .iter()
+                    .map(ProgramPoint::recorded_touch_index)
+                    .collect::<Option<Vec<_>>>()
+                {
+                    Some(arms) => touches::TouchIndex::joining(&arms, &touch),
+                    None => touches::TouchIndex::starting(&touch),
+                }
+            },
+            depth: path_depth(&predecessors),
+            function_entry: false,
+            call_effect: false,
+            memory,
+            steps: None,
+            predecessors,
+            split: split.filter(|point| point.0.is_some()).cloned(),
+            point_read_index,
+            external_read_start,
+            array_version_after_call: None,
+            array_block_versions: ArrayBlockVersions::joining(points, joined),
+            external_entry_writes: ExternalEntryWrites::joining(points),
+            point_writes: None,
+        });
+        session_nodes::register(&node);
+        Self(Some(node), IndexedView::Recorded)
     }
 
     fn reached_from(
@@ -1169,6 +1222,7 @@ impl PathLink {
                 point_writes,
             }
         });
+        session_nodes::register(&node);
         super::record_memory_occurrence(&node.memory, &node);
         Self(Some(node), IndexedView::Recorded)
     }
