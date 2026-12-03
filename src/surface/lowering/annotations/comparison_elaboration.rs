@@ -822,6 +822,14 @@ impl AnnotationLowerer<'_> {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
             }
+            SurfaceTerm::StateField {
+                base,
+                read,
+                offset_bytes,
+            } => {
+                let pointer = self.lower_surface_native(base, environment)?;
+                self.program_point_field_read(pointer, read, *offset_bytes, environment)
+            }
             SurfaceTerm::Exact { operand, place } => {
                 let read = self.lower_surface_native(operand, environment)?;
                 super::exact_memory_read(read, place)
@@ -1627,6 +1635,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::NativeMatch { .. }
             | SurfaceTerm::NativeRangeFold { .. }
             | SurfaceTerm::Exact { .. }
+            | SurfaceTerm::StateField { .. }
             | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::NativeIf { .. }
@@ -2890,6 +2899,48 @@ impl Elaborator<'_> {
             let SyntaxTerm::Field { lowered, .. } = term else {
                 unreachable!("matched above");
             };
+            return SurfaceTerm::Field { read: lowered };
+        }
+        // Any other field read, as lowering reads it: one through a state
+        // reference or `result` reads the field from its typed base; one of
+        // a C value with no fields is refused; any other is the read the
+        // front end resolved. A read through a region's parameter or
+        // result is an access path lowering reads from the execution, and
+        // is not typed here yet.
+        if region_parameter_read(&term).is_none()
+            && region_result_read(&term).is_none()
+            && let SyntaxTerm::Field {
+                base,
+                field,
+                lowered,
+                offset_bytes,
+                ..
+            } = term
+        {
+            if contract_expression_has_explicit_program_result_reference(&base)
+                || matches!(
+                    base.as_ref(),
+                    SyntaxTerm::Old(_) | SyntaxTerm::At { .. } | SyntaxTerm::Exact(_)
+                )
+            {
+                return SurfaceTerm::StateField {
+                    base: Box::new(self.native_surface_term(*base, typing)),
+                    read: lowered,
+                    offset_bytes,
+                };
+            }
+            if let Some(ClickType::Program(interface_type)) =
+                self.contract_expression_click_type(&base, typing)
+                && !interface_type.is_pointer()
+            {
+                return SurfaceTerm::Refused {
+                    message: format!(
+                        "cannot read field `{field}` of `{}`: `{}` has no fields",
+                        diagnostics::describe_contract_expression(&base),
+                        describe_interface_type(interface_type),
+                    ),
+                };
+            }
             return SurfaceTerm::Field { read: lowered };
         }
         if let SyntaxTerm::Index(base, _) = &term

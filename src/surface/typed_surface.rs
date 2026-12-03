@@ -332,6 +332,15 @@ pub(crate) enum SurfaceTerm {
     /// `base.field` or `base->field` of a C object the base points to or
     /// names: the read the front end resolved, which has the field's type.
     Field { read: super::ProgramExpression },
+    /// `base.field` or `base->field` where the base reads another state
+    /// (`old`, `at`, `exact`) or the call's `result`: the field at
+    /// `offset_bytes` from the typed base, read as the front end's `read`
+    /// resolved it.
+    StateField {
+        base: Box<SurfaceTerm>,
+        read: super::ProgramExpression,
+        offset_bytes: crate::kernel::LayoutOffset,
+    },
     /// The Integer application of a Click function, at the definition
     /// elaboration instantiated for this call: an Integer parameter's
     /// argument is typed, any other's stays as written.
@@ -1808,6 +1817,13 @@ where
             T::Old { operand },
             T::Old {
                 operand: context_operand,
+            },
+        )
+        | (
+            T::StateField { base: operand, .. },
+            T::StateField {
+                base: context_operand,
+                ..
             },
         )
         | (
