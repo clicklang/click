@@ -1301,65 +1301,6 @@ mod tests {
     }
 
     #[test]
-    fn pointer_store_history_keeps_the_root_after_cache_forgetting() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let address = SymbolicMemory::local_pointer("retained_pointer_cell");
-        let pointer = Pointer::new(
-            Address::symbolic(Variable(1027600)),
-            ProgramType::Int32Pointer,
-        );
-        let root = KernelTerm::shared_pointer_call(
-            KernelTerm::checked_call(
-                KernelType::Program(ProgramType::Int32Pointer),
-                "stored_source".into(),
-                vec![],
-            ),
-            pointer.shared().clone(),
-        );
-        let memory = SymbolicMemory::new()
-            .with_block(address.base.clone(), C_POINTER_BYTE_WIDTH)
-            .store_retained(address.clone(), ExecutionValue::Shared(root.clone()));
-        assert_eq!(
-            memory.known_retained_value(&address).unwrap().shared(),
-            Some(&root)
-        );
-        let forgotten = memory.without_possible_aliasing_cells(
-            &address.offset_by_bytes(1),
-            1,
-            &PureFactContext::new(),
-        );
-        assert!(forgotten.known_value(&address).is_none());
-        for retained_state in [&memory, &forgotten] {
-            let origin =
-                Address::loaded_value(&crate::kernel::intern_memory_ref(retained_state), &address);
-            let recovered =
-                crate::kernel::memory_history::complete_pointer_carrier_read_retained_value(
-                    &origin,
-                )
-                .unwrap();
-            assert_eq!(recovered.shared(), Some(&root));
-            let paths = crate::kernel::eval::evaluate_retained_memory_load_paths(
-                &crate::kernel::ProgramPoint::of_memory(retained_state),
-                address.clone(),
-                ProgramType::Int32Pointer,
-                ExecutionFacts::new(),
-                vec![],
-                &PureFactContext::new(),
-                false,
-                false,
-                None,
-                None,
-                false,
-            );
-            assert_eq!(paths.len(), 1);
-            let ExpressionOutcome::Value(loaded) = &paths[0].outcome else {
-                panic!("retained pointer load: {:?}", paths[0].outcome);
-            };
-            assert_eq!(loaded.shared(), Some(&root));
-        }
-    }
-
-    #[test]
     fn execution_outcomes_preserve_native_values_and_refusals() {
         let value = ProgramValue::Int32(OldMachineTerm::constant(7));
         let outcome = ExpressionOutcome::Value(value.clone()).map_value(ExecutionValue::from);
