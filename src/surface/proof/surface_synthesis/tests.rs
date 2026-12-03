@@ -6784,6 +6784,51 @@ fn retained_unsized_word_calls_raise_without_building_the_native_call() {
 }
 
 #[test]
+fn retained_pure_call_observations_raise_the_written_slots() {
+    use crate::kernel::{KernelTermExport, SharedMachineIntegerTerm};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let x = Variable(997_622);
+    let y = Variable(997_623);
+    let written = OldMachineTerm::PureFunctionApplication {
+        name: "f".into(),
+        arguments: vec![OldMachineTerm::PureFunctionApplication {
+            name: "g".into(),
+            arguments: vec![OldMachineTerm::var(x), OldMachineTerm::var(y)],
+        }],
+    };
+    let format = MachineIntegerType::Int32;
+    let root = crate::kernel::KernelTerm::machine_observation_leaf(
+        format,
+        SharedMachineIntegerTerm::intern(format, written.clone()),
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let (name, words) = MachineOperandView::Shared(&root).word_call().unwrap();
+    assert_eq!(name, "f");
+    let (format, nested, children) = words.nested_call(0).unwrap();
+    assert_eq!((format, nested, children.len()), (None, "g", 2));
+    let (format, selected) = children.argument(0).unwrap();
+    assert_eq!(format, None);
+    assert_eq!(selected.variable(), Some(&x));
+    assert!(!root.node().written_call_has_native_output());
+
+    let raised = raise_kernel_term(
+        &root,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &BTreeMap::from([(x, SurfaceBinder::from("x")), (y, SurfaceBinder::from("y"))]),
+    )
+    .unwrap();
+    assert_eq!(
+        diagnostics::describe_contract_expression(&raised),
+        "f(g(x, y))"
+    );
+    assert!(!root.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelTermExport::machine(&root).unwrap(), written);
+}
+
+#[test]
 fn pure_machine_layout_calls_raise_to_the_written_query() {
     let _session = crate::kernel::VerificationSession::enter();
     let parameter = crate::kernel::TypeParameterName::intern("T");

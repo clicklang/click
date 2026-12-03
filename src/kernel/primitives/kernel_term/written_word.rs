@@ -336,10 +336,18 @@ impl KernelTermNode {
 
     #[cfg(test)]
     pub(crate) fn written_call_has_native_output(&self) -> bool {
+        if let Self::MachineObservationInput { observation, .. } = self {
+            return matches!(observation.written_call_slot(), Some(WrittenWordSlot::Call(call)) if call.native.get().is_some());
+        }
         matches!(self.written_word_input(), Some(WrittenWordInput::Call(call)) if call.native.get().is_some())
     }
 
     pub(crate) fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
+        if let Self::MachineObservationInput { observation, .. } = self
+            && let Some(WrittenWordSlot::Call(call)) = observation.written_call_slot()
+        {
+            return Some(call.parts());
+        }
         self.written_word_input()?.call()
     }
 }

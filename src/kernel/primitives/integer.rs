@@ -1500,6 +1500,18 @@ impl SharedMachineIntegerTerm {
         }
     }
 
+    pub(super) fn written_call_slot(&self) -> Option<&WrittenWordSlot> {
+        match &self.0.operand {
+            MachineIntegerOperand::Written(value)
+            | MachineIntegerOperand::ExactWritten { value, .. }
+                if matches!(value.as_ref(), WrittenWordSlot::Call(_)) =>
+            {
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+
     /// A stored Integer or a raising consumer needs the producer's declared
     /// address and written point. Numeric queries can keep the existing root.
     pub(crate) fn written_root(&self) -> Option<&KernelTerm> {
