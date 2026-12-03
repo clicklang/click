@@ -1133,14 +1133,15 @@ mod tests {
             )
             .unwrap()
             .into_term();
+            let constructor = Box::new(ProgramExpression::EnumConstruct {
+                enum_type: TypeParameterName::of(&schema.algebraic_type),
+                variant: "Arm".into(),
+                fields: vec![ProgramExpression::value(ExecutionValue::Shared(
+                    field.clone(),
+                ))],
+            });
             let expression = ProgramExpression::EnumField {
-                value: Box::new(ProgramExpression::EnumConstruct {
-                    enum_type: TypeParameterName::of(&schema.algebraic_type),
-                    variant: "Arm".into(),
-                    fields: vec![ProgramExpression::value(ExecutionValue::Shared(
-                        field.clone(),
-                    ))],
-                }),
+                value: constructor.clone(),
                 variant: "Arm".into(),
                 index: 0,
             };
@@ -1161,6 +1162,25 @@ mod tests {
                 };
                 assert_eq!(value.program_type(), program_type);
                 assert_eq!(value.shared(), Some(&field));
+                let algebraic_outputs = KernelTermExport::algebraic_export_count();
+                for (variant, expected) in [("Arm", true), ("Other", false)] {
+                    let paths = evaluate(&ProgramExpression::EnumIs {
+                        value: constructor.clone(),
+                        variant: variant.into(),
+                    });
+                    assert_eq!(paths.len(), 1);
+                    assert_eq!(
+                        paths[0]
+                            .outcome
+                            .clone()
+                            .map_value(ExecutionValue::into_native),
+                        ExpressionOutcome::Value(ProgramValue::bool_constant(expected)),
+                    );
+                }
+                assert_eq!(
+                    KernelTermExport::algebraic_export_count(),
+                    algebraic_outputs
+                );
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
