@@ -13,6 +13,7 @@ enum Binary {
     CShift(Op),
     Narrow(MachineIntegerType, Op),
     Comparison(ComparisonOperator),
+    SliceFromRawParts,
 }
 
 pub(in crate::kernel) fn evaluate_expression_value_paths(
@@ -315,6 +316,9 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         narrow
     } else {
         match expression {
+            ProgramExpression::SliceFromRawParts { data, count } => {
+                (Binary::SliceFromRawParts, data, count)
+            }
             ProgramExpression::ShiftLeft(left, right) => {
                 (Binary::CShift(Op::ShiftLeft), left, right)
             }
@@ -443,6 +447,14 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 });
                 continue;
             };
+            if let Binary::SliceFromRawParts = operation {
+                paths.push(ExecutionValuePath {
+                    outcome: slice_from_raw_parts(&left_value, right_value),
+                    facts,
+                    obligations,
+                });
+                continue;
+            }
             if let Binary::CShift(op) = operation {
                 let operands = left_value.machine().zip(right_value.machine()).and_then(
                     |((left_format, left), (right_format, right))| {
@@ -874,6 +886,37 @@ pub(super) fn freed_expression_value_pointer_use(
     value
         .native_payload()
         .and_then(|native| freed_pointer_use(state, native, assumptions))
+}
+
+fn slice_from_raw_parts(
+    data: &ExecutionValue,
+    count: ExecutionValue,
+) -> ExpressionOutcome<ExecutionValue> {
+    let Some(pointer) = data.shared_pointer() else {
+        return ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
+    };
+    if pointer.element_count_operand().is_some() {
+        return ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
+            operation: "`slice::from_raw_parts`",
+        });
+    }
+    if SliceElement::of_thin_pointer_type(pointer.node().program_type).is_none()
+        || count.program_type() != ProgramType::UInt64
+    {
+        return ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
+    }
+    if let Some(count) = count.shared()
+        && !count.requires_native_argument_input()
+    {
+        return ExpressionOutcome::Value(
+            KernelTerm::shared_pointer_value(pointer.with_element_count(count.clone())).into(),
+        );
+    }
+    crate::kernel::spec::slice_from_raw_parts_outcome(
+        data.clone().into_native(),
+        count.into_native(),
+    )
+    .map_value(ExecutionValue::retain_formed_pointer)
 }
 
 fn refuse_freed_pointer(
