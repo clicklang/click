@@ -223,3 +223,66 @@ fn loop_test_retires_aggregate_storage_on_true_and_false_outcomes() {
         "each decision forks the original state"
     );
 }
+
+#[test]
+fn if_and_loop_tests_keep_symbolic_match_guards_retained() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
+
+    let _session = VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_037)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let condition = ProgramExpression::value(ExecutionValue::Shared(matched));
+    let branch = |value| ProgramStatement::Return(ProgramExpression::value(int32(value)));
+    let statements = [
+        crate::kernel::program_if(condition.clone(), branch(1), branch(0)),
+        ProgramStatement::LoopTest {
+            condition,
+            aggregate_steps: vec![],
+        },
+    ];
+    let before = (
+        KernelTermExport::machine_export_count(),
+        KernelMatch::scalar_output_count(),
+    );
+    for statement in statements {
+        let paths = execute_execution_statement_paths(
+            &ExecutionState::new(),
+            &statement,
+            &PureFactContext::new(),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+            &mut ExecutionBudget::for_new_execution(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 2);
+        for truth in [false, true] {
+            assert!(paths.iter().any(|path| match &path.outcome {
+                StatementOutcome::Normal(_) => truth,
+                StatementOutcome::LoopTestFalse(_) => !truth,
+                StatementOutcome::Return { value, .. } =>
+                    value.matches_native(&int32(u32::from(truth))),
+                _ => false,
+            }));
+        }
+    }
+    assert_eq!(
+        (
+            KernelTermExport::machine_export_count(),
+            KernelMatch::scalar_output_count(),
+        ),
+        before
+    );
+}

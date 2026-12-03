@@ -5616,17 +5616,21 @@ fn execute_execution_statement_leaf_paths(
         ProgramStatement::If { condition, .. } | ProgramStatement::LoopTest { condition, .. } => {
             let mut paths = Vec::new();
             for condition_path in
-                evaluate_program_condition_paths(state, condition, assumptions, budget)?
+                evaluate_retained_condition_paths(state, condition, assumptions, budget)?
             {
-                let ExpressionPath {
+                let ExecutionValuePath {
                     outcome,
                     facts,
                     obligations,
                 } = condition_path;
                 match outcome {
                     ExpressionOutcome::Value(value) => {
-                        let truthiness_paths =
-                            program_truthiness_paths(value, facts, obligations, assumptions);
+                        let truthiness_paths = retained_program_truthiness_paths(
+                            value,
+                            facts,
+                            obligations,
+                            assumptions,
+                        );
                         for mut truthiness_path in truthiness_paths {
                             let path_assumptions = assumptions_with_path_context(
                                 assumptions,
