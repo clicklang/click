@@ -2947,14 +2947,31 @@ fn evaluate_program_enum_is_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     let mut paths = Vec::new();
-    for path in evaluate_program_expression_paths(state, value, assumptions, budget)? {
+    for path in evaluate_expression_value_paths(state, value, assumptions, budget)? {
         let ExpressionPath {
             outcome,
             facts,
             obligations,
         } = path;
-        let term = match outcome {
-            ExpressionOutcome::Value(ProgramValue::Parameter(term))
+        if let ExpressionOutcome::Value(value) = &outcome
+            && value.shared().is_some()
+            && let Some(root) = value.algebraic()
+            && let KernelTermNode::Constructor(constructor) = root.node()
+            && !constructor.algebraic_type.rigid
+        {
+            paths.push(ExpressionPath {
+                outcome: ExpressionOutcome::Value(ProgramValue::bool_constant(
+                    constructor.variant == variant,
+                )),
+                facts,
+                obligations,
+            });
+            continue;
+        }
+        let term = match outcome.map_value(|value| {
+            matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.into_native())
+        }) {
+            ExpressionOutcome::Value(Some(ProgramValue::Parameter(term)))
                 if !term.algebraic_type.rigid =>
             {
                 term
@@ -2967,9 +2984,9 @@ fn evaluate_program_enum_is_paths(
                 });
                 continue;
             }
-            outcome => {
+            error => {
                 paths.push(ExpressionPath {
-                    outcome,
+                    outcome: error.map_value(|_| unreachable!("value outcomes were handled")),
                     facts,
                     obligations,
                 });
