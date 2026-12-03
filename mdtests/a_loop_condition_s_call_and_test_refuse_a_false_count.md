@@ -55,19 +55,55 @@ unsigned count(int n) {
                     }
                 }
                 have left == at(statement(2).call(take, 0).entry, left) - 1 by close();
+                have at(statement(2).call(take, 0).entry, left) > 0 by close();
+                have left >= 0 by close();
             } else {
+                have at(statement(2).call(take, 0).entry, left) == 0 by {
+                    if at(statement(2).call(take, 0).entry, left) == 0 {
+                        close();
+                    } else {
+                        have statement(2).call(take, 0).result == 1 by close();
+                        have statement(2).call(take, 0).result != 1 by close();
+                        close();
+                    }
+                }
+                have left == 0 by close();
+                have left >= 0 by close();
+            }
+            have left >= 0 by close();
+            have statement(2).call(take, 0).result != 0 implies
+                to_integer(at(statement(2).call(take, 0).entry, c) + 1u32)
+                    + to_integer(left) == to_integer(n) by {
+                intro() {
+                    have at(statement(2).call(take, 0).entry, left) != 0 by {
+                        if at(statement(2).call(take, 0).entry, left) == 0 {
+                            have statement(2).call(take, 0).result == 0 by close();
+                            close();
+                        } else {
+                            close();
+                        }
+                    }
+                    have at(statement(2).call(take, 0).entry, left) > 0 by close();
+                    have left == at(statement(2).call(take, 0).entry, left) - 1 by close();
+                    close();
+                }
             }
         }
-    }
-    have at(statement(2).call(take, 0).entry, left) == 0 by {
-        if at(statement(2).call(take, 0).entry, left) == 0 {
-            close();
-        } else {
-            have statement(2).call(take, 0).result == 1 by close();
-            have statement(2).call(take, 0).result != 1 by close();
-            close();
+        otherwise {
+            have at(statement(2).call(take, 0).entry, left) == 0 by {
+                if at(statement(2).call(take, 0).entry, left) == 0 {
+                    close();
+                } else {
+                    have statement(2).call(take, 0).result == 1 by close();
+                    have statement(2).call(take, 0).result != 1 by close();
+                    close();
+                }
+            }
+            have left == 0 by close();
+            have to_integer(c) == to_integer(n) by close();
         }
     }
+    have to_integer(c) == to_integer(n) by close();
     have at(loop(0).test().entry, left) == 0 by close();
 }
 ```

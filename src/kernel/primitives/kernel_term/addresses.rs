@@ -399,7 +399,7 @@ impl SharedAddress {
             && matches!(self.offset().node(), KernelAddressOffset::Constant(0))
     }
 
-    pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
+    pub(crate) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
         if matches!(self.offset().node(), KernelAddressOffset::Constant(0))
             && let AddressBase::PureFunctionApplication(application) = self.atom()
         {
