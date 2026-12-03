@@ -2900,21 +2900,16 @@ fn collect_proposition_algebraic_terms(
         }
         Proposition::ConditionIs(stored, _)
             if let Some((
-                MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                CompareRelation::Equal,
+                BitvectorComparisonOp::Compare(
+                    MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    CompareRelation::Equal,
+                ),
                 operands,
-            )) = stored.producer_view().comparison() =>
+            )) = stored.producer_view().root().machine_predicate_roots() =>
         {
             for operand in operands {
-                let operand = match operand {
-                    MachineOperandView::Shared(root) => root
-                        .retained_machine_input()
-                        .or_else(|| root.written_machine_input())
-                        .map_or(operand, MachineOperandView::Old),
-                    other => other,
-                };
-                if let Some(scrutinee) = operand.match_scrutinee() {
-                    collect_algebraic_term_roots(&scrutinee, terms);
+                if let Some(scrutinee) = MachineOperandView::Shared(operand).match_scrutinee() {
+                    collect_algebraic_term_roots(scrutinee, terms);
                 }
             }
         }
@@ -2932,11 +2927,11 @@ fn collect_proposition_algebraic_terms(
                         machine.ty(),
                         MachineIntegerType::Int32 | MachineIntegerType::UInt32
                     )
-                    && let Some(scrutinee) = machine.operand_view().match_scrutinee()
+                    && let Some(scrutinee) = machine.match_scrutinee()
                 {
                     // Shared word comparisons use Integer observations. Keep
                     // the native equality's existing scrutinee selection.
-                    collect_algebraic_term_roots(&scrutinee, terms);
+                    collect_algebraic_term_roots(scrutinee, terms);
                 }
             }
         }
@@ -5294,6 +5289,21 @@ mod retained_match_root_tests {
             &mut actual,
         );
         assert_eq!(actual, expected);
+
+        let format = MachineIntegerType::Int32;
+        let root = KernelTerm::owned_written_machine_operand(format, native);
+        let slot = root.node().written_word_slot().expect("written match slot");
+        let guard = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            [root.clone(), KernelTerm::int32_literal(1)],
+        ))
+        .unwrap();
+        assert!(!slot.match_has_native_output());
+        actual.clear();
+        collect_proposition_algebraic_terms(&Proposition::condition_is(guard, true), &mut actual);
+        assert_eq!(actual, expected);
+        assert!(!slot.match_has_native_output());
 
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),

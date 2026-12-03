@@ -873,24 +873,28 @@ impl<'a> MachineOperandView<'a> {
     }
 
     /// The selected scrutinee alone; equality-premise selection does not need arms.
-    pub(crate) fn match_scrutinee(self) -> Option<std::borrow::Cow<'a, AlgebraicTerm>> {
-        use std::borrow::Cow;
+    pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
         match self {
-            Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => {
-                Some(Cow::Borrowed(scrutinee))
+            Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => Some(scrutinee),
+            Self::Shared(root) if let Some(slot) = root.node().written_word_slot() => {
+                Some(slot.match_scrutinee()?.old_form())
             }
-            Self::Shared(root) => {
-                let KernelTermNode::Match(matched) = root.node() else {
-                    return None;
-                };
-                let PureFunctionArgument::Algebraic(value) = KernelTermExport::default()
-                    .argument(&matched.arguments[0])
-                    .ok()?
-                else {
-                    return None;
-                };
-                Some(Cow::Owned(value))
+            Self::Shared(root) if let KernelTermNode::WrittenMachine(input) = root.node() => root
+                .retained_address_index(input.format())?
+                .match_scrutinee(),
+            Self::Shared(root)
+                if let KernelTermNode::MachineObservationInput { observation, .. } =
+                    root.node() =>
+            {
+                observation.match_scrutinee()
             }
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::Match(matched) => matched.arguments[0].algebraic_native_term(),
+                _ => match root.written_machine_slot().and_then(|value| value.root()) {
+                    Some(producer) => Self::Shared(producer).match_scrutinee(),
+                    None => Self::Old(root.written_machine_input()?).match_scrutinee(),
+                },
+            },
             _ => None,
         }
     }

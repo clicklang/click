@@ -1540,6 +1540,28 @@ impl SharedMachineIntegerTerm {
         Some(call.parts())
     }
 
+    pub(crate) fn match_scrutinee(&self) -> Option<&AlgebraicTerm> {
+        match &self.0.operand {
+            MachineIntegerOperand::Written(slot)
+            | MachineIntegerOperand::ExactWritten { value: slot, .. } => {
+                Some(slot.match_scrutinee()?.old_form())
+            }
+            MachineIntegerOperand::Shared { term, .. } => {
+                MachineOperandView::Shared(term).match_scrutinee()
+            }
+            MachineIntegerOperand::ExactShared { producer, .. } => producer.match_scrutinee(),
+            MachineIntegerOperand::Selected {
+                identity: Some(identity),
+                ..
+            } => identity.match_scrutinee(),
+            MachineIntegerOperand::Selected {
+                producer: WrittenObservation::Root(root),
+                ..
+            } => MachineOperandView::Shared(root).match_scrutinee(),
+            _ => None,
+        }
+    }
+
     /// A stored Integer or a raising consumer needs the producer's declared
     /// address and written point. Numeric queries can keep the existing root.
     pub(crate) fn written_root(&self) -> Option<&KernelTerm> {
