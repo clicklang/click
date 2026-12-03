@@ -10212,10 +10212,13 @@ mod tests {
             address.clone(),
             ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
         );
+        // Each read is made at a point on a path, where the touch index
+        // names the step that last changed its cell.
         let read = |memory: SymbolicMemory, address: &Address, variable, width| {
             record_load_access_width(&memory, address, width);
             let value = Address::symbolic(Variable(variable));
-            empty.register_pointer_read(&value, &intern_memory(memory), address);
+            let state = crate::kernel::ExecutionState::new().with_memory(memory);
+            empty.register_pointer_read_at(&value, &state.program_point(), address);
             value
         };
         let value = read(memory.clone(), &address, 99_103, 8);

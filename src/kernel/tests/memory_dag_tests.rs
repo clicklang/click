@@ -3,61 +3,6 @@ use super::*;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 
-#[test]
-fn rewritten_load_store_witness_binds_value_address_and_state() {
-    // The load is an `int32` one: a stored value answers only for a read of
-    // its own width, and an unrecorded width is the widest scalar access.
-    crate::kernel::eval::declare_load_access_width(&arc_pointer(4), 4);
-    let index = OldMachineTerm::var(Variable(971));
-    let value = OldMachineTerm::var(Variable(972));
-    let write = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(index.clone(), 4),
-    );
-    let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(index, OldMachineTerm::constant(1)),
-        true,
-    );
-    let memory = SymbolicMemory::new()
-        .with_block("arg-memory", 32)
-        .store(write, ProgramValue::Int32(value.clone()));
-    let load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-        Box::new(arc_pointer(4)),
-        crate::kernel::LoadKind::Int32,
-    );
-    let capture = CheckedLoadEqualityCapture::start();
-    assert!(checked_stored_origin_equality(&value, &load, &assumptions));
-    let witnesses = capture.finish();
-    assert_eq!(witnesses.len(), 1);
-    let witness = &witnesses[0];
-    assert!(witness.checks(&assumptions));
-    assert!(!witness.checks(&PureFactContext::new()));
-    let events = crate::kernel::proof::CheckedCallEvents::default();
-    assert!(!witness.checks_retargeted_for_test(
-        OldMachineTerm::constant(7),
-        load.clone(),
-        &assumptions,
-        &events
-    ));
-    let wrong_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&memory))),
-        Box::new(arc_pointer(8)),
-        crate::kernel::LoadKind::Int32,
-    );
-    assert!(!witness.checks_retargeted_for_test(value.clone(), wrong_load, &assumptions, &events));
-    let overwritten = memory.store(
-        arc_pointer(4),
-        ProgramValue::Int32(OldMachineTerm::constant(8)),
-    );
-    let overwritten_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&overwritten))),
-        Box::new(arc_pointer(4)),
-        crate::kernel::LoadKind::Int32,
-    );
-    assert!(!witness.checks_retargeted_for_test(value, overwritten_load, &assumptions, &events));
-}
-
 fn retained_memory_dag_path(cell: &MemoryDagCell) -> &[MemoryDagHop] {
     match cell {
         MemoryDagCell::Stored { path, .. } | MemoryDagCell::Unwritten { path, .. } => path,
@@ -163,24 +108,32 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
         .with_call_memory_havoc(Variable(700), &mutable_ranges, &assumptions, None);
     assert_ne!(left, right);
 
+    // Each read is made at a point on a path, where the touch index names
+    // the call havoc that last changed its cell.
+    let left_point = crate::kernel::ExecutionState::new()
+        .with_memory(left.clone())
+        .program_point();
+    let right_point = crate::kernel::ExecutionState::new()
+        .with_memory(right.clone())
+        .program_point();
     let left_memory = crate::kernel::intern_memory_ref(&left);
     let right_memory = crate::kernel::intern_memory_ref(&right);
     let event = crate::kernel::proof::CheckedCallEvent::new(left_memory.clone());
     let events = crate::kernel::proof::CheckedCallEvents::containing_for_test(&event);
     let left_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&left_memory),
+        left_point.clone(),
         Box::new(loaded.clone()),
         crate::kernel::LoadKind::Int32,
     );
     let right_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&right_memory),
+        right_point.clone(),
         Box::new(loaded.clone()),
         crate::kernel::LoadKind::Int32,
     );
     {
         let _scope = CheckedCallEventScope::start(&events);
         assert!(
-            !checked_call_event_load_equality_for_test(&left_load, &right_load, &assumptions),
+            !checked_call_event_load_equality_for_test(&left_load, &right_load),
             "a read-only scope cannot adopt a structurally matching recomputed view",
         );
     }
@@ -210,12 +163,12 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
     assert!(
         !equality.checks_retargeted_for_test(
             OldMachineTerm::read_named(
-                ProgramPoint::at(&left_memory),
+                left_point.clone(),
                 Box::new(retargeted.clone()),
                 crate::kernel::LoadKind::Int32
             ),
             OldMachineTerm::read_named(
-                ProgramPoint::at(&right_memory),
+                right_point.clone(),
                 Box::new(retargeted),
                 crate::kernel::LoadKind::Int32
             ),

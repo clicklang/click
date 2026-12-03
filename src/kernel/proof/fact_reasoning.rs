@@ -613,12 +613,14 @@ fn normalize_condition_selection(
     }
     if let Proposition::MemoryReadDefined {
         memory,
+        point,
         pointer,
         value_type,
         ..
     } = goal
         && crate::kernel::memory_history::read_is_of_a_recorded_store(
             memory,
+            point,
             pointer,
             *value_type,
             &selected,

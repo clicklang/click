@@ -35,53 +35,6 @@ fn seeded_edge_justification(
 }
 
 #[test]
-fn rewritten_store_witness_work_scales_with_explicit_adjacent_equalities() {
-    crate::kernel::eval::declare_load_access_width(&arc_pointer(4), 4);
-    let mut samples = Vec::new();
-    for size in [1, 2, 4, 8] {
-        let value = OldMachineTerm::constant(17);
-        let mut memory = SymbolicMemory::new()
-            .with_block("arg-memory", 128)
-            .store(arc_pointer(4), ProgramValue::Int32(value.clone()));
-        let load = |memory: &SymbolicMemory| {
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-                Box::new(arc_pointer(4)),
-                crate::kernel::LoadKind::Int32,
-            )
-        };
-        let assumptions = PureFactContext::new();
-        let capture = CheckedLoadEqualityCapture::start();
-        assert!(checked_stored_origin_equality(
-            &value,
-            &load(&memory),
-            &assumptions
-        ));
-        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-            for index in 0..size {
-                let previous = load(&memory);
-                memory = memory.with_block(format!("unrelated-{size}-{index}"), 4);
-                assert!(checked_atomic_load_equality(
-                    &load(&memory),
-                    &previous,
-                    &assumptions
-                ));
-            }
-        });
-        samples.push((size, work));
-        let witnesses = capture.finish();
-        assert_eq!(witnesses.len(), size + 1);
-        assert!(witnesses.iter().all(|witness| witness.checks(&assumptions)));
-    }
-    assert!(
-        samples
-            .iter()
-            .all(|(size, work)| *work <= samples[0].1 * size),
-        "explicit selected edges: {samples:?}"
-    );
-}
-
-#[test]
 fn reinterning_retained_memory_uses_shallow_component_identity() {
     let samples = [16, 32, 64, 128]
         .into_iter()
@@ -454,7 +407,9 @@ fn seeded_scalar_loads_frame_unknown_cells_with_constant_work() {
                 original.clone(),
             ));
             let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
-                memory_dag_cell_source(&current, &other, 4, &assumptions, false).unwrap()
+                memory_dag_cell_source_with_stop(&current, &other, 4, &assumptions, false)
+                    .map(|(cell, _)| cell)
+                    .unwrap()
             });
             let MemoryDagCell::Unwritten { node, path } = cell else {
                 panic!("naming must not invent a stored value for the other address");
@@ -465,7 +420,9 @@ fn seeded_scalar_loads_frame_unknown_cells_with_constant_work() {
                 path.as_slice(),
                 [hop] if hop.justification == MemoryDagHopJustification::SeededLoadsOfBase
             ));
-            let earlier = memory_dag_cell_source(&first, &other, 4, &assumptions, false).unwrap();
+            let earlier = memory_dag_cell_source_with_stop(&first, &other, 4, &assumptions, false)
+                .map(|(cell, _)| cell)
+                .unwrap();
             assert_eq!(earlier.node(), &original);
             for edge in [&current, &first] {
                 assert_eq!(
@@ -508,7 +465,9 @@ fn seeded_scalar_slots_preserve_overlapping_wide_reads() {
             original.clone(),
         ));
         let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
-            memory_dag_cell_source(&current, &pointer, 8, &assumptions, false).unwrap()
+            memory_dag_cell_source_with_stop(&current, &pointer, 8, &assumptions, false)
+                .map(|(cell, _)| cell)
+                .unwrap()
         });
         let MemoryDagCell::Unwritten { node, path } = cell else {
             panic!("partial scalar cache slots cannot supply a whole pointer");

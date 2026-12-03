@@ -34,13 +34,18 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
             field.clone(),
             ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
         );
-        memory =
-            memory.without_possible_aliasing_cells(&possible_write, 4, &PureFactContext::new());
+        // The read is made at a point on a path, where the touch index names
+        // the step that last changed its cell; the cache forgetting is a step
+        // of its own.
+        let written = crate::kernel::ExecutionState::new().with_memory(memory);
+        memory = written.memory().clone().without_possible_aliasing_cells(
+            &possible_write,
+            4,
+            &PureFactContext::new(),
+        );
+        let point = written.with_memory(memory.clone()).program_point();
         let retained_state = intern_memory(memory);
-        let read = Address::loaded_value(&retained_state, &field);
-        context
-            .equality_graph
-            .register_pointer_read_definition(&read, &retained_state, &field);
+        let read = Address::loaded_value_at(&point, &field);
         let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
             pointer_read_has_recorded_value(&read, &stored, &context)
         });
@@ -400,7 +405,9 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
         let value = OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 129);
         memory = memory.store(pointer.clone(), ProgramValue::UInt8(value.clone()));
         let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory(memory))),
+            crate::kernel::ExecutionState::new()
+                .with_memory(memory)
+                .program_point(),
             Box::new(pointer),
             LoadKind::UInt8,
         );
