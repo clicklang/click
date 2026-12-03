@@ -721,7 +721,7 @@ mod tests {
             for source in [&a, &b] {
                 let product = field(binary(Op::Multiply, source, &literal(1)));
                 assert_eq!(normalize_stored_bitvector(&product).root(), Some(source));
-                assert!(!product.has_written_output());
+                assert!(!product.root().unwrap().has_cached_machine_leaf());
             }
             let both = field(binary(Op::Subtract, &a, &b));
             let reduced = normalize_stored_bitvector(&both);
@@ -743,8 +743,10 @@ mod tests {
                 complement(literal(0)),
             ] {
                 let original = field(raw);
+                let exports = KernelTermExport::machine_export_count();
                 let result = normalize_stored_bitvector(&original);
-                assert!(result.root().is_some() && !original.has_written_output());
+                assert!(result.root().is_some());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
                 assert_eq!(
                     result.old_form(),
                     &normalize_bitvector(original.old_form()),
