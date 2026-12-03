@@ -2771,9 +2771,9 @@ impl Renderer<'_> {
         }
         if let Some(matched) = operand.matched() {
             self.push("match ");
-            self.algebraic(&matched.scrutinee);
+            self.algebraic(matched.scrutinee);
             self.push(" { ");
-            for (index, arm) in matched.arms.iter().enumerate() {
+            for (index, arm) in matched.arms().enumerate() {
                 if self.truncated {
                     break;
                 }
@@ -4206,6 +4206,70 @@ mod tests {
                 assert!(rendered.contains("truncated"));
             }
         }
+    }
+
+    #[test]
+    fn rendering_machine_match_bodies_skips_the_arm_declarations() {
+        use crate::kernel::{
+            KernelMatch, KernelMatchArm, KernelTerm, KernelTermExport, KernelTermImport,
+            KernelType, ProgramType,
+        };
+
+        let work = [2u64, 256].map(|arity| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let matched = KernelMatch::new(
+                KernelType::Program(ProgramType::Int32),
+                scrutinee,
+                ["Arm", "Later"]
+                    .into_iter()
+                    .zip([7, 9])
+                    .map(|(variant, body)| {
+                        (
+                            KernelMatchArm {
+                                variant: variant.into(),
+                                binding_names: Default::default(),
+                                bindings: (0..arity)
+                                    .map(|index| {
+                                        KernelTerm::variable(
+                                            KernelType::Program(ProgramType::UInt128),
+                                            Variable(1_012_500 + index),
+                                        )
+                                    })
+                                    .collect(),
+                            },
+                            KernelTerm::int32_literal(body),
+                        )
+                    })
+                    .collect(),
+            )
+            .unwrap()
+            .into_term();
+            let exports = KernelTermExport::machine_export_count();
+            let mut labels = MemoryStateLabels::ambient();
+            let mut renderer = Renderer {
+                output: String::new(),
+                nodes: 0,
+                depth: 0,
+                truncated: false,
+                labels: &mut labels,
+                bound_names: vec![],
+                trace_facts: false,
+            };
+            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+                renderer.bitvector_operand(MachineOperandView::Shared(&matched));
+            });
+            assert!(renderer.output.starts_with("match "));
+            assert!(
+                renderer.output.ends_with(" { Arm => 7, Later => 9 }"),
+                "{}",
+                renderer.output
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            work
+        });
+        assert_eq!(work[0], work[1]);
     }
 
     #[test]
