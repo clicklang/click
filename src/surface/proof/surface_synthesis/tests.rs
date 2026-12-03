@@ -3633,6 +3633,7 @@ fn wide_memory_selectors_preserve_width_and_signedness() {
 
 #[test]
 fn struct_loadable_spans_relower_without_widening_over_padding() {
+    let _session = crate::kernel::VerificationSession::enter();
     let function = syntax::parse_function(
         "struct item { int32 first; int32 last; }; int32 read(struct item *p) { return p->last; }",
     )
@@ -3665,6 +3666,11 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
         crate::kernel::KernelTermExport::machine_export_count(),
         exports
     );
+    assert!(MachineOperandView::Shared(&read).reads_written_cell(
+        &point,
+        cell.shared(),
+        crate::kernel::LoadKind::Int32
+    ));
     assert!(!read.has_cached_machine_leaf());
     assert!(!read.has_cached_native_argument());
     let plain = synthesize_struct_loadable_segment(
