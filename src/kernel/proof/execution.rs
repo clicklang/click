@@ -2696,7 +2696,14 @@ pub(crate) struct PreparedResourceObservation {
     event: CheckedResourceObservation,
     before_facts: PureFactStore,
     allowed: Vec<Proposition>,
-    children: Option<ResourceContext>,
+    body: Option<ObservedResourceBody>,
+}
+
+struct ObservedResourceBody {
+    // Containment names each declared child, even when adjacent ownership
+    // spans coalesce into a single entry of the checked composition.
+    declared: ResourceContext,
+    composition: ResourceContext,
 }
 
 impl PreparedResourceObservation {
@@ -2704,7 +2711,7 @@ impl PreparedResourceObservation {
         &self.event.after_state
     }
     pub(crate) fn children(&self) -> Option<&ResourceContext> {
-        self.children.as_ref()
+        self.body.as_ref().map(|body| &body.declared)
     }
 
     pub(crate) fn finish(
@@ -2716,7 +2723,7 @@ impl PreparedResourceObservation {
             .introduced_since(&self.before_facts)
             .ok_or("resource observation facts do not descend from the input facts")?;
         let mut allowed = self.allowed;
-        if let Some(children) = self.children {
+        if let Some(body) = self.body {
             let assumptions = self.before_facts.assumptions();
             allowed.extend(
                 derivations
@@ -2729,7 +2736,7 @@ impl PreparedResourceObservation {
             if introduced.iter().any(|fact| {
                 !allowed.contains(fact)
                     && !crate::kernel::proposition_holds_without_facts(fact)
-                    && !resource_composition_is_supported_by(fact, &children, assumptions)
+                    && !resource_composition_is_supported_by(fact, &body.composition, assumptions)
                     && !allowed_assumptions.proves_exact(fact)
             }) {
                 return Err("resource observation produced an unchecked pure-fact delta");
@@ -2812,7 +2819,7 @@ impl CheckedResourceObservation {
                 },
                 before_facts: before_facts.clone(),
                 allowed: vec![bound, nonnegative],
-                children: None,
+                body: None,
             });
         }
         if !before_state.borrow_bindings_are_consistent() {
@@ -2977,18 +2984,15 @@ impl CheckedResourceObservation {
             ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(children);
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
         allowed.push(Proposition::ResourceComposition(child_context.clone()));
-        let relation_authority = ResourceFact::own(observed.resource().clone());
-        if projects_body
-            && let Some(propositions) =
-                crate::kernel::functions::evaluate_composite_resource_relation_propositions(
-                    &relation_authority,
-                    function.composite_resource_definitions(),
-                    &observed_at,
-                    assumptions,
-                )
-        {
-            allowed.extend(propositions);
-        }
+        allowed.extend(
+            raw_children
+                .iter()
+                .filter_map(ResourceFact::owned_resource)
+                .map(|child| Proposition::ResourceContains {
+                    parent: Box::new(observed.resource().clone()),
+                    child: Box::new(child.clone()),
+                }),
+        );
         if projects_body
             && let Some(propositions) =
                 crate::kernel::functions::evaluate_composite_resource_loadable_propositions(
@@ -3021,7 +3025,11 @@ impl CheckedResourceObservation {
             },
             before_facts: before_facts.clone(),
             allowed,
-            children: Some(child_context),
+            body: Some(ObservedResourceBody {
+                declared: ResourceContext::new_with_equalities(assumptions)
+                    .unchecked_with_facts(raw_children),
+                composition: child_context,
+            }),
         })
     }
 
