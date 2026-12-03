@@ -2259,9 +2259,8 @@ fn synthesize_named_range_loadable_segment(
         let length = KernelTerm::int32_literal(byte_count / named.width);
         let operands = [start_root, length];
         let sum = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, operands.clone());
-        let end = crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(
-            &sum, &operands,
-        )?;
+        let end =
+            crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(&sum, &operands)?;
         let raise = |operand| {
             contract_expression_to_program_expression(&raise_written_word(
                 operand,
