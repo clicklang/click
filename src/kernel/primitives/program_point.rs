@@ -3353,6 +3353,41 @@ mod tests {
         assert_eq!(version(&exit, &slot), None);
     }
 
+    /// Seeding a run copied from one object into another, as a by-value
+    /// aggregate argument does, changes only the run's object.
+    #[test]
+    fn a_seeded_copy_keeps_the_source_object_version() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = slot();
+        let copy = Address::new("local:copy".into(), AddressOffset::constant(0));
+        let start = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block(slot.base.clone(), 4)
+                .with_block(copy.base.clone(), 4),
+        );
+        let written = stored(&start, 7);
+        let version = |state: &ExecutionState, pointer: &Address| {
+            state
+                .program_point()
+                .unchanged_since(pointer, 4)
+                .map(|point| point.id())
+        };
+        let expected = version(&written, &slot);
+        assert!(expected.is_some());
+        let memory = written.memory().clone().with_seeded_cells_at(
+            copy.clone(),
+            4,
+            ProgramType::Int32,
+            0,
+            1,
+            written.program_point(),
+        );
+        let seeded = written.clone().with_memory(memory);
+        assert_ne!(seeded.program_point_id(), written.program_point_id());
+        assert_eq!(version(&seeded, &slot), expected);
+        assert_ne!(version(&seeded, &copy), version(&written, &copy));
+    }
+
     #[test]
     fn an_overlapping_write_or_a_log_gap_ends_the_earlier_batch_version() {
         let _session = crate::kernel::VerificationSession::enter();
