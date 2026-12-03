@@ -544,6 +544,17 @@ impl PureFactContext {
         {
             return Some(value);
         }
+        if let FloatCondition::Classification {
+            value: crate::kernel::FloatOperandView::Shared(root),
+            ..
+        } = predicate
+            && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
+            && self.equality_graph.admitted.scalar_evidence_keys.is_empty()
+        {
+            // The written scalar simplifier treats matches as opaque once
+            // it has ruled out a direct equality to a literal.
+            return None;
+        }
         let simplified =
             predicate.map_evaluated(|term| self.simplify_bitvector_under_assumptions(term));
         simplified
