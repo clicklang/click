@@ -2218,7 +2218,7 @@ impl AnnotationLowerer<'_> {
 /// stays `Untyped`. A negated literal stays `Untyped`: lowering reads it as
 /// the literal `-n`, not as a negation.
 impl Elaborator<'_> {
-    fn integer_surface_term(
+    pub(super) fn integer_surface_term(
         &self,
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
@@ -2528,8 +2528,8 @@ impl Elaborator<'_> {
     }
 
     /// Whether declarations decide a range fold's index here: an Integer
-    /// endpoint does, and otherwise each endpoint must be a literal or have
-    /// a declared type. An endpoint typed only by the value lowering binds
+    /// endpoint does, and otherwise each endpoint must be a literal, have
+    /// a declared type, or be a C cast, which has the type it names. An endpoint typed only by the value lowering binds
     /// it to, such as a pure function's parameter, leaves the fold
     /// `Untyped`, so lowering decides its index as before.
     fn range_fold_index_is_known(
@@ -2549,6 +2549,7 @@ impl Elaborator<'_> {
                 ) || self
                     .contract_expression_click_type(endpoint, typing)
                     .is_some()
+                    || generics::explicit_cast_click_type(endpoint).is_some()
             })
     }
 

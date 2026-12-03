@@ -898,6 +898,50 @@ fn a_cast_of_a_native_operand_casts_its_typed_operand() {
 }
 
 #[test]
+fn a_range_fold_ending_at_a_uint64_cast_ranges_over_uint64() {
+    // `(0..(uint64)x).fold(0, |acc, k| acc)`, as an unfolded call
+    // `total(lo, hi + 1u64)` gives it: the cast endpoint has the type it
+    // names, so the fold is typed and ranges over `uint64`.
+    let declared = Declared {
+        binders: vec![],
+        c_parameters: vec![("x", ProgramType::Int32)],
+    };
+    let end = SyntaxTerm::CUnary {
+        operand: Box::new(c_variable("x")),
+        lowered: ProgramExpression::Cast {
+            expression: Box::new(ProgramExpression::Variable("x".into())),
+            target_type: ProgramType::UInt64,
+            integer_mode: Default::default(),
+            pointee_struct: None,
+            pointee_struct_size: None,
+            pointee_volatile: false,
+            pointee_constant: false,
+            explicit_qualification: false,
+        },
+    };
+    let fold = SyntaxTerm::RangeFold {
+        start: Box::new(literal("0")),
+        end: Box::new(end),
+        initial: Box::new(literal("0")),
+        accumulator: "acc".into(),
+        item: "k".into(),
+        body: Box::new(binder("acc")),
+    };
+    let surface = declared.run(|elaborator, typing| elaborator.integer_surface_term(fold, typing));
+    let SurfaceTerm::RangeFold { index, end, .. } = surface else {
+        panic!("the fold elaborates to a range fold, not {surface:?}");
+    };
+    assert_eq!(index, crate::surface::typed_surface::RangeFoldIndex::UInt64);
+    assert!(matches!(
+        *end,
+        SurfaceTerm::Cast {
+            target_type: ProgramType::UInt64,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn a_bool_value_claimed_as_a_proposition_is_its_comparison_with_true() {
     // `flag` for a `bool` parameter is `flag == true`; a written `true` is
     // that truth value.
