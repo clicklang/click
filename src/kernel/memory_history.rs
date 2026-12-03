@@ -261,6 +261,7 @@ pub(crate) fn instance_field_values_proven_equal(
     resource_field_values_proven_equal(left, right, assumptions)
 }
 
+#[cfg(test)]
 pub(crate) fn canonical_program_memory_for_pointer_load(
     memory: &SymbolicMemory,
     pointer: &Address,
@@ -277,6 +278,7 @@ pub(crate) fn canonical_program_memory_for_pointer_load(
 /// point the cell was last written, projected to the cell, as an integer
 /// load's canonical form names its cell. Two loads of one unwritten cell at
 /// different points are then one term.
+#[cfg(test)]
 pub(crate) fn canonical_value_load_memory(
     memory: &SharedMemory,
     pointer: &Address,
@@ -289,6 +291,8 @@ pub(crate) fn canonical_value_load_memory(
     named
 }
 
+/// Only tests still project a state to one read's cell this way.
+#[cfg(test)]
 pub(crate) fn canonical_projected_load_memory(
     source: &SharedMemory,
     pointer: &Address,
@@ -765,6 +769,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
 /// The program point a cell's load variable is named by, asked of the
 /// resource tracker: the one place that decides which resources are the same
 /// at which points (`crate::kernel::resource_tracker`).
+#[cfg(test)]
 #[track_caller]
 fn cell_version_point(
     memory: &SharedMemory,
