@@ -23,7 +23,10 @@ int32 count(int32 n) {
  loop {
   decreases n-i;
   invariant 0 <= i and i <= n;
-  maintain by { step_until(loop.back_edge); }
+  maintain by {
+   step_until(loop.back_edge);
+   step_until(loop(0).back_edge);
+  }
  }
 }
 ```

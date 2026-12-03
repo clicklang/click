@@ -513,7 +513,7 @@ impl ScalarStorageKey {
         Self::new(ScalarShape::Address(AddressKey::native(address)))
     }
 
-    pub(super) fn atom(&self) -> Option<&ScalarAtom> {
+    pub(in crate::kernel) fn atom(&self) -> Option<&ScalarAtom> {
         match &self.0.shape {
             ScalarShape::Atom(word) => Some(word),
             _ => None,

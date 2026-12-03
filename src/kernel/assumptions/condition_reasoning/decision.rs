@@ -345,11 +345,13 @@ impl PureFactContext {
         }
         if let Some((format, relation, operands)) = condition.comparison() {
             let written = operands.map(MachineOperandView::written_predicate_operand);
-            return self.memoized_written_machine_comparison(
+            return self.memoized_machine_comparison(
                 condition,
                 format,
                 relation,
-                written.each_ref().map(|operand| operand.as_ref()),
+                written
+                    .each_ref()
+                    .map(|operand| MachineOperandView::Old(operand)),
             );
         }
         if condition.is_value_predicate() {
@@ -1112,21 +1114,31 @@ impl PureFactContext {
             return Some(value);
         }
         let root = view.root();
-        if matches!(
-            root.node(),
-            crate::kernel::KernelTermNode::BoolCompare { .. }
-        ) {
-            // Obtain the written input before opening the decision's fuel
-            // scope, as on the native entry point.
+        if let KernelTermNode::BoolCompare {
+            format,
+            relation,
+            arguments,
+        } = root.node()
+        {
             let field = view.stored_field();
-            let (BitvectorComparisonOp::Compare(format, relation), operands) =
-                field.written_machine_predicate_operands()?
-            else {
-                return None;
+            // The graph and decision memo can both inspect a retained match.
+            // Other predicates still use the written reader's fuel boundary.
+            let operands = if format.format().bits() == 32
+                && *relation == CompareRelation::Equal
+                && arguments
+                    .iter()
+                    .any(|argument| matches!(argument.node(), KernelTermNode::Match(_)))
+            {
+                view.comparison()?.2
+            } else {
+                field
+                    .written_machine_predicate_operands()?
+                    .1
+                    .map(MachineOperandView::Old)
             };
             let result = crate::instrumentation::with_decision_fuel(
                 crate::instrumentation::DECISION_FUEL_LIMIT,
-                || self.decide_written_machine_comparison(view, format, relation, operands),
+                || self.decide_machine_comparison(view, *format, *relation, operands),
             );
             if let Some(value) = result
                 && implicit_consulted_premises_capturing()
@@ -1181,42 +1193,53 @@ impl PureFactContext {
         result
     }
 
-    fn decide_written_machine_comparison(
+    fn decide_machine_comparison(
         &self,
         view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
         if solve_reasoning_interrupted() {
             return None;
         }
         if let Some(graph) = self.difference_graph.built()
-            && let Some(value) = graph.decide_comparison_operands(
-                format,
-                relation,
-                [left, right].map(MachineOperandView::Old),
-            )
+            && let Some(value) = graph.decide_comparison_operands(format, relation, operands)
         {
             return Some(value);
         }
-        self.memoized_written_machine_comparison(view, format, relation, [left, right])
+        self.memoized_machine_comparison(view, format, relation, operands)
     }
 
-    fn memoized_written_machine_comparison(
+    fn memoized_machine_comparison(
         &self,
         view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        let key = ConditionDecisionKey::from_written_comparison(format, relation, [left, right]);
+        let key = ConditionDecisionKey::from_comparison(format, relation, operands);
         self.memoized_condition_decision(key, Some(format), || {
-            self.decide_machine_as_written(view, format, relation, [left, right])
+            let field = view.stored_field();
+            let words = match operands {
+                [
+                    MachineOperandView::Old(left),
+                    MachineOperandView::Old(right),
+                ] => [left, right],
+                [left, right] => {
+                    if left.same_predicate_operand(right) {
+                        return Some(relation.holds(0, 0));
+                    }
+                    if let Some(value) = self.condition_facts.stored_value(&field) {
+                        return Some(value);
+                    }
+                    field.written_machine_predicate_operands()?.1
+                }
+            };
+            self.decide_machine_as_written(view, format, relation, words)
                 .or_else(|| {
-                    let input = view.stored_field();
-                    let resolved = condition_after_read(&input)?;
-                    if resolved.matches_written_field(&input) {
+                    let resolved = condition_after_read(&field)?;
+                    if resolved.matches_written_field(&field) {
                         return None;
                     }
                     self.decide_after_read(&resolved)

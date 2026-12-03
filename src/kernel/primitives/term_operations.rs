@@ -3992,14 +3992,21 @@ impl LValue {
 }
 
 impl SharedPureApplication {
-    pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
-        if self.name() == "$integer-address"
-            && let [PureFunctionArgument::Value(ProgramValue::UInt64(bits))] = self.arguments()
-        {
-            Some(bits)
-        } else {
-            None
+    pub(in crate::kernel) fn integer_address_operand(
+        &self,
+    ) -> Option<&crate::kernel::RetainedProgramValue> {
+        if self.name() != "$integer-address" || self.arity() != 1 {
+            return None;
         }
+        let word = self.written_machine_argument(0)?;
+        (word.program_type() == ProgramType::UInt64).then_some(word)
+    }
+
+    pub(in crate::kernel) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
+        let ProgramValue::UInt64(bits) = self.integer_address_operand()?.old_form() else {
+            unreachable!("uint64 integer address");
+        };
+        Some(bits)
     }
 }
 
@@ -4025,10 +4032,9 @@ impl Pointer {
             .then_some((&self.offset, &other.offset))
     }
 
-    /// The word of a pointer converted from an integer, as
-    /// `(word) as (T *)` writes it.
-    pub(crate) fn integer_cast_word(&self) -> Option<&OldMachineTerm> {
-        self.address().integer_address_bits()
+    /// The selected word of the written conversion `(word) as (T *)`.
+    pub(crate) fn integer_cast_operand(&self) -> Option<&crate::kernel::RetainedProgramValue> {
+        self.shared().node().address.integer_address_operand()
     }
 }
 

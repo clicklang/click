@@ -124,7 +124,7 @@ const BASELINE: &[(&str, Form, usize)] = &[
     ),
     ("src/kernel/equality_graph.rs", Form::Bits64, 1),
     ("src/kernel/equality_graph/terms.rs", Form::Bits64, 2),
-    ("src/kernel/eval/memory_loads.rs", Form::Bits64, 6),
+    ("src/kernel/eval/memory_loads.rs", Form::Bits64, 5),
     (
         "src/kernel/eval/memory_loads/read_observations.rs",
         Form::Bits64,

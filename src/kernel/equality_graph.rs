@@ -569,7 +569,7 @@ pub(in crate::kernel) fn logical_pointer_read_cell(
     });
     let load = application?.as_loaded_value()?;
     Some(crate::kernel::KernelMemoryRead::at(
-        ProgramPoint::viewing(&load.defining_memory, &load.point),
+        load.point,
         &load.defining_address,
     ))
 }
@@ -2957,13 +2957,8 @@ impl EqualityGraphState {
                 {
                     crate::kernel::eval::registered_load_point_for_variable(variable).and_then(
                         |(point, address)| {
-                            crate::kernel::registered_load_kind_for_variable(variable).map(|kind| {
-                                (
-                                    ProgramPoint::viewing(point.shared_memory(), &point),
-                                    address,
-                                    kind,
-                                )
-                            })
+                            crate::kernel::registered_load_kind_for_variable(variable)
+                                .map(|kind| (point, address, kind))
                         },
                     )
                 }

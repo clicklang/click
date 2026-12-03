@@ -639,7 +639,7 @@ fn collect_condition_view_carriers(root: BooleanOperandView<'_>, variables: &mut
                 collect_numeric_carriers(std::slice::from_ref(operand), variables);
             }
             KernelTermNode::AlgebraicEqual { arguments } => {
-                collect_algebraic_equality_carriers(arguments, variables);
+                collect_algebraic_operand_carriers(arguments, variables);
             }
             KernelTermNode::PointerEqual(pair) => {
                 for pointer in pair.arguments() {
@@ -787,26 +787,40 @@ fn collect_stored_machine_carriers(value: &StoredMachineTerm, variables: &mut Ca
 }
 
 fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVariables) {
-    struct CallArguments<'a> {
-        machine_carriers: std::slice::Iter<'a, Option<SharedMachineIntegerTerm>>,
-        seen: BTreeSet<u64>,
+    enum Children<'a> {
+        Numeric,
+        FloatCall {
+            machine_carriers: std::slice::Iter<'a, Option<SharedMachineIntegerTerm>>,
+            seen: BTreeSet<u64>,
+        },
+        MatchBodies(std::slice::Iter<'a, KernelMatchArm>),
     }
 
-    // Each frame advances left to right, including when a float argument
-    // opens a nested call. Only the active calls retain argument state.
-    let mut pending = vec![(operands.iter(), None::<CallArguments>)];
+    // The first occurrence of a read supplies its selected point. Process the
+    // scrutinee, each arm's declarations and body, and call arguments in order.
+    let mut pending = vec![(operands.iter(), Children::Numeric)];
     let mut seen = std::collections::HashSet::new();
-    while let Some((children, call)) = pending.last_mut() {
+    while let Some((children, source)) = pending.last_mut() {
         let Some(term) = children.next() else {
             pending.pop();
             continue;
         };
-        if let Some(call) = call {
+        if let Children::MatchBodies(arms) = source {
+            let arm = arms.next().expect("one declaration list per match body");
+            collect_algebraic_operand_carriers(&arm.bindings, variables);
+            if variables.exhausted() {
+                return;
+            }
+        }
+        if let Children::FloatCall {
+            machine_carriers,
+            seen,
+        } = source
+        {
             if !variables.visit() {
                 return;
             }
-            if let Some(machine) = call
-                .machine_carriers
+            if let Some(machine) = machine_carriers
                 .next()
                 .expect("carrier per float call argument")
             {
@@ -817,7 +831,7 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                 let argument = KernelTermExport::default()
                     .argument(term)
                     .expect("float call argument");
-                collect_argument_carriers(&argument, variables, &mut call.seen);
+                collect_argument_carriers(&argument, variables, seen);
                 continue;
             }
         }
@@ -830,20 +844,20 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
         match term.node() {
             KernelTermNode::FloatBinary { arguments, .. }
             | KernelTermNode::MachineBinary { arguments, .. } => {
-                pending.push((arguments.iter(), None))
+                pending.push((arguments.iter(), Children::Numeric))
             }
             KernelTermNode::FloatNegate { operand }
             | KernelTermNode::FloatConvert { operand, .. }
             | KernelTermNode::MachineUnary { operand, .. }
             | KernelTermNode::MachineCast { operand, .. } => {
-                pending.push((std::slice::from_ref(operand).iter(), None));
+                pending.push((std::slice::from_ref(operand).iter(), Children::Numeric));
             }
             KernelTermNode::MachineIf { arguments } => {
                 collect_condition_view_carriers(
                     BooleanOperandView::Shared(&arguments[0]),
                     variables,
                 );
-                pending.push((arguments[1..].iter(), None));
+                pending.push((arguments[1..].iter(), Children::Numeric));
             }
             KernelTermNode::BoolCast { operand, .. } => {
                 collect_condition_view_carriers(BooleanOperandView::Shared(operand), variables);
@@ -855,10 +869,22 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                 variables
                     .program_values
                     .extend([fold.accumulator, fold.item]);
-                pending.push((fold.arguments.iter(), None));
+                pending.push((fold.arguments.iter(), Children::Numeric));
             }
             KernelTermNode::ApplicationCount(count) => {
                 collect_argument_list_carriers(count.application.arguments(), variables);
+            }
+            KernelTermNode::Match(matched)
+                if term.is_shared_machine_operand() && variables.pointer_terms.is_none() =>
+            {
+                collect_algebraic_operand_carriers(&matched.arguments[..1], variables);
+                if variables.exhausted() {
+                    return;
+                }
+                pending.push((
+                    matched.arguments[1..].iter(),
+                    Children::MatchBodies(matched.arms.iter()),
+                ));
             }
             KernelTermNode::Match(matched)
                 if FloatOperandView::from_shared(term).is_some()
@@ -896,10 +922,10 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
             KernelTermNode::FloatCall(call) => {
                 pending.push((
                     call.arguments.iter(),
-                    Some(CallArguments {
+                    Children::FloatCall {
                         machine_carriers: call.shared_machine_arguments.iter(),
                         seen: BTreeSet::new(),
-                    }),
+                    },
                 ));
             }
             _ => {
@@ -1287,10 +1313,7 @@ fn collect_program_value_carriers(value: &ProgramValue, variables: &mut CarrierV
     }
 }
 
-fn collect_algebraic_equality_carriers(
-    operands: &[KernelTerm; 2],
-    variables: &mut CarrierVariables,
-) {
+fn collect_algebraic_operand_carriers(operands: &[KernelTerm], variables: &mut CarrierVariables) {
     let mut pending = vec![operands.iter()];
     let mut visited = std::collections::HashSet::new();
     let mut seen_integers = BTreeSet::new();
