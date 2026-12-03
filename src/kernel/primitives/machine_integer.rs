@@ -22,6 +22,32 @@ pub(crate) struct WrittenMachineRead {
 }
 
 impl WrittenMachineRead {
+    #[cfg_attr(test, track_caller)]
+    pub(in crate::kernel) fn named(
+        point: super::ProgramPoint,
+        pointer: Box<super::Address>,
+        kind: super::LoadKind,
+    ) -> Self {
+        // A read named by a memory is named, as every read is, at the newest
+        // point after which nothing on its path could have changed its bytes.
+        let point = match point.read_version_id() {
+            None => point.point_for_read(&pointer, kind).unwrap_or(point),
+            Some(_) => point,
+        };
+        #[cfg(test)]
+        crate::kernel::mixed_read_names::record_producer(
+            &point,
+            &pointer,
+            kind,
+            std::panic::Location::caller(),
+        );
+        // The term's identity is the load of the cell at the point's read
+        // key, re-interned for every address a rewrite builds; the point
+        // stays the producer's selection (`design/loads.md`, step 3a).
+        let (point, cell) = crate::kernel::read_operands(point, pointer);
+        Self { point, cell, kind }
+    }
+
     pub(crate) fn from_word(value: OldMachineTerm) -> Result<Self, OldMachineTerm> {
         match value {
             OldMachineTerm::MemoryLoad(point, cell, kind) => Ok(Self { point, cell, kind }),
@@ -594,26 +620,7 @@ impl OldMachineTerm {
         pointer: impl Into<Box<crate::kernel::Address>>,
         kind: crate::kernel::LoadKind,
     ) -> Self {
-        let point = point.into();
-        let pointer = pointer.into();
-        // A read named by a memory is named, as every read is, at the newest
-        // point after which nothing on its path could have changed its bytes.
-        let point = match point.read_version_id() {
-            None => point.point_for_read(&pointer, kind).unwrap_or(point),
-            Some(_) => point,
-        };
-        #[cfg(test)]
-        crate::kernel::mixed_read_names::record_producer(
-            &point,
-            &pointer,
-            kind,
-            std::panic::Location::caller(),
-        );
-        // The term's identity is the load of the cell at the point's read
-        // key, re-interned for every address a rewrite builds; the point
-        // stays the producer's selection (`design/loads.md`, step 3a).
-        let (point, cell) = crate::kernel::read_operands(point, pointer);
-        WrittenMachineRead { point, cell, kind }.into_word()
+        WrittenMachineRead::named(point.into(), pointer.into(), kind).into_word()
     }
 
     /// The `signed char` value of the byte whose `unsigned char` value is
