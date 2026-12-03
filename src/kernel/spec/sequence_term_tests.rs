@@ -598,3 +598,41 @@ fn float_sequence_membership_preserves_read_points_and_ieee_reductions() {
         );
     }
 }
+
+#[test]
+fn algebraic_membership_borrows_the_selected_calls_and_refuses_an_integer_slot() {
+    let _session = VerificationSession::enter();
+    let ty = crate::kernel::KernelMatch::test_scrutinee(vec![]).algebraic_type;
+    let cell = Address::symbolic(Variable(10_993_437));
+    let state = ExecutionState::new();
+    let read = StoredMachineTerm::read_at(&state, &cell, MachineIntegerType::Int32);
+    let word = read.root().unwrap().clone();
+    let left =
+        KernelTerm::algebraic_call(ty.clone(), "left_member".into(), vec![(word.clone(), None)]);
+    let right = KernelTerm::algebraic_call(ty, "right_member".into(), vec![(word.clone(), None)]);
+    let element = StoredProgramValue::from(ExecutionValue::Shared(left.clone()));
+    let sequence = SequenceTerm {
+        element_type: Some(element.program_type()),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+            ExecutionValue::Native(int32(0)),
+            ExecutionValue::Shared(right.clone()),
+        ]))),
+    };
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let mut comparisons = sequence_member_comparisons(&element, &sequence);
+    let Some(Proposition::ConditionIs(condition, true)) = comparisons.next() else {
+        panic!("an algebraic equality");
+    };
+    assert_eq!(
+        condition.operand_view().algebraic_equality(),
+        Some([left.clone(), right.clone()])
+    );
+    assert!(comparisons.next().is_none());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    assert!(!left.has_cached_native_argument());
+    assert!(!right.has_cached_native_argument());
+    assert!(!word.has_cached_machine_leaf());
+}

@@ -4874,6 +4874,16 @@ fn lower_spec_sequence_membership_at_state_in(
     Ok(paths)
 }
 
+fn sequence_member_algebraic(value: &ExecutionValue) -> Option<KernelTerm> {
+    match value {
+        ExecutionValue::Native(ProgramValue::Parameter(term)) => {
+            Some(KernelTermImport::for_exact_field_inputs().algebraic(term))
+        }
+        ExecutionValue::Shared(_) => value.algebraic(),
+        _ => None,
+    }
+}
+
 fn sequence_member_comparisons<'a>(
     element: &'a StoredProgramValue,
     sequence: &'a SequenceTerm,
@@ -4891,6 +4901,25 @@ fn sequence_member_comparisons<'a>(
             && left.format() == right.format()
         {
             return program_float_comparison(left, ComparisonOperator::Equal, right);
+        }
+        if matches!(element.program_type(), ProgramType::Parameter(_)) {
+            let left = sequence_member_algebraic(element.value())?;
+            let right = if let Some(value) = values.retained_value_ref(index) {
+                sequence_member_algebraic(value)?
+            } else {
+                let ProgramValue::Parameter(term) = values.get(index)? else {
+                    return None;
+                };
+                KernelTermImport::for_exact_field_inputs().algebraic(term)
+            };
+            if left.ty() != right.ty() {
+                return None;
+            }
+            let equality = KernelTerm::algebraic_equal_raw([left, right]);
+            return Some(Proposition::condition_is(
+                StoredConditionTerm::from_root(equality)?,
+                true,
+            ));
         }
         program_value_comparison_proposition(
             element.old_form(),
