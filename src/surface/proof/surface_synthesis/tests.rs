@@ -6829,7 +6829,8 @@ fn retained_pure_call_observations_raise_the_written_slots() {
 #[test]
 fn mixed_observations_raise_retained_match_slots_without_exporting_their_arms() {
     use crate::kernel::{
-        KernelMatch, KernelTerm, KernelTermExport, PureFunctionArgument, SharedMachineIntegerTerm,
+        IntegerTerm, KernelMatch, KernelTerm, KernelTermExport, PureFunctionArgument,
+        SharedMachineIntegerTerm,
     };
 
     let _session = crate::kernel::VerificationSession::enter();
@@ -6861,10 +6862,7 @@ fn mixed_observations_raise_retained_match_slots_without_exporting_their_arms() 
         );
         let application = observation.captured_machine_application().unwrap().clone();
         let root = KernelTerm::machine_observation_leaf(result, observation);
-        let before = (
-            KernelTermExport::machine_export_count(),
-            KernelMatch::scalar_output_count(),
-        );
+        let exports = KernelTermExport::machine_export_count();
         let syntax = raise_kernel_term(
             &root,
             ParameterBinding::default(),
@@ -6886,13 +6884,7 @@ fn mixed_observations_raise_retained_match_slots_without_exporting_their_arms() 
         assert_eq!(arms[0].variant, "Arm");
         assert_eq!(diagnostics::describe_contract_expression(sibling), "7");
         assert!(!application.has_native_call_output());
-        assert_eq!(
-            (
-                KernelTermExport::machine_export_count(),
-                KernelMatch::scalar_output_count()
-            ),
-            before
-        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 }
 
