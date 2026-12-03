@@ -1306,8 +1306,8 @@ pub(super) fn copy_aggregate_fields(
     copy_aggregate_fields_from(memory, site, source, destination, layout, None)
 }
 
-/// [`copy_aggregate_fields`], with `naming`, when present, the point whose
-/// versions may name the source cells the copy reads.
+/// Read uncached source fields at `naming` when the caller supplies its
+/// point before argument preparation, or at `site` where the copy began.
 pub(super) fn copy_aggregate_fields_from(
     mut memory: SymbolicMemory,
     site: &ProgramPoint,
@@ -1316,9 +1316,10 @@ pub(super) fn copy_aggregate_fields_from(
     layout: &AggregateLayout,
     naming: Option<&ProgramPoint>,
 ) -> SymbolicMemory {
-    // Scalar fields are read from the input to the copy. Stores to earlier
-    // destination fields are internal to this transition and have no read site.
+    // Read every source field before the copy, including union views copied
+    // after ordinary destination fields have been stored.
     let source_memory = memory.clone();
+    let source_point = naming.unwrap_or(site);
     for field in layout.fields() {
         if let ProgramType::UInt32Array(count) = field.program_type() {
             let source_field = source.offset_by_layout(field.offset());
@@ -1418,12 +1419,12 @@ pub(super) fn copy_aggregate_fields_from(
                     destination.offset_by_bytes(element_offset),
                 )
             };
-            if let Some(value) = memory.known_retained_value(&source_field) {
+            if let Some(value) = source_memory.known_retained_value(&source_field) {
                 memory = memory.store_retained(destination_field, value);
                 continue;
             }
             let value = (|| {
-                if memory.is_zeroed_heap_address(
+                if source_memory.is_zeroed_heap_address(
                     &source_field,
                     element_type.byte_width(),
                     &PureFactContext::new(),
@@ -1457,7 +1458,8 @@ pub(super) fn copy_aggregate_fields_from(
                         _ => None,
                     };
                 }
-                if aggregate_copy_source_holds_nothing(&memory, &source_field, element_type) {
+                if aggregate_copy_source_holds_nothing(&source_memory, &source_field, element_type)
+                {
                     return None;
                 }
                 match element_type {
@@ -1471,25 +1473,12 @@ pub(super) fn copy_aggregate_fields_from(
                     | ProgramType::UInt64
                     | ProgramType::Float32
                     | ProgramType::Float64 => {
-                        let kind = LoadKind::of_type(element_type)?;
-                        let read = naming
-                            .and_then(|point| {
-                                crate::kernel::eval::point_named_cell_load(
-                                    point,
-                                    &source_field,
-                                    element_type,
-                                )
-                            })
-                            .unwrap_or_else(|| {
-                                crate::kernel::canonical_form_of_load_at(
-                                    &ProgramPoint::read_at(
-                                        &crate::kernel::intern_memory_ref(&source_memory),
-                                        site,
-                                    ),
-                                    source_field,
-                                    kind,
-                                )
-                            });
+                        let read = aggregate_field_load(
+                            source_point,
+                            naming,
+                            &source_field,
+                            element_type,
+                        )?;
                         Some(crate::kernel::cell_run_value(element_type, read))
                     }
                     ProgramType::Int32Pointer
@@ -1511,29 +1500,32 @@ pub(super) fn copy_aggregate_fields_from(
                             .or_else(|| {
                                 // The copy reads the source at its point.
                                 crate::kernel::eval::symbolic_storage_cell_value(
-                                    naming.unwrap_or(site),
+                                    source_point,
                                     &source_field,
                                     element_type,
                                     true,
                                 )
                             })
                     }
-                    ProgramType::Parameter(parameter) => naming
-                        .and_then(|point| point.ordinary_typed_version(&source_field, element_type))
-                        .map(|version| {
-                            crate::kernel::AlgebraicTermNode::parameter_load_at(
-                                version,
-                                source_field.clone(),
-                                parameter,
-                            )
-                        })
-                        .or_else(|| {
-                            crate::kernel::eval::symbolic_load_value_unrecorded(
-                                naming.unwrap_or(site),
-                                &source_field,
-                                element_type,
-                            )
-                        }),
+                    ProgramType::Parameter(parameter) => {
+                        let point = naming
+                            .and_then(|point| {
+                                point.ordinary_typed_version(&source_field, element_type)
+                            })
+                            .or_else(|| {
+                                crate::kernel::AccessExtent::of_type(element_type)
+                                    .bytes()
+                                    .and_then(|bytes| {
+                                        source_point.unchanged_since(&source_field, bytes)
+                                    })
+                            })
+                            .unwrap_or_else(|| source_point.clone().for_exact_read());
+                        Some(crate::kernel::AlgebraicTermNode::parameter_load_at(
+                            point,
+                            source_field,
+                            parameter,
+                        ))
+                    }
                     _ => None,
                 }
             })();
@@ -1551,10 +1543,10 @@ pub(super) fn copy_aggregate_fields_from(
             .filter_map(|field| {
                 let source_field = source_union.offset_by_layout(field.offset());
                 copy_retained_aggregate_union_member(
-                    &memory,
+                    &source_memory,
                     &source_field,
                     field.program_type(),
-                    site,
+                    source_point,
                     naming,
                 )
                 .map(|value| {
@@ -1571,11 +1563,29 @@ pub(super) fn copy_aggregate_fields_from(
     memory
 }
 
+fn aggregate_field_load(
+    source: &ProgramPoint,
+    naming: Option<&ProgramPoint>,
+    field: &Address,
+    element_type: ProgramType,
+) -> Option<OldMachineTerm> {
+    if let Some(read) = naming
+        .and_then(|point| crate::kernel::eval::point_named_cell_load(point, field, element_type))
+    {
+        return Some(read);
+    }
+    let kind = LoadKind::of_type(element_type)?;
+    let version = source
+        .point_for_read(field, kind)
+        .unwrap_or_else(|| source.clone().for_exact_read());
+    Some(OldMachineTerm::read_named(version, field.clone(), kind))
+}
+
 fn copy_retained_aggregate_union_member(
     memory: &SymbolicMemory,
     source_field: &Address,
     element_type: ProgramType,
-    site: &ProgramPoint,
+    source_point: &ProgramPoint,
     naming: Option<&ProgramPoint>,
 ) -> Option<ExecutionValue> {
     if let Some(value) = memory.known_retained_union_value(source_field, element_type) {
@@ -1608,7 +1618,7 @@ fn copy_retained_aggregate_union_member(
             .map(ProgramValue::Pointer)
             .or_else(|| {
                 crate::kernel::eval::symbolic_storage_cell_value(
-                    naming.unwrap_or(site),
+                    source_point,
                     source_field,
                     element_type,
                     true,
@@ -1616,48 +1626,27 @@ fn copy_retained_aggregate_union_member(
             })
             .map(Into::into);
     }
-    let kind = LoadKind::of_type(element_type)?;
-    let load = matches!(element_type, ProgramType::Int32 | ProgramType::UInt8)
-        .then_some(naming)
-        .flatten()
-        .and_then(|point| {
-            crate::kernel::eval::point_named_cell_load(point, source_field, element_type)
-        })
-        .unwrap_or_else(|| {
-            crate::kernel::canonical_form_of_load_at(
-                &ProgramPoint::read_at(&crate::kernel::intern_memory(memory.clone()), site),
-                source_field.clone(),
-                kind,
-            )
-        });
-    Some(
-        (match element_type {
-            ProgramType::Int32 => ProgramValue::Int32(load),
-            ProgramType::UInt8 => ProgramValue::UInt8(load),
-            ProgramType::Int32Pointer
-            | ProgramType::UInt8Pointer
-            | ProgramType::UInt32Pointer
-            | ProgramType::Int32PointerPointer
-            | ProgramType::UInt8PointerPointer
-            | ProgramType::FunctionPointer(_) => {
-                let pointer = if matches!(element_type, ProgramType::FunctionPointer(_)) {
-                    match load {
-                        OldMachineTerm::RetainedVariable(variable) => {
-                            Address::symbolic_function(*variable.variable())
-                        }
-                        load => source_field.with_offset(AddressOffset::scale_int32(load, 1)),
-                    }
-                } else {
-                    let pointee_type = element_type.pointee_type()?;
-                    source_field.with_offset(AddressOffset::scale_int32(
-                        load,
-                        i64::from(pointee_type.byte_width()),
-                    ))
-                };
-                ProgramValue::typed_pointer(pointer, element_type)
-            }
-            _ => return None,
-        })
-        .into(),
-    )
+    let value = match element_type {
+        ProgramType::Int32 | ProgramType::UInt8 => {
+            let load = aggregate_field_load(source_point, naming, source_field, element_type)?;
+            crate::kernel::cell_run_value(element_type, load)
+        }
+        ProgramType::FunctionPointer(_) => {
+            // The function pointer is carried as a word, but all its bytes
+            // must be unchanged for two reads to name the same value.
+            let version = source_point
+                .unchanged_since(source_field, element_type.byte_width())
+                .unwrap_or_else(|| source_point.clone().for_exact_read());
+            let load = OldMachineTerm::read_named(version, source_field.clone(), LoadKind::Int32);
+            let pointer = match load {
+                OldMachineTerm::RetainedVariable(variable) => {
+                    Address::symbolic_function(*variable.variable())
+                }
+                load => source_field.with_offset(AddressOffset::scale_int32(load, 1)),
+            };
+            ProgramValue::typed_pointer(pointer, element_type)
+        }
+        _ => return None,
+    };
+    Some(value.into())
 }
