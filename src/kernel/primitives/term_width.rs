@@ -150,7 +150,9 @@ pub(crate) fn comparison_variable_widths(
     relation: CompareRelation,
     operands: [&OldMachineTerm; 2],
 ) -> Result<Vec<(Variable, CarrierWidth)>, WidthMismatch> {
-    collect_condition_variable_widths(|| comparison_width_mismatch(format, relation, operands))
+    collect_condition_variable_widths(|| {
+        comparison_width_mismatch(format, relation, operands.map(Some))
+    })
 }
 
 pub(crate) fn overflow_variable_widths(
@@ -570,11 +572,11 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
                 overflow_width_mismatch(format, operation, operands)
             } else {
                 let (format, relation, operands) = leaf.comparison()?;
-                let operands = operands.map(MachineOperandView::written_predicate_operand);
+                let operands = operands.map(predicate_width_operand);
                 comparison_width_mismatch(
                     format,
                     relation,
-                    operands.each_ref().map(|word| word.as_ref()),
+                    operands.each_ref().map(Option::as_deref),
                 )
             }
         },
@@ -583,24 +585,35 @@ fn stored_condition_width_mismatch(condition: &StoredConditionTerm) -> Option<Wi
     )
 }
 
+fn predicate_width_operand(
+    operand: MachineOperandView<'_>,
+) -> Option<std::borrow::Cow<'_, OldMachineTerm>> {
+    // As with the native match in term_width, its result carrier comes
+    // from the context that uses it. No arm needs to be built for this check.
+    if matches!(operand, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+    {
+        return None;
+    }
+    Some(operand.written_predicate_operand())
+}
+
 fn overflow_width_mismatch(
     format: MachineIntegerType,
     operation: OverflowOperation,
     operands: [MachineOperandView<'_>; 2],
 ) -> Option<WidthMismatch> {
-    let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+    let operands = operands.map(predicate_width_operand);
     predicate_operand_width_mismatch(
         format,
         operation == OverflowOperation::ShiftLeft,
-        &left,
-        &right,
+        operands.each_ref().map(Option::as_deref),
     )
 }
 
 fn comparison_width_mismatch(
     format: MachineIntegerType,
     relation: CompareRelation,
-    [left, right]: [&OldMachineTerm; 2],
+    operands: [Option<&OldMachineTerm>; 2],
 ) -> Option<WidthMismatch> {
     // A load equation written as word32 equality names the load's value
     // at its actual width. The two sides must agree with each other.
@@ -608,21 +621,24 @@ fn comparison_width_mismatch(
         format,
         MachineIntegerType::Int32 | MachineIntegerType::UInt32
     ) && relation == CompareRelation::Equal
-        && (matches!(left, OldMachineTerm::MemoryLoad(..))
-            || matches!(right, OldMachineTerm::MemoryLoad(..)))
+        && operands
+            .iter()
+            .any(|word| matches!(word, Some(OldMachineTerm::MemoryLoad(..))))
     {
-        return term_width(left)
-            .and_then(|left| unify("load equation", left, term_width(right)?))
+        let width =
+            |word: Option<&OldMachineTerm>| word.map(term_width).transpose().map(Option::flatten);
+        let [left, right] = operands;
+        return width(left)
+            .and_then(|left| unify("load equation", left, width(right)?))
             .err();
     }
-    predicate_operand_width_mismatch(format, false, left, right)
+    predicate_operand_width_mismatch(format, false, operands)
 }
 
 fn predicate_operand_width_mismatch(
     format: MachineIntegerType,
     shift: bool,
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    operands: [Option<&OldMachineTerm>; 2],
 ) -> Option<WidthMismatch> {
     use CarrierWidth::{Bits32, Bits64, Bits128};
     let (width, site, shift_site) = match CarrierWidth::of_bits(format.format().bits()) {
@@ -643,13 +659,15 @@ fn predicate_operand_width_mismatch(
     // A shift count may have any width; the shifted operand has the
     // format's.
     if shift {
-        return term_width(right)
-            .err()
-            .or_else(|| expect(shift_site, width, left).err());
+        let [left, right] = operands;
+        return right
+            .and_then(|word| term_width(word).err())
+            .or_else(|| left.and_then(|word| expect(shift_site, width, word).err()));
     }
-    expect(site, width, left)
-        .and_then(|()| expect(site, width, right))
-        .err()
+    operands
+        .into_iter()
+        .flatten()
+        .find_map(|word| expect(site, width, word).err())
 }
 
 /// Debug builds refuse a value or condition whose widths disagree where it
