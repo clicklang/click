@@ -1006,20 +1006,22 @@ fn pointer_read_chain_rewrite_work(
             ProgramValue::Int32(7u32.into()),
         );
     }
-    let memory = crate::kernel::intern_memory(memory);
-    let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
+    let site = crate::kernel::ExecutionState::new()
+        .with_memory(memory)
+        .program_point();
     let read = |address: &Address| {
+        let bytes = crate::kernel::C_POINTER_BYTE_WIDTH;
+        let point = site.unchanged_since(address, bytes).unwrap();
         if native {
-            Address::loaded_value_at(&point, address)
+            crate::kernel::Load::at(point, address).address()
         } else {
-            let term = OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                Box::new(address.clone()),
+            Address::symbolic(crate::kernel::eval::mint_load_variable_at(
+                &point,
+                address,
                 LoadKind::Int32,
-            );
-            let (variable, _) =
-                crate::kernel::load_variable_for_term(&term).expect("legacy read adapter");
-            Address::symbolic(variable)
+                &site,
+                bytes,
+            ))
         }
     };
     let mut input = from.clone();
@@ -1096,9 +1098,6 @@ fn pointer_read_chain_rewrites_share_hits_and_misses() {
 #[test]
 fn pointer_read_chain_rewrites_ignore_surrounding_storage() {
     for native in [false, true] {
-        // A nonempty state makes legacy reads register their definitions
-        // in the naming graph; the empty state takes a cheaper path. Compare
-        // nonempty sizes to isolate growth, without warming any target read.
         let samples = [1, 16, 64, 256]
             .map(|cells| pointer_read_chain_rewrite_work(16, 1, cells, native, true));
         assert!(samples[0] > 0);
