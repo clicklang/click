@@ -273,24 +273,6 @@ pub(crate) fn canonical_program_memory_for_pointer_load(
 /// canonicalization and retains the exact producer-known projection edge.
 /// The edge is separate from the ordinary memory DAG because the interned
 /// result may be shared by projections of several source states.
-/// The memory a load of a value of `bytes` at `pointer`, an enum's or a
-/// type parameter's, names: the
-/// point the cell was last written, projected to the cell, as an integer
-/// load's canonical form names its cell. Two loads of one unwritten cell at
-/// different points are then one term.
-#[cfg(test)]
-pub(crate) fn canonical_value_load_memory(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: impl Into<crate::kernel::AccessExtent>,
-) -> SharedMemory {
-    let bytes = bytes.into();
-    let version = cell_version_point(memory, pointer, bytes);
-    let named = canonical_projected_load_memory(version.as_ref().unwrap_or(memory), pointer);
-    record_value_load_origin(memory, &named, pointer, bytes);
-    named
-}
-
 /// Only tests still project a state to one read's cell this way.
 #[cfg(test)]
 pub(crate) fn canonical_projected_load_memory(
@@ -764,23 +746,6 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
         Vec::new(),
     );
     canonical
-}
-
-/// The program point a cell's load variable is named by, asked of the
-/// resource tracker: the one place that decides which resources are the same
-/// at which points (`crate::kernel::resource_tracker`).
-#[cfg(test)]
-#[track_caller]
-fn cell_version_point(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: impl Into<crate::kernel::AccessExtent>,
-) -> Option<SharedMemory> {
-    let bytes = bytes.into();
-    crate::kernel::resource_tracker::last_same_version_memory(
-        crate::kernel::resource_tracker::TrackedResource::Cell { pointer, bytes },
-        memory,
-    )
 }
 
 /// Deep-canonical memory equality; see [`canonical_memory_deep`].

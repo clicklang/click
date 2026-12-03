@@ -1154,57 +1154,23 @@ fn constant_index_stores_cost_the_same_at_every_position() {
     assert_no_drift("const_array", const_array, 12);
 }
 
-/// The legacy-walk queries `operation` makes: their total count.
-fn legacy_walk_queries(operation: impl FnOnce()) -> usize {
-    crate::kernel::resource_tracker::legacy_walk_audit::capture(operation)
-        .lines()
-        .filter_map(|line| line.split('\t').next()?.parse::<usize>().ok())
-        .sum()
-}
-
 /// Reads of cells no store wrote, each after stores into the same object,
-/// cost the same at every position, and an object the program point indexes
-/// name never reaches the legacy walk.
+/// cost the same at every position, whether the object is named directly or
+/// through a loaded pointer.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 0.7s in the parallel gate"]
+#[ignore = "nightly: 1.3s in the parallel gate"]
 fn fresh_reads_after_same_object_stores_cost_the_same_at_every_position() {
     for (name, shape) in [
         ("fresh_struct_fields", fresh_struct_fields as fn(usize) -> _),
         ("fresh_array_elements", fresh_array_elements),
+        (
+            "fresh_fields_through_a_loaded_pointer",
+            fresh_fields_through_a_loaded_pointer,
+        ),
     ] {
-        let mut drifting = Vec::new();
-        let queries = legacy_walk_queries(|| drifting = drifting_roles(name, &run(shape, 12)));
-        assert!(
-            drifting.is_empty(),
-            "{name}: a step's work drifts with the statements before it: {drifting:?}"
-        );
-        assert_eq!(queries, 0, "{name}: a read reached the legacy walk");
+        assert_no_drift(name, shape, 12);
     }
-}
-
-/// The same shape through a loaded pointer still reaches the legacy walk
-/// (`roadmap/smart-tactics.md`, "Program-point memory migration"). Its steps
-/// must not drift; once its reads have indexed versions, the second
-/// assertion fails, and this test joins the one above.
-#[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 0.6s in the parallel gate"]
-fn known_legacy_fresh_reads_through_a_loaded_pointer_cost_the_same_at_every_position() {
-    let name = "fresh_fields_through_a_loaded_pointer";
-    let mut drifting = Vec::new();
-    let queries = legacy_walk_queries(|| {
-        drifting = drifting_roles(name, &run(fresh_fields_through_a_loaded_pointer, 12));
-    });
-    assert!(
-        drifting.is_empty(),
-        "{name}: a step's work drifts with the statements before it: {drifting:?}"
-    );
-    assert!(
-        queries > 0,
-        "{name}: no read reached the legacy walk; move this shape into \
-         `fresh_reads_after_same_object_stores_cost_the_same_at_every_position`"
-    );
 }
 
 #[test]

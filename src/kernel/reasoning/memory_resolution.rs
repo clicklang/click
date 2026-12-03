@@ -163,11 +163,6 @@ thread_local! {
     static CANONICAL_LOAD_PROJECTION_SOURCES: std::cell::RefCell<
         std::collections::HashMap<(super::SharedMemory, Address), super::SharedMemory>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
-    /// The latest producer observation of a named value read. Every stored
-    /// edge is structural and valid only for its recorded access width.
-    static VALUE_LOAD_ORIGINS: std::cell::RefCell<
-        std::collections::HashMap<(super::SharedMemory, Address, crate::kernel::AccessExtent), super::SharedMemory>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
     static LOAD_DEFINITION_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Every exact producer-known projection triple. Evidence checks this
     /// durable set rather than requiring its selected source to remain the
@@ -187,7 +182,6 @@ pub(crate) fn clear_canonical_memory_cache() {
     SOURCE_OBSERVABLE_BY_BLOCK.with(|memo| memo.borrow_mut().clear());
     CANONICAL_LOAD_PROJECTION_SOURCES.with(|sources| sources.borrow_mut().clear());
     CANONICAL_LOAD_PROJECTIONS.with(|projections| projections.borrow_mut().clear());
-    VALUE_LOAD_ORIGINS.with(|origins| origins.borrow_mut().clear());
     advance_load_definition_generation();
 }
 
@@ -236,44 +230,6 @@ pub(in crate::kernel) fn record_canonical_load_projection(
     if changed {
         advance_load_definition_generation();
     }
-}
-
-/// Retain the selected-width equation already established by structural
-/// value-load naming. Unlike a projection edge, this may cross writes outside
-/// that width, so it must never be used for a wider observation.
-pub(in crate::kernel) fn record_value_load_origin(
-    origin: &super::SharedMemory,
-    named: &super::SharedMemory,
-    pointer: &Address,
-    bytes: impl Into<crate::kernel::AccessExtent>,
-) {
-    let bytes = bytes.into();
-    if origin != named {
-        let changed_origin = VALUE_LOAD_ORIGINS.with(|origins| {
-            origins
-                .borrow_mut()
-                .insert((named.clone(), pointer.clone(), bytes), origin.clone())
-                .as_ref()
-                != Some(origin)
-        });
-        if changed_origin {
-            advance_load_definition_generation();
-        }
-    }
-}
-
-pub(in crate::kernel) fn value_load_origin(
-    named: &super::SharedMemory,
-    pointer: &Address,
-    bytes: impl Into<crate::kernel::AccessExtent>,
-) -> Option<super::SharedMemory> {
-    let bytes = bytes.into();
-    VALUE_LOAD_ORIGINS.with(|origins| {
-        origins
-            .borrow()
-            .get(&(named.clone(), pointer.clone(), bytes))
-            .cloned()
-    })
 }
 
 /// Returns the retained source for an exact canonical projection endpoint.

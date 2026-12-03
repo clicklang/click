@@ -922,7 +922,7 @@ impl TermClasses {
                                     )
                                 {
                                     let source_head = self.intern_node(Node::AlgebraicMemoryRead(
-                                        ty.clone(),
+                                        ty,
                                         crate::kernel::program_point::ReadKey::Memory(
                                             source.read_identity(),
                                         ),
@@ -930,21 +930,6 @@ impl TermClasses {
                                     let source_read =
                                         self.intern_node(Node::Apply(source_head, address));
                                     self.close(vec![(read, source_read)]);
-                                }
-                                if let Some(origin) = crate::kernel::prelude::value_load_origin(
-                                    memory.shared_memory(),
-                                    pointer,
-                                    crate::kernel::AccessExtent::of_algebraic(&term.algebraic_type),
-                                ) {
-                                    let origin_head = self.intern_node(Node::AlgebraicMemoryRead(
-                                        ty,
-                                        crate::kernel::program_point::ReadKey::Memory(
-                                            origin.read_identity(),
-                                        ),
-                                    ));
-                                    let origin_read =
-                                        self.intern_node(Node::Apply(origin_head, address));
-                                    self.close(vec![(read, origin_read)]);
                                 }
                             }
                             node

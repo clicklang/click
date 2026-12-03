@@ -4181,17 +4181,6 @@ fn abstract_reads_follow_address_equalities_in_the_shared_graph() {
     let source = intern_memory(
         SymbolicMemory::new().with_block_without_derivation("local:abstract-read-projection", 4),
     );
-    let projected = crate::kernel::memory_history::canonical_value_load_memory(
-        &source,
-        &left,
-        crate::kernel::ABSTRACT_VALUE_WIDTH,
-    );
-    assert_ne!(projected, source);
-    assert!(
-        context
-            .equality_graph
-            .are_algebraic_equal(&read(&left, &projected), &read(&right, &source),)
-    );
     // The read's address may itself be a named pointer read. Its producer
     // definitions must be registered by the common expression operand walk.
     let site = ProgramPoint::starting_at(source.memory());
