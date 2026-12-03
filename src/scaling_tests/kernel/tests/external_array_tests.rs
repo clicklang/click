@@ -189,10 +189,7 @@ fn external_array_source_selection_skips_unrelated_parameter_cells() {
                     true,
                     false,
                     &PureFactContext::new(),
-                    Some(crate::kernel::ArrayCopyRead {
-                        naming: None,
-                        site: &site,
-                    }),
+                    Some(&site),
                 )
                 .unwrap()
         });

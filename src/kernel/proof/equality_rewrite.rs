@@ -3100,11 +3100,10 @@ mod tests {
             to.clone(),
             ProgramValue::pointer(Address::symbolic(Variable(998_943))),
         );
-        let _ = later.symbolic_pointer_version_load(
-            &crate::kernel::ProgramPoint::starting_at(&later),
-            &to,
-            ProgramType::Int32Pointer,
-        );
+        let _ = state
+            .with_memory(later)
+            .program_point()
+            .symbolic_pointer_version_load(&to, ProgramType::Int32Pointer);
         let goal = Proposition::condition_is(
             StoredConditionTerm::address_equal(&input.offset_by_bytes(8), &from.clone()),
             true,

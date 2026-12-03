@@ -57,21 +57,18 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
         let parameters = [function.parameters()[0].clone()];
         let base = Address::symbolic(Variable(997101));
         let memory = SymbolicMemory::new();
-        let loaded = Address::canonical_loaded_value(
-            &crate::kernel::ProgramPoint::starting_at(&memory),
-            &base,
-        );
         let other = Address::symbolic(Variable(997102));
         let arguments = [ProgramExpression::value(ProgramValue::pointer(
             base.clone(),
         ))];
         let state = ExecutionState::new()
             .with_memory(memory)
-            .with_local("cursor", ProgramValue::pointer(base))
+            .with_local("cursor", ProgramValue::pointer(base.clone()))
             .with_local(
                 "other",
                 ProgramValue::typed_pointer(other.clone(), ProgramType::UInt8Pointer),
             );
+        let loaded = Address::canonical_loaded_value(&state.program_point(), &base);
         let range = |pointer| {
             Resource::Memory(MemoryRange::from_pointer_value(
                 &Pointer::new(pointer, ProgramType::UInt8Pointer),

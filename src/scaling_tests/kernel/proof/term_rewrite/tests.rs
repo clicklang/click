@@ -1263,17 +1263,15 @@ fn full_pointer_read_version_rewrite_work(count: u64, unrelated: u64) -> usize {
         );
     }
     let memory = memory.store(to.address().clone(), stored.clone());
+    let point = crate::kernel::ProgramPoint::starting_at(&memory);
     let inputs = (0..count)
         .map(|index| {
             let from = Pointer::new(
                 Address::symbolic(Variable(999_500 + index)),
                 ProgramType::Int32PointerPointer,
             );
-            let read = memory.symbolic_pointer_version_load(
-                &crate::kernel::ProgramPoint::starting_at(&memory),
-                from.address(),
-                ProgramType::Int32Pointer,
-            );
+            let read =
+                point.symbolic_pointer_version_load(from.address(), ProgramType::Int32Pointer);
             (from, read)
         })
         .collect::<Vec<_>>();
@@ -1283,11 +1281,7 @@ fn full_pointer_read_version_rewrite_work(count: u64, unrelated: u64) -> usize {
             .map(|(from, read)| TermRewrite::for_pointer_value_exact(from, &to).value(read))
             .collect::<Vec<_>>()
     });
-    let expected = memory.symbolic_pointer_version_load(
-        &crate::kernel::ProgramPoint::starting_at(&memory),
-        to.address(),
-        ProgramType::Int32Pointer,
-    );
+    let expected = point.symbolic_pointer_version_load(to.address(), ProgramType::Int32Pointer);
     assert_ne!(expected, stored);
     assert!(rewritten.iter().all(|value| *value == expected));
     work
@@ -1345,9 +1339,10 @@ fn numeric_pointer_read_rewrite_work(
     }
     let memory = memory.store(address(to.clone()), ProgramValue::pointer(Address::null()));
     let memory = crate::kernel::intern_memory(memory);
+    let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
     let mut input = address(from.clone());
     for _ in 0..depth {
-        input = Address::version_read(&memory, &input);
+        input = Address::loaded_value_at(&point, &input);
     }
     let input = ProgramValue::pointer(input);
     let (outputs, work) = crate::instrumentation::measure_deterministic_work(|| {
@@ -1358,7 +1353,7 @@ fn numeric_pointer_read_rewrite_work(
     });
     let mut expected = address(to);
     for _ in 0..depth {
-        expected = Address::version_read(&memory, &expected);
+        expected = Address::loaded_value_at(&point, &expected);
     }
     let expected = ProgramValue::pointer(expected);
     assert_ne!(expected, input);

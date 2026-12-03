@@ -382,13 +382,14 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     let memory = crate::kernel::intern_memory(SymbolicMemory::new());
     let p = at(symbolic(919_001), 0);
     let q = at(symbolic(919_002), 0);
+    let site = crate::kernel::ProgramPoint::starting_at(memory.memory());
     let variable = |address: &Address| {
         crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &site,
             address,
             crate::kernel::LoadKind::Int32,
             8,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &site,
         )
     };
     let xv = variable(&p);
@@ -430,8 +431,8 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     for size in [16u64, 64, 256, 1024] {
         for i in 0..size {
             let address = at(symbolic(920_000 + i), 0);
-            let value = Address::loaded_value(&memory, &address);
-            graph.register_pointer_read_definition(&value, &memory, &address);
+            let value = Address::loaded_value_at(&site, &address);
+            graph.register_pointer_read_definition_at(&value, &site, &address);
         }
         let ((equal, work), map_work) = crate::persistent::measure_persistent_work(|| {
             crate::instrumentation::measure_deterministic_work(|| {

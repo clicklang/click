@@ -67,7 +67,9 @@ pub(in crate::kernel) fn explicit_frame(
         .with_memory(before.clone())
         .begin_function_entry_memory();
     let exit = entry.clone().with_memory(after.clone());
-    explicit_frame_between(&entry, &exit, address, ty, facts)
+    explicit_frame_in_view(&entry, &exit, address, ty, facts, |state| {
+        ProgramPoint::of_memory(state.memory())
+    })
 }
 
 /// [`explicit_frame`] over a transition between two recorded states: the
@@ -78,6 +80,24 @@ pub(in crate::kernel) fn explicit_frame_between(
     address: &Address,
     ty: ProgramType,
     facts: &PureFactContext,
+) -> Option<(ProgramValue, ProgramValue, Proposition)> {
+    explicit_frame_in_view(
+        entry,
+        exit,
+        address,
+        ty,
+        facts,
+        ExecutionState::program_point,
+    )
+}
+
+fn explicit_frame_in_view(
+    entry: &ExecutionState,
+    exit: &ExecutionState,
+    address: &Address,
+    ty: ProgramType,
+    facts: &PureFactContext,
+    read_site: impl Fn(&ExecutionState) -> ProgramPoint,
 ) -> Option<(ProgramValue, ProgramValue, Proposition)> {
     use crate::kernel::eval::typed_reads::ReadScope;
     let (entry, exit) = (entry.clone(), exit.clone());
@@ -118,8 +138,8 @@ pub(in crate::kernel) fn explicit_frame_between(
     };
     let _reads = ReadScope::enter();
     let observe = |state: &ExecutionState| {
-        let paths = crate::kernel::eval::evaluate_logical_memory_load_paths(
-            state.memory(),
+        let paths = crate::kernel::eval::evaluate_logical_memory_load_paths_at(
+            &read_site(state),
             address.clone(),
             ty,
             Default::default(),
