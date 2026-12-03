@@ -6330,7 +6330,7 @@ pub struct Global {
     pub(super) source_name: String,
     pub(super) kernel_name: BindingDeclaration,
     pub(super) program_type: ProgramType,
-    pub(super) initial_value: ProgramValue,
+    pub(super) initial_value: StoredProgramValue,
     /// The value is supplied by a linked declaration of a const library
     /// object and is available independently of a function's memory frame.
     pub(super) linked_library_value: bool,
@@ -6392,7 +6392,7 @@ pub struct StaticLocal {
     pub(super) source_name: String,
     pub(super) kernel_name: BindingDeclaration,
     pub(super) program_type: ProgramType,
-    pub(super) initial_value: ProgramValue,
+    pub(super) initial_value: StoredProgramValue,
     pub(super) volatile: bool,
     pub(super) pointee_volatile: bool,
     pub(super) constant: bool,

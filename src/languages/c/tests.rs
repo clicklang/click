@@ -3156,6 +3156,64 @@ fn c_collects_static_scalar_locals_with_stable_kernel_names() {
 }
 
 #[test]
+fn c_scalar_declarations_retain_typed_initializer_operands() {
+    use crate::kernel::{FloatOperandView, ProgramType};
+
+    let unit = syntax::parse_translation_unit_for_source(
+        r#"
+        static signed char mark = -93;
+        static unsigned long mask = -62113;
+        int read(void) {
+            static float ratio = 173.625f;
+            static double scale = -8321.75;
+            return mark;
+        }
+        "#,
+        "initializer.c",
+        &source::ExpandedLineMap::empty(),
+    )
+    .unwrap();
+    for (name, ty, bits) in [
+        ("mark", ProgramType::Int8, u128::from((-93_i8) as u8)),
+        ("mask", ProgramType::UInt64, u128::from((-62113_i64) as u64)),
+    ] {
+        let declaration = &unit.globals[name];
+        let global = declaration.to_kernel_global().unwrap();
+        assert_eq!(global.kernel_name(), declaration.kernel_name());
+        assert_eq!(global.program_type(), ty);
+        let initializer = global.retained_initializer();
+        assert_eq!(initializer.machine_literal().unwrap().bits(), bits);
+        assert!(!initializer.root().unwrap().has_cached_native_argument());
+    }
+    let function = &unit.functions[0];
+    for (name, ty, bits) in [
+        (
+            "ratio",
+            ProgramType::Float32,
+            u64::from(173.625_f32.to_bits()),
+        ),
+        ("scale", ProgramType::Float64, (-8321.75_f64).to_bits()),
+    ] {
+        let declaration = function
+            .static_locals()
+            .values()
+            .find(|local| local.name() == name)
+            .unwrap();
+        let local = declaration.to_kernel_static().unwrap();
+        assert_eq!(local.kernel_name(), declaration.kernel_name());
+        assert_eq!(local.program_type(), ty);
+        let operand = local.retained_initializer().root().unwrap();
+        assert_eq!(
+            FloatOperandView::from_shared(operand)
+                .unwrap()
+                .literal_bits(),
+            Some(bits)
+        );
+        assert!(!operand.has_cached_native_argument());
+    }
+}
+
+#[test]
 fn c_collects_static_scalar_arrays_with_stable_kernel_names() {
     let functions = syntax::parse_functions(
         r#"
