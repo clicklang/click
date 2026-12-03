@@ -211,9 +211,7 @@ impl PureFactContext {
                 ) else {
                     return false;
                 };
-                crate::kernel::memory_history::checked_recorded_atomic_load_equality(
-                    &left, &right, self,
-                )
+                crate::kernel::memory_history::checked_recorded_atomic_load_equality(&left, &right)
             };
             crate::kernel::memory_history::checked_origin_load_equality(left, right, self)
                 || atomic()

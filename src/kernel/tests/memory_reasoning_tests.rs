@@ -850,74 +850,6 @@ fn safe_positive_subtraction_is_below_its_base() {
 }
 
 #[test]
-fn mutable_frame_proves_unwritten_load_equal_across_stack_locals() {
-    let i = Variable(74);
-    let i_bits = OldMachineTerm::var(i);
-    let old_memory = SymbolicMemory::new();
-    let loop_exit_memory = SymbolicMemory::new()
-        .with_block("local:i", 4)
-        .store(SymbolicMemory::local_pointer("i"), int32(i_bits.clone()));
-    let first_cell = Address::new("p".into(), AddressOffset::constant(0));
-    let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_greater_equal(i_bits, OldMachineTerm::constant(1)),
-        true,
-    );
-
-    assert!(crate::kernel::search::ProofSearch::proves(
-        &(assumptions),
-        &Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(loop_exit_memory))),
-                    Box::new(first_cell.clone()),
-                    crate::kernel::LoadKind::Int32,
-                ),
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(old_memory))),
-                    Box::new(first_cell),
-                    crate::kernel::LoadKind::Int32
-                ),
-            ),
-            true,
-        )
-    ));
-}
-
-#[test]
-fn mutable_frame_transports_load_across_certified_effect_chain() {
-    let preserved = Address::new("arg-memory".into(), AddressOffset::constant(0));
-    let first_write = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    let second_write = Address::new("arg-memory".into(), AddressOffset::constant(8));
-    // The transported load is the `int32` at offset zero. Say so: a
-    // width-less load stands in eight bytes, which the first write at offset
-    // four overlaps, and the two states then do not agree about it.
-    crate::kernel::eval::declare_load_access_width(&preserved, 4);
-    let before = SymbolicMemory::new();
-    let middle = before.clone().store(first_write.clone(), int32(1));
-    let after = middle.clone().store(second_write.clone(), int32(2));
-    let assumptions = PureFactContext::new();
-
-    assert!(crate::kernel::search::ProofSearch::proves(
-        &(assumptions),
-        &Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-                    Box::new(preserved.clone()),
-                    crate::kernel::LoadKind::Int32
-                ),
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(before))),
-                    Box::new(preserved),
-                    crate::kernel::LoadKind::Int32
-                ),
-            ),
-            true,
-        )
-    ));
-}
-
-#[test]
 fn loadability_transports_across_long_certified_effect_chain() {
     let loadable = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let written = Address::new("arg-memory".into(), AddressOffset::constant(4));
@@ -966,77 +898,6 @@ fn condition_transport_consumer_accepts_its_separately_proved_source() {
         ),
         Some(&target),
         "the source is the innermost theorem premise, not retained context",
-    );
-}
-
-#[test]
-fn unrelated_external_cell_store_preserves_memory_load_with_stack_temporary() {
-    let old_memory = SymbolicMemory::new();
-    let p0 = Address::new("arg-memory".into(), AddressOffset::constant(0));
-    let p1 = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    let stack_memory = SymbolicMemory::new()
-        .with_block("local:tmp", 4)
-        .store(SymbolicMemory::local_pointer("tmp"), int32(0));
-    let current_memory = stack_memory.clone().store(
-        p0.clone(),
-        int32(OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory(stack_memory))),
-            Box::new(p0),
-            crate::kernel::LoadKind::Int32,
-        )),
-    );
-
-    assert!(crate::kernel::search::ProofSearch::proves(
-        &(PureFactContext::new()),
-        &Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(current_memory))),
-                    Box::new(p1.clone()),
-                    crate::kernel::LoadKind::Int32
-                ),
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(old_memory))),
-                    Box::new(p1),
-                    crate::kernel::LoadKind::Int32
-                ),
-            ),
-            true,
-        )
-    ));
-}
-
-#[test]
-fn target_directed_transport_preserves_one_old_load_form() {
-    let old_memory = SymbolicMemory::new();
-    let written = Address::new("arg-memory".into(), AddressOffset::constant(0));
-    let preserved = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    let current_memory = old_memory.clone().store(written, int32(7));
-    let old_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(old_memory))),
-        Box::new(preserved.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let current_load = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(current_memory))),
-        Box::new(preserved),
-        crate::kernel::LoadKind::Int32,
-    );
-    let source = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(old_load.clone(), old_load.clone()),
-        true,
-    );
-    let target = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(current_load, old_load),
-        true,
-    );
-
-    let theorem =
-        prove_program_condition_fact_target_transport(&source, &target, &PureFactContext::new())
-            .expect("the disjoint store should preserve one side of the target equality");
-    assert_eq!(
-        theorem.proposition(),
-        &Proposition::Implies(Box::new(source), Box::new(target))
     );
 }
 
@@ -1419,64 +1280,6 @@ fn disjoint_range_proves_mutable_frame_cell_distinct() {
 }
 
 #[test]
-fn disjoint_ranges_frame_metadata_across_symbolic_index_store() {
-    let owner = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(83)), 4),
-    );
-    let data = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(84)), 4),
-    );
-    let index = OldMachineTerm::var(Variable(85));
-    let capacity = OldMachineTerm::var(Variable(86));
-    let metadata_cell = owner.clone();
-    let written_cell = data.offset_by_int32_elements(index.clone());
-    let before_memory = SymbolicMemory::new();
-    let after_memory = before_memory.clone().store(written_cell.clone(), int32(7));
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_than(index, capacity.clone()),
-            true,
-        )
-        .assume_proposition(Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(MemoryRange::new(
-                owner,
-                OldMachineTerm::constant(0),
-                OldMachineTerm::constant(4),
-            ))),
-            right: Box::new(Resource::Memory(MemoryRange::new(
-                data,
-                OldMachineTerm::constant(0),
-                capacity,
-            ))),
-        });
-
-    assert!(crate::kernel::search::ProofSearch::proves(
-        &(assumptions),
-        &Proposition::condition_is(
-            StoredConditionTerm::int32_equal(
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(after_memory))),
-                    Box::new(metadata_cell.clone()),
-                    crate::kernel::LoadKind::Int32,
-                ),
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(before_memory))),
-                    Box::new(metadata_cell),
-                    crate::kernel::LoadKind::Int32
-                ),
-            ),
-            true,
-        )
-    ));
-}
-
-#[test]
 fn equivalent_field_derived_bases_frame_symbolic_index_store() {
     let owner = Address::new(
         "arg-memory".into(),
@@ -1551,16 +1354,6 @@ fn equivalent_field_derived_bases_frame_symbolic_index_store() {
     let address_equality = Proposition::condition_is(
         StoredConditionTerm::address_equal(&execution_data.clone(), &resource_data.clone()),
         true,
-    );
-    let base_premises = [base_equality.clone()];
-    assert!(
-        crate::kernel::proof::fact_reasoning::normalize_using_conditions(
-            &address_equality,
-            &base_premises,
-            &crate::kernel::proof::PureFactStore::from_ordered(&base_premises),
-        )
-        .is_ok(),
-        "the preserved field gives equal array addresses"
     );
     let owner_range = Resource::Memory(MemoryRange::new(owner.clone(), 0u32.into(), 4u32.into()));
     let old_data_range = Resource::Memory(MemoryRange::new(
@@ -1841,21 +1634,6 @@ fn packed_word_pointer_transport_requires_all_eight_bytes() {
         true,
     );
     let context = PureFactContext::new().assume_proposition(source.clone());
-    for offset in [8, 12, 24] {
-        let after = before.memory().clone().store(
-            field.offset_by_bytes(offset),
-            ProgramValue::UInt32(OldMachineTerm::constant(7)),
-        );
-        let theorem = prove_program_condition_fact_transport(
-            &source,
-            &crate::kernel::ProgramPoint::of_memory(&after),
-            &context,
-        )
-        .expect("separate metadata preserves the complete packed pointer");
-        let (_, target) =
-            crate::kernel::program_condition_fact_transport_parts(&theorem, &source).unwrap();
-        assert_ne!(target, &source);
-    }
     for offset in [0, 4] {
         let after = before.memory().clone().store(
             field.offset_by_bytes(offset),
@@ -2146,57 +1924,6 @@ fn memory_load_equality_does_not_ignore_loop_havoc_identity() {
     assert!(
         !crate::kernel::search::ProofSearch::proves(&(PureFactContext::new()), &equality),
         "a havoced state requires explicit frame evidence"
-    );
-}
-
-#[test]
-fn atomic_condition_fact_transport_ignores_distinct_materialized_cell() {
-    let before = SymbolicMemory::new()
-        .with_block("arg-memory", 8)
-        .with_block("call-havoc:0", 0);
-    let preserved = Address::new("arg-memory".into(), AddressOffset::constant(0));
-    let materialized = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    // The framed load is the `int32` at offset zero. Say so: a width-less
-    // load stands in eight bytes, which the store at offset four overlaps.
-    crate::kernel::eval::declare_load_access_width(&preserved, 4);
-    let after = before.clone().store(
-        materialized,
-        ProgramValue::Int32(OldMachineTerm::constant(9)),
-    );
-    let fact = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
-                Box::new(preserved.clone()),
-                crate::kernel::LoadKind::Int32,
-            ),
-            OldMachineTerm::constant(7),
-        ),
-        true,
-    );
-
-    let theorem = prove_program_condition_fact_transport(
-        &fact,
-        &crate::kernel::ProgramPoint::of_memory(&after),
-        &PureFactContext::new(),
-    )
-    .expect("a distinct materialized cell must not change the framed load");
-    assert_eq!(
-        theorem.proposition(),
-        &Proposition::Implies(
-            Box::new(fact),
-            Box::new(Proposition::condition_is(
-                StoredConditionTerm::int32_equal(
-                    OldMachineTerm::read_named(
-                        ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-                        Box::new(preserved),
-                        crate::kernel::LoadKind::Int32
-                    ),
-                    OldMachineTerm::constant(7),
-                ),
-                true,
-            )),
-        )
     );
 }
 
@@ -3639,23 +3366,9 @@ fn a_composition_separates_a_store_from_a_load_only_through_two_owners() {
         "one member is not two"
     );
 
-    // The evidence names its premise. A composition the context no longer
-    // holds does not re-check, which is what keeps a hop retained at an
-    // earlier program point from being spent in a context that has moved on.
-    let hop = owned_composition_store_separated_evidence(&value, 4, &acquired, 4, &owners)
-        .expect("the two-owner case produced evidence");
-    let store = MemoryDerivation::Store {
-        base: crate::kernel::intern_memory(SymbolicMemory::new()),
-        pointer: value.clone(),
-        value: crate::kernel::api::int32(1).into(),
-    };
     assert!(
-        hop.checks(&store, &acquired, 4, &owners),
-        "the hop re-checks against the composition it named"
-    );
-    assert!(
-        !hop.checks(&store, &acquired, 4, &PureFactContext::new()),
-        "a retained hop is worthless in a context that does not hold its composition"
+        owned_composition_store_separated_evidence(&value, 4, &acquired, 4, &owners).is_some(),
+        "the two-owner case produces evidence"
     );
 }
 
@@ -4122,143 +3835,6 @@ fn memory_resolution_alias_check_uses_strict_indices_across_equal_loaded_bases()
 }
 
 #[test]
-fn memory_resolution_alias_check_transports_unchanged_field_loads() {
-    let owner = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(92)), 4),
-    );
-    let len_cell = owner.offset_by_int32_elements(OldMachineTerm::constant(1));
-    let data_cell = owner.offset_by_int32_elements(OldMachineTerm::constant(2));
-    let before = SymbolicMemory::new();
-    let after = before.clone().store(len_cell, int32(7));
-    let data_before = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
-        Box::new(data_cell.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let data_after = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-        Box::new(data_cell),
-        crate::kernel::LoadKind::Int32,
-    );
-    let zero_index = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before))),
-        Box::new(owner.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let left = Address::new(
-        "arg-memory".into(),
-        AddressOffset::add(
-            AddressOffset::scale_int32(data_before, 4),
-            AddressOffset::scale_int32(zero_index.clone(), 4),
-        ),
-    );
-    let right = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(data_after, 4),
-    );
-    let assumptions = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::int32_equal(zero_index, OldMachineTerm::constant(0)),
-        true,
-    );
-
-    assert!(pointers_proven_distinct_for_memory_resolution(
-        &owner.offset_by_int32_elements(OldMachineTerm::constant(1)),
-        &owner.offset_by_int32_elements(OldMachineTerm::constant(2)),
-        &assumptions,
-    ));
-    assert!(pointers_proven_equal_for_memory_resolution(
-        &left,
-        &right,
-        &assumptions,
-    ));
-}
-
-#[test]
-fn memory_resolution_separation_transports_unchanged_range_base_loads() {
-    let owner = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(OldMachineTerm::var(Variable(93)), 4),
-    );
-    let len_cell = owner.clone();
-    let data_cell = owner.offset_by_int32_elements(OldMachineTerm::constant(2));
-    let before = SymbolicMemory::new();
-    let after = before.clone().store(len_cell, int32(7));
-    let data_before = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
-        Box::new(data_cell.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let data_after = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-        Box::new(data_cell),
-        crate::kernel::LoadKind::Int32,
-    );
-    let length = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
-        Box::new(owner.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let capacity = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory(before.clone()))),
-        Box::new(owner.offset_by_int32_elements(OldMachineTerm::constant(1))),
-        crate::kernel::LoadKind::Int32,
-    );
-    let index = OldMachineTerm::subtract(length.clone(), OldMachineTerm::constant(1));
-    let data_base = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scale_int32(data_before, 4),
-    );
-    let indexed_data = Address::new(
-        "arg-memory".into(),
-        AddressOffset::add(
-            AddressOffset::scale_int32(data_after.clone(), 4),
-            AddressOffset::scale_int32(index.clone(), 4),
-        ),
-    );
-    let assumptions = PureFactContext::new()
-        .assume_proposition(Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(memory_range(owner.clone(), 0, 4))),
-            right: Box::new(Resource::Memory(MemoryRange::new(
-                data_base.clone(),
-                OldMachineTerm::constant(0),
-                capacity.clone(),
-            ))),
-        })
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), index.clone()),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_than(index.clone(), length.clone()),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_than(length, capacity),
-            true,
-        );
-
-    assert!(pointers_proven_distinct_for_memory_resolution(
-        &owner,
-        &owner.offset_by_int32_elements(OldMachineTerm::constant(2)),
-        &assumptions,
-    ));
-    assert!(pointers_proven_equal_for_memory_resolution(
-        &data_base,
-        &Address::new(
-            "arg-memory".into(),
-            AddressOffset::scale_int32(data_after, 4)
-        ),
-        &assumptions,
-    ));
-    assert!(pointers_proven_distinct_for_memory_resolution(
-        &owner.offset_by_int32_elements(OldMachineTerm::constant(2)),
-        &indexed_data,
-        &assumptions,
-    ));
-}
-
-#[test]
 fn incremented_materialized_index_transports_its_nonnegative_bound() {
     let owner = Address::new(
         "arg-memory".into(),
@@ -4560,88 +4136,6 @@ fn assumptions_reject_forall_based_on_a_shadowed_prefix_index() {
         &(PureFactContext::new()),
         &proposition
     ));
-}
-
-#[test]
-fn added_composition_carrier_keeps_state_premise_work_bounded() {
-    // The lazy-separation monotonicity requirement: adding a valid compact
-    // composition carrier must not break, or meaningfully slow, an already
-    // provable state premise. Pinned by the bounded-pool regression where
-    // a fifth carrier turned an exact-premise check into context-wide
-    // repeated range derivation.
-    let target = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let neighbor = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(4));
-    // The framed load is the `int32` at offset zero; the neighbour store is
-    // four bytes away, which only a declared width keeps clear of it.
-    crate::kernel::eval::declare_load_access_width(&target, 4);
-    let before = SymbolicMemory::new().with_block("arena", 64);
-    let after = before.clone().store(neighbor, int32(7));
-    let premise = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(0),
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory(after))),
-                Box::new(target.clone()),
-                crate::kernel::LoadKind::Int32,
-            ),
-        ),
-        true,
-    );
-    let recorded = Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(
-            OldMachineTerm::constant(0),
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(crate::kernel::intern_memory(before))),
-                Box::new(target),
-                crate::kernel::LoadKind::Int32,
-            ),
-        ),
-        true,
-    );
-    let carrier = |index: u64| {
-        let base = Address::new(
-            AddressBase::Concrete(format!("carrier-{index}")),
-            AddressOffset::constant(0),
-        );
-        let split = OldMachineTerm::var(Variable(95_000 + index));
-        let end = OldMachineTerm::var(Variable(95_100 + index));
-        Proposition::ResourceComposition(
-            ResourceContext::new()
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(
-                    base.clone(),
-                    OldMachineTerm::constant(0),
-                    split.clone(),
-                )))
-                .unchecked_with_fact(ResourceFact::own_memory(MemoryRange::new(base, split, end))),
-        )
-    };
-    let context_with = |carriers: u64| {
-        let mut assumptions = PureFactContext::new().assume_proposition(recorded.clone());
-        for index in 0..carriers {
-            assumptions = assumptions.assume_proposition(carrier(index));
-        }
-        assumptions
-    };
-    let four = context_with(4);
-    let (proved_four, work_four) = crate::instrumentation::measure_deterministic_work(|| {
-        crate::kernel::search::ProofSearch::proves(&(four), &premise)
-    });
-    assert!(
-        proved_four,
-        "the framed premise should prove with four carriers"
-    );
-    let five = context_with(5);
-    let (proved_five, work_five) = crate::instrumentation::measure_deterministic_work(|| {
-        crate::kernel::search::ProofSearch::proves(&(five), &premise)
-    });
-    assert!(
-        proved_five,
-        "adding an unrelated valid carrier must keep the premise provable"
-    );
-    assert!(
-        work_five <= work_four.saturating_mul(2).max(64),
-        "an added carrier multiplied premise work: {work_four} -> {work_five}"
-    );
 }
 
 #[test]

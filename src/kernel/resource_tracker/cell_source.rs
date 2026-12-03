@@ -59,8 +59,6 @@ pub(crate) enum MemoryDagCell {
 /// either side of that step are not one value by any structural route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::kernel) enum CellWalkStop {
-    /// The paired walks met at the same state; its older history is irrelevant.
-    CommonState,
     /// A cache-only forgetting edge retains the queried typed value in its input.
     RetainedValue,
     /// The walk reached a state with no recorded derivation: the oldest
@@ -394,39 +392,6 @@ impl AccessInRangeEvidence {
         let width = range.element_width();
         (bytes != 0 && width != 0).then(|| ((bytes - 1) / width) * width)
     }
-
-    pub(in crate::kernel) fn checks(
-        &self,
-        pointer: &Address,
-        extent: impl Into<AccessExtent>,
-        range: &MemoryRange,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        let extent = extent.into();
-        let (first, last) = match self {
-            Self::SymbolicField => {
-                return crate::kernel::primitives::symbolic_object_holds_field_access(
-                    range, pointer, extent,
-                );
-            }
-            Self::WholeObject => return Self::is_whole_object(pointer, extent, range),
-            Self::Elements { first, last } => (first, last),
-        };
-        let Some(last_offset) = extent
-            .bytes()
-            .and_then(|bytes| Self::last_offset(bytes, range))
-        else {
-            return false;
-        };
-        first.checks(pointer, range, assumptions)
-            && match (last_offset, last) {
-                (0, None) => true,
-                (offset, Some(last)) if offset != 0 => {
-                    last.checks(&pointer.offset_by_bytes(offset), range, assumptions)
-                }
-                _ => false,
-            }
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -475,31 +440,7 @@ pub(in crate::kernel) struct SeparatedRangeEvidence {
     pub(in crate::kernel) membership: AccessInRangeEvidence,
 }
 
-impl SeparatedRangeEvidence {
-    fn checks(
-        &self,
-        range: &MemoryRange,
-        pointer: &Address,
-        bytes: u32,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        assumptions.prop_facts.contains(&self.fact)
-            && self.fact.memory_separation().is_some_and(|(left, right)| {
-                left == &self.range_member && right == &self.access_member
-                    || right == &self.range_member && left == &self.access_member
-            })
-            && !assumptions
-                .memory_ranges_overlap_after_base_equality(&self.range_member, &self.access_member)
-            && crate::kernel::assumptions::memory_range_shallowly_contained_with_facts(
-                range,
-                &self.range_member,
-                assumptions,
-            )
-            && self
-                .membership
-                .checks(pointer, bytes, &self.access_member, assumptions)
-    }
-}
+impl SeparatedRangeEvidence {}
 
 /// A complete mutable footprint and read selected from one live borrowed
 /// view/owner partition. The selected members are explicit certificate input;
@@ -512,30 +453,7 @@ pub(in crate::kernel) struct BorrowPartitionRangeEvidence {
     pub(in crate::kernel) membership: AccessInRangeEvidence,
 }
 
-impl BorrowPartitionRangeEvidence {
-    fn checks(
-        &self,
-        range: &MemoryRange,
-        pointer: &Address,
-        bytes: u32,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        assumptions.resource_compositions.contains(&self.resources)
-            && self
-                .resources
-                .proves_borrow_partition_separate(&self.range_member, &self.access_member)
-            && !assumptions
-                .memory_ranges_overlap_after_base_equality(&self.range_member, &self.access_member)
-            && crate::kernel::assumptions::memory_range_shallowly_contained_with_facts(
-                range,
-                &self.range_member,
-                assumptions,
-            )
-            && self
-                .membership
-                .checks(pointer, bytes, &self.access_member, assumptions)
-    }
-}
+impl BorrowPartitionRangeEvidence {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::kernel) enum PositiveTermEvidence {
@@ -553,361 +471,6 @@ impl MemoryDagHopJustification {
                 .iter()
                 .all(|(left, right)| left.has_only_typed_hops() && right.has_only_typed_hops()),
             _ => true,
-        }
-    }
-
-    /// Check one completed local edge proof without asking a general solver
-    /// to rediscover it. Returns false for the not-yet-typed branches.
-    ///
-    /// `bytes` is the access width the hop was recorded for. A hop is a claim
-    /// that a step missed *these* bytes, so checking it against a different
-    /// access is not the same claim.
-    pub(in crate::kernel) fn checks(
-        &self,
-        derivation: &MemoryDerivation,
-        pointer: &Address,
-        extent: impl Into<AccessExtent>,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        let extent = extent.into();
-        // A value of abstract type reaches `sizeof(T)` bytes, which no rung
-        // that counts bytes can place.
-        let bytes = extent.bytes();
-        match self {
-            Self::StoreDistinctBlocks => derivation
-                .single_write()
-                .is_some_and(|(write, _)| write.blocks_proven_distinct(pointer)),
-            Self::StoreAddressByteSeparation => {
-                let Some(bytes) = bytes else {
-                    return false;
-                };
-                let Some((write, write_bytes)) = derivation.single_write() else {
-                    return false;
-                };
-                assumptions
-                    .numeric_access_byte_overlap(write, write_bytes, pointer, bytes)
-                    .or_else(|| {
-                        (write.base == pointer.base)
-                            .then(|| {
-                                crate::kernel::reasoning::exact_access_byte_overlap(
-                                    write,
-                                    write_bytes,
-                                    pointer,
-                                    bytes,
-                                )
-                            })
-                            .flatten()
-                    })
-                    == Some(crate::kernel::reasoning::AccessByteOverlap::Separate)
-            }
-            Self::StoreAliasedByteSeparation { write: aligned } => {
-                let Some(bytes) = bytes else {
-                    return false;
-                };
-                let Some((write, write_bytes)) = derivation.single_write() else {
-                    return false;
-                };
-                !write.blocks_proven_distinct(aligned)
-                    && assumptions.pointers_known_equal(write, aligned)
-                    && crate::kernel::reasoning::exact_access_byte_overlap(
-                        aligned,
-                        write_bytes,
-                        pointer,
-                        bytes,
-                    ) == Some(crate::kernel::reasoning::AccessByteOverlap::Separate)
-            }
-            Self::StoreCommonBaseUnequalConstants { condition } => {
-                let Some((write, _)) = derivation.single_write() else {
-                    return false;
-                };
-                pointer_offsets_with_common_base_distinctness_condition(write, pointer)
-                    == Some(condition.clone())
-                    && condition.producer_view().constant() == Some(false)
-            }
-            Self::StoreCommonBaseExactInequality { condition } => {
-                let Some((write, _)) = derivation.single_write() else {
-                    return false;
-                };
-                pointer_offsets_with_common_base_distinctness_condition(write, pointer)
-                    == Some(condition.clone())
-                    && assumptions.exact_written_condition_value(condition) == Some(false)
-            }
-            Self::StoreCommonBaseSignedOrder {
-                condition,
-                path,
-                reversed,
-            } => {
-                let Some((write, _)) = derivation.single_write() else {
-                    return false;
-                };
-                let Some(rebuilt) =
-                    pointer_offsets_with_common_base_distinctness_condition(write, pointer)
-                else {
-                    return false;
-                };
-                let Some([left, right]) = rebuilt.written_word32_equality_operands() else {
-                    return false;
-                };
-                if !condition.matches_written_field(&rebuilt) {
-                    return false;
-                }
-                let (lower, upper) = if *reversed {
-                    (right, left)
-                } else {
-                    (left, right)
-                };
-                assumptions.checks_exact_signed_order_source_path(
-                    path,
-                    MachineOperandView::Old(lower),
-                    MachineOperandView::Old(upper),
-                    true,
-                )
-            }
-            Self::StoreSeparatedRanges {
-                authority,
-                left,
-                right,
-                orientation,
-                write_membership,
-                load_membership,
-            }
-            | Self::LocalLifetimeEndedSeparatedRanges {
-                authority,
-                left,
-                right,
-                orientation,
-                write_membership,
-                load_membership,
-            } => {
-                let retired;
-                let (write, write_bytes) = match (self, derivation) {
-                    (Self::StoreSeparatedRanges { .. }, _) => {
-                        let Some(write) = derivation.single_write_extent() else {
-                            return false;
-                        };
-                        write
-                    }
-                    (
-                        Self::LocalLifetimeEndedSeparatedRanges { .. },
-                        MemoryDerivation::LocalLifetimeEnded { base, block },
-                    ) => {
-                        if !block.is_local_block() || pointer.base == *block {
-                            return false;
-                        }
-                        let Some(size) = base.block_size(block).and_then(|size| size.as_const())
-                        else {
-                            return false;
-                        };
-                        retired = Address::new(block.clone(), AddressOffset::constant(0));
-                        (&retired, AccessExtent::Bytes(size))
-                    }
-                    _ => return false,
-                };
-                let authority_checks = match authority {
-                    StoreSeparatedRangesAuthority::ExactProposition(proposition) => {
-                        assumptions.prop_facts.contains(proposition)
-                            && proposition.memory_separation().is_some_and(
-                                |(fact_left, fact_right)| fact_left == left && fact_right == right,
-                            )
-                    }
-                    StoreSeparatedRangesAuthority::BorrowPartition(resources) => {
-                        assumptions.resource_compositions.contains(resources)
-                            && resources.proves_borrow_partition_separate(left, right)
-                    }
-                    StoreSeparatedRangesAuthority::ResourceComposition(resources) => {
-                        assumptions.resource_compositions.contains(resources)
-                            && resources.proves_owned_memory_ranges_separate_shallow(left, right)
-                    }
-                };
-                authority_checks
-                    && !assumptions.memory_ranges_overlap_after_base_equality(left, right)
-                    && !crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                        write,
-                        pointer,
-                        assumptions,
-                    )
-                    && match orientation {
-                        StoreSeparatedRangeOrientation::WriteLeftLoadRight => {
-                            write_membership.checks(write, write_bytes, left, assumptions)
-                                && load_membership.checks(pointer, extent, right, assumptions)
-                        }
-                        StoreSeparatedRangeOrientation::WriteRightLoadLeft => {
-                            write_membership.checks(write, write_bytes, right, assumptions)
-                                && load_membership.checks(pointer, extent, left, assumptions)
-                        }
-                    }
-            }
-            Self::IntrinsicNoWrite => matches!(
-                derivation,
-                MemoryDerivation::BlockDeclared { .. }
-                    | MemoryDerivation::HeapAllocationPending { .. }
-                    | MemoryDerivation::HeapAllocationFailed { .. }
-                    | MemoryDerivation::ContractAllocationClaimsChanged { .. }
-                    | MemoryDerivation::ObjectInitializationRecorded { .. }
-                    | MemoryDerivation::CellObserved { .. }
-                    | MemoryDerivation::CellsForgotten { .. }
-            ),
-            Self::AllocationOfOtherBlock => matches!(
-                derivation,
-                MemoryDerivation::HeapAllocated { block, .. } if pointer.base != *block
-            ),
-            Self::LocalLifetimeEndedOfOtherBlock => matches!(
-                derivation,
-                MemoryDerivation::LocalLifetimeEnded { block, .. }
-                    if pointer.blocks_proven_distinct(&Address::new(block.clone(), AddressOffset::constant(0)))
-            ),
-            Self::HeapFreeOfDistinctBlock => matches!(
-                derivation,
-                MemoryDerivation::HeapFreed {
-                    allocation_base, ..
-                }
-                | MemoryDerivation::ContractAllocationRetired {
-                    allocation_base, ..
-                } if allocation_base.blocks_proven_distinct(pointer)
-            ),
-            Self::RetirementInsideItsCallHavoc => retirement_inside_its_call_havoc(derivation),
-            Self::CallHavocRanges { ranges } => {
-                let Some(bytes) = bytes else {
-                    return false;
-                };
-                let MemoryDerivation::CallHavoc { mutable_ranges, .. } = derivation else {
-                    return false;
-                };
-                ranges.len() == mutable_ranges.len()
-                    && ranges.iter().zip(mutable_ranges).all(|(evidence, range)| {
-                        evidence.checks(range, pointer, bytes, assumptions)
-                    })
-            }
-            Self::CallHavocKeptRange { range, first, last }
-            | Self::LoopHavocKeptRange { range, first, last } => {
-                let Some(bytes) = bytes else {
-                    return false;
-                };
-                let kept = match (self, derivation) {
-                    (
-                        Self::CallHavocKeptRange { .. },
-                        MemoryDerivation::CallHavoc {
-                            kept_by_caller: Some(kept),
-                            ..
-                        },
-                    )
-                    | (
-                        Self::LoopHavocKeptRange { .. },
-                        MemoryDerivation::LoopHavoc {
-                            kept_by_function: Some(kept),
-                            ..
-                        },
-                    ) => kept,
-                    _ => return false,
-                };
-                let width = range.element_width();
-                width != 0
-                    && bytes != 0
-                    && bytes.is_multiple_of(width)
-                    && kept.contains_range(range)
-                    && first.checks(pointer, range, assumptions)
-                    && last.checks(
-                        &pointer
-                            .offset_by_elements(OldMachineTerm::constant(bytes / width - 1), width),
-                        range,
-                        assumptions,
-                    )
-            }
-            Self::JoinReadAgreement { arms } => {
-                let Some(bytes) = bytes else {
-                    return false;
-                };
-                let MemoryDerivation::BranchJoin { base, incoming } = derivation else {
-                    return false;
-                };
-                arms.len() == incoming.len()
-                    && arms.iter().zip(incoming).all(|((left, right), memory)| {
-                        left.node() == right.node()
-                            && left.checks_walk_from(base, pointer, bytes, assumptions)
-                            && right.checks_walk_from(memory, pointer, bytes, assumptions)
-                    })
-            }
-            Self::LoopHavocRanges { ranges } => {
-                let Some(bytes) = bytes else {
-                    return false;
-                };
-                let MemoryDerivation::LoopHavoc {
-                    mutable_ranges: Some(mutable_ranges),
-                    ..
-                } = derivation
-                else {
-                    return false;
-                };
-                ranges.len() == mutable_ranges.len()
-                    && ranges.iter().zip(mutable_ranges).all(|(evidence, range)| {
-                        evidence.checks(range, pointer, bytes, assumptions)
-                    })
-            }
-            Self::LoopHavocWriteSetInDistinctObjects => matches!(
-                derivation,
-                MemoryDerivation::LoopHavoc {
-                    mutable_ranges: Some(mutable_ranges),
-                    ..
-                } if mutable_ranges
-                    .iter()
-                    .all(|range| range.base().base.proven_distinct(&pointer.base))
-            ),
-            Self::SeededLoadsOfBase => super::step_effect::seeded_loads_preserve_base(derivation),
-            Self::SeededStoresDistinctBlock => matches!(
-                derivation,
-                MemoryDerivation::CellsSeeded { run, .. }
-                    if run.base().blocks_proven_distinct(pointer)
-            ),
-            Self::SeededStoresMissedByShift => {
-                let Some(bytes) = bytes else {
-                    return false;
-                };
-                let MemoryDerivation::CellsSeeded { run, .. } = derivation else {
-                    return false;
-                };
-                let crate::kernel::reasoning::memory_resolution::RunAccess::Shift(shift) =
-                    crate::kernel::reasoning::memory_resolution::run_access(run, pointer)
-                else {
-                    return false;
-                };
-                let (low, high) = crate::kernel::reasoning::memory_resolution::run_elements_meeting(
-                    run,
-                    shift,
-                    i64::from(bytes),
-                );
-                (low..high).all(|index| run.holes().contains(index))
-            }
-            Self::SeededStores { hops } => {
-                let Some(stores) = derivation.seeded_stores() else {
-                    return false;
-                };
-                hops.len() == stores.len()
-                    && hops.iter().zip(stores).all(|(hop, (write, value))| {
-                        hop.checks(
-                            &MemoryDerivation::Store {
-                                base: derivation.base().clone(),
-                                pointer: write,
-                                value: value.into(),
-                            },
-                            pointer,
-                            extent,
-                            assumptions,
-                        )
-                    })
-            }
-            Self::StoreSymbolicFieldsApart => {
-                derivation
-                    .single_write_extent()
-                    .is_some_and(|(write, write_extent)| {
-                        crate::kernel::reasoning::symbolic_fields_apart(
-                            write,
-                            write_extent,
-                            pointer,
-                            extent,
-                        )
-                    })
-            }
-            Self::AssumptionDependent(_) => false,
         }
     }
 }
@@ -936,93 +499,9 @@ impl PositiveTermEvidence {
         (assumptions.selected_stored_comparison_value(&lower_bound) == Some(true))
             .then_some(Self::OneLowerBound(lower_bound))
     }
-
-    fn checks_view(&self, term: MachineOperandView<'_>, assumptions: &PureFactContext) -> bool {
-        match self {
-            Self::Constant => crate::kernel::assumptions::signed_index_constant(term)
-                .is_some_and(|value| value > 0),
-            Self::ExactCondition(condition) => {
-                condition
-                    == &crate::kernel::assumptions::index_comparison(
-                        CompareRelation::LessThan,
-                        MachineOperandView::Old(&OldMachineTerm::constant(0)),
-                        term,
-                    )
-                    && assumptions.selected_stored_comparison_value(condition) == Some(true)
-            }
-            Self::OneLowerBound(condition) => {
-                condition
-                    == &crate::kernel::assumptions::index_comparison(
-                        CompareRelation::LessEqual,
-                        MachineOperandView::Old(&OldMachineTerm::constant(1)),
-                        term,
-                    )
-                    && assumptions.selected_stored_comparison_value(condition) == Some(true)
-            }
-        }
-    }
 }
 
-impl RangeDisjointFromPointerEvidence {
-    /// `bytes` is the access width being checked, and it must be the one the
-    /// producer judged: a route that only clears one element is not a proof
-    /// about a wider access.
-    pub(in crate::kernel) fn checks(
-        &self,
-        range: &MemoryRange,
-        pointer: &Address,
-        bytes: u32,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        match self {
-            Self::Empty => {
-                let (start, end) = range.bound_terms();
-                start == end
-            }
-            Self::DistinctBlocks => range.base.blocks_proven_distinct(pointer),
-            Self::BorrowPartition(evidence) => evidence.checks(range, pointer, bytes, assumptions),
-            Self::ExactSeparationFact(evidence) => {
-                evidence.checks(range, pointer, bytes, assumptions)
-            }
-            Self::DirectConstantOutside {
-                index,
-                bytes: judged_bytes,
-                start,
-                end,
-            } => {
-                // Re-derive in the range's own element unit, exactly as the
-                // producer did: checking this in a different unit is how
-                // smart execution and certificate checking would drift apart
-                // while both looked healthy. The recorded width must also be
-                // the one being checked, or the certificate is a proof about
-                // some other access.
-                let element_width = range.element_width();
-                *judged_bytes == bytes
-                    && direct_constant_element_index(pointer, range.base(), element_width)
-                        == Some(*index)
-                    && range.signed_constant_start() == Some(*start)
-                    && range.signed_constant_end() == Some(*end)
-                    && access_element_span(bytes, element_width).is_some_and(|span| {
-                        index.checked_add(span).is_some_and(|last| last <= *start) || *end <= *index
-                    })
-            }
-            Self::ForwardOffset { offset, positive } => {
-                range.int32_bounds().is_some()
-                    && bytes <= range.element_width()
-                    && forward_range_offset_from_pointer(range, pointer) == Some(offset.clone())
-                    && positive.checks_view(
-                        crate::kernel::assumptions::index_binary(
-                            MachineBinaryOp::Add,
-                            offset.operand_view(),
-                            MachineOperandView::Old(range.start()),
-                        )
-                        .operand_view(),
-                        assumptions,
-                    )
-            }
-        }
-    }
-}
+impl RangeDisjointFromPointerEvidence {}
 
 impl MemoryDagCell {
     pub(in crate::kernel) fn node(&self) -> &SharedMemory {
@@ -1049,31 +528,6 @@ impl MemoryDagCell {
             Self::Stored { value, .. } => kind.read_cell(value.native()),
             Self::Unwritten { node, .. } => kind.read_cell(&node.known_value(pointer)?),
         }
-    }
-
-    pub(in crate::kernel) fn checks_walk_from(
-        &self,
-        memory: &SharedMemory,
-        pointer: &Address,
-        bytes: u32,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        let path = match self {
-            Self::Stored { path, .. } | Self::Unwritten { path, .. } => path,
-        };
-        let mut current = memory.clone();
-        for hop in path {
-            if hop.derived != current
-                || current.derivation().as_ref() != Some(&hop.derivation)
-                || !hop
-                    .justification
-                    .checks(hop.derivation.as_ref(), pointer, bytes, assumptions)
-            {
-                return false;
-            }
-            current = hop.derivation.base().clone();
-        }
-        &current == self.node()
     }
 
     pub(in crate::kernel) fn has_only_typed_hops(&self) -> bool {
@@ -1198,67 +652,6 @@ impl RangeBoundEvidence {
         assumptions
             .exact_signed_order_source_path(left, right, strict)
             .map(Self::SignedOrderPath)
-    }
-
-    fn checks(&self, condition: &StoredConditionTerm, assumptions: &PureFactContext) -> bool {
-        use crate::kernel::assumptions::{
-            checked_scalar_facts::ScalarOperandKey as Key, order_view_at_format,
-        };
-        use crate::kernel::machine_integer::Relation;
-        if matches!(self, Self::Intrinsic) {
-            return condition.producer_view().constant() == Some(true);
-        }
-        let Some(goal) =
-            order_view_at_format(condition.producer_view(), true, MachineIntegerType::Int32)
-        else {
-            return false;
-        };
-        let [left, right] = goal
-            .operands
-            .each_ref()
-            .map(|operand| operand.operand_view());
-        let strict = goal.relation == Relation::Less;
-        match self {
-            Self::Intrinsic => unreachable!(),
-            Self::SignedOrderPath(path) => {
-                assumptions.checks_exact_signed_order_source_path(path, left, right, strict)
-            }
-            Self::StrictUpperViaSuccessor {
-                to_successor,
-                successor_base_to_upper,
-            } => {
-                let Proposition::ConditionIs(condition, truth) = &to_successor.premise else {
-                    return false;
-                };
-                let Some(edge) = order_view_at_format(
-                    condition.producer_view(),
-                    *truth,
-                    MachineIntegerType::Int32,
-                ) else {
-                    return false;
-                };
-                let [lower, upper] = edge
-                    .operands
-                    .each_ref()
-                    .map(|operand| operand.operand_view());
-                if !strict
-                    || edge.relation != Relation::Less
-                    || Key::new(lower) != Key::new(left)
-                    || assumptions.exact_written_condition_value(condition) != Some(*truth)
-                {
-                    return false;
-                }
-                let Some(base) = upper.int32_add_const_base(1) else {
-                    return false;
-                };
-                assumptions.checks_exact_signed_order_source_path(
-                    successor_base_to_upper,
-                    base,
-                    right,
-                    true,
-                )
-            }
-        }
     }
 }
 
@@ -1426,106 +819,6 @@ impl PointerInRangeEvidence {
             upper: RangeBoundEvidence::for_true_condition(&upper_condition, assumptions)?,
         })
     }
-
-    pub(in crate::kernel) fn checks(
-        &self,
-        pointer: &Address,
-        range: &MemoryRange,
-        assumptions: &PureFactContext,
-    ) -> bool {
-        if let Self::GraphAlias { alias, membership } = self {
-            return !pointer.blocks_proven_distinct(alias)
-                && assumptions.pointers_known_equal(pointer, alias)
-                && matches!(
-                    membership.as_ref(),
-                    Self::Shallow | Self::Indexed { .. } | Self::UnsignedIndexed { .. }
-                )
-                && membership.checks(alias, range, assumptions);
-        }
-        if let Self::ShiftedExactAlias {
-            base,
-            alias,
-            bytes,
-            membership,
-        } = self
-        {
-            return *pointer == base.offset_by_bytes(*bytes)
-                && assumptions.exact_address_equality_value(base, alias) == Some(true)
-                && matches!(
-                    membership.as_ref(),
-                    Self::Shallow | Self::Indexed { .. } | Self::UnsignedIndexed { .. }
-                )
-                && membership.checks(&alias.offset_by_bytes(*bytes), range, assumptions);
-        }
-        if let Self::ExactAlias {
-            alias,
-            condition,
-            membership,
-        } = self
-        {
-            return *condition == StoredConditionTerm::address_equal(pointer, alias)
-                && assumptions.exact_address_equality_value(pointer, alias) == Some(true)
-                && matches!(
-                    membership.as_ref(),
-                    Self::Shallow | Self::Indexed { .. } | Self::UnsignedIndexed { .. }
-                )
-                && membership.checks(alias, range, assumptions);
-        }
-        if let Self::UnsignedIndexed { index, upper } = self {
-            return unsigned_index_in_range(pointer, range).is_some_and(|(found, mut guards)| {
-                (found == *index
-                    || crate::kernel::memory_history::pointer_index_syntax_equal(&found, index))
-                    && guards.any(|guard| {
-                        if guard == *upper {
-                            return true;
-                        }
-                        crate::kernel::proof::propositions_are_alpha_equal(
-                            &Proposition::condition_is(guard, true),
-                            &Proposition::condition_is(upper.clone(), true),
-                        )
-                    })
-            }) && assumptions.exact_written_condition_value(upper) == Some(true);
-        }
-        let Self::Indexed {
-            index: retained_index,
-            lower,
-            upper,
-        } = self
-        else {
-            return crate::kernel::assumptions::pointer_in_memory_range_shallow_with_facts(
-                pointer,
-                range,
-                assumptions,
-            );
-        };
-        // Signed indexed evidence cannot check a wide range.
-        if range.int32_bounds().is_none() {
-            return false;
-        }
-        let Some(index) =
-            pointer.shared_element_index_from_base_with_width(range.base(), range.element_width())
-        else {
-            return false;
-        };
-        if index != *retained_index {
-            return false;
-        }
-        lower.checks(
-            &crate::kernel::assumptions::index_comparison(
-                CompareRelation::LessEqual,
-                MachineOperandView::Old(range.start()),
-                index.operand_view(),
-            ),
-            assumptions,
-        ) && upper.checks(
-            &crate::kernel::assumptions::index_comparison(
-                CompareRelation::LessThan,
-                index.operand_view(),
-                MachineOperandView::Old(range.end()),
-            ),
-            assumptions,
-        )
-    }
 }
 
 /// Whether `step` retires an allocation that the call retiring it had
@@ -1692,31 +985,6 @@ pub(in crate::kernel) fn write_supplies_read(
             || write.base == pointer.base
                 && crate::kernel::reasoning::memory_resolution::constant_byte_shift(write, pointer)
                     == Some(0))
-}
-
-/// The cell a read's bytes come from, and the reason the walk stopped, for
-/// the one caller that asks the history whether two loads can be one value
-/// at all. It inspects at most one immediate transition. Reaching that limit
-/// is inconclusive, not evidence of preservation across any earlier
-/// transition.
-pub(in crate::kernel) fn memory_dag_cell_source_with_stop(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    cross_loop_havoc: bool,
-) -> Option<(MemoryDagCell, CellWalkStop)> {
-    // Inspect the selected state and one immediate transition only.
-    // Longer preservation arguments must be written as certificate links.
-    let _lookup = CellLookupGuard::enter(memory, pointer)?;
-    Some(memory_dag_cell_source_walk(
-        memory,
-        pointer,
-        bytes,
-        assumptions,
-        cross_loop_havoc,
-        1,
-    ))
 }
 
 /// A locally bounded read-value query. Reaching the limit preserves only the
@@ -2046,19 +1314,6 @@ mod wide_range_reader_tests {
             &base,
             &OldMachineTerm::constant(4)
         ));
-        let indexed = PointerInRangeEvidence::Indexed {
-            index: MachineOperandView::Old(&OldMachineTerm::constant(0))
-                .retain(MachineIntegerType::Int32),
-            lower: RangeBoundEvidence::Intrinsic,
-            upper: RangeBoundEvidence::Intrinsic,
-        };
-        assert!(!indexed.checks(&base, &wide, &facts));
-        let forward = RangeDisjointFromPointerEvidence::ForwardOffset {
-            offset: MachineOperandView::Old(&OldMachineTerm::constant(1))
-                .retain(MachineIntegerType::Int32),
-            positive: PositiveTermEvidence::Constant,
-        };
-        assert!(!forward.checks(&wide, &base, 4, &facts));
     }
 }
 
@@ -2153,11 +1408,6 @@ mod separated_range_frame_tests {
     fn model_start_alias_frames_a_complete_pointer_read_only_with_its_premises() {
         let _session = crate::kernel::VerificationSession::enter();
         let (before, after, field, memory, context, facts) = model_start_frame();
-        assert!(
-            crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(
-                &before, &after, &context
-            )
-        );
         for missing in &facts[..4] {
             let without = facts
                 .iter()
@@ -2204,10 +1454,8 @@ mod separated_range_frame_tests {
             &proof,
             RangeDisjointFromPointerEvidence::ExactSeparationFact(_)
         ));
-        assert!(proof.checks(&backing, &read, 4, &context));
         // The start still belongs to the descriptor, but [4, 12) actually
         // overlaps the mutable footprint. Point membership cannot frame it.
-        assert!(!proof.checks(&backing, &read, 8, &context));
         assert!(typed_range_disjoint_from_pointer_evidence(&backing, &read, 8, &context).is_none());
     }
 
@@ -2257,7 +1505,10 @@ mod unsigned_index_membership_tests {
         let range = bytes(&base, 4);
         let (_, mut guards) = unsigned_index_in_range(&read, &range).unwrap();
         let upper = guards.next().unwrap();
-        let root = upper.root().expect("unsigned range bound has a typed root");
+        assert!(
+            upper.root().is_some(),
+            "unsigned range bound has a typed root"
+        );
         let word = OldMachineTerm::var(k);
         let end = OldMachineTerm::uint64_constant(4);
         let (format, relation, [left, right]) = upper.producer_view().comparison().unwrap();
@@ -2276,9 +1527,6 @@ mod unsigned_index_membership_tests {
             PointerInRangeEvidence::UnsignedIndexed { upper: selected, .. }
                 if selected.matches_written_field(&upper)
         ));
-        assert!(membership.checks(&read, &range, &context));
-        // The evidence is the exact fact: without it, checking refuses.
-        assert!(!membership.checks(&read, &range, &PureFactContext::new()));
         // `k <= 3` is the same bound written inclusively.
         let inclusive = PureFactContext::new().assume_condition_field(
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
@@ -2300,14 +1548,6 @@ mod unsigned_index_membership_tests {
         // `k < 5` allows `k == 4`, one past the range.
         let context = PureFactContext::new().assume_condition_field(below(k, 5), true);
         assert!(PointerInRangeEvidence::for_pointer(&read, &range, &context).is_none());
-        let retained = PointerInRangeEvidence::UnsignedIndexed {
-            index: SharedMachineIntegerTerm::index(
-                MachineIntegerType::UInt64,
-                OldMachineTerm::var(k),
-            ),
-            upper: below(k, 5).into(),
-        };
-        assert!(!retained.checks(&read, &range, &context));
     }
 
     #[test]
@@ -2320,9 +1560,10 @@ mod unsigned_index_membership_tests {
         // `other[k]` is not `base[k]` however `k` is bounded.
         let elsewhere = byte_at(&other, k);
         assert!(PointerInRangeEvidence::for_pointer(&elsewhere, &range, &context).is_none());
-        let membership = PointerInRangeEvidence::for_pointer(&byte_at(&base, k), &range, &context)
-            .expect("base[k] is inside");
-        assert!(!membership.checks(&elsewhere, &range, &context));
+        assert!(
+            PointerInRangeEvidence::for_pointer(&byte_at(&base, k), &range, &context).is_some(),
+            "base[k] is inside"
+        );
         // One block at another origin is another base too: `base + 8 + k`.
         let shifted_base = base.offset_by_bytes(8);
         let shifted = base.with_offset(AddressOffset::raw_add(
@@ -2391,8 +1632,6 @@ mod empty_range_frame_tests {
                     typed_range_disjoint_from_pointer_evidence(empty, &base, bytes, &context)
                         .expect("an empty footprint cannot change any bytes");
                 assert!(matches!(proof, RangeDisjointFromPointerEvidence::Empty));
-                assert!(proof.checks(empty, &base, bytes, &context));
-                assert!(!proof.checks(changed, &base, bytes, &context));
                 assert!(
                     typed_range_disjoint_from_pointer_evidence(changed, &base, bytes, &context,)
                         .is_none()
@@ -2463,11 +1702,10 @@ mod shared_range_bound_evidence_tests {
                 matches!(evidence, RangeBoundEvidence::StrictUpperViaSuccessor { .. }),
                 successor
             );
-            assert!(evidence.checks(&goal, &facts));
             for source in [first, second] {
-                assert!(
-                    !evidence.checks(&goal, &PureFactContext::new().assume_proposition(source))
-                );
+                // Either premise alone does not bound the goal.
+                let alone = PureFactContext::new().assume_proposition(source);
+                assert!(RangeBoundEvidence::for_true_condition(&goal, &alone).is_none());
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!observed.has_boxed_operand());

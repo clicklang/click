@@ -56,6 +56,34 @@ impl<'a> CallArgument<'a> {
         }
     }
 
+    fn is_mathematical_integer(self) -> bool {
+        match self.retained() {
+            Self::Native(A::Integer(_)) => true,
+            Self::Shared(root) => root.ty() == &KernelType::Integer,
+            _ => false,
+        }
+    }
+
+    fn floating_read(
+        self,
+    ) -> Option<(
+        ProgramType,
+        &'a ProgramPoint,
+        &'a crate::kernel::SharedAddress,
+        crate::kernel::LoadKind,
+    )> {
+        let (ty, operand) = self.retained().scalar_operand()?;
+        let format = crate::kernel::KernelFloatType::from_program_type(ty)?;
+        if let Operand::Shared(root) = operand
+            && let N::FloatRead(read) = root.node()
+        {
+            let (point, cell) = read.parts();
+            return Some((ty, point, cell, format.load_kind()));
+        }
+        let (point, cell, kind) = operand.written_read_parts()?;
+        Some((ty, point, cell.shared(), kind))
+    }
+
     fn scalar_operand(self) -> Option<(ProgramType, Operand<'a>)> {
         match self {
             Self::Scalar(ty, word) => Some((ty, Operand::Old(word))),
@@ -387,8 +415,8 @@ impl Comparison {
             }
             if left.fold().is_some()
                 || right.fold().is_some()
-                || left.matched().is_some()
-                || right.matched().is_some()
+                || left.is_match()
+                || right.is_match()
             {
                 if !crate::kernel::machine_operand_syntax_cmp(left, right).is_eq() {
                     return false;
@@ -473,10 +501,12 @@ impl Comparison {
         (am, ap, ak): (&ProgramPoint, Address, crate::kernel::LoadKind),
         (bm, bp, bk): (&ProgramPoint, Address, crate::kernel::LoadKind),
     ) -> bool {
-        am.read_version_id() == bm.read_version_id()
-            && am.shared_memory().arena_id() == bm.shared_memory().arena_id()
-            && ak == bk
-            && self.pointer(&ap, &bp)
+        ak == bk && Self::same_read_version(am, bm) && self.pointer(&ap, &bp)
+    }
+
+    fn same_read_version(left: &ProgramPoint, right: &ProgramPoint) -> bool {
+        left.read_version_id() == right.read_version_id()
+            && left.shared_memory().arena_id() == right.shared_memory().arena_id()
     }
 
     /// Call slots that would export as a program word compare under the same
@@ -506,6 +536,19 @@ impl Comparison {
         }
         if let (Some((at, a)), Some((bt, b))) = (program_word(left), program_word(right)) {
             return at == bt && self.machine_operands(a, b, true);
+        }
+        // The written comparison has no Integer argument rule. Refuse before
+        // requesting the other slot's value, even when it is a complete call.
+        if left.is_mathematical_integer() || right.is_mathematical_integer() {
+            return false;
+        }
+        if let (Some((at, ap, ac, ak)), Some((bt, bp, bc, bk))) =
+            (left.floating_read(), right.floating_read())
+        {
+            return at == bt
+                && ak == bk
+                && Self::same_read_version(ap, bp)
+                && self.shared_addresses(ac, bc);
         }
         fn exact(arg: CallArgument<'_>) -> std::borrow::Cow<'_, A> {
             match arg {
@@ -1099,6 +1142,57 @@ mod tests {
             assert!(!candidate.root().unwrap().has_cached_machine_leaf());
             assert!(!selected.has_cached_machine_leaf());
         }
+    }
+
+    #[test]
+    fn compound_width_call_checks_float_read_slots_before_export() {
+        use crate::kernel::{KernelFloatType, ProgramPoint, SymbolicMemory};
+
+        let _session = VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let first = ProgramPoint::starting_at(&memory).for_exact_read();
+        let later = ProgramPoint::starting_at(&memory).for_exact_read();
+        let cell = Address::symbolic(Variable(999_775));
+        let other = Address::symbolic(Variable(999_776));
+        let format = MachineIntegerType::Int32;
+        let guard = |slot| {
+            let word = KernelTerm::checked_call(
+                KernelType::Program(ProgramType::Int32),
+                "measured_width".into(),
+                vec![slot],
+            );
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessEqual,
+                [word, KernelTerm::int32_literal(8)],
+            ))
+            .unwrap()
+        };
+        let integer = KernelTerm::variable(KernelType::Integer, Variable(999_777));
+        let before = KernelTermExport::float_export_count();
+        for (ty, other_ty) in [
+            (KernelFloatType::Float32, KernelFloatType::Float64),
+            (KernelFloatType::Float64, KernelFloatType::Float32),
+        ] {
+            let read = |ty, point: &ProgramPoint, cell: &Address| {
+                KernelTerm::float_read(ty, point.clone(), cell.shared().clone())
+            };
+            let selected = read(ty, &first, &cell);
+            let goal = guard(selected.clone());
+            assert!(conditions_equal(&goal, &goal));
+            for wrong in [
+                read(ty, &later, &cell),
+                read(ty, &first, &other),
+                read(other_ty, &first, &cell),
+                integer.clone(),
+            ] {
+                let wrong = guard(wrong);
+                assert!(!conditions_equal(&goal, &wrong));
+                assert!(!conditions_equal(&wrong, &goal));
+            }
+            assert!(!selected.has_cached_native_argument());
+        }
+        assert_eq!(KernelTermExport::float_export_count(), before);
     }
 
     #[test]

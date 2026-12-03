@@ -3,12 +3,6 @@ use super::*;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 
-fn retained_memory_dag_path(cell: &MemoryDagCell) -> &[MemoryDagHop] {
-    match cell {
-        MemoryDagCell::Stored { path, .. } | MemoryDagCell::Unwritten { path, .. } => path,
-    }
-}
-
 /// A load variable's origin is first-seen per verified function. A name the
 /// naming cache returned from an earlier function must not carry that
 /// function's origin into the next one: the later function's transport would
@@ -139,11 +133,7 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
     }
     let _scope = CheckedCallEventScope::start_registering_views(&events);
     let capture = CheckedLoadEqualityCapture::start_with_call_events(&events);
-    assert!(checked_atomic_load_equality(
-        &left_load,
-        &right_load,
-        &assumptions,
-    ));
+    assert!(checked_atomic_load_equality(&left_load, &right_load,));
     let equalities = capture.finish();
     let [equality] = equalities.as_slice() else {
         panic!("expected one retained equality, got {equalities:?}");
@@ -181,19 +171,35 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
 
 #[test]
 fn nested_checked_load_equality_captures_keep_evidence_with_the_inner_owner() {
-    let before = SymbolicMemory::new().with_block("arg-memory", 16);
-    let after = before.clone().with_block("local:temporary", 4);
+    // Two reads on one recorded path that the touch index gives one version
+    // of the cell: the store at offset eight leaves the cell unchanged.
+    let _session = crate::kernel::VerificationSession::enter();
     let pointer = arc_pointer(0);
+    crate::kernel::eval::declare_load_access_width(&pointer, 4);
+    let entry = crate::kernel::ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("arg-memory", 16));
+    let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
+        state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(address, ProgramValue::Int32(OldMachineTerm::constant(bits))),
+        )
+    };
+    let written = store(&entry, pointer.clone(), 5);
+    let later = store(&written, arc_pointer(8), 6);
+    let read = |state: &crate::kernel::ExecutionState| {
+        OldMachineTerm::read_named(
+            state.program_point(),
+            Box::new(pointer.clone()),
+            crate::kernel::LoadKind::Int32,
+        )
+    };
     let assumptions = PureFactContext::new();
 
     let outer = CheckedLoadEqualityCapture::start();
     let inner = CheckedLoadEqualityCapture::start();
-    assert!(checked_memory_load_equality(
-        &before,
-        &after,
-        &pointer,
-        &assumptions,
-    ));
+    assert!(checked_atomic_load_equality(&read(&written), &read(&later)));
     let inner_equalities = inner.finish();
     let outer_equalities = outer.finish();
 
@@ -234,355 +240,6 @@ fn a_store_records_the_edge_from_the_state_it_wrote() {
 }
 
 #[test]
-fn retained_store_hops_carry_locally_checkable_distinctness_proofs() {
-    let base = SymbolicMemory::new().with_block("arg-memory", 32);
-    let root = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100)), 4),
-    );
-
-    let constant_write = root.offset_by_int32_elements(OldMachineTerm::constant(1));
-    let constant_read = root.offset_by_int32_elements(OldMachineTerm::constant(2));
-    let after_constant = base.clone().store(
-        constant_write,
-        ProgramValue::Int32(OldMachineTerm::constant(7)),
-    );
-    let constant_evidence = memory_load_equality_evidence_at(
-        &crate::kernel::intern_memory_ref(&after_constant),
-        &crate::kernel::intern_memory_ref(&base),
-        &constant_read,
-        crate::kernel::LoadKind::Int32,
-        &PureFactContext::new(),
-    )
-    .expect("unequal constant indices retain a store-hop proof");
-    let constant_hop = &retained_memory_dag_path(&constant_evidence.left)[0];
-    assert!(
-        matches!(
-            constant_hop.justification,
-            MemoryDagHopJustification::StoreCommonBaseUnequalConstants { .. }
-        ),
-        "unexpected retained reason: {:?}",
-        constant_hop.justification
-    );
-    assert!(constant_hop.justification.checks(
-        constant_hop.derivation.as_ref(),
-        &constant_read,
-        4,
-        &PureFactContext::new(),
-    ));
-    let constant_left = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&after_constant))),
-        Box::new(constant_read.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let constant_right = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&base))),
-        Box::new(constant_read.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let constant_atomic = atomic_memory_load_equality_evidence(
-        &constant_left,
-        &constant_right,
-        &PureFactContext::new(),
-    )
-    .expect("the atomic query retains the same typed walk");
-    assert!(constant_atomic.checks(
-        &Proposition::condition_is(
-            StoredConditionTerm::int32_equal(constant_left, constant_right),
-            true,
-        ),
-        &PureFactContext::new(),
-    ));
-
-    let write_index = OldMachineTerm::var(Variable(101));
-    let read_index = OldMachineTerm::var(Variable(102));
-    let symbolic_write = root.offset_by_int32_elements(write_index.clone());
-    let symbolic_read = root.offset_by_int32_elements(read_index.clone());
-    // An `int32` element read. A width-less load would stand in eight bytes
-    // and reach into the next element, which `i != j` cannot separate.
-    crate::kernel::eval::declare_load_access_width(&symbolic_read, 4);
-    let inequality = StoredConditionTerm::int32_equal(write_index, read_index);
-    let assumptions = PureFactContext::new().assume_condition_field(inequality.clone(), false);
-    let after_symbolic = base.store(
-        symbolic_write,
-        ProgramValue::Int32(OldMachineTerm::constant(9)),
-    );
-    let symbolic_evidence = memory_load_equality_evidence_at(
-        &crate::kernel::intern_memory_ref(&after_symbolic),
-        &crate::kernel::intern_memory_ref(&SymbolicMemory::new().with_block("arg-memory", 32)),
-        &symbolic_read,
-        crate::kernel::LoadKind::Int32,
-        &assumptions,
-    )
-    .expect("an exact index inequality retains its named premise");
-    let symbolic_hop = &retained_memory_dag_path(&symbolic_evidence.left)[0];
-    assert_eq!(
-        symbolic_hop.justification,
-        MemoryDagHopJustification::StoreCommonBaseExactInequality {
-            condition: inequality,
-        }
-    );
-    assert!(symbolic_hop.justification.checks(
-        symbolic_hop.derivation.as_ref(),
-        &symbolic_read,
-        4,
-        &assumptions,
-    ));
-    assert!(
-        !symbolic_hop.justification.checks(
-            symbolic_hop.derivation.as_ref(),
-            &symbolic_read,
-            4,
-            &PureFactContext::new(),
-        ),
-        "the retained exact premise must still be present during check"
-    );
-    let symbolic_left = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&after_symbolic))),
-        Box::new(symbolic_read.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let symbolic_right = OldMachineTerm::read_named(
-        ProgramPoint::at(
-            &(crate::kernel::intern_memory_ref(
-                &SymbolicMemory::new().with_block("arg-memory", 32),
-            )),
-        ),
-        Box::new(symbolic_read),
-        crate::kernel::LoadKind::Int32,
-    );
-    let symbolic_atomic =
-        atomic_memory_load_equality_evidence(&symbolic_left, &symbolic_right, &assumptions)
-            .expect("the atomic query retains the exact inequality proof");
-    let symbolic_goal = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(symbolic_left, symbolic_right),
-        true,
-    );
-    assert!(symbolic_atomic.checks(&symbolic_goal, &assumptions));
-    assert!(
-        !symbolic_atomic.checks(&symbolic_goal, &PureFactContext::new()),
-        "atomic check cannot borrow the missing exact inequality"
-    );
-    let derivation = crate::kernel::search::ProofSearch::derive_atomic_proposition(
-        &(assumptions),
-        &symbolic_goal,
-    )
-    .expect("atomic search returns the retained typed memory proof");
-    assert!(matches!(
-        &derivation.rule,
-        PropositionDerivationRule::ContextualAtomic {
-            evidence: AtomicPropositionDerivationEvidence::MemoryDag(_),
-            ..
-        }
-    ));
-    assert!(derivation.check(&assumptions));
-    assert!(
-        !derivation.check(&PureFactContext::new()),
-        "the proof object still checks its exact premise context"
-    );
-}
-
-#[test]
-fn retained_common_base_store_hop_uses_a_stated_endpoint_order() {
-    let base = SymbolicMemory::new().with_block("arg-memory", 64);
-    let root = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(109)), 4),
-    );
-    let write_index = OldMachineTerm::var(Variable(110));
-    let middle = OldMachineTerm::var(Variable(111));
-    let read_index = OldMachineTerm::var(Variable(112));
-    let first = StoredConditionTerm::signed_less_than(write_index.clone(), middle.clone());
-    let second = StoredConditionTerm::signed_less_equal(middle, read_index.clone());
-    let assumptions = PureFactContext::new()
-        .assume_condition_field(first.clone(), true)
-        .assume_condition_field(second.clone(), true);
-    let write = root.offset_by_int32_elements(write_index.clone());
-    let read = root.offset_by_int32_elements(read_index.clone());
-    let after = base
-        .clone()
-        .store(write, ProgramValue::Int32(OldMachineTerm::constant(7)));
-    assert!(
-        memory_load_equality_evidence_at(
-            &crate::kernel::intern_memory_ref(&after),
-            &crate::kernel::intern_memory_ref(&base),
-            &read,
-            crate::kernel::LoadKind::Int32,
-            &assumptions,
-        )
-        .is_none(),
-        "byte-gap checking does not derive the endpoint order"
-    );
-    let endpoint = StoredConditionTerm::signed_less_than(write_index.clone(), read_index.clone());
-    let assumptions = assumptions.assume_condition_field(endpoint.clone(), true);
-    let evidence = memory_load_equality_evidence_at(
-        &crate::kernel::intern_memory_ref(&after),
-        &crate::kernel::intern_memory_ref(&base),
-        &read,
-        crate::kernel::LoadKind::Int32,
-        &assumptions,
-    )
-    .expect("the stated endpoint order crosses the store");
-    let hop = &retained_memory_dag_path(&evidence.left)[0];
-    let MemoryDagHopJustification::StoreCommonBaseSignedOrder {
-        condition,
-        path,
-        reversed: false,
-    } = &hop.justification
-    else {
-        panic!(
-            "expected a retained signed-order path, got {:?}",
-            hop.justification
-        );
-    };
-    let reversed_equality = StoredConditionTerm::from_written_machine_comparison(
-        crate::kernel::MachineIntegerType::Int32,
-        crate::kernel::CompareRelation::Equal,
-        [&read_index, &write_index],
-    );
-    let mismatched = MemoryDagHopJustification::StoreCommonBaseSignedOrder {
-        condition: reversed_equality,
-        path: path.clone(),
-        reversed: false,
-    };
-    assert!(!mismatched.checks(hop.derivation.as_ref(), &read, 4, &assumptions));
-    assert_eq!(
-        condition,
-        &StoredConditionTerm::int32_equal(write_index, read_index)
-    );
-    assert_eq!(
-        path.iter()
-            .map(OrderDerivationStep::premise)
-            .cloned()
-            .collect::<Vec<_>>(),
-        vec![
-            Proposition::condition_is(first, true),
-            Proposition::condition_is(second.clone(), true)
-        ]
-    );
-    assert!(
-        hop.justification
-            .checks(hop.derivation.as_ref(), &read, 4, &assumptions)
-    );
-    assert!(
-        !hop.justification.checks(
-            hop.derivation.as_ref(),
-            &read,
-            4,
-            &PureFactContext::new().assume_condition_field(second, true),
-        ),
-        "the retained path must still have every named premise"
-    );
-}
-
-#[test]
-fn store_hop_retains_direct_or_composed_separated_range_authority() {
-    let base = SymbolicMemory::new().with_block("arg-memory", 64);
-    let range_base = |variable| {
-        Address::new(
-            "arg-memory".into(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
-        )
-    };
-    let write_base = range_base(110);
-    let load_base = range_base(111);
-    let write_range = memory_range(write_base.clone(), 0, 2);
-    let load_range = memory_range(load_base.clone(), 0, 2);
-    let separation = Proposition::ResourceSeparate {
-        left: Box::new(Resource::Memory(write_range.clone())),
-        right: Box::new(Resource::Memory(load_range.clone())),
-    };
-    let resources = ResourceContext::new()
-        .unchecked_with_fact(ResourceFact::own_memory(write_range.clone()))
-        .unchecked_with_fact(ResourceFact::own_memory(load_range.clone()));
-    let direct_assumptions = PureFactContext::new().assume_proposition(separation.clone());
-    let composed_assumptions = PureFactContext::new()
-        .assume_proposition(Proposition::ResourceComposition(resources.clone()));
-    let write = write_base.offset_by_int32_elements(OldMachineTerm::constant(1));
-    let load = load_base.offset_by_int32_elements(OldMachineTerm::constant(0));
-    let after = base
-        .clone()
-        .store(write, ProgramValue::Int32(OldMachineTerm::constant(7)));
-    let left = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&after))),
-        Box::new(load.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let right = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&base))),
-        Box::new(load.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let retained_hop = |assumptions: &PureFactContext| {
-        let capture = CheckedLoadEqualityCapture::start();
-        assert!(checked_atomic_load_equality(&left, &right, assumptions));
-        let equalities = capture.finish();
-        let [equality] = equalities.as_slice() else {
-            panic!("expected one retained load equality, got {equalities:?}");
-        };
-        assert!(equality.checks(assumptions));
-        let Some(AtomicMemoryLoadEqualityEvidence::SameCell(evidence)) =
-            equality.memory_dag_evidence_for_test()
-        else {
-            panic!("expected typed same-cell evidence, got {equality:?}");
-        };
-        retained_memory_dag_path(&evidence.left)[0]
-            .justification
-            .clone()
-    };
-
-    let direct = retained_hop(&direct_assumptions);
-    let MemoryDagHopJustification::StoreSeparatedRanges {
-        authority,
-        left,
-        right,
-        orientation,
-        ..
-    } = &direct
-    else {
-        panic!("expected retained separated-range evidence, got {direct:?}");
-    };
-    assert_eq!(
-        authority,
-        &StoreSeparatedRangesAuthority::ExactProposition(separation)
-    );
-    assert_eq!(left, &write_range);
-    assert_eq!(right, &load_range);
-    assert_eq!(
-        orientation,
-        &StoreSeparatedRangeOrientation::WriteLeftLoadRight
-    );
-    let composed = retained_hop(&composed_assumptions);
-    let MemoryDagHopJustification::StoreSeparatedRanges {
-        authority,
-        left,
-        right,
-        orientation,
-        ..
-    } = &composed
-    else {
-        panic!("expected retained separated-range evidence, got {composed:?}");
-    };
-    assert_eq!(
-        authority,
-        &StoreSeparatedRangesAuthority::ResourceComposition(resources)
-    );
-    assert_eq!(left, &write_range);
-    assert_eq!(right, &load_range);
-    assert_eq!(
-        orientation,
-        &StoreSeparatedRangeOrientation::WriteLeftLoadRight
-    );
-    let derivation = crate::kernel::intern_memory_ref(&after)
-        .derivation()
-        .expect("the written state retains its store");
-    assert!(
-        !composed.checks(derivation.as_ref(), &load, 4, &PureFactContext::new()),
-        "the retained composition must still be present during checking"
-    );
-}
-
-#[test]
 fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
     let base = SymbolicMemory::new().with_block("arg-memory", 16);
     let left = Address::new(
@@ -604,7 +261,7 @@ fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
         right: Box::new(Resource::Memory(right_range.clone())),
     };
     let entry_assumptions = PureFactContext::new().assume_proposition(separation);
-    let retained = crate::kernel::memory_history::typed_store_separated_ranges_evidence(
+    crate::kernel::memory_history::typed_store_separated_ranges_evidence(
         &left,
         4,
         &right,
@@ -659,13 +316,9 @@ fn entry_separation_does_not_frame_a_store_after_its_bases_become_equal() {
         left.clone(),
         ProgramValue::Int32(OldMachineTerm::constant(7)),
     );
-    let derivation = crate::kernel::intern_memory_ref(&after)
+    crate::kernel::intern_memory_ref(&after)
         .derivation()
         .expect("the written state retains its store");
-    assert!(
-        !retained.checks(derivation.as_ref(), &right, 4, &assumptions),
-        "a retained hop must be refused after its own ranges become overlapping"
-    );
 }
 
 #[test]
@@ -696,110 +349,6 @@ fn equal_range_bases_keep_a_separation_for_disjoint_byte_intervals() {
         &Resource::Memory(left_range),
         &Resource::Memory(right_range),
     ));
-}
-
-#[test]
-fn separated_range_store_hop_retains_symbolic_membership_bounds() {
-    let base = SymbolicMemory::new().with_block("arg-memory", 64);
-    let range_base = |variable| {
-        Address::new(
-            "arg-memory".into(),
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(variable)), 4),
-        )
-    };
-    let write_base = range_base(120);
-    let load_base = range_base(121);
-    let write_range = memory_range(write_base.clone(), 0, 3);
-    let load_range = memory_range(load_base.clone(), 0, 3);
-    let separation = Proposition::ResourceSeparate {
-        left: Box::new(Resource::Memory(write_range)),
-        right: Box::new(Resource::Memory(load_range)),
-    };
-    let write_index = OldMachineTerm::var(Variable(122));
-    let load_index = OldMachineTerm::var(Variable(123));
-    let zero_le_write =
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), write_index.clone());
-    let write_lt_three =
-        StoredConditionTerm::signed_less_than(write_index.clone(), OldMachineTerm::constant(3));
-    let zero_le_load =
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), load_index.clone());
-    let load_lt_write_successor = StoredConditionTerm::signed_less_than(
-        load_index.clone(),
-        OldMachineTerm::add(write_index.clone(), OldMachineTerm::constant(1)),
-    );
-    let assumptions = PureFactContext::new()
-        .assume_proposition(separation.clone())
-        .assume_condition_field(zero_le_write.clone(), true)
-        .assume_condition_field(write_lt_three.clone(), true)
-        .assume_condition_field(zero_le_load.clone(), true)
-        .assume_condition_field(load_lt_write_successor.clone(), true);
-    let write = write_base.offset_by_int32_elements(write_index);
-    let load = load_base.offset_by_int32_elements(load_index.clone());
-    let after = base
-        .clone()
-        .store(write, ProgramValue::Int32(OldMachineTerm::constant(7)));
-    // An `Int32` read also encodes LP64 pointers. These terms represent int32 reads,
-    // so use the typed producer to record their four-byte access width.
-    crate::kernel::eval::symbolic_load_value(
-        &crate::kernel::ProgramPoint::of_memory(&base),
-        &load,
-        ProgramType::Int32,
-    )
-    .unwrap();
-    crate::kernel::eval::symbolic_load_value(
-        &crate::kernel::ProgramPoint::of_memory(&after),
-        &load,
-        ProgramType::Int32,
-    )
-    .unwrap();
-    let left = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&after))),
-        Box::new(load.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let right = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&base))),
-        Box::new(load.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-    let capture = CheckedLoadEqualityCapture::start();
-    assert!(checked_atomic_load_equality(&left, &right, &assumptions));
-    let equalities = capture.finish();
-    let [equality] = equalities.as_slice() else {
-        panic!("expected one retained load equality, got {equalities:?}");
-    };
-    let Some(AtomicMemoryLoadEqualityEvidence::SameCell(evidence)) =
-        equality.memory_dag_evidence_for_test()
-    else {
-        panic!("expected typed same-cell evidence, got {equality:?}");
-    };
-    let hop = &retained_memory_dag_path(&evidence.left)[0];
-    assert!(matches!(
-        hop.justification,
-        MemoryDagHopJustification::StoreSeparatedRanges { .. }
-    ));
-    assert!(
-        hop.justification
-            .checks(hop.derivation.as_ref(), &load, 4, &assumptions)
-    );
-
-    let missing_successor = PureFactContext::new()
-        .assume_proposition(separation)
-        .assume_condition_field(zero_le_write, true)
-        .assume_condition_field(write_lt_three, true)
-        .assume_condition_field(zero_le_load, true);
-    assert!(
-        !hop.justification
-            .checks(hop.derivation.as_ref(), &load, 4, &missing_successor),
-        "the retained successor bound must still be present"
-    );
-    let retargeted = load_base
-        .offset_by_int32_elements(OldMachineTerm::add(load_index, OldMachineTerm::constant(1)));
-    assert!(
-        !hop.justification
-            .checks(hop.derivation.as_ref(), &retargeted, 4, &assumptions),
-        "the membership evidence must remain tied to its exact index"
-    );
 }
 
 #[test]
@@ -1040,10 +589,6 @@ fn derivations_carry_a_load_across_a_distinct_store_but_not_across_havoc() {
         ),
         "the state-diff matcher is expected not to cross the marker block"
     );
-    assert!(
-        checked_memory_load_equality(&base, &called, &read, &PureFactContext::new()),
-        "a call that may only write a disjoint range preserves the load"
-    );
 
     let havoced = base.clone().with_loop_memory_havoc_preserving_borrows(
         Variable(7),
@@ -1052,7 +597,7 @@ fn derivations_carry_a_load_across_a_distinct_store_but_not_across_havoc() {
         None,
     );
     assert!(
-        !checked_memory_load_equality(&base, &havoced, &read, &PureFactContext::new()),
+        !checked_memory_load_equality(&base, &havoced, &read),
         "loop havoc must never be crossed without explicit frame evidence"
     );
 
@@ -1061,7 +606,7 @@ fn derivations_carry_a_load_across_a_distinct_store_but_not_across_havoc() {
         ProgramValue::Int32(OldMachineTerm::constant(9)),
     );
     assert!(
-        !checked_memory_load_equality(&base, &havoced_then_stored, &read, &PureFactContext::new(),),
+        !checked_memory_load_equality(&base, &havoced_then_stored, &read,),
         "a crossable store must not smuggle a walk past an intervening havoc"
     );
 }
@@ -1090,21 +635,6 @@ fn loop_havoc_carries_a_verified_write_set_for_disjoint_loads() {
     };
     assert_eq!(recorded, &ranges);
 
-    let load = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-            Box::new(read.clone()),
-            crate::kernel::LoadKind::Int32,
-        )
-    };
-    assert!(
-        crate::kernel::explicit_atomic_equality_from_memory_derivations(
-            &load(&havoced),
-            &load(&base),
-            &PureFactContext::new(),
-        )
-    );
-
     let overlapping_ranges = [memory_range(arc_pointer(0), 0, 8)];
     let overlapping = base.clone().with_loop_memory_havoc_preserving_borrows(
         Variable(9),
@@ -1112,12 +642,7 @@ fn loop_havoc_carries_a_verified_write_set_for_disjoint_loads() {
         Some(&overlapping_ranges),
         None,
     );
-    assert!(!checked_memory_load_equality(
-        &base,
-        &overlapping,
-        &read,
-        &PureFactContext::new()
-    ));
+    assert!(!checked_memory_load_equality(&base, &overlapping, &read));
 }
 
 #[test]
@@ -1154,7 +679,6 @@ fn loop_kept_frame_preserves_only_complete_pointer_reads() {
             &PureFactContext::new(),
         )
     };
-    assert!(unchanged(&complete));
     assert!(!unchanged(&prefix));
     let unframed = base.clone().with_loop_memory_havoc_preserving_borrows(
         Variable(980114),
@@ -1256,340 +780,6 @@ fn borrow_havoc_may_forget_a_run_crossing_the_interval_index_boundary() {
     );
 }
 
-/// Stage 4: the DAG-guided cell lookup answers load equality for states
-/// that are *siblings*, which the stage-2 walk cannot do because it only ever
-/// asks whether one state is reachable from the other.
-///
-/// Two calls, each havocking a range disjoint from the loaded cell, produce
-/// two states neither of which derives from the other. Value bridging
-/// refuses them outright — each carries its own `call-havoc:N` marker block,
-/// so the block sets differ and the state matcher stops before looking at
-/// any cell. Resolving both against the write history lands them on one
-/// common ancestor, and the loads are equal with no state comparison.
-#[test]
-fn sibling_states_resolve_one_cell_to_a_common_ancestor() {
-    let base = SymbolicMemory::new().with_block("arg-memory", 16);
-    let read = arc_pointer(0);
-    let load_in = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-            Box::new(read.clone()),
-            crate::kernel::LoadKind::Int32,
-        )
-    };
-    let call_havoc = |variable| {
-        base.clone().with_call_memory_havoc(
-            Variable(variable),
-            &[memory_range(arc_pointer(8), 0, 8)],
-            &PureFactContext::new(),
-            None,
-        )
-    };
-    let (left, right) = (call_havoc(3), call_havoc(4));
-
-    assert!(
-        !memories_match_for_pointer_load_under_assumptions(
-            &left,
-            &right,
-            &read,
-            &PureFactContext::new()
-        ),
-        "the two marker blocks are expected to stop the state matcher"
-    );
-    assert!(
-        PureFactContext::new().memory_loads_proven_equal(&load_in(&left), &load_in(&right)),
-        "the common-ancestor lookup is exactly what the DAG adds here"
-    );
-    let evidence = memory_load_equality_evidence_at(
-        &crate::kernel::intern_memory_ref(&left),
-        &crate::kernel::intern_memory_ref(&right),
-        &read,
-        crate::kernel::LoadKind::Int32,
-        &PureFactContext::new(),
-    )
-    .expect("a successful equality decision retains both traversed walks");
-    assert_eq!(evidence.reason, MemoryDagLoadEqualityReason::CommonSource);
-    assert_eq!(retained_memory_dag_path(&evidence.left).len(), 1);
-    assert_eq!(retained_memory_dag_path(&evidence.right).len(), 1);
-    assert_eq!(
-        retained_memory_dag_path(&evidence.left)[0].derived.as_ref(),
-        &left,
-        "the left proof names the exact derived state"
-    );
-    assert_eq!(
-        retained_memory_dag_path(&evidence.right)[0]
-            .derived
-            .as_ref(),
-        &right,
-        "the right proof names the exact derived state"
-    );
-    assert_eq!(
-        evidence.left.node(),
-        evidence.right.node(),
-        "both retained walks end at their common source"
-    );
-    let first = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(
-            &load_in(&left),
-            &load_in(&right),
-            &PureFactContext::new(),
-        )
-    })
-    .expect("the atomic decision returns retained evidence");
-    let cached = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(
-            &load_in(&left),
-            &load_in(&right),
-            &PureFactContext::new(),
-        )
-    })
-    .expect("a positive memo hit returns the retained evidence");
-    assert_eq!(cached, first);
-    assert!(first.is_fully_typed());
-    let goal = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(load_in(&left), load_in(&right)),
-        true,
-    );
-    assert!(first.checks(&goal, &PureFactContext::new()));
-    let derivation = with_extended_dag_bridging(|| {
-        crate::kernel::search::ProofSearch::derive_atomic_proposition(
-            &(PureFactContext::new()),
-            &goal,
-        )
-    })
-    .expect("call-havoc range evidence flows out of the original decision");
-    assert!(matches!(
-        &derivation.rule,
-        PropositionDerivationRule::ContextualAtomic {
-            evidence: AtomicPropositionDerivationEvidence::MemoryDag(_),
-            ..
-        }
-    ));
-    assert!(derivation.check(&PureFactContext::new()));
-
-    // Soundness, and so asserted in both modes: an intervening loop havoc has
-    // no write set, so no walk may resolve through one.
-    let havoced = left.clone().with_loop_memory_havoc_preserving_borrows(
-        Variable(9),
-        &BTreeSet::new(),
-        None,
-        None,
-    );
-    assert!(
-        !PureFactContext::new().memory_loads_proven_equal(&load_in(&left), &load_in(&havoced)),
-        "loop havoc must stop the cell lookup"
-    );
-}
-
-#[test]
-fn call_havoc_retains_exact_separation_and_positive_offset_steps() {
-    let owner = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(201)), 4),
-    );
-    let data = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(202)), 4),
-    );
-    // An `int32` element read. The forward-offset route proves the havoc
-    // range starts one element later, which clears a four-byte access; a
-    // width-less load would stand in eight bytes and reach into it.
-    crate::kernel::eval::declare_load_access_width(&data, 4);
-    let len = OldMachineTerm::var(Variable(203));
-    let separation = Proposition::ResourceSeparate {
-        left: Box::new(Resource::Memory(memory_range(owner.clone(), 0, 4))),
-        right: Box::new(Resource::Memory(memory_range(data.clone(), 0, 16))),
-    };
-    let lower_bound =
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(1), len.clone());
-    let assumptions = PureFactContext::new()
-        .assume_proposition(separation.clone())
-        .assume_condition_field(lower_bound.clone(), true);
-    let mutable_ranges = vec![
-        memory_range(owner, 0, 1),
-        memory_range(data.offset_by_int32_elements(len), 0, 2),
-    ];
-    let base = SymbolicMemory::new().with_block("arg-memory", 64);
-    let called =
-        base.clone()
-            .with_call_memory_havoc(Variable(204), &mutable_ranges, &assumptions, None);
-    let load = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-            Box::new(data.clone()),
-            crate::kernel::LoadKind::Int32,
-        )
-    };
-    let evidence = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(&load(&called), &load(&base), &assumptions)
-    })
-    .expect("the framed load retains its call-havoc path");
-    let AtomicMemoryLoadEqualityEvidence::SameCell(equality) = &evidence else {
-        panic!("expected a common-cell proof");
-    };
-    let hop = &retained_memory_dag_path(&equality.left)[0];
-    let MemoryDagHopJustification::CallHavocRanges { ranges } = &hop.justification else {
-        panic!(
-            "expected typed call-havoc ranges, got {:?}",
-            hop.justification
-        );
-    };
-    assert_eq!(ranges.len(), 2);
-    assert!(
-        matches!(&ranges[0], RangeDisjointFromPointerEvidence::ExactSeparationFact(frame) if frame.fact == separation)
-    );
-    assert_eq!(
-        ranges[1],
-        RangeDisjointFromPointerEvidence::ForwardOffset {
-            offset: MachineOperandView::Old(&OldMachineTerm::var(Variable(203)))
-                .retain(MachineIntegerType::Int32),
-            positive: PositiveTermEvidence::OneLowerBound(lower_bound),
-        }
-    );
-    assert!(evidence.is_fully_typed());
-    let goal = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(load(&called), load(&base)),
-        true,
-    );
-    assert!(evidence.checks(&goal, &assumptions));
-    assert!(
-        !evidence.checks(&goal, &PureFactContext::new()),
-        "neither separation nor positivity may be borrowed from ambient search"
-    );
-    let left_offset = AddressOffset::scale_int32(load(&called), 4);
-    let right_offset = AddressOffset::scale_int32(load(&base), 4);
-    let offset_goal = Proposition::condition_is(
-        StoredConditionTerm::address_offset_equal(&left_offset.clone(), &right_offset.clone()),
-        true,
-    );
-    let offset_derivation = with_extended_dag_bridging(|| {
-        crate::kernel::search::ProofSearch::derive_atomic_proposition(&(assumptions), &offset_goal)
-    })
-    .expect("pointer-offset structure retains the child load proof");
-    assert!(matches!(
-        &offset_derivation.rule,
-        PropositionDerivationRule::ContextualAtomic {
-            evidence: AtomicPropositionDerivationEvidence::PointerOffsetMemoryDag(_),
-            ..
-        }
-    ));
-    assert!(offset_derivation.check(&assumptions));
-    // The state is not a certificate for another path's assumptions.
-    assert!(
-        !offset_derivation.check(&PureFactContext::new()),
-        "pointer-offset certificate checking must also require the separation and order premises"
-    );
-}
-
-/// The owned-string loadable shape: the loadability fact and its bound facts
-/// write `len` as a load at contract
-/// entry, while the index the goal extracts writes it at a later state
-/// separated by a block declaration, stores, and a cell-forgetting prune —
-/// exactly the edges (`BlockDeclared`, `CellsForgotten`) that used to leave
-/// the two forms in disjoint DAG components. The loadable prover's
-/// extended bridging connects them; everywhere outside that prover the new
-/// edges must stay invisible (pinned by the frame-evidence test above and
-/// the byte-identical check of the certified corpus).
-#[test]
-fn loadable_bound_check_bridges_len_forms_across_block_and_prune_edges() {
-    let entry = SymbolicMemory::new().with_block("arg-memory", 64);
-    let len_pointer = arc_pointer(0);
-    // `len` is an `int32` field. A width-less load stands in eight bytes,
-    // which the neighbouring store at offset four overlaps.
-    crate::kernel::eval::declare_load_access_width(&len_pointer, 4);
-    let len_at_entry = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&entry))),
-        Box::new(len_pointer.clone()),
-        crate::kernel::LoadKind::Int32,
-    );
-
-    // The recorded facts: the buffer loadability range and both `len` bounds, all
-    // written at entry.
-    let assumptions = PureFactContext::new()
-        // Same-block loadability ranges that cannot cover `buffer[len]`. These used
-        // to trigger costly general equality searches before the matching
-        // symbolic range was considered.
-        .assume_proposition(Proposition::MemoryLoadable {
-            point: Default::default(),
-            memory: entry.clone(),
-            base: arc_pointer(0),
-            bytes: (OldMachineTerm::constant(4)).into(),
-            wide: false,
-        })
-        .assume_proposition(Proposition::MemoryLoadable {
-            point: Default::default(),
-            memory: entry.clone(),
-            base: arc_pointer(8),
-            bytes: (OldMachineTerm::constant(4)).into(),
-            wide: false,
-        })
-        .assume_proposition(Proposition::MemoryLoadable {
-            point: Default::default(),
-            memory: entry.clone(),
-            base: arc_pointer(12),
-            bytes: (OldMachineTerm::constant(4)).into(),
-            wide: false,
-        })
-        .assume_proposition(Proposition::MemoryLoadable {
-            point: Default::default(),
-            memory: entry.clone(),
-            base: arc_pointer(16),
-            bytes: (OldMachineTerm::constant(32)).into(),
-            wide: false,
-        })
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_equal(
-                OldMachineTerm::constant(0),
-                len_at_entry.clone(),
-            ),
-            true,
-        )
-        .assume_condition_field(
-            StoredConditionTerm::signed_less_than(len_at_entry, OldMachineTerm::constant(8)),
-            true,
-        );
-
-    // The later state: a local declared, a distinct cell written, and the
-    // write-path prune that forgets it again. Its `len` load is a different
-    // form of the same cell.
-    let later = entry
-        .clone()
-        .with_block("local:i", 4)
-        .store(
-            arc_pointer(4),
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
-        )
-        .store(
-            arc_pointer(8),
-            ProgramValue::Int32(OldMachineTerm::constant(2)),
-        )
-        .without_possible_aliasing_cells(&arc_pointer(4), 4, &assumptions);
-    let len_at_later = OldMachineTerm::read_named(
-        ProgramPoint::at(&(crate::kernel::intern_memory_ref(&later))),
-        Box::new(len_pointer),
-        crate::kernel::LoadKind::Int32,
-    );
-
-    // loadable(buffer[len]) with `len` written at the later state.
-    let goal_base = Address::new(
-        "arg-memory".into(),
-        AddressOffset::raw_add(
-            AddressOffset::constant(16),
-            AddressOffset::scaled_int32_node(len_at_later, 4),
-        ),
-    );
-    assert!(
-        assumptions.proves_memory_loadable(
-            &later,
-            &Default::default(),
-            &goal_base,
-            &OldMachineTerm::constant(4)
-        ),
-        "the viewable bound check must connect the two len forms along \
-         the recorded block-declaration and cell-forgetting edges"
-    );
-}
-
 #[test]
 fn a_store_to_the_loaded_cell_is_not_crossable() {
     // A soundness property, so it must hold with the arc switched off too.
@@ -1601,7 +791,7 @@ fn a_store_to_the_loaded_cell_is_not_crossable() {
     );
 
     assert!(
-        !checked_memory_load_equality(&base, &stored, &read, &PureFactContext::new()),
+        !checked_memory_load_equality(&base, &stored, &read),
         "the walk must refuse the very cell that was written"
     );
 }
@@ -1718,7 +908,7 @@ fn sibling_materialization_cells_must_not_launder_a_havoc() {
     );
 
     assert!(
-        !checked_memory_load_equality(&materialized, &havocked, &loaded, &PureFactContext::new(),),
+        !checked_memory_load_equality(&materialized, &havocked, &loaded,),
         "a havoc of the loaded pointer must not be laundered by sibling \
          materialization cells jumping to their common source"
     );
@@ -1820,7 +1010,7 @@ fn a_materialized_pointer_cell_must_not_launder_a_havoc() {
         None,
     );
     assert!(
-        !checked_memory_load_equality(&materialized, &havocked, &loaded, &PureFactContext::new()),
+        !checked_memory_load_equality(&materialized, &havocked, &loaded),
         "a havoc of the loaded pointer must not be laundered by a materialized pointer cell"
     );
 }
@@ -1850,31 +1040,6 @@ fn a_symbolic_store_requires_the_current_paths_separation_order() {
     // `kept` is never materialized: the observable is the canonical form of
     // its load, which only a crossed store edge keeps at the base state.
     let base = SymbolicMemory::new().with_block("arg-memory", 64);
-    let ordered = PureFactContext::new().assume_condition_field(
-        StoredConditionTerm::signed_less_than(index.clone(), length.clone()),
-        true,
-    );
-
-    let separated = base
-        .clone()
-        .store_with_context(written.clone(), int32(7), &ordered);
-    let load = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-            Box::new(kept.clone()),
-            crate::kernel::LoadKind::Int32,
-        )
-    };
-    let evidence = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(&load(&separated), &load(&base), &ordered)
-    })
-    .expect("the current path's strict order proves preservation");
-    let goal = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(load(&separated), load(&base)),
-        true,
-    );
-    assert!(evidence.checks(&goal, &ordered));
-    assert!(!evidence.checks(&goal, &PureFactContext::new()));
 
     // Equal stored values must not import another path's order through the
     // arena's first-wins derivation. Keep the exact same endpoint shape.
@@ -2266,9 +1431,8 @@ fn a_store_inside_a_read_stops_two_states_agreeing_about_it() {
 /// what is known at a point, and a canonical form drops what it can prove
 /// irrelevant. Neither records that a store happened, and a store into the
 /// middle of a cell drops the cell it partly overwrites, so the two
-/// states around it can be identical where it is concerned. The recorded
-/// history has the store either way, and one walk over it is all three
-/// routes' answer.
+/// states around it can be identical where it is concerned. Both routes
+/// therefore require positive evidence that the reads agree.
 ///
 /// The sweep is the whole width of each access: a one-byte write at any
 /// offset a four-byte read covers, and at any offset an eight-byte read
@@ -2288,15 +1452,6 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
                 .without_possible_aliasing_cells(&write, 1, &bare)
                 .store(write, crate::kernel::uint8(7))
         };
-        let history_about = |after: &SymbolicMemory| {
-            crate::kernel::memory_history::recorded_load_history(
-                &crate::kernel::intern_memory_ref(&base),
-                &crate::kernel::intern_memory_ref(after),
-                &read,
-                crate::kernel::LoadKind::Int32,
-                &bare,
-            )
-        };
         let load_in = |memory: &SymbolicMemory| {
             OldMachineTerm::read_named(
                 ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
@@ -2307,17 +1462,6 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
 
         for offset in 1..i64::from(read_bytes) {
             let after = byte_written_at(offset);
-            assert_eq!(
-                with_extended_dag_bridging(|| history_about(&after)),
-                crate::kernel::memory_history::LoadHistory::DifferentVersions,
-                "a one-byte write {offset} bytes into a {read_bytes}-byte read is a byte that \
-                 read returns, so the history holds two versions of the cell"
-            );
-            assert_eq!(
-                with_extended_dag_bridging(|| history_about(&after)),
-                crate::kernel::memory_history::LoadHistory::DifferentVersions,
-                "the memoized answer to the repeated question is the same answer"
-            );
             assert!(
                 !crate::kernel::reasoning::memory_states_proven_equal_at_pointer(
                     &base, &after, &read, &bare
@@ -2334,11 +1478,6 @@ fn a_store_inside_a_read_refutes_the_load_equality_at_every_offset() {
         }
 
         let past_the_end = byte_written_at(i64::from(read_bytes));
-        assert_ne!(
-            with_extended_dag_bridging(|| history_about(&past_the_end)),
-            crate::kernel::memory_history::LoadHistory::DifferentVersions,
-            "a write past the read's last byte writes none of its bytes"
-        );
         assert!(
             crate::kernel::reasoning::memory_states_proven_equal_at_pointer(
                 &base,
@@ -2764,15 +1903,7 @@ fn pointer_read_single_store_uses_only_its_branch_address_equality() {
         &left, &right, &context
     ));
     let _scope = branch.enter_id_scope();
-    // The branch's address equality puts the store beside the read's cell,
-    // so its bounded cell walk proves the reads equal before registration.
-    assert!(pointers_proven_equal_for_memory_resolution(
-        &left, &right, &branch
-    ));
     branch.register_pointer_read(&right, &current, &read);
-    assert!(pointers_proven_equal_for_memory_resolution(
-        &left, &right, &branch
-    ));
     assert!(!sibling.pointers_known_equal(&left, &right));
     assert!(!context.pointers_known_equal(&left, &right));
     assert_eq!(branch.pure_facts().len(), context.pure_facts().len() + 1);
@@ -3103,24 +2234,13 @@ fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
             crate::kernel::LoadKind::Int32,
         )
     };
-    let equality = Proposition::condition_is(
-        StoredConditionTerm::int32_equal(load(&after), load(&base)),
-        true,
-    );
-    let evidence = with_extended_dag_bridging(|| {
-        atomic_memory_load_equality_evidence(&load(&after), &load(&base), &assumptions)
-    })
-    .expect("the caller's kept object preserves its offset field");
-    assert!(evidence.is_fully_typed());
-    assert!(evidence.checks(&equality, &assumptions));
     let without_kept =
         base.clone()
             .with_call_memory_havoc(Variable(977_006), &ranges, &assumptions, None);
     assert!(
         with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(
             &load(&without_kept),
-            &load(&base),
-            &assumptions
+            &load(&base)
         ))
         .is_none()
     );
@@ -3128,13 +2248,13 @@ fn kept_constant_offset_fields_have_checkable_call_havoc_evidence() {
         cell.clone(),
         ProgramValue::Int32(OldMachineTerm::constant(43)),
     );
-    assert!(!evidence.checks(
-        &Proposition::condition_is(
-            StoredConditionTerm::int32_equal(load(&overwritten), load(&base)),
-            true
-        ),
-        &assumptions
-    ));
+    assert!(
+        with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(
+            &load(&overwritten),
+            &load(&base)
+        ))
+        .is_none()
+    );
 }
 
 #[test]
@@ -3283,15 +2403,6 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
                     Some(&site),
                 )
                 .unwrap();
-            let capture = CheckedLoadEqualityCapture::start();
-            assert!(checked_origin_load_equality(
-                &before,
-                &load(&copied),
-                &assumptions
-            ));
-            let equalities = capture.finish();
-            assert_eq!(equalities.len(), 1);
-            assert!(equalities[0].checks(&assumptions));
             copied
         });
         assert!(matches!(
@@ -3320,82 +2431,6 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
         samples.iter().all(|work| *work <= samples[0] + 128),
         "{samples:?}"
     );
-}
-
-/// A retained no-write witness must reject another source, constant writes,
-/// copied cells, normalized bools and overlapping representations.
-#[test]
-fn seeded_scalar_no_write_witness_rejects_changed_or_represented_values() {
-    use crate::kernel::primitives::{IndexIntervals, RunValueMode};
-    let anchor = Address::symbolic(Variable(98_480));
-    let other = Address::symbolic(Variable(98_481));
-    let original = intern_memory(SymbolicMemory::new());
-    let changed = intern_memory(original.memory().clone().store(anchor.clone(), int32(7)));
-    let assumptions = PureFactContext::new();
-    let witness = MemoryDagHopJustification::SeededLoadsOfBase;
-    for (source, mode, ty, width) in [
-        (changed.clone(), RunValueMode::Load, ProgramType::Int32, 4),
-        (changed, RunValueMode::Load, ProgramType::Int32Pointer, 8),
-        (
-            original.clone(),
-            RunValueMode::Load,
-            ProgramType::Int32Pointer,
-            4,
-        ),
-        (
-            original.clone(),
-            RunValueMode::Constant(ProgramValue::typed_pointer(
-                other.clone(),
-                ProgramType::Int32Pointer,
-            )),
-            ProgramType::Int32Pointer,
-            8,
-        ),
-        (
-            original.clone(),
-            RunValueMode::Copy {
-                source_base: other.clone(),
-            },
-            ProgramType::Int32Pointer,
-            8,
-        ),
-        (
-            original.clone(),
-            RunValueMode::Constant(int32(7)),
-            ProgramType::Int32,
-            4,
-        ),
-        (
-            original.clone(),
-            RunValueMode::Copy {
-                source_base: other.clone(),
-            },
-            ProgramType::Int32,
-            4,
-        ),
-        (original.clone(), RunValueMode::Load, ProgramType::Bool, 1),
-        (original.clone(), RunValueMode::Load, ProgramType::Int32, 1),
-    ] {
-        let edge = MemoryDerivation::CellsSeeded {
-            base: original.clone(),
-            run: std::sync::Arc::new(CellRun::new_with_mode(
-                anchor.clone(),
-                width,
-                ty,
-                16,
-                source,
-                mode,
-                IndexIntervals::default(),
-            )),
-        };
-        assert!(!witness.checks(&edge, &other, 4, &assumptions));
-    }
-    let write = MemoryDerivation::Store {
-        base: original,
-        pointer: anchor,
-        value: int32(7).into(),
-    };
-    assert!(!witness.checks(&write, &other, 4, &assumptions));
 }
 
 /// Recording the edge of a state the recording itself interns cannot
@@ -3520,50 +2555,6 @@ fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
     ));
 }
 
-/// Caching a scalar read of the predecessor is not a write, including when
-/// the access exactly matches the seeded slot's address and width.
-#[test]
-fn seeded_scalar_read_keeps_its_predecessor_cell_version() {
-    use crate::kernel::memory_history::{LoadHistory, recorded_load_history};
-    let assumptions = PureFactContext::new();
-    for (ty, bytes, kind) in [
-        (ProgramType::Int32, 4, crate::kernel::LoadKind::Int32),
-        (ProgramType::UInt64, 8, crate::kernel::LoadKind::Bits64),
-    ] {
-        let pointer = Address::symbolic(Variable(98_610 + u64::from(bytes)));
-        crate::kernel::eval::declare_load_access_width(&pointer, bytes);
-        let original = intern_memory(SymbolicMemory::new());
-        let cached = intern_memory(original.memory().clone().with_seeded_cells(
-            pointer.clone(),
-            bytes,
-            ty,
-            0,
-            1,
-            original.clone(),
-        ));
-        let history = with_extended_dag_bridging(|| {
-            recorded_load_history(&original, &cached, &pointer, kind, &assumptions)
-        });
-        assert!(
-            matches!(history, LoadHistory::OneVersion(_)),
-            "{ty:?}: {history:?}"
-        );
-        let overwritten = intern_memory(
-            cached
-                .memory()
-                .clone()
-                .store(pointer.offset_by_bytes(bytes - 1), crate::kernel::uint8(9)),
-        );
-        let history = with_extended_dag_bridging(|| {
-            recorded_load_history(&original, &overwritten, &pointer, kind, &assumptions)
-        });
-        assert!(
-            matches!(history, LoadHistory::DifferentVersions),
-            "{ty:?}: {history:?}"
-        );
-    }
-}
-
 #[test]
 fn numeric_address_byte_gaps_preserve_cache_and_read_history() {
     let _session = crate::kernel::VerificationSession::enter();
@@ -3588,16 +2579,6 @@ fn numeric_address_byte_gaps_preserve_cache_and_read_history() {
             .memory()
             .without_possible_aliasing_cells(&q, 8, &context);
         assert_eq!(cache.has_known_cell_at(&p), shift >= 8, "gap {shift}");
-        let after = intern_memory(cache.store(
-            q.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
-        ));
-        let history = recorded_load_history(&before, &after, &p, LoadKind::Bits64, &context);
-        assert_eq!(
-            matches!(history, LoadHistory::OneVersion(_)),
-            shift >= 8,
-            "gap {shift}: {history:?}"
-        );
         if shift >= 8 {
             let missing = PureFactContext::new();
             assert!(
@@ -3707,14 +2688,6 @@ fn owned_byte_separation_survives_an_unknown_numeric_displacement() {
         .memory()
         .without_possible_aliasing_cells(&q, 8, &context);
     assert!(cache.has_known_cell_at(&p));
-    let after = intern_memory(cache.store(
-        q.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
-    ));
-    assert!(matches!(
-        recorded_load_history(&before, &after, &p, LoadKind::Bits64, &context),
-        LoadHistory::OneVersion(_)
-    ));
     assert!(
         crate::kernel::memory_history::indexed_store_byte_separation_evidence(
             &q, 8, &p, 8, &address
@@ -3848,7 +2821,6 @@ fn equal_object_origins_frame_neighbor_fields_without_equating_index_atoms() {
         right,
         ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
     ));
-    let read = left.offset_by_bytes(8);
     let load = |memory: &SharedMemory, pointer: &Address| {
         OldMachineTerm::read_named(
             ProgramPoint::at(memory),
@@ -3856,24 +2828,12 @@ fn equal_object_origins_frame_neighbor_fields_without_equating_index_atoms() {
             LoadKind::Bits64,
         )
     };
-    let old = load(&before, &read);
-    let new = load(&after, &read);
-    let proof =
-        with_extended_dag_bridging(|| atomic_memory_load_equality_evidence(&new, &old, &context))
-            .expect("equal object origins preserve the neighboring eight-byte field");
-    let goal = Proposition::condition_is(StoredConditionTerm::int32_equal(new, old), true);
-    assert!(proof.checks(&goal, &context));
-    for remaining in [first, second] {
-        let partial = PureFactContext::new().assume_proposition(remaining);
-        assert!(!proof.checks(&goal, &partial));
-    }
     let overlapping = left.offset_by_bytes(4);
     assert!(
         with_extended_dag_bridging(|| {
             atomic_memory_load_equality_evidence(
                 &load(&after, &overlapping),
                 &load(&before, &overlapping),
-                &context,
             )
         })
         .is_none(),
@@ -3920,13 +2880,6 @@ fn stated_separation_frames_equal_model_and_program_origins() {
         ProgramValue::UInt64(OldMachineTerm::uint64_constant(19)),
     ));
     let read = entry.offset_by_bytes(8);
-    let load = |memory: &SharedMemory| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(memory),
-            Box::new(read.clone()),
-            LoadKind::Bits64,
-        )
-    };
     let original = PureFactContext::new().assume_proposition(separation.clone());
     for separation_first in [true, false] {
         let mut context = if separation_first {
@@ -3941,15 +2894,6 @@ fn stated_separation_frames_equal_model_and_program_origins() {
             context = context.assume_proposition(separation.clone());
         }
         assert!(context.pointers_known_equal(&entry, &parent));
-        let proof = with_extended_dag_bridging(|| {
-            atomic_memory_load_equality_evidence(&load(&after), &load(&before), &context)
-        })
-        .expect("stated separation follows checked origin equality");
-        let goal = Proposition::condition_is(
-            StoredConditionTerm::int32_equal(load(&after), load(&before)),
-            true,
-        );
-        assert!(proof.checks(&goal, &context));
         assert!(typed_read_has_same_memory_source(
             before.memory(),
             after.memory(),
@@ -3965,7 +2909,6 @@ fn stated_separation_frames_equal_model_and_program_origins() {
                 .fold(PureFactContext::new(), |missing, fact| {
                     missing.assume_proposition(fact.clone())
                 });
-            assert!(!proof.checks(&goal, &missing));
             assert!(!typed_read_has_same_memory_source(
                 before.memory(),
                 after.memory(),

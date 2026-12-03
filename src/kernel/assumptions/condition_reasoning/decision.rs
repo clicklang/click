@@ -718,7 +718,7 @@ impl PureFactContext {
                 }
                 MachineIntegerType::Int64
                     if crate::kernel::memory_history::wide_loads_have_same_canonical_value(
-                        left, right, self,
+                        left, right,
                     ) =>
                 {
                     return Some(true);
@@ -2657,23 +2657,6 @@ impl PureFactContext {
             }
         }
         None
-    }
-
-    pub(in crate::kernel) fn simplify_condition_under_assumptions(
-        &self,
-        condition: &StoredConditionTerm,
-    ) -> StoredConditionTerm {
-        let view = condition.operand_view();
-        if let Some(read) = self.shared_word_checking_form(view) {
-            return read;
-        }
-        if let Some([a, b]) = view.written_offset_operands() {
-            return StoredConditionTerm::address_offset_equal(a, b);
-        }
-        if let Some([a, b]) = view.written_address_operands() {
-            return StoredConditionTerm::address_equal(a, b);
-        }
-        condition.clone()
     }
 
     pub(in crate::kernel) fn simplify_bitvector_under_assumptions(

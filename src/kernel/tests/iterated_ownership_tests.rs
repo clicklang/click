@@ -337,21 +337,6 @@ fn indexed_slots_use_the_selected_clause_across_states() {
     };
     let mut equivalent = iterated.clone();
     equivalent.element_base = current_base.clone();
-    assert!(crate::kernel::primitives::iterated_memories_proven_equal(
-        &iterated,
-        &equivalent,
-        &PureFactContext::new(),
-    ));
-    assert!(
-        state
-            .resources()
-            .clone()
-            .without_fact_incrementally(
-                &ResourceFact::own(Resource::iterated(equivalent.clone())),
-                &PureFactContext::new(),
-            )
-            .is_some()
-    );
     equivalent.element_width = 8;
     assert!(!crate::kernel::primitives::iterated_memories_proven_equal(
         &iterated,

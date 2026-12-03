@@ -539,12 +539,10 @@ impl PureFactContext {
         };
         // Query the memory DAG first. Deep canonicalization can discard stores the
         // terms no longer record, so equality by that route also needs the history check.
-        crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right, self)
+        crate::kernel::api::atomic_loads_equal_along_memory_derivations(left, right)
             || crate::kernel::api::canonicalize_atomic_loads(left)
                 == crate::kernel::api::canonicalize_atomic_loads(right)
-                && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
-                    left, right, self,
-                )
+                && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
     }
 
     fn proves_atomic_without_search_in(&self, proposition: &Proposition, premises: bool) -> bool {
@@ -1142,7 +1140,7 @@ impl SelectedFacts<'_> {
                 [left, right],
             )) = written_machine =>
             {
-                crate::kernel::api::atomic_memory_load_equality_evidence(left, right, self)
+                crate::kernel::api::atomic_memory_load_equality_evidence(left, right)
                     .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
                     .map(Box::new)
                     .map(AtomicPropositionDerivationEvidence::MemoryDag)
@@ -1810,7 +1808,7 @@ impl SelectedFacts<'_> {
                     .is_some_and(|candidate| candidate == **source);
         }
         if let AtomicPropositionDerivationEvidence::MemoryDag(evidence) = evidence {
-            return evidence.checks(proposition, self);
+            return evidence.checks(proposition);
         }
         if let AtomicPropositionDerivationEvidence::LoadAddressCongruence(evidence) = evidence {
             return evidence.checks(proposition, self);
@@ -2652,56 +2650,6 @@ impl PureFactContext {
                 }),
             _ => None,
         }
-    }
-
-    pub(in crate::kernel) fn checks_exact_signed_order_source_path(
-        &self,
-        path: &[OrderDerivationStep],
-        left: MachineOperandView<'_>,
-        right: MachineOperandView<'_>,
-        require_strict: bool,
-    ) -> bool {
-        use super::checked_scalar_facts::ScalarOperandKey as Key;
-        use crate::kernel::machine_integer::Relation;
-        if path.is_empty() {
-            return false;
-        }
-        let key = Key::new;
-        let connection = |a: MachineOperandView<'_>, b: MachineOperandView<'_>| {
-            a.word32_constant()
-                .zip(b.word32_constant())
-                .and_then(|(a, b)| ((a as i32) <= b as i32).then_some((a as i32) < b as i32))
-        };
-        let mut current = key(left);
-        let mut strict = false;
-        for step in path {
-            let Proposition::ConditionIs(condition, truth) = &step.premise else {
-                return false;
-            };
-            if !self.contains_assumed_exact(&step.premise) {
-                return false;
-            }
-            let Some(view) =
-                order_view_at_format(condition.producer_view(), *truth, MachineIntegerType::Int32)
-            else {
-                return false;
-            };
-            let [lower, upper] = view
-                .operands
-                .each_ref()
-                .map(|operand| operand.operand_view());
-            if current != key(lower) {
-                let Some(join) = connection(current.operand_view(), lower) else {
-                    return false;
-                };
-                strict |= join;
-            }
-            current = key(upper);
-            strict |= view.relation == Relation::Less;
-        }
-        let tail = connection(current.operand_view(), right);
-        (current == key(right) || tail.is_some())
-            && (!require_strict || strict || tail == Some(true))
     }
 
     fn exact_direct_operand_order_step(

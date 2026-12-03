@@ -36,14 +36,14 @@ through the touch index (`last_same`, `last_same_named_cell` and
 `last_same_version_point` in `src/kernel/resource_tracker/mod.rs` ask
 `ProgramPoint::unchanged_since`), and so do the pointer and load equality
 checks in `src/kernel/memory_history.rs`, which read a cell's value with
-`memory_shown_cell_value` at the version the index names. The remaining legacy
-route is the cell walk `memory_dag_cell_source_with_stop`
-(`src/kernel/resource_tracker/cell_source.rs`), which crosses only steps
-separate from the cell without facts. Its remaining callers are
-`LoadCellWalks::run`, whose `AtomicMemoryLoadEqualityEvidence` is checked by
-`MemoryDagCell::checks_walk_from`, the bounded walk behind
-`wide_read_observations_have_value` and its read-resolution diagnostic, and the
-trace capture `record_transport_cell_walk`.
+`memory_shown_cell_value` at the version the index names. Two loads of one
+cell are one value when the index names one version for both
+(`touch_load_equality`); a cell a fact keeps across a step is carried with an
+explicit `preserve`. The remaining legacy route is the cell walk
+`memory_dag_cell_source_with_hop_limit_and_stop`
+(`src/kernel/resource_tracker/cell_source.rs`), whose only production caller
+is the bounded walk behind `wide_read_observations_have_value` and its
+read-resolution diagnostic.
 
 The walk is deleted, not kept as a fallback. Two defects motivate it:
 

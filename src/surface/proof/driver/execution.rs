@@ -3903,7 +3903,13 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                     }
                 }
                 let explicit = proof_match.ensuring.is_some();
-                if explicit || arms.iter().all(preservation_join_prefix) {
+                // A final empty arm owns its unfinished path, so report that
+                // arm's frontier instead of joining it into the match frontier.
+                let empty_final_arm = ends_maintenance_after_split(continuation)
+                    && arms
+                        .iter()
+                        .any(|arm| matches!(arm, InternalProofNode::Done));
+                if explicit || (!empty_final_arm && arms.iter().all(preservation_join_prefix)) {
                     let mut captured = expansion_capture.as_deref().cloned();
                     let joined = advance_execution_match(
                         proof.clone(),

@@ -1617,24 +1617,26 @@ pub(super) fn evaluate_native_expression_paths(
             paths
         }
         ProgramExpression::Subobject { pointer, width } => {
-            evaluate_program_expression_paths(state, pointer, assumptions, budget)?
+            evaluate_expression_value_paths(state, pointer, assumptions, budget)?
                 .into_iter()
                 .flat_map(|path| match path.outcome {
-                    ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => subobject_paths(
-                        pointer,
-                        *width,
-                        path.facts,
-                        path.obligations,
-                        assumptions,
-                        state.resources(),
-                    ),
+                    ExpressionOutcome::Value(ref value) if let Some(pointer) = value.pointer() => {
+                        subobject_paths(
+                            pointer.clone(),
+                            *width,
+                            path.facts,
+                            path.obligations,
+                            assumptions,
+                            state.resources(),
+                        )
+                    }
                     ExpressionOutcome::Value(_) => vec![ExpressionPath {
                         outcome: ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch),
                         facts: path.facts,
                         obligations: path.obligations,
                     }],
                     outcome => vec![ExpressionPath {
-                        outcome,
+                        outcome: outcome.map_value(|_| unreachable!("handled value path")),
                         facts: path.facts,
                         obligations: path.obligations,
                     }],
@@ -1642,13 +1644,13 @@ pub(super) fn evaluate_native_expression_paths(
                 .collect()
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
-            evaluate_program_expression_paths(state, pointer, assumptions, budget)?
+            evaluate_expression_value_paths(state, pointer, assumptions, budget)?
                 .into_iter()
                 .flat_map(|path| match path.outcome {
-                    ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => {
+                    ExpressionOutcome::Value(ref value) if let Some(pointer) = value.pointer() => {
                         pointer_offset_by_bytes_paths(
                             state,
-                            pointer,
+                            pointer.clone(),
                             *bytes,
                             path.facts,
                             path.obligations,
@@ -1660,13 +1662,8 @@ pub(super) fn evaluate_native_expression_paths(
                         facts: path.facts,
                         obligations: path.obligations,
                     }],
-                    ExpressionOutcome::UndefinedBehavior(error) => vec![ExpressionPath {
-                        outcome: ExpressionOutcome::UndefinedBehavior(error),
-                        facts: path.facts,
-                        obligations: path.obligations,
-                    }],
-                    ExpressionOutcome::RuntimeError(error) => vec![ExpressionPath {
-                        outcome: ExpressionOutcome::RuntimeError(error),
+                    outcome => vec![ExpressionPath {
+                        outcome: outcome.map_value(|_| unreachable!("handled value path")),
                         facts: path.facts,
                         obligations: path.obligations,
                     }],
@@ -1944,7 +1941,7 @@ fn evaluate_bool_value_paths(
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     let paths = {
         let _condition_values = ConditionValueScope::enter();
-        evaluate_program_expression_paths(state, expression, assumptions, budget)?
+        evaluate_expression_value_paths(state, expression, assumptions, budget)?
     };
     // A Rust comparison whose operands are written without a cast compares
     // values of one type; at 8 or 16 bits it is native at that type, so the
@@ -1966,23 +1963,22 @@ fn evaluate_bool_value_paths(
         .into_iter()
         .map(|path| ExpressionPath {
             outcome: match path.outcome {
-                ExpressionOutcome::Value(value) => {
-                    crate::kernel::StoredConditionTerm::nonzero_test(&value)
-                        .map(|condition| {
-                            if native_comparison
-                                && let Some(narrow) = condition.native_narrow_comparison()
-                            {
-                                return narrow;
-                            }
-                            condition
-                        })
-                        .map(ProgramValue::of_stored_bool)
-                        .map(ExpressionOutcome::Value)
-                        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch))
-                }
-                outcome => outcome,
+                ExpressionOutcome::Value(value) => retained_program_nonzero_test(&value)
+                    .map(|condition| {
+                        if native_comparison
+                            && let Some(narrow) = condition.native_narrow_comparison()
+                        {
+                            return narrow;
+                        }
+                        condition
+                    })
+                    .map(ProgramValue::of_stored_bool)
+                    .map(ExpressionOutcome::Value)
+                    .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)),
+                outcome => outcome.map_value(|_| unreachable!("handled value path")),
             },
-            ..path
+            facts: path.facts,
+            obligations: path.obligations,
         })
         .collect())
 }
@@ -2920,20 +2916,22 @@ fn evaluate_program_slice_component_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     Ok(
-        evaluate_program_expression_paths(state, slice, assumptions, budget)?
+        evaluate_expression_value_paths(state, slice, assumptions, budget)?
             .into_iter()
-            .map(|mut path| {
-                if let ExpressionOutcome::Value(value) = &path.outcome {
-                    path.outcome = match value {
-                        ProgramValue::Pointer(slice) if slice.is_wide() => {
+            .map(|path| ExpressionPath {
+                outcome: match path.outcome {
+                    ExpressionOutcome::Value(value) => match value.pointer() {
+                        Some(slice) if slice.is_wide() => {
                             ExpressionOutcome::Value(component(slice))
                         }
                         _ => ExpressionOutcome::RuntimeError(RuntimeError::SliceTypeMismatch {
                             operation,
                         }),
-                    };
-                }
-                path
+                    },
+                    outcome => outcome.map_value(|_| unreachable!("handled value path")),
+                },
+                facts: path.facts,
+                obligations: path.obligations,
             })
             .collect(),
     )

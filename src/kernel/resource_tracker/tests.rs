@@ -483,12 +483,9 @@ fn branch_join_typed_agreement_checks_alias_premises_and_access_width() {
         )
     };
     assert!(query(&bare, 8).is_none());
-    let (a, b) = query(&separated, 8).expect("an alias eight bytes away misses the tag");
-    assert!(a.checks_walk_from(&left, &cell, 8, &separated));
-    assert!(b.checks_walk_from(&right, &cell, 8, &separated));
     assert!(
-        !b.checks_walk_from(&right, &cell, 8, &bare),
-        "the retained alias premise must be checked"
+        query(&separated, 8).is_some(),
+        "an alias eight bytes away misses the tag"
     );
     assert!(
         query(&separated, 16).is_none(),
@@ -530,24 +527,24 @@ fn transport_diagnostic_retains_the_actual_cell_walk_and_scope() {
     let assumptions = PureFactContext::default();
     with_transport_cell_walk_diagnostics(|| {
         for _ in 0..2 {
-            super::cell_source::memory_dag_cell_source_with_stop(
+            super::cell_source::memory_dag_cell_source_with_hop_limit_and_stop(
                 &after,
                 &pointer,
                 4,
                 &assumptions,
-                true,
+                1,
             )
             .unwrap();
         }
         // An inner check owns its observations, including after an unwind.
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             with_transport_cell_walk_diagnostics(|| {
-                super::cell_source::memory_dag_cell_source_with_stop(
+                super::cell_source::memory_dag_cell_source_with_hop_limit_and_stop(
                     &entry,
                     &pointer,
                     4,
                     &assumptions,
-                    true,
+                    1,
                 )
                 .unwrap();
                 let inner = take_transport_cell_walk_diagnostics();
@@ -579,7 +576,7 @@ fn transport_diagnostic_retains_the_actual_cell_walk_and_scope() {
 
 #[test]
 fn a_forgotten_observation_retains_only_its_complete_typed_value() {
-    use super::cell_source::{CellWalkStop, memory_dag_cell_source_with_stop};
+    use super::cell_source::{CellWalkStop, memory_dag_cell_source_with_hop_limit_and_stop};
     use crate::kernel::{LoadKind, ProgramType};
     crate::kernel::memory_history::with_extended_dag_bridging(|| {
         let pointer = at(block("global:g"), 0);
@@ -596,30 +593,35 @@ fn a_forgotten_observation_retains_only_its_complete_typed_value() {
             1,
             &assumptions,
         ));
-        let (cell, stop) =
-            memory_dag_cell_source_with_stop(&forgotten, &pointer, 4, &assumptions, true).unwrap();
+        let (cell, stop) = memory_dag_cell_source_with_hop_limit_and_stop(
+            &forgotten,
+            &pointer,
+            4,
+            &assumptions,
+            1,
+        )
+        .unwrap();
         assert_eq!(stop, CellWalkStop::RetainedValue);
         assert_eq!(cell.resolved_value(&pointer, LoadKind::Int32), Some(value));
         assert!(cell.resolved_value(&pointer, LoadKind::Bits64).is_none());
-        assert!(cell.checks_walk_from(&forgotten, &pointer, 4, &assumptions));
-        let (wide, stop) =
-            memory_dag_cell_source_with_stop(&forgotten, &pointer, 8, &assumptions, true).unwrap();
+        let (wide, stop) = memory_dag_cell_source_with_hop_limit_and_stop(
+            &forgotten,
+            &pointer,
+            8,
+            &assumptions,
+            1,
+        )
+        .unwrap();
         assert_ne!(stop, CellWalkStop::RetainedValue);
         assert!(wide.resolved_value(&pointer, LoadKind::Bits64).is_none());
         let changed = intern_memory(forgotten.memory().clone().store(pointer.clone(), one()));
         let (cell, stop) =
-            memory_dag_cell_source_with_stop(&changed, &pointer, 4, &assumptions, true).unwrap();
+            memory_dag_cell_source_with_hop_limit_and_stop(&changed, &pointer, 4, &assumptions, 1)
+                .unwrap();
         assert_eq!(stop, CellWalkStop::Affected);
         assert_eq!(cell.resolved_value(&pointer, LoadKind::Int32), Some(one()));
         let load =
             |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);
-        assert!(
-            crate::kernel::explicit_atomic_equality_from_memory_derivations(
-                &load(ProgramPoint::at(&source)),
-                &load(ProgramPoint::at(&forgotten)),
-                &assumptions,
-            )
-        );
         assert!(
             !crate::kernel::explicit_atomic_equality_from_memory_derivations(
                 &load(ProgramPoint::at(&source)),

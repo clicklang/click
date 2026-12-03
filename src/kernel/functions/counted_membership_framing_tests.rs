@@ -271,7 +271,6 @@ fn retained_membership_does_not_preserve_the_shared_body_across_a_call() {
                     Box::new(pointer.clone()),
                     crate::kernel::LoadKind::Int32,
                 ),
-                &assumptions,
             )
         };
         let recorded = CallKeptRanges::recorded_on(&after);
