@@ -1578,6 +1578,7 @@ fn aggregate_field_load(
     let version = source
         .point_for_read(field, kind)
         .unwrap_or_else(|| source.clone().for_exact_read());
+    crate::kernel::eval::record_read_access_width(&version, field, kind, element_type.byte_width());
     Some(OldMachineTerm::read_named(version, field.clone(), kind))
 }
 
