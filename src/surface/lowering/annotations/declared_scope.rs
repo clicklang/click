@@ -8,7 +8,7 @@ use super::*;
 use declarations::Declarations;
 use typing_environment::{PointInputs, TypeScope};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct DeclaredScope<'a> {
     pub(super) declarations: &'a Declarations<'a>,
     pub(super) integer_values: &'a PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
@@ -20,6 +20,11 @@ pub(super) struct DeclaredScope<'a> {
     pub(super) contract_result_in_scope: bool,
     /// The type of the exception bare `exception` names here.
     pub(super) contract_exception_type: Option<ProgramType>,
+    /// The function execution's recorded states, where there is one.
+    pub(super) retained_states: Option<&'a RecordedStates>,
+    /// The program point an enclosing `at` reads, whose recorded state
+    /// declares its locals.
+    pub(super) point: Option<ProgramPointSelector>,
 }
 
 impl<'a> DeclaredScope<'a> {
@@ -28,6 +33,7 @@ impl<'a> DeclaredScope<'a> {
     pub(super) fn of_context(
         declarations: &'a Declarations<'a>,
         context: &'a SpecElaborationContext,
+        retained_states: Option<&'a RecordedStates>,
     ) -> Self {
         Self {
             declarations,
@@ -36,6 +42,8 @@ impl<'a> DeclaredScope<'a> {
             values: &context.values,
             contract_result_in_scope: context.contract_result_in_scope,
             contract_exception_type: TypeScope::contract_exception_type(context),
+            retained_states,
+            point: None,
         }
     }
 }
@@ -197,14 +205,22 @@ impl TypeScope for DeclaredScope<'_> {
         })
     }
     fn at_entry(&self, _: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
-        Ok(Box::new(*self))
+        Ok(Box::new(self.clone()))
     }
     fn at_point(
         &self,
-        _: &ProgramPointSelector,
+        selector: &ProgramPointSelector,
         _: &PointInputs<'_>,
     ) -> Result<Option<Box<dyn TypeScope + '_>>, String> {
-        Ok(Some(Box::new(*self)))
+        Ok(Some(Box::new(DeclaredScope {
+            point: Some(selector.clone()),
+            ..self.clone()
+        })))
+    }
+    fn point_local_type(&self, name: &str) -> Option<ProgramType> {
+        self.retained_states?
+            .get(self.point.as_ref()?)?
+            .local_object_type(name)
     }
     fn call_result_point(&self) -> Option<&ProgramPointSelector> {
         None
