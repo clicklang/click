@@ -42,7 +42,7 @@ int32 get(struct pair* p) {
     owns x: pair(p);
     ensures result >= 0;
 } by {
-    let { first: c } = unfold(x);
+    let { first: c } = unfold((x));
     step_until(function.exit);
     have result == c.v;
     let x = fold(pair(p), { first: c });
