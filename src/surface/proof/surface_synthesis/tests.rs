@@ -2145,6 +2145,46 @@ fn exists_loadable_range_call_requirement_is_spellable() {
 }
 
 #[test]
+fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
+    use crate::kernel::{IntegerTerm, KernelTerm, PureFunctionArgument, SharedMachineIntegerTerm};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let _scope = SurfaceSynthesisScope::enter();
+    let format = MachineIntegerType::UInt64;
+    let name = "observed_call";
+    let state = ExecutionState::new();
+    let bound = BTreeMap::new();
+    let arguments = vec![
+        PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
+        PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::uint32_constant(8))),
+        PureFunctionArgument::Value(int32(3)),
+    ];
+    let expected = synthesize_surface_call(
+        name,
+        &arguments,
+        ParameterBinding::default(),
+        &state,
+        &bound,
+    )
+    .unwrap();
+    let observation = SharedMachineIntegerTerm::intern(
+        format,
+        OldMachineTerm::ClickFunctionApplication {
+            name: name.into(),
+            arguments,
+        },
+    );
+    let application = observation.captured_machine_application().unwrap().clone();
+    assert!(!application.has_native_call_output());
+    let root = KernelTerm::machine_observation_leaf(format, observation);
+    assert_eq!(
+        raise_kernel_term(&root, ParameterBinding::default(), &state, &bound),
+        Some(expected),
+    );
+    assert!(!application.has_native_call_output());
+}
+
+#[test]
 fn function_call_synthesis_scales_with_named_arguments() {
     let state = ExecutionState::new();
     let mut previous = None;
