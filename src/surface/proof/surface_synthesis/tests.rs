@@ -3644,14 +3644,16 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
         AddressOffset::constant(0),
     );
     let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
-    let state = ExecutionState::new().with_local("p", value.clone());
+    let state = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(
+        &SymbolicMemory::new(),
+    ))
+    .with_local("p", value.clone());
     let arguments = [ProgramExpression::value(value)];
     let cell = Address::symbolic(Variable(982882));
-    let point = state.program_point().for_exact_read();
-    let read = crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
-        .scalar_operand(MachineIntegerType::Int32, crate::kernel::LoadKind::Int32);
-    let index = MachineOperandView::Shared(&read).retain(MachineIntegerType::Int32);
-    let displaced = pointer.offset_by_shared_elements(index, 1);
+    let field = crate::kernel::StoredMachineTerm::read_at(&state, &cell, MachineIntegerType::Int32);
+    let read = field.root().unwrap();
+    let index = field.operand_view().retain(MachineIntegerType::Int32);
+    let displaced = pointer.with_offset(AddressOffset::int32_scaled(index, 1));
     let exports = crate::kernel::KernelTermExport::machine_export_count();
     assert!(
         synthesize_struct_loadable_segment(
@@ -3666,11 +3668,13 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
         crate::kernel::KernelTermExport::machine_export_count(),
         exports
     );
-    assert!(MachineOperandView::Shared(&read).reads_written_cell(
-        &point,
-        cell.shared(),
-        crate::kernel::LoadKind::Int32
-    ));
+    let (point, address, kind) = field.operand_view().written_read_parts().unwrap();
+    assert_eq!(
+        point.read_version_id().unwrap(),
+        state.program_point().id().unwrap()
+    );
+    assert_eq!(address, &cell);
+    assert_eq!(kind, crate::kernel::LoadKind::Int32);
     assert!(!read.has_cached_machine_leaf());
     assert!(!read.has_cached_native_argument());
     let plain = synthesize_struct_loadable_segment(
