@@ -725,6 +725,23 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
+    fn a_complete_word_cast_round_trips_at_each_selected_point() {
+        let lines = round_trips(
+            "a_packed_pointer_cast_keeps_its_complete_word_point.md",
+            include_str!("../../../mdtests/a_packed_pointer_cast_keeps_its_complete_word_point.md"),
+        );
+        let casts: Vec<_> = lines
+            .iter()
+            .filter(|(_, fact)| fact.contains("$integer-address("))
+            .collect();
+        assert_eq!(casts.len(), 3, "{lines:#?}");
+        assert!(
+            casts.iter().all(|(result, _)| result == "same"),
+            "{casts:#?}"
+        );
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn a_rewritten_guarded_constructor_match_round_trips() {

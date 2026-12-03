@@ -191,6 +191,48 @@ fn separate_round_trips_without_generating_span_obligations() {
     }
 }
 
+#[test]
+fn observed_and_bare_conditional_reads_keep_the_written_comparison_on_replay() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new()
+        .begin_function_entry_memory()
+        .with_local(
+            "p",
+            ProgramValue::typed_pointer(
+                Address::symbolic(Variable(1_099_912)),
+                ProgramType::Int32Pointer,
+            ),
+        )
+        .with_local(
+            "x",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_913))),
+        );
+    let lower = |text: &str| {
+        let parsed = parser::parse(&format!(
+            "void probe(int32 *p, int32 x) {{ requires {text}; ensures true; }}"
+        ))
+        .unwrap();
+        let Requirement::Proposition(requirement) = &parsed.function_blocks()[0].requires()[0]
+        else {
+            panic!("comparison requirement");
+        };
+        relower_written_proposition(requirement, &state).unwrap()
+    };
+    let conditional = "(if load<int32>(p) == 0 { 0 } else { 1 })";
+    let observed = lower(&format!("to_integer({conditional}) <= to_integer(x)"));
+    let bare = lower(&format!("{conditional} <= x"));
+    assert_ne!(observed, bare);
+    assert!(observed.written_machine_comparison().is_some());
+    assert!(bare.written_integer_comparison().is_some());
+    for proposition in [observed, bare] {
+        let raised =
+            synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
+                .expect("conditional comparison spelling");
+        let spelling = crate::surface::printing::source_click_proposition(&raised);
+        assert_eq!(lower(&spelling), proposition, "{spelling}");
+    }
+}
+
 /// Compare structural lowering separately from proving the use site's debts.
 /// Ordinary proof operations still check those debts before admitting a fact.
 fn relower_written_proposition(

@@ -499,6 +499,9 @@ impl TermClasses {
                 N::ApplicationCount(count) if width == W::Bits64 => {
                     self.pure_application_count(&count.application)
                 }
+                N::Call { .. } if let Some(application) = term.captured_machine_application() => {
+                    self.intern_captured_machine_call(application, width)
+                }
                 N::ApplicationCount(_)
                 | N::IntegerAddress { .. }
                 | N::MachineObservationInput { .. }
@@ -718,6 +721,46 @@ mod tests {
             assert_eq!(classes.root(shared), classes.root(written), "{format:?}");
             assert_eq!(classes.intern_shared_machine(&root, width), shared);
             assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
+    fn captured_machine_call_registration_keeps_the_native_congruence_class() {
+        use crate::kernel::{
+            ExecutionState, LoadKind, PureFunctionArgument, SharedPureApplication,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let argument =
+            PureFunctionArgument::SharedMachine(crate::kernel::SharedMachineIntegerTerm::intern(
+                MachineIntegerType::UInt16,
+                T::read_named(
+                    ExecutionState::new()
+                        .begin_function_entry_memory()
+                        .program_point()
+                        .for_exact_read(),
+                    crate::kernel::Address::symbolic(Variable(995_872)),
+                    LoadKind::UInt16,
+                ),
+            ));
+        let application = SharedPureApplication::intern(
+            "captured_registration".into(),
+            vec![
+                argument,
+                PureFunctionArgument::Integer(crate::kernel::IntegerTerm::constant_i64(7).into()),
+            ],
+        );
+        let written = T::ClickFunctionApplication {
+            name: application.name().into(),
+            arguments: application.arguments().to_vec(),
+        };
+        let mut classes = TermClasses::default();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let root = KernelTermImport::default().machine_call(format, &application);
+            let width = W::of_machine_type(format);
+            let native = classes.intern_typed_machine(&written, width);
+            let retained = classes.intern_shared_machine(&root, width);
+            assert_eq!(classes.root(native), classes.root(retained));
+            assert!(!application.has_native_call_output());
         }
     }
 

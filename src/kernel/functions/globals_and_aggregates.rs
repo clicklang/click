@@ -136,10 +136,10 @@ fn initialize_program_function_globals_with(
             );
             if initialize_missing_storage || global.is_constant() {
                 stage_static_storage(
-                    state
-                        .memory()
-                        .clone()
-                        .store(slot.clone(), global.initial_value().clone()),
+                    state.memory().clone().store_retained(
+                        slot.clone(),
+                        global.retained_initializer().value().clone(),
+                    ),
                     &mut state,
                     &mut staged,
                 );
@@ -151,7 +151,7 @@ fn initialize_program_function_globals_with(
         }
         let library_value = global
             .linked_library_value
-            .then(|| StoredExecutionValue::from(global.initial_value().clone()));
+            .then(|| StoredExecutionValue::from(global.retained_initializer().value().clone()));
         state.locals.set_global_with_all_qualifiers(
             global.kernel_name().clone(),
             global.program_type(),
@@ -369,13 +369,13 @@ fn initialize_program_function_globals_with(
             // function's storage declaration is installed. Adding block
             // metadata must not overwrite that existing value.
             if (initialize_missing_storage || static_local.is_constant())
-                && state.memory().known_value(&slot).is_none()
+                && state.memory().known_retained_value(&slot).is_none()
             {
                 stage_static_storage(
-                    state
-                        .memory()
-                        .clone()
-                        .store(slot.clone(), static_local.initial_value().clone()),
+                    state.memory().clone().store_retained(
+                        slot.clone(),
+                        static_local.retained_initializer().value().clone(),
+                    ),
                     &mut state,
                     &mut staged,
                 );
