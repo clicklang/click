@@ -168,24 +168,25 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
     match term {
         Term::ProgramValue(value) => {
             use crate::kernel::{ExecutionValue, ProgramType};
-            if matches!(
+            let normalizes_word = matches!(
                 value.program_type(),
                 ProgramType::Int32 | ProgramType::Int64 | ProgramType::UInt64
-            ) {
-                if let Some(root) = value.root().and_then(machine::normalize) {
-                    return Term::ProgramValue(ExecutionValue::Shared(root).into());
-                }
-            } else if value
-                .root()
-                .is_some_and(KernelTerm::is_shared_machine_operand)
+            );
+            if !normalizes_word
+                && value
+                    .root()
+                    .is_some_and(KernelTerm::is_shared_machine_operand)
             {
-                // Surface normalization preserves a program word in these carriers.
                 return term.clone();
             }
+            let value = value.retained().numeric_value();
+            if !normalizes_word {
+                return Term::ProgramValue(value.into());
+            }
+            if let Some(root) = value.root().and_then(machine::normalize) {
+                return Term::ProgramValue(ExecutionValue::Shared(root).into());
+            }
             match value.old_form() {
-                pointer @ ProgramValue::PointerInteger(_) => {
-                    normalize_term(&Term::ProgramValue(pointer.numeric_value().clone().into()))
-                }
                 ProgramValue::Int32(word) => {
                     Term::ProgramValue(ProgramValue::Int32(normalize_bitvector(word)).into())
                 }
@@ -548,6 +549,30 @@ mod tests {
 
     mod scaling_tests {
         include!("../../scaling_tests/surface/checking/normalization/tests.rs");
+    }
+
+    #[test]
+    fn normalizing_other_program_carriers_leaves_their_output_cold() {
+        use crate::kernel::{
+            ExecutionValue, KernelFloatType, KernelTermExport, KernelType, ProgramType,
+            VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        for (format, ty) in [
+            (KernelFloatType::Float32, ProgramType::Float32),
+            (KernelFloatType::Float64, ProgramType::Float64),
+        ] {
+            let variable = KernelTerm::variable(KernelType::Program(ty), Variable(985_682));
+            let root = KernelTerm::float_negate(format, variable).unwrap();
+            let term = Term::ProgramValue(ExecutionValue::Shared(root.clone()).into());
+            let exports = KernelTermExport::float_export_count();
+            let Term::ProgramValue(normalized) = normalize_term(&term) else {
+                panic!("retained floating result");
+            };
+            assert_eq!(normalized.root(), Some(&root));
+            assert_eq!(KernelTermExport::float_export_count(), exports);
+            assert!(!root.has_cached_native_argument());
+        }
     }
 
     #[test]
