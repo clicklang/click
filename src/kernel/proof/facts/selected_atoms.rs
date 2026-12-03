@@ -235,6 +235,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn machine_predicate_atoms_follow_the_guard_and_both_written_arms() {
+        use crate::kernel::{KernelTermExport, MachineCastSpelling, ProgramPoint};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard_name = Variable(1_005_433);
+        let arm_name = Variable(1_005_434);
+        let read_address = Address::symbolic(Variable(1_005_435));
+        let memory = crate::kernel::intern_memory(SymbolicMemory::new());
+        let read = KernelTerm::scalar_read_descriptor(
+            format,
+            &ProgramPoint::at(&memory),
+            &read_address,
+            LoadKind::Int32,
+        )
+        .unwrap();
+        let mut import = KernelTermImport::default();
+        let guard = import.stored_condition(&StoredConditionTerm::int32_equal(
+            OldMachineTerm::var(guard_name),
+            OldMachineTerm::constant(0),
+        ));
+        let yes =
+            KernelTerm::machine_cast_shared(MachineCastSpelling::Generic, format, format, read);
+        let no_guard = import.stored_condition(&StoredConditionTerm::int32_equal(
+            OldMachineTerm::var(arm_name),
+            OldMachineTerm::constant(7),
+        ));
+        let no = KernelTerm::bool_cast(format, no_guard).unwrap();
+        let choice = KernelTerm::machine_if_shared(format, [guard, yes, no]);
+        let comparison = StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [
+                MachineOperandView::Shared(&choice),
+                MachineOperandView::Old(&OldMachineTerm::constant(9)),
+            ],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut indexed = BTreeSet::new();
+        collect_equality_atoms(&comparison, &mut indexed);
+        let mut queried = BTreeSet::new();
+        collect_condition_bitvector_atoms(comparison.producer_view(), &mut queried);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(indexed, queried);
+        for required in [guard_name, arm_name, Variable(1_005_435)] {
+            assert!(queried.contains(&BitvectorEqualityAtomKey::Variable(required)));
+        }
+        assert!(queried.iter().any(|atom| matches!(atom,
+            BitvectorEqualityAtomKey::MemoryLoad { memory: source, .. } if *source == memory.arena_id()
+        )));
+
+        let mut written = BTreeSet::new();
+        collect_bitvector_atoms(&KernelTermExport::machine(&choice).unwrap(), &mut written);
+        collect_bitvector_atoms(&OldMachineTerm::constant(9), &mut written);
+        assert_eq!(queried, written);
+    }
+
+    #[test]
     fn condition_selection_keeps_only_visible_machine_atoms() {
         let _session = VerificationSession::enter();
         let visible = Variable(1005401);
