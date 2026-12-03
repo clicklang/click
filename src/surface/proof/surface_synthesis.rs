@@ -3729,6 +3729,23 @@ fn comparison_observation_format(
     {
         return Some((MachineIntegerType::UInt64, operator));
     }
+    // A retained int32 comparison can come from explicit observations of a
+    // conditional. Bare operands can instead lower to an Integer comparison,
+    // for example when the guard compares a selected cell read.
+    if format == MachineIntegerType::Int32
+        && operands
+            .iter()
+            .any(|operand| operand.conditional_view().is_some())
+        && machine_spelling_lowers_to_integer(
+            format,
+            relation,
+            operands.map(|operand| {
+                crate::kernel::KernelTerm::retained_machine_operand(format, operand)
+            }),
+        )
+    {
+        return Some((format, operator));
+    }
     let conditional = |term: MachineOperandView<'_>, observed| {
         term.conditional_view().is_some_and(|(_, arms)| {
             arms.into_iter()
