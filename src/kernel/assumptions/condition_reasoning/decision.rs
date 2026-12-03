@@ -1123,12 +1123,20 @@ impl PureFactContext {
             let field = view.stored_field();
             // The graph and decision memo can both inspect a retained match.
             // Other predicates still use the written reader's fuel boundary.
-            let operands = if format.format().bits() == 32
-                && *relation == CompareRelation::Equal
+            let retained_match = format.format().bits() == 32
                 && arguments
                     .iter()
                     .any(|argument| matches!(argument.node(), KernelTermNode::Match(_)))
-            {
+                && (*relation == CompareRelation::Equal
+                    || literal_machine_match_operand(
+                        *format,
+                        CompareRelation::Equal,
+                        arguments.each_ref().map(MachineOperandView::Shared),
+                    )
+                    .is_some_and(|matched| {
+                        matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
+                    }));
+            let operands = if retained_match {
                 view.comparison()?.2
             } else {
                 field
