@@ -12,7 +12,7 @@ int32 identity(int32 x) {
     ensures (if x == 1 { result } else { 7 }) == result;
 } by {
     step();
-    close() using { x == 1; };
+    deduce(x == 1);
 }
 ```
 

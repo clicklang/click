@@ -1699,13 +1699,13 @@ struct rb_node* rb_next(struct rb_node* node) {
             }
             let { left: entry_l, right: entry_r } = unfold(t);
             step();
-            have address(entry_parent) == (node->__rb_parent_color & ~3) by close() using {
-                aligned(entry_parent, 8);
-                node->__rb_parent_color == address(entry_parent) + (node->__rb_parent_color & 1);
-            };
-            have address(node) == (address(node) & ~3) by close() using {
-                aligned(node, 8);
-            };
+            have address(entry_parent) == (node->__rb_parent_color & ~3) by deduce(
+                aligned(entry_parent, 8),
+                node->__rb_parent_color == address(entry_parent) + (node->__rb_parent_color & 1)
+            );
+            have address(node) == (address(node) & ~3) by deduce(
+                aligned(node, 8)
+            );
             have node->__rb_parent_color != address(node) by {
                 if node->__rb_parent_color == address(node) {
                     have address(entry_parent) == address(node) by {
@@ -2115,10 +2115,10 @@ struct rb_node* rb_next(struct rb_node* node) {
                                     }
                                     let { left: l, right: r } = unfold(t);
                                     // Recover the parent before evaluating the rest of the loop test.
-                                    have address(par) == (node->__rb_parent_color & ~3) by close() using {
-                                        aligned(par, 8);
-                                        node->__rb_parent_color == address(par) + (node->__rb_parent_color & 1);
-                                    };
+                                    have address(par) == (node->__rb_parent_color & ~3) by deduce(
+                                        aligned(par, 8),
+                                        node->__rb_parent_color == address(par) + (node->__rb_parent_color & 1)
+                                    );
                                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == par by close();
                                     step();
                                     have parent == par by close();
@@ -2266,9 +2266,9 @@ struct rb_node* rb_next(struct rb_node* node) {
                                                         rewrite(parent, frame_identity);
                                                         close();
                                                     }
-                                                    have node != parent->rb_right by close() using {
-                                                        separate(memory(node->__rb_parent_color), memory(parent->rb_right->__rb_parent_color));
-                                                    };
+                                                    have node != parent->rb_right by deduce(
+                                                        separate(memory(node->__rb_parent_color), memory(parent->rb_right->__rb_parent_color))
+                                                    );
                                                     // Refold using the opened frame's sibling address.
                                                     have frame_identity->rb_right != 0 by close();
                                                     have frame_identity->rb_right == sibling_identity by close();

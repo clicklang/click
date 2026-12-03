@@ -600,12 +600,12 @@ theorem is_rb_red_node(node: struct rb_node*, parent: struct rb_node*,
     ensures is_rb(RbTree::Node(node, parent, Color::Red, left, right)) == 1 by {
         unfold(is_rb(RbTree::Node(node, parent, Color::Red, left, right)));
         rewrite(rb_root_black(right), 1);
-        close() using {
-            is_rb(left) == 1;
-            is_rb(right) == 1;
-            black_height(left) == black_height(right);
-            rb_root_black(left) == 1;
-        };
+        deduce(
+            is_rb(left) == 1,
+            is_rb(right) == 1,
+            black_height(left) == black_height(right),
+            rb_root_black(left) == 1
+        );
     }
 }
 
@@ -2087,13 +2087,13 @@ theorem ctx_consistent_left_frame(identity: struct rb_node*, grandparent: struct
         unfold(ctx_consistent(
             Context::Left(identity, grandparent, color, sibling_model, up_model),
             sub, root_parent));
-        close() using {
-            rb_parent_consistent(sub, identity) == 1;
-            rb_parent_consistent(sibling_model, identity) == 1;
+        deduce(
+            rb_parent_consistent(sub, identity) == 1,
+            rb_parent_consistent(sibling_model, identity) == 1,
             ctx_consistent(up_model,
                 RbTree::Node(identity, grandparent, color, sub, sibling_model),
-                root_parent) == 1;
-        };
+                root_parent) == 1
+        );
     }
 }
 
@@ -2170,13 +2170,13 @@ theorem ctx_consistent_right_frame(identity: struct rb_node*, grandparent: struc
         unfold(ctx_consistent(
             Context::Right(identity, grandparent, color, sibling_model, up_model),
             sub, root_parent));
-        close() using {
-            rb_parent_consistent(sub, identity) == 1;
-            rb_parent_consistent(sibling_model, identity) == 1;
+        deduce(
+            rb_parent_consistent(sub, identity) == 1,
+            rb_parent_consistent(sibling_model, identity) == 1,
             ctx_consistent(up_model,
                 RbTree::Node(identity, grandparent, color, sibling_model, sub),
-                root_parent) == 1;
-        };
+                root_parent) == 1
+        );
     }
 }
 
@@ -2549,10 +2549,10 @@ theorem node_color_ok_red(left_color: Color, right_color: Color) {
 
     ensures node_color_ok(Color::Red, left_color, right_color) == 1 by {
         unfold(node_color_ok(Color::Red, left_color, right_color));
-        close() using {
-            color_black(left_color) == 1;
-            color_black(right_color) == 1;
-        };
+        deduce(
+            color_black(left_color) == 1,
+            color_black(right_color) == 1
+        );
     }
 }
 
@@ -2578,12 +2578,12 @@ theorem is_rb_red_node_value(node: struct rb_node*, parent: struct rb_node*,
     ensures rb_root_black(right)
         == is_rb(RbTree::Node(node, parent, Color::Red, left, right)) by {
         unfold(is_rb(RbTree::Node(node, parent, Color::Red, left, right)));
-        close() using {
-            is_rb(left) == 1;
-            is_rb(right) == 1;
-            black_height(left) == black_height(right);
-            rb_root_black(left) == 1;
-        };
+        deduce(
+            is_rb(left) == 1,
+            is_rb(right) == 1,
+            black_height(left) == black_height(right),
+            rb_root_black(left) == 1
+        );
     }
 }
 
@@ -2761,11 +2761,11 @@ theorem ctx_rb_left_value(identity: struct rb_node*, grandparent: struct rb_node
             bh, focus_color) by {
         unfold(ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color));
-        close() using {
-            is_rb(sibling_model) == 1;
-            bh == black_height(sibling_model);
-            node_color_ok(color, focus_color, rb_color(sibling_model)) == 1;
-        };
+        deduce(
+            is_rb(sibling_model) == 1,
+            bh == black_height(sibling_model),
+            node_color_ok(color, focus_color, rb_color(sibling_model)) == 1
+        );
     }
 }
 
@@ -2803,11 +2803,11 @@ theorem ctx_rb_left_frame(identity: struct rb_node*, grandparent: struct rb_node
         unfold(ctx_rb(Context::Left(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color));
         rewrite(ctx_rb(up_model, frame_black_height(color, bh), color), 1);
-        close() using {
-            is_rb(sibling_model) == 1;
-            bh == black_height(sibling_model);
-            node_color_ok(color, focus_color, rb_color(sibling_model)) == 1;
-        };
+        deduce(
+            is_rb(sibling_model) == 1,
+            bh == black_height(sibling_model),
+            node_color_ok(color, focus_color, rb_color(sibling_model)) == 1
+        );
     }
 }
 
@@ -2850,11 +2850,11 @@ theorem ctx_rb_right_value(identity: struct rb_node*, grandparent: struct rb_nod
             bh, focus_color) by {
         unfold(ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color));
-        close() using {
-            is_rb(sibling_model) == 1;
-            black_height(sibling_model) == bh;
-            node_color_ok(color, rb_color(sibling_model), focus_color) == 1;
-        };
+        deduce(
+            is_rb(sibling_model) == 1,
+            black_height(sibling_model) == bh,
+            node_color_ok(color, rb_color(sibling_model), focus_color) == 1
+        );
     }
 }
 
@@ -2892,11 +2892,11 @@ theorem ctx_rb_right_frame(identity: struct rb_node*, grandparent: struct rb_nod
         unfold(ctx_rb(Context::Right(identity, grandparent, color, sibling_model, up_model),
             bh, focus_color));
         rewrite(ctx_rb(up_model, frame_black_height(color, bh), color), 1);
-        close() using {
-            is_rb(sibling_model) == 1;
-            black_height(sibling_model) == bh;
-            node_color_ok(color, rb_color(sibling_model), focus_color) == 1;
-        };
+        deduce(
+            is_rb(sibling_model) == 1,
+            black_height(sibling_model) == bh,
+            node_color_ok(color, rb_color(sibling_model), focus_color) == 1
+        );
     }
 }
 
@@ -2954,8 +2954,8 @@ theorem ctx_rb_between_left_frame(id: struct rb_node*, parent: struct rb_node*,
             bh, focus_color, boundary_bh, boundary_color));
         rewrite(ctx_rb_between(up, frame_black_height(color, bh), color,
             boundary_bh, boundary_color), 1);
-        close() using { is_rb(sibling) == 1; bh == black_height(sibling);
-            node_color_ok(color, focus_color, rb_color(sibling)) == 1; };
+        deduce( is_rb(sibling) == 1, bh == black_height(sibling),
+            node_color_ok(color, focus_color, rb_color(sibling)) == 1 );
     }
 }
 
@@ -2974,8 +2974,8 @@ theorem ctx_rb_between_right_frame(id: struct rb_node*, parent: struct rb_node*,
             bh, focus_color, boundary_bh, boundary_color));
         rewrite(ctx_rb_between(up, frame_black_height(color, bh), color,
             boundary_bh, boundary_color), 1);
-        close() using { is_rb(sibling) == 1; black_height(sibling) == bh;
-            node_color_ok(color, rb_color(sibling), focus_color) == 1; };
+        deduce( is_rb(sibling) == 1, black_height(sibling) == bh,
+            node_color_ok(color, rb_color(sibling), focus_color) == 1 );
     }
 }
 
@@ -3509,11 +3509,11 @@ theorem ctx_rb_left_red_up(identity: struct rb_node*, grandparent: struct rb_nod
                 Context::Left(identity, grandparent, Color::Red, sibling_model, up_model),
                 bh, focus_color));
             unfold(frame_black_height(Color::Red, bh));
-            close() using {
-                is_rb(sibling_model) == 1;
-                bh == black_height(sibling_model);
-                node_color_ok(Color::Red, focus_color, rb_color(sibling_model)) == 1;
-            };
+            deduce(
+                is_rb(sibling_model) == 1,
+                bh == black_height(sibling_model),
+                node_color_ok(Color::Red, focus_color, rb_color(sibling_model)) == 1
+            );
         }
         rewrite(ctx_rb(up_model, bh, Color::Red), ctx_rb(Context::Left(identity, grandparent, Color::Red, sibling_model, up_model),
                 bh, focus_color));
@@ -3541,11 +3541,11 @@ theorem ctx_rb_left_black_up(identity: struct rb_node*, grandparent: struct rb_n
                 Context::Left(identity, grandparent, Color::Black, sibling_model, up_model),
                 bh, focus_color));
             unfold(frame_black_height(Color::Black, bh));
-            close() using {
-                is_rb(sibling_model) == 1;
-                bh == black_height(sibling_model);
-                node_color_ok(Color::Black, focus_color, rb_color(sibling_model)) == 1;
-            };
+            deduce(
+                is_rb(sibling_model) == 1,
+                bh == black_height(sibling_model),
+                node_color_ok(Color::Black, focus_color, rb_color(sibling_model)) == 1
+            );
         }
         rewrite(ctx_rb(up_model, Nat::Succ(bh), Color::Black), ctx_rb(Context::Left(identity, grandparent, Color::Black, sibling_model, up_model),
                 bh, focus_color));
@@ -3573,11 +3573,11 @@ theorem ctx_rb_right_red_up(identity: struct rb_node*, grandparent: struct rb_no
                 Context::Right(identity, grandparent, Color::Red, sibling_model, up_model),
                 bh, focus_color));
             unfold(frame_black_height(Color::Red, bh));
-            close() using {
-                is_rb(sibling_model) == 1;
-                black_height(sibling_model) == bh;
-                node_color_ok(Color::Red, rb_color(sibling_model), focus_color) == 1;
-            };
+            deduce(
+                is_rb(sibling_model) == 1,
+                black_height(sibling_model) == bh,
+                node_color_ok(Color::Red, rb_color(sibling_model), focus_color) == 1
+            );
         }
         rewrite(ctx_rb(up_model, bh, Color::Red), ctx_rb(Context::Right(identity, grandparent, Color::Red, sibling_model, up_model),
                 bh, focus_color));
@@ -3606,11 +3606,11 @@ theorem ctx_rb_right_black_up(identity: struct rb_node*, grandparent: struct rb_
                 Context::Right(identity, grandparent, Color::Black, sibling_model, up_model),
                 bh, focus_color));
             unfold(frame_black_height(Color::Black, bh));
-            close() using {
-                is_rb(sibling_model) == 1;
-                black_height(sibling_model) == bh;
-                node_color_ok(Color::Black, rb_color(sibling_model), focus_color) == 1;
-            };
+            deduce(
+                is_rb(sibling_model) == 1,
+                black_height(sibling_model) == bh,
+                node_color_ok(Color::Black, rb_color(sibling_model), focus_color) == 1
+            );
         }
         rewrite(ctx_rb(up_model, Nat::Succ(bh), Color::Black), ctx_rb(
                 Context::Right(identity, grandparent, Color::Black, sibling_model, up_model),

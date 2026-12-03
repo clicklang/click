@@ -11,10 +11,10 @@ void probe(int32* p, int32* q) {
     ensures p == q;
 } by {
     have identity(q) == q by { unfold(identity(q)); close(); }
-    have p == q by { close() using { }; }
+    have p == q by { deduce(); }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

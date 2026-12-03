@@ -28,10 +28,10 @@ int32 preserve_sorted(int32 p[3]) {
     ensures sorted(p, 3);
 } by {
     step();
-    have sorted(p, 3) by { close() using { at(function.entry, sorted(p, 3)); }; }
+    have sorted(p, 3) by { deduce(at(function.entry, sorted(p, 3))); }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

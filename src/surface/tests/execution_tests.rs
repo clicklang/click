@@ -1816,9 +1816,9 @@ fn explicit_store_step_with_unfolded_resource_facts_verifies() {
             mark before_write;
             step();
             have separate(statement(0).footprint, memory(owner->data[owner->len])) by {
-                close() using {
-                    at(before_write, separate(memory(owner->data[index]), memory(owner->data[owner->len])));
-                };
+                deduce(
+                    at(before_write, separate(memory(owner->data[index]), memory(owner->data[owner->len])))
+                );
             }
             have owner->data[owner->len] == at(before_write, owner->data[owner->len]) by {
                 preserve(memory(owner->data[owner->len]), statement(0));

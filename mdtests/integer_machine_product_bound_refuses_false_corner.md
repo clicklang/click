@@ -9,11 +9,11 @@ theorem false_bound(a: Integer, b: Integer) {
     requires -4 <= b;
     requires b <= 5;
     ensures -11 <= a * b by {
-        close() using { -2 <= a; a <= 3; -4 <= b; b <= 5; };
+        deduce(-2 <= a, a <= 3, -4 <= b, b <= 5);
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

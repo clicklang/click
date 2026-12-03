@@ -74,12 +74,12 @@ int32 through_parameter(int32* a, int32 u) {
     mark before;
     step();
     have separate(statement(2).footprint, memory(a[0])) by {
-        close() using { separate(memory(a[u]), memory(a[0])); };
+        deduce(separate(memory(a[u]), memory(a[0])));
     }
     have a[0] == at(before, a[0]) by {
         preserve(memory(a[0]), statement(2));
     }
-    have a[0] == 5 by { close() using { a[0] == at(before, a[0]); at(before, a[0]) == 5; }; }
+    have a[0] == 5 by { deduce(a[0] == at(before, a[0]), at(before, a[0]) == 5); }
     step();
 }
 ```

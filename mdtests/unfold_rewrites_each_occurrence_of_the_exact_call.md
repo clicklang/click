@@ -31,7 +31,7 @@ theorem one_layer() {
     requires steps(1) == 0;
     ensures steps(2) == 0 by {
         unfold(steps(2));
-        close() using { steps(1) == 0; };
+        deduce(steps(1) == 0);
     }
 }
 

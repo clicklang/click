@@ -980,6 +980,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::AlgebraicVariable { .. }
+            | SurfaceTerm::GeneratedInteger { .. }
+            | SurfaceTerm::GeneratedAlgebraic { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
@@ -1373,6 +1375,12 @@ impl AnnotationLowerer<'_> {
             }
             // As the Syntax lowering reads a written binder: one unit of
             // integer work, then the Integer binding or the same refusal.
+            // As the Syntax lowering reads a generated Integer binder.
+            SurfaceTerm::GeneratedInteger { binder } => environment
+                .integer_values
+                .get(binder)
+                .cloned()
+                .ok_or_else(|| format!("unbound specification binder `{binder}`")),
             SurfaceTerm::Name {
                 name,
                 ty: LeafType::Integer,
@@ -1409,6 +1417,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicMatch { .. }
             | SurfaceTerm::AlgebraicName { .. }
             | SurfaceTerm::AlgebraicVariable { .. }
+            | SurfaceTerm::GeneratedAlgebraic { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
@@ -1586,6 +1595,14 @@ impl AnnotationLowerer<'_> {
             return self.lower_surface_algebraic(body, &body_environment);
         }
         // As the Syntax lowering reads a name among the algebraic bindings.
+        // As the Syntax lowering reads a generated algebraic binder.
+        if let SurfaceTerm::GeneratedAlgebraic { binder, .. } = term {
+            return environment
+                .algebraic_values
+                .get(binder)
+                .cloned()
+                .ok_or_else(|| format!("unbound specification binder `{binder}`"));
+        }
         // As the Syntax lowering reads a resolved algebraic variable.
         if let SurfaceTerm::AlgebraicVariable {
             name,
@@ -2064,6 +2081,13 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        // A generated binder the clause declares as an Integer.
+        if let Some(binder) = term.generated_binder()
+            && typing.declares(&crate::surface::binders::SurfaceBinder::Generated(binder))
+            && typing.is_integer_binding(&crate::surface::binders::SurfaceBinder::Generated(binder))
+        {
+            return SurfaceTerm::GeneratedInteger { binder };
+        }
         let binary = |op, left: Box<SyntaxTerm>, right: Box<SyntaxTerm>| SurfaceTerm::Binary {
             op,
             kind: ArithmeticKind::Integer,
@@ -4045,6 +4069,18 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
+        // A generated binder the clause declares at an algebraic type.
+        if let Some(binder) = term.generated_binder()
+            && typing.declares(&crate::surface::binders::SurfaceBinder::Generated(binder))
+            && let Some(ClickType::Algebraic(algebraic_type)) = typing.algebraic_binding_click_type(
+                &crate::surface::binders::SurfaceBinder::Generated(binder),
+            )
+        {
+            return SurfaceTerm::GeneratedAlgebraic {
+                binder,
+                algebraic_type,
+            };
+        }
         // A lambda application, or a `let` of a lambda or a `Prop` value,
         // is reduced first, as lowering reduces it.
         match lambdas::reduce_head(&term) {

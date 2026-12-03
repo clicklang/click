@@ -26,9 +26,9 @@ int32 set_second_return_first(int32 p[2]) {
     step();
     have p[0] == 7 by {
         have p[0] == 7 by {
-            close() using {
-                old(p[0]) == 7;
-            };
+            deduce(
+                old(p[0]) == 7
+            );
         }
         close();
     }

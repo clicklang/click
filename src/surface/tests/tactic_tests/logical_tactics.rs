@@ -317,7 +317,7 @@ fn defined_rejects_concrete_undefined_expression() {
     let click_source = r#"
             theorem overflow_is_defined() {
                 ensures defined(2147483647 + 1) by {
-                    close() using {};
+                    deduce();
                 }
             }
         "#;
@@ -325,9 +325,9 @@ fn defined_rejects_concrete_undefined_expression() {
     let error = verify_c_sources(click_source, &[])
         .expect_err("a concretely overflowing expression is not defined");
     assert!(
-        error.message().contains(
-            "`close() using` could not prove the current goal from only its listed premises"
-        ),
+        error
+            .message()
+            .contains("`deduce` could not prove the current goal from only its listed premises"),
         "{}",
         error.message()
     );
@@ -350,7 +350,7 @@ fn failed_fixed_state_close_does_not_dump_internal_memory() {
         } by {
             step();
             have result == 1 by {
-                close() using {};
+                deduce();
             }
             close();
         }
@@ -455,7 +455,7 @@ fn contract_lets_do_not_capture_later_quantifier_binders() {
                 let saved = x;
                 ensures forall (x: int32) { saved == x } by {
                     intro() {
-                        close() using {};
+                        deduce();
                     }
                 }
             }
@@ -465,7 +465,7 @@ fn contract_lets_do_not_capture_later_quantifier_binders() {
                 let saved: Integer = x;
                 ensures forall (x: Integer) { saved == x } by {
                     intro() {
-                        close() using {};
+                        deduce();
                     }
                 }
             }
@@ -476,7 +476,7 @@ fn contract_lets_do_not_capture_later_quantifier_binders() {
                 let saved: Integer = x;
                 ensures exists (x: Integer) { saved == 1 } by {
                     witness(1);
-                    close() using {};
+                    deduce();
                 }
             }
         "#,
@@ -488,7 +488,7 @@ fn contract_lets_do_not_capture_later_quantifier_binders() {
         let message = error.message();
         assert!(
             message.contains(
-                "`close() using` could not prove the current goal from only its listed premises"
+                "`deduce` could not prove the current goal from only its listed premises"
             ) || message.contains("could not close the remaining witness obligations"),
             "{message}"
         );
@@ -2676,16 +2676,13 @@ fn explicit_pointer_translation_checks_only_named_premises() {
             requires p == arr + i;
             requires i < n;
             ensures p + 1 == arr + (i + 1) by {
-                close() using { p == arr + i; i < n; }
+                deduce(p == arr + i, i < n);
             }
         }
     "#;
     verify_c_sources(source, &[]).unwrap_or_else(|e| panic!("{}", e.message()));
-    for omitted in [
-        "close() using { p == arr + i; }",
-        "close() using { i < n; }",
-    ] {
-        let missing = source.replace("close() using { p == arr + i; i < n; }", omitted);
+    for omitted in ["deduce(p == arr + i)", "deduce(i < n)"] {
+        let missing = source.replace("deduce(p == arr + i, i < n)", omitted);
         assert!(
             verify_c_sources(&missing, &[]).is_err(),
             "unnamed ambient premises must not be used"
@@ -3452,7 +3449,7 @@ fn pure_witness_aliases_preserve_outer_binding_and_do_not_prove_false_bodies() {
                 ensures forall (p: {ty}) {{ exists (q: {ty}) {{ q == p }} }} by {{
                     intro() {{
                         witness(saved);
-                        close() using {{}};
+                        deduce();
                     }}
                 }}
             }}

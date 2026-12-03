@@ -622,11 +622,11 @@ int32 box_pipeline(struct box* owner, int32 data[]) {
     step();
     step();
     have owner->data == data by {
-        close() using {
-            owner->data == at(region(3).entry, owner->data);
-            at(region(3).entry, owner->data) == at(region(2).entry, owner->data);
-            at(region(2).entry, owner->data) == data;
-        }
+        deduce(
+            owner->data == at(region(3).entry, owner->data),
+            at(region(3).entry, owner->data) == at(region(2).entry, owner->data),
+            at(region(2).entry, owner->data) == data
+        );
     }
     step_until(function.exit);
     close();
@@ -1480,7 +1480,7 @@ int32 drain(int32 n) {
         initialize by close();
         maintain by {
             have 0 <= to_integer(n - 1) by {
-                close() using { n > 0; }
+                deduce(n > 0);
             }
             step();
             step();

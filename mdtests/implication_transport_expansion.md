@@ -17,10 +17,10 @@ void keep(int32* p, int32* q, int32* r) {
 } by {
     step();
     have separate(statement(0).footprint, memory(*q)) by {
-        close() using { separate(memory(*p), memory(*q)); };
+        deduce(separate(memory(*p), memory(*q)));
     }
     have separate(statement(0).footprint, memory(*r)) by {
-        close() using { separate(memory(*p), memory(*r)); };
+        deduce(separate(memory(*p), memory(*r)));
     }
     have *q == 7 implies *r == 8 by {
         close();

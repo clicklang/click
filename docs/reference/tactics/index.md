@@ -4,7 +4,7 @@ This page is the reference inventory of the tactics in Click's specification
 language. A tactic is either **smart**, **simple**, or **control**:
 
 - Smart tactics search. They include the fallback search in `close()`,
-  `close() using`, and `step_until`, which steps to a target and proves what
+  `deduce`, and `step_until`, which steps to a target and proves what
   each step needs. Smart tactics also include the implicit closer, which
   ends proofs including loop `maintain` scripts and finishes a `step()` or
   `fold`. They
@@ -57,7 +57,7 @@ remains supported.
 - `loop { ... }`: prove a C loop from its invariants, which the back edge
   closes member by member with `close()`. See [Execution](#execution) and
   [Resources and transport](#resources-and-transport).
-- `close()`: close the first open goal. Use `close() using { ... }` to
+- `close()`: close the first open goal. Use `deduce(...)` to
   close it from the listed premises. See [Automation and search](#automation-and-search)
   for the different proof-clause forms and their defaults.
 - `have P by ...`: prove an intermediate fact and add it to the context. See
@@ -98,7 +98,7 @@ when the default misses or when a proof must not search.
   return differently, each arm stepping to exit.
 - **Closing a proposition.** Let the implicit closer finish the script,
   or write `close()` to close the first open goal and continue. Use
-  `close() using { ... }` to restrict proof search to listed facts.
+  `deduce(...)` to restrict proof search to listed facts.
   If the focused branch already holds `false`, `close()` discharges its
   proposition goal with no search. Exact proposition propagation establishes
   `false` when the branch holds both a proposition and its negation, including
@@ -293,7 +293,7 @@ and its first-clause companion.
 For ordinary authoring, start with the omitted proof, or the
 smallest comprehensible smart tactic. Use `click profile` before replacing a
 smart tactic with an exact explicit proof. The simple forms below are public,
-maintained Surface Click, but long `using` blocks are normally expansion output
+maintained Surface Click, but long `deduce` calls are normally expansion output
 rather than a recommended first draft.
 
 When a call's generated pointer has no source struct layout, expansion writes
@@ -327,7 +327,7 @@ Condition-premise search is one such heuristic: it tries individual ambient
 condition facts and pairs until it finds sufficient explicit premises or reaches
 the active smart-tactic deadline. It does not discard facts after an arbitrary
 context prefix. A normal miss reports the summarized target and recommends
-smaller execution steps or exact premises; `close() using { ... }` constrains
+smaller execution steps or exact premises; `deduce(...)` constrains
 pure search to named facts, while a shorter run of `step();` lines isolates
 the one execution transition that fails.
 
@@ -630,7 +630,7 @@ When execution reaches function exit, the path's open goals are the
 contract's claims in the order the contract writes them: every `ensures`, and
 every `owns` and `produces` clause, whose goal is that the path still holds the
 instance. `views` and `consumes` clauses make no claim. A closer (`close()`,
-`all` and `close() using`) acts on the first
+`all` and `deduce`) acts on the first
 open goal, and a refusal names that goal; it does not look further down the
 list for a claim it could close
 (`mdtests/a_closer_after_execution_acts_on_the_first_open_claim.md`,
@@ -654,7 +654,7 @@ continue that proof using the path's current state and resources, so a later
 `intro`, it can still close the original claim directly. A closer in a proof
 opened only by `witness` must close the goal with the chosen witness.
 
-A written `close()` or `close() using` must close an open goal. The implicit
+A written `close()` or `deduce` must close an open goal. The implicit
 closer at the end of the script
 leaves an open claim to the report that names it
 (`mdtests/a_written_solve_that_closes_nothing_is_refused.md`).
@@ -1121,7 +1121,7 @@ checked steps. Like the `by` form, it is checked in a `branch` arm.
 ## Proposition reasoning
 
 The former `normalize()` and `normalize() using` forms are retired. Use
-`close()` for goal closure and `close() using { P; ... }` to select premises.
+`close()` for goal closure and `deduce(P, ...)` to select premises.
 Write intermediate rewrites or facts when a goal needs several steps.
 
 Checked equality closure also records a contradiction when one typed scalar
@@ -1154,7 +1154,7 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | --- | --- | --- | --- | --- |
 | `all { P => { ... } Q => { ... } }` | control | Expansion output | Prove each conjunct. | [Reference](#conjunctions) |
 | `outcomes { returned => { ... } threw => { ... } }` | control | Specialized | Prove each returned or exceptional outcome. | [Reference](#execution-outcomes) |
-| `close() using { P; ... }` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises) |
+| `deduce(P, ...)` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises) |
 | `check_termination_local("f")` | simple | Expansion output | Establish the generated local descent classification. | [Reference](#termination-checks) |
 | `check_termination_component("f", mode)` | simple | Expansion output | Classify a generated recursive component using established premises. | [Reference](#termination-checks) |
 | `check_termination_callbacks()` | simple | Expansion output | Classify callback safety using established strict return premises. | [Reference](#termination-checks) |
@@ -1221,9 +1221,8 @@ that grows the focused subtree — states its hypothesis. Passing only the
 inducted argument remains the form for "every other parameter unchanged",
 so `ih(tail)` and a complete list that repeats the other parameters are the
 same instance. Each instance carries the theorem's `requires` clauses
-substituted at the arguments given; a `using` block, or the premises the bare
-form plans, must prove exactly those.
-A theorem application's arguments and its `using` premises are written in
+substituted at the arguments given. Each clause becomes a proof obligation.
+A theorem application's arguments are written in
 the same scope as a `have` goal at that point of the proof: the goal's own
 binders first, then every proof local, including the bindings a proof
 `match` arm introduced, the names a `let { ... } = unfold(...)` gave its
@@ -1278,7 +1277,7 @@ only expandable-automation sites.
 
 Explicit full-width unsigned bounds can also normalize pointer offsets.
 For a native uint64 `index <= 2147483647u64`, `pointer + index` and
-`pointer + index as int32` denote the same address. `close() using { ... }` checks
+`pointer + index as int32` denote the same address. `deduce(...)` checks
 that the cited native bound is available and preserves the pointer stride.
 A bound on the low word or a signed comparison cannot establish this unsigned
 projection, and integer address equality grants no permission to access the backing
@@ -1288,7 +1287,7 @@ Two displacements of one pointer by full-width unsigned indices regroup:
 `(p + a) + b == p + (a + b)` for `uint64` (or `usize`) `a` and `b` at one
 stride, when the sum does not wrap. The one fact read is
 `to_integer(a) + to_integer(b) <= 18446744073709551615`, found by exact
-lookup, and `close() using { ... }` can cite it. A loop that moves a
+lookup, and `deduce(...)` can cite it. A loop that moves a
 cursor forward, `v = v + cs`, carries `v == b + k` across the pass this way
 ([`full_width_pointer_cursor_loop.md`](https://github.com/clicklang/click/blob/master/mdtests/full_width_pointer_cursor_loop.md),
 [`full_width_pointer_association.md`](https://github.com/clicklang/click/blob/master/mdtests/full_width_pointer_association.md),
@@ -1296,7 +1295,7 @@ cursor forward, `v = v + cs`, carries `v == b + k` across the pass this way
 
 When a smart `have` needs memory permissions merely to lower its goal, its
 expanded proof retains the relevant viewability and order facts through
-preservation steps, rewrites, intermediate facts, or named theorem applications. A `close() using` equality may be selected through a bounded chain
+preservation steps, rewrites, intermediate facts, or named theorem applications. A `deduce` equality may be selected through a bounded chain
 of exact equality facts whose intermediate load variables are kernel-internal
 names for the same user-level loads. When frame evidence is needed to relate an
 earlier load origin to the current one, the expanded proof first establishes
@@ -1378,8 +1377,7 @@ postconditions on those variables do not exhaust the arithmetic premise limit.
 
 An equality of two `uint32`, `int64` or `uint64` values closes from the two
 opposite order facts on its operands, `a <= b` and `b <= a` in any form
-(`a >= b`, `not (a < b)`), looked up exactly and cited by one `close()
-using` step
+(`a >= b`, `not (a < b)`), looked up exactly and cited by one `deduce` step
 ([`solve_closes_an_equality_from_opposite_bounds_at_every_width.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_closes_an_equality_from_opposite_bounds_at_every_width.md)).
 An unsigned `x == 0` needs only `x <= 0`, since no unsigned value is below zero.
 
@@ -1529,7 +1527,12 @@ search plus leaves.
 
 ### Simplification with selected premises
 
-**Form:** `close() using { P; ... }`
+**Form:** `deduce(P, ...)`
+
+Each argument cites an available proposition. `deduce()` uses zero ambient premises.
+The design goal is to find a single visible theorem application when its conclusion
+and premises directly match the goal and the cited facts. The supported matching
+fragment and search budget are described below.
 
 The listed premises must supply the branch condition. The rejection fixture
 `mdtests/close_using_rejects_ambient_condition.md` shows a condition held in
@@ -1553,12 +1556,12 @@ the range proofs and a `close()` identity step. An
 unsigned operation is used this way only when those bounds prove it does not wrap.
 
 Available verified theorems are reasoning rules, not extra hypotheses. If the
-existing strategies miss, `close() using` searches for one theorem application
+existing strategies miss, `deduce` searches for one theorem application
 whose conclusion structurally matches the goal. Every value argument must be
 determined by that conclusion; generic type arguments are inferred by ordinary
 application checking. The solver checks the instantiated requirements and argument guards against
 the listed facts before choosing the application.
-An unconditional theorem can therefore close `close() using {}`.
+An unconditional theorem can therefore close `deduce()`.
 
 Conclusion matching treats reversed `==` and `!=` operands and mirrored
 orders (`a > b` / `b < a`, `a >= b` / `b <= a`) as the same comparison.
@@ -1585,8 +1588,8 @@ theorem equality(x: Integer) {
 
 theorem test(value: Integer) {
     requires 0 <= value;
-    ensures 7 <= fixed(value) by { close() using { 0 <= value; }; }
-    ensures 7 == fixed(value) by { close() using { 0 <= value; }; }
+    ensures 7 <= fixed(value) by { deduce(0 <= value); }
+    ensures 7 == fixed(value) by { deduce(0 <= value); }
 }
 ```
 
@@ -1611,7 +1614,7 @@ theorem shifted_bound(x: Integer) {
 theorem use_bound(value: Integer) {
     requires 0 <= value;
     ensures 7 <= shifted(value) by {
-        close() using { 0 <= value; };
+        deduce(0 <= value);
     }
 }
 ```
@@ -1841,8 +1844,7 @@ already held as a fact retains its existing exact-lookup behavior.
   with `apply(fact)`.
 - A reordered disjunction fact (`y > 0 or x < y` from `x < y or y > 0`):
   `have y > 0 or x < y;`, which expands to `cases`, then `close()`.
-- A weaker or derived bound, such as `x <= y` from `x < y`: `close()
-  using { x < y; }`.
+- A weaker or derived bound, such as `x <= y` from `x < y`: `deduce(x < y)`.
 - An implication or quantifier whose body is only equivalent to a fact, such
   as `y > x implies 0 < y` from `x < y implies y > 0`: `intro()`, then close
   the body.
@@ -1879,11 +1881,11 @@ this step unchanged, and profiling charges one simple leaf.
 
 ### Arithmetic search
 
-**Form:** `close() using {}`. The parser refuses the removed form
-`arithmetic()` and names `close() using {}`.
+**Form:** `deduce()`. The parser refuses the removed form
+`arithmetic()` and names `deduce()`.
 
 **Specialized.** Write it only for a bound that follows from the goal's own
-terms, such as `(x & 255) <= 255`; it reads no fact. `close() using {}` tries
+terms, such as `(x & 255) <= 255`; it reads no fact. `deduce()` tries
 the engine this section describes after its other closers, over no premises.
 The engine plans a bounded proof of the current comparison or equality over
 signed `int32` values or mathematical `Integer` expressions. Signed interval
@@ -1907,7 +1909,7 @@ including opaque pure-function applications and range folds.
 
 The bare form lists no premises and reads no fact from the context, so it proves
 only what follows from the goal's own terms, such as `(x & 255) <= 255`; a goal
-that depends on a fact needs the `using` form, and a failure says so. An
+that depends on a fact needs that fact as a `deduce` argument, and a failure says so. An
 unsupported operator, a possibly overflowing goal expression, or a
 nonconsequence fails locally.
 
@@ -1919,11 +1921,11 @@ plan. All supported arithmetic families expand to ordinary proof steps.
 
 ### Arithmetic with selected premises
 
-**Form:** `close() using { P; ... }`. The parser refuses the removed form
-`arithmetic() using { P; ... }` and names `close() using { P; ... }`.
+**Form:** `deduce(P, ...)`. The parser refuses the removed form
+`arithmetic() using { P; ... }` and names `deduce(P, ...)`.
 
 **Specialized.** Write it when `close()` misses an integer bound or equality,
-listing the premises the bound follows from. `close() using` tries the
+listing the premises the bound follows from. `deduce` tries the
 engine this section describes last, and a miss adds the engine's reason
 (`mdtests/a_solve_using_miss_reports_arithmetic_s_reason.md`). The engine
 plans and checks a bounded
@@ -2183,7 +2185,7 @@ An unavailable premise, unsupported rule, or mismatched endpoint fails locally.
 
 ### Ordinary arithmetic proofs
 
-Arithmetic automation expands to ordinary proofs. Arithmetic operations correspond to named laws, applied with explicit `using` premises:
+Arithmetic automation expands to ordinary proofs. Arithmetic operations correspond to named laws applied to the selected premises:
 
 | Arithmetic operation | Ordinary law |
 | --- | --- |
@@ -2219,7 +2221,7 @@ not detached and evaluated. Multiple conditionals are reduced in source order,
 with at most 64 rewrites and 4096 visited source nodes under the solve deadline.
 Binders and historical point expressions keep their scope and are not traversed.
 Arithmetic after selection uses ordinary emitters. Omitted guards remain
-unavailable to `close() using`, even when present in the ambient context.
+unavailable to `deduce`, even when present in the ambient context.
 See [`nested_conditional_explicit_arm_equations.md`](https://github.com/clicklang/click/blob/master/mdtests/nested_conditional_explicit_arm_equations.md).
 Boolean and constructor-valued conditionals use the same arm equations.
 For example, from `flag == true`, `close()` proves
@@ -2339,7 +2341,7 @@ fact. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
 **Outside it**, with what to write instead:
 
 - A proposition that is not an equality (`x != y`, `x <= y`): there is no
-  substitution by order; use `close() using`.
+  substitution by order; use `deduce`.
 - An equality available only as an implication's consequent: establish it
   with `have` or `apply(fact)` first.
 - A goal without an occurrence of `L`, including a different association or
@@ -2405,7 +2407,7 @@ access in a proof; it is not parsed as the shadowed-binder qualifier.
 - A conjunction: `all`. A disjunction: prove one disjunct with `have` and
   close with `close()`.
 - An existential, including `(lo..hi).any(...)`: `witness`.
-- A comparison or other leaf: `close()` or `close() using`.
+- A comparison or other leaf: `close()` or `deduce`.
 
 **Failure, checking, and tools:**
 
@@ -2684,7 +2686,7 @@ names are in scope, and:
 
 The refreshed goal can also come out further simplified, as the lowering of
 the rewritten goal does: `n + k - k` over `int32` reduced to `n` in one probe.
-Use `close()` or cite needed facts with `close() using { ... }`.
+Use `close()` or cite needed facts with `deduce(...)`.
 
 **Failure, checking, and tools:**
 
@@ -2963,7 +2965,7 @@ from an earlier `have` or a proof `if` condition inside a pure theorem has none
 and is not offered. In a pure theorem, an omitted proof of `ensures P` uses the same
 closure and search as `close()`. `have name: P` also names the fact: until the end of
 the enclosing block, `name` stands for `P` wherever a proposition is cited
-whole, as in `using { name; }` or `have name by close();`, and is
+whole, as in `deduce(name)` or `have name by close();`, and is
 read as `P` there, so citing it proves exactly what restating `P` proves.
 
 The name is not visible inside the fact's own proof, and expansion writes `P` in
@@ -3213,7 +3215,7 @@ Expansion retains the `let` and its source proposition.
 
 ## Integer multiplication order and division intervals
 
-`close() using { a <= b; 0 <= k; }` proves `a * k <= b * k` by
+`deduce(a <= b, 0 <= k)` proves `a * k <= b * k` by
 explicit application of `integer::multiply_order_nonnegative`. A nonpositive
 factor reverses the order and uses `integer::multiply_order_nonpositive`.
 Commuted operands name their commutativity equations separately. The library
@@ -3238,7 +3240,7 @@ interval route. Native machine definedness remains a separate obligation.
 
 ## Exact integer product bounds
 
-Use `close() using { L <= x; x <= U; M <= y; y <= N; }` to prove
+Use `deduce(L <= x, x <= U, M <= y, y <= N)` to prove
 an exact bound on the mathematical product `x * y`. Each interval endpoint
 and the result bound must be constant, with ordered interval endpoints.
 Expansion writes four numerical corner checks with `close()`, followed by

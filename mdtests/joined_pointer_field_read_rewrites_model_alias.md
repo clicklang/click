@@ -106,7 +106,7 @@ void inspect(struct node* parent) {
                             have child == leaf;
                             have sibling->left == child;
                             have model->left == leaf by {
-                                close() using { sibling == model; sibling->left == child; child == leaf; };
+                                deduce(sibling == model, sibling->left == child, child == leaf);
                             }
                             let l = fold(leaf_at(pid->left->left), { model: Identity::At(leaf) });
                             let c = fold(cell(pid->left), { model: Pair::At(model, Identity::At(leaf)), l: l });

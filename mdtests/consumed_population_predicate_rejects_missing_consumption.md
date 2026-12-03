@@ -66,10 +66,10 @@ void consume_population(struct owner* owner, int32 amount) {
             rewrite(to_integer(old(owner->capacity)),
                 to_integer(old(owner->used)) + to_integer(old(count(slot(owner)))));
             rewrite(to_integer(owner->used), to_integer(old(owner->used)));
-            close() using {
-                0 <= amount;
-                amount <= old(count(slot(owner)));
-            };
+            deduce(
+                0 <= amount,
+                amount <= old(count(slot(owner)))
+            );
         }
     }
     step_until(function.exit);

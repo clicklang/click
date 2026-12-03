@@ -684,7 +684,7 @@ its format, and its range is its format's: no range fact is filed for it.
 - A binder (a parameter, a theorem or quantifier binder, a value a loop or
   call produced) is a variable at its format; its range is its format's.
   A premise that holds by that range alone (`0 <= x` for a `uint8` `x`, or
-  `widen(x) >= -128` for an `int8` `x`) is available to every `using` list
+  `widen(x) >= -128` for an `int8` `x`) is available to every `deduce` call
   (`holds_by_format_range`, one match at the root); a goal that holds by
   an internal normalization check closes it.
 - Every narrow load is its own load at its own type: the read's variable is

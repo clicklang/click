@@ -9,14 +9,14 @@ theorem wraps(x: uint64) {
     requires 0 <= to_integer(x) + 1;
     requires to_integer(x) + 1 <= 18446744073709551616;
     ensures to_integer(x + 1u64) == to_integer(x) + 1 by {
-        close() using {
-            0 <= to_integer(x) + 1;
-            to_integer(x) + 1 <= 18446744073709551616;
-        };
+        deduce(
+            0 <= to_integer(x) + 1,
+            to_integer(x) + 1 <= 18446744073709551616
+        );
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

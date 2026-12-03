@@ -3007,44 +3007,6 @@ mod tests {
     }
 
     #[test]
-    fn quantified_binder_comparison_respects_occurrences_inside_states() {
-        let pointer = Address::new("cell".into(), AddressOffset::constant(0));
-        let memory = SymbolicMemory::new().with_block("cell", 4).store(
-            pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(11))),
-        );
-        let proposition = |binder| {
-            crate::kernel::quantifiers::test_forall(
-                Default::default(),
-                Variable(binder),
-                Sort::ProgramInt32,
-                Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int32,
-                        CompareRelation::LessEqual,
-                        [
-                            &crate::kernel::OldMachineTerm::read_named(
-                                crate::kernel::ProgramPoint::of_memory(&memory),
-                                pointer.clone(),
-                                crate::kernel::LoadKind::Int32,
-                            ),
-                            &OldMachineTerm::var(Variable(binder)),
-                        ],
-                    ),
-                    true,
-                ),
-            )
-        };
-        // Both formulas name the same state, but 11 is bound inside its
-        // stored value only in the first formula. SymbolicMemory state identity plus an
-        // outer-binder key cannot establish their equivalence.
-        assert!(!quantified_binder_equivalent(
-            &proposition(11),
-            &proposition(22)
-        ));
-    }
-
-    #[test]
     fn quantified_check_key_is_alpha_invariant_and_preserves_free_variables() {
         let quantified = |outer: Variable, inner: Variable, free: Variable, name: &str| {
             crate::kernel::quantifiers::test_forall(

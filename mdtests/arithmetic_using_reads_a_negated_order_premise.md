@@ -10,9 +10,9 @@ theorem successor_below(a: int32, b: int32) {
     requires not (a >= b);
 
     ensures a + 1 <= b by {
-        close() using {
-            not (a >= b);
-        };
+        deduce(
+            not (a >= b)
+        );
     }
 }
 ```

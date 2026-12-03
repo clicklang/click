@@ -60,7 +60,7 @@ uint64 lp(const uint8* b, uint64 n) {
                 have (n - n % 4u64 - at(head, vl)) + 4u64 == n - n % 4u64 - vl;
                 have v == b + (n - n % 4u64 - vl);
                 have vl <= n - n % 4u64 by {
-                    close() using { vl < at(head, vl); at(head, vl) <= n - n % 4u64; };
+                    deduce(vl < at(head, vl), at(head, vl) <= n - n % 4u64);
                 }
                 have 0 <= to_integer(vl);
                 close();

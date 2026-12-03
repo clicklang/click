@@ -1556,7 +1556,7 @@ mod observed_integer_argument_tests {
             theorem reverse_selected_fact(a: Integer, b: Integer) {
                 requires b == a;
                 ensures a == b by {
-                    close() using { b == a; };
+                    deduce(b == a);
                 }
             }
             theorem reverse_observations(a: uint32, b: uint32) {
@@ -1581,10 +1581,10 @@ mod observed_integer_argument_tests {
             ("requires b == a;", ""),
             ("requires b == a;", "requires b != a;"),
             ("equal_arguments(a, b)", "equal_arguments(a + 1, b)"),
-            ("using { b == a; }", "using {}"),
+            ("deduce(b == a)", "deduce()"),
             (
-                "ensures a == b by {\n                    close() using { b == a; };",
-                "ensures a != b by {\n                    close() using { b == a; };",
+                "ensures a == b by {\n                    deduce(b == a);",
+                "ensures a != b by {\n                    deduce(b == a);",
             ),
             (
                 "requires to_integer(b) == to_integer(a);",
@@ -1717,7 +1717,7 @@ function count(model: Count) -> int32 { match model { Count::At(value) => value,
 theorem count_less(value: int32, model: Count) {
     requires to_integer(count(model)) == to_integer(value) - 1;
     ensures to_integer(count(model)) < to_integer(value) by {
-        close() using { to_integer(count(model)) == to_integer(value) - 1; };
+        deduce(to_integer(count(model)) == to_integer(value) - 1);
     }
 }
 
@@ -1777,7 +1777,7 @@ theorem nested_count(value: int32) {
                 }}
                 theorem known_count(model: Count) {{
                     requires to_integer(count_value(model)) == 0;
-                    ensures to_integer(count_value(model)) <= 0 by {{ close() using {{ to_integer(count_value(model)) == 0; }}; }}
+                    ensures to_integer(count_value(model)) <= 0 by {{ deduce(to_integer(count_value(model)) == 0); }}
                 }}
                 theorem guarded(x: int32, y: int32) {{
                     requires defined(x + y);

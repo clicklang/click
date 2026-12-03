@@ -1639,7 +1639,7 @@ fail: expected diagnostic substring
 
 ### Writing quick solve tests
 
-A Quick Solve Test isolates one small inference that `close()` should check, find, or promptly refuse. Add `quick-solve` to the opening
+A Quick Solve Test isolates one small inference that `close()` or `deduce(...)` should check, find, or promptly refuse. Add `quick-solve` to the opening
 `click` fence and use a normal `expect` block. Write the essential premises and
 one explicit closer that the verifier reaches exactly once. Keep any C setup
 to the operation needed to establish the premises. Name the file for the rule

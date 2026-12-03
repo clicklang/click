@@ -19,13 +19,13 @@ void fill(uint8* dst) {
     mark filled;
     step();
     have (0u64..4u64).all(|k| { defined(dst[k]) and dst[k] == 7 }) by {
-        close() using {
-            at(filled, (0u64..4u64).all(|k| { defined(dst[k]) and dst[k] == 7 }));
-        };
+        deduce(
+            at(filled, (0u64..4u64).all(|k| { defined(dst[k]) and dst[k] == 7 }))
+        );
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

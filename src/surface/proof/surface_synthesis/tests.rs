@@ -4910,6 +4910,23 @@ fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
             )
         });
         assert_eq!(branches[0].0, branches[1].0);
+        // The diagnostic can relate branches by the common load identity while
+        // each fact still raises with its own written declaration below.
+        let [left, right] = branches
+            .each_ref()
+            .map(|(value, _, name)| Proposition::Predicate {
+                name: (*name).into(),
+                arguments: vec![crate::kernel::Term::Integer(
+                    crate::kernel::IntegerTerm::Machine(value.clone()).into(),
+                )],
+            });
+        assert_eq!(
+            crate::surface::diagnostics::pure_facts_relevant_to(
+                &left,
+                std::slice::from_ref(&right)
+            ),
+            [right]
+        );
         for (value, branch, name) in branches.into_iter().rev() {
             let base = Address::symbolic(Variable(1_008_521));
             let indexed = Address::new(
@@ -7761,8 +7778,8 @@ fn check_equality_certificate(
         _ => pointer(&other),
     };
     let state = ExecutionState::new()
-        .with_local("other", ProgramValue::Pointer(other.clone()))
-        .begin_function_entry_memory();
+        .begin_function_entry_memory()
+        .with_local("other", ProgramValue::Pointer(other.clone()));
     let equality = |i: usize, local: &Address| {
         let field = match producer {
             EqualityProducer::Address | EqualityProducer::Pointer => {
@@ -7784,8 +7801,11 @@ fn check_equality_certificate(
                 // index read carries the local declaration.
                 // Admit the read selected for a load at this state. The state
                 // itself and the selected cell can have different read views.
-                let read = crate::kernel::KernelMemoryRead::at(state.program_point(), local)
-                    .written_scalar(LoadKind::Int32);
+                let read = crate::kernel::canonical_form_of_load_at(
+                    &state.program_point(),
+                    local.clone(),
+                    LoadKind::Int32,
+                );
                 let index = AddressOffset::scaled_int32_node(read, 4);
                 let limit = AddressOffset::scaled_int32_node(OldMachineTerm::constant(9), 4);
                 let offsets = if i == 0 {
@@ -7843,7 +7863,7 @@ fn check_equality_certificate(
                 panic!("expected comparison: {raised:?}")
             };
             let operand = if i == 0 { left } else { right };
-            let address = if matches!(producer, EqualityProducer::Offset) {
+            let address_term = if matches!(producer, EqualityProducer::Offset) {
                 let SyntaxTerm::MemoryLoad {
                     pointer,
                     value_type: ProgramType::Int32,
@@ -7856,8 +7876,8 @@ fn check_equality_certificate(
             } else {
                 operand
             };
-            let SyntaxTerm::ProgramExpression(address) = address else {
-                panic!("expected a program address: {address:?}");
+            let SyntaxTerm::ProgramExpression(address) = address_term else {
+                panic!("expected a program address: {address_term:?}");
             };
             let Some(local) = address.pointer_literal() else {
                 panic!("expected local address: {address:?}");

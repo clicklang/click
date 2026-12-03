@@ -1,7 +1,7 @@
 # Reflexive orderings prove through arithmetic after locals merge
 
 When an assignment merges two names into one variable, orderings between
-them are reflexive truths. `close() using` proves `i >= p` and `i <= p`
+them are reflexive truths. `deduce` proves `i >= p` and `i <= p`
 from the merged equality without further evidence.
 
 ```c filename=arithmetic_reflexive_order.c
@@ -30,9 +30,9 @@ int32 lower(int32 p) {
         close();
     }
     have i >= p by {
-        close() using {
-            i == p;
-        };
+        deduce(
+            i == p
+        );
     }
     step();
     close();
@@ -47,9 +47,9 @@ int32 upper(int32 p) {
         close();
     }
     have i <= p by {
-        close() using {
-            i == p;
-        };
+        deduce(
+            i == p
+        );
     }
     step();
     close();

@@ -400,7 +400,7 @@ impl std::fmt::Debug for LoadCell {
 
 /// The operands of the integer or float read of `address` at `point`: the
 /// producer's point, and the address with its interned load. The one builder
-/// of [`ReadPoint`] and [`LoadCell`], called by `OldMachineTerm::read_named`;
+/// of [`ReadPoint`] and [`LoadCell`], called by `WrittenMachineRead::named`;
 /// `build_support/read_construction.rs` keeps it so.
 pub(crate) fn read_operands(point: ProgramPoint, address: Box<Address>) -> (ReadPoint, LoadCell) {
     let load = Load::at(point.clone(), &address);

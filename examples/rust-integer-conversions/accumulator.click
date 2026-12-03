@@ -5,7 +5,7 @@ theorem widen_u16_successor(value: u16) {
     ensures to_integer(((value + 1u16) as u16) as u32) == to_integer(value) + 1 by {
         have 0 <= to_integer(value) + 1;
         have to_integer(value) + 1 <= 65535;
-        close() using { 0 <= to_integer(value) + 1; to_integer(value) + 1 <= 65535; };
+        deduce(0 <= to_integer(value) + 1, to_integer(value) + 1 <= 65535);
     }
 }
 

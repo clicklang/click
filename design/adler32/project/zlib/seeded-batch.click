@@ -16,64 +16,64 @@ theorem zlib_seeded_component_step(bytes: uint8[], n: int32, a: uint64, b: uint6
      and to_integer(b + (a + value as uint32 as uint64)) == to_integer(b0) + to_integer(n + 1) * to_integer(a0) + adler_weighted_sum(bytes, n + 1, n + 1)
      and to_integer(a + value as uint32 as uint64) <= 65520 + 255 * to_integer(n + 1)
      and to_integer(b + (a + value as uint32 as uint64)) <= 65520 + 1481280 * to_integer(n + 1) by {
-  have n <= 5551 by close() using { n < 5552; };
-  have n < 2147483647 by close() using { n < 5552; };
+  have n <= 5551 by deduce(n < 5552);
+  have n < 2147483647 by deduce(n < 5552);
   have defined(n + 1) by close();
   have to_integer(n + 1) == to_integer(n) + to_integer(1);
   apply(zlib_byte_u64(value));
   apply(zlib_byte_integer_identity(value));
   apply(zlib_equal_byte_integers(value, bytes[n]));
   apply(zlib_component_step(bytes, n));
-  have to_integer(a) + to_integer(value as uint32 as uint64) <= 1481280 by close() using {
-   to_integer(a) <= 65520 + 255 * to_integer(n);
-   to_integer(n) <= 5551;
-   to_integer(value as uint32 as uint64) == to_integer(value as int32);
-   to_integer(value as int32) <= 255;
-  };
-  have to_integer(a) + to_integer(value as uint32 as uint64) <= 18446744073709551615 by close() using { to_integer(a) + to_integer(value as uint32 as uint64) <= 1481280; };
+  have to_integer(a) + to_integer(value as uint32 as uint64) <= 1481280 by deduce(
+   to_integer(a) <= 65520 + 255 * to_integer(n),
+   to_integer(n) <= 5551,
+   to_integer(value as uint32 as uint64) == to_integer(value as int32),
+   to_integer(value as int32) <= 255
+  );
+  have to_integer(a) + to_integer(value as uint32 as uint64) <= 18446744073709551615 by deduce(to_integer(a) + to_integer(value as uint32 as uint64) <= 1481280);
   have to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64);
-  have to_integer(a + value as uint32 as uint64) <= 1481280 by close() using {
-   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64);
-   to_integer(a) + to_integer(value as uint32 as uint64) <= 1481280;
-  };
-  have to_integer(b) + to_integer(a + value as uint32 as uint64) <= 18446744073709551615 by close() using {
-   to_integer(b) <= 65520 + 1481280 * to_integer(n);
-   to_integer(n) <= 5551;
-   to_integer(a + value as uint32 as uint64) <= 1481280;
-  };
+  have to_integer(a + value as uint32 as uint64) <= 1481280 by deduce(
+   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64),
+   to_integer(a) + to_integer(value as uint32 as uint64) <= 1481280
+  );
+  have to_integer(b) + to_integer(a + value as uint32 as uint64) <= 18446744073709551615 by deduce(
+   to_integer(b) <= 65520 + 1481280 * to_integer(n),
+   to_integer(n) <= 5551,
+   to_integer(a + value as uint32 as uint64) <= 1481280
+  );
   have to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64);
-  have to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1) by close() using {
-   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64);
-   to_integer(a) == to_integer(a0) + adler_byte_sum(bytes, n);
-   to_integer(value as uint32 as uint64) == to_integer(value as int32);
-   zlib_byte_integer(value) == to_integer(value as int32);
-   zlib_byte_integer(value) == zlib_byte_integer(bytes[n]);
-   adler_byte_sum(bytes, n + 1) == adler_byte_sum(bytes, n) + zlib_byte_integer(bytes[n]);
-  };
+  have to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1) by deduce(
+   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64),
+   to_integer(a) == to_integer(a0) + adler_byte_sum(bytes, n),
+   to_integer(value as uint32 as uint64) == to_integer(value as int32),
+   zlib_byte_integer(value) == to_integer(value as int32),
+   zlib_byte_integer(value) == zlib_byte_integer(bytes[n]),
+   adler_byte_sum(bytes, n + 1) == adler_byte_sum(bytes, n) + zlib_byte_integer(bytes[n])
+  );
   have to_integer(n + 1) * to_integer(a0) == to_integer(n) * to_integer(a0) + to_integer(a0) by {
    rewrite(to_integer(n + 1), to_integer(n) + to_integer(1));
-   close() using {  };
+   deduce();
   }
-  have to_integer(b + (a + value as uint32 as uint64)) == to_integer(b0) + to_integer(n + 1) * to_integer(a0) + adler_weighted_sum(bytes, n + 1, n + 1) by close() using {
-   to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64);
-   to_integer(b) == to_integer(b0) + to_integer(n) * to_integer(a0) + adler_weighted_sum(bytes, n, n);
-   to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1);
-   adler_weighted_sum(bytes, n + 1, n + 1) == adler_weighted_sum(bytes, n, n) + adler_byte_sum(bytes, n + 1);
-   to_integer(n + 1) * to_integer(a0) == to_integer(n) * to_integer(a0) + to_integer(a0);
-  };
-  have to_integer(a + value as uint32 as uint64) <= 65520 + 255 * to_integer(n + 1) by close() using {
-   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64);
-   to_integer(a) <= 65520 + 255 * to_integer(n);
-   to_integer(value as uint32 as uint64) == to_integer(value as int32);
-   to_integer(value as int32) <= 255;
-   to_integer(n + 1) == to_integer(n) + to_integer(1);
-  };
-  have to_integer(b + (a + value as uint32 as uint64)) <= 65520 + 1481280 * to_integer(n + 1) by close() using {
-   to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64);
-   to_integer(b) <= 65520 + 1481280 * to_integer(n);
-   to_integer(a + value as uint32 as uint64) <= 1481280;
-   to_integer(n + 1) == to_integer(n) + to_integer(1);
-  };
+  have to_integer(b + (a + value as uint32 as uint64)) == to_integer(b0) + to_integer(n + 1) * to_integer(a0) + adler_weighted_sum(bytes, n + 1, n + 1) by deduce(
+   to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64),
+   to_integer(b) == to_integer(b0) + to_integer(n) * to_integer(a0) + adler_weighted_sum(bytes, n, n),
+   to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1),
+   adler_weighted_sum(bytes, n + 1, n + 1) == adler_weighted_sum(bytes, n, n) + adler_byte_sum(bytes, n + 1),
+   to_integer(n + 1) * to_integer(a0) == to_integer(n) * to_integer(a0) + to_integer(a0)
+  );
+  have to_integer(a + value as uint32 as uint64) <= 65520 + 255 * to_integer(n + 1) by deduce(
+   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64),
+   to_integer(a) <= 65520 + 255 * to_integer(n),
+   to_integer(value as uint32 as uint64) == to_integer(value as int32),
+   to_integer(value as int32) <= 255,
+   to_integer(n + 1) == to_integer(n) + to_integer(1)
+  );
+  have to_integer(b + (a + value as uint32 as uint64)) <= 65520 + 1481280 * to_integer(n + 1) by deduce(
+   to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64),
+   to_integer(b) <= 65520 + 1481280 * to_integer(n),
+   to_integer(a + value as uint32 as uint64) <= 1481280,
+   to_integer(n + 1) == to_integer(n) + to_integer(1)
+  );
   close();
  }
 }
@@ -126,10 +126,10 @@ theorem zlib_seeded_batch_concat(bytes: uint8[], prefix: int32, length: int32, a
   have to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)) by {
    rewrite(adler_spec_a(bytes, prefix, 1), to_integer(a0)); close();
   }
-  close() using {
-   to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1));
-   adler_spec_a(bytes, prefix + length, 1) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1));
-  };
+  deduce(
+   to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)),
+   adler_spec_a(bytes, prefix + length, 1) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1))
+  );
  }
  ensures to_integer(b % 65521u64) == adler_spec_b(bytes, prefix + length, 1, 0) by {
   apply(zlib_seeded_reduced_components(bytes + prefix, length, a, b, a0, b0));
@@ -138,10 +138,10 @@ theorem zlib_seeded_batch_concat(bytes: uint8[], prefix: int32, length: int32, a
    rewrite(adler_spec_a(bytes, prefix, 1), to_integer(a0));
    rewrite(adler_spec_b(bytes, prefix, 1, 0), to_integer(b0)); close();
   }
-  close() using {
-   to_integer(b % 65521u64) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0));
-   adler_spec_b(bytes, prefix + length, 1, 0) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0));
-  };
+  deduce(
+   to_integer(b % 65521u64) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0)),
+   adler_spec_b(bytes, prefix + length, 1, 0) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0))
+  );
  }
 }
 
@@ -152,30 +152,30 @@ theorem zlib_stream_batch_read_bound(total: uint64, remaining: uint64, n: uint32
  requires to_integer(remaining) <= to_integer(total - 5552u64);
  requires 1u32 <= n;
  requires n <= 347u32;
- ensures remaining <= total by close() using { to_integer(remaining) <= to_integer(total - 5552u64); 5552u64 <= total; total <= 22208u64; };
- ensures to_integer(5552u64) <= to_integer(total - remaining) by close() using { to_integer(remaining) <= to_integer(total - 5552u64); 5552u64 <= total; total <= 22208u64; };
+ ensures remaining <= total by deduce(to_integer(remaining) <= to_integer(total - 5552u64), 5552u64 <= total, total <= 22208u64);
+ ensures to_integer(5552u64) <= to_integer(total - remaining) by deduce(to_integer(remaining) <= to_integer(total - 5552u64), 5552u64 <= total, total <= 22208u64);
  ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(total - 16u64) by {
   apply(zlib_batch_nonempty_remaining(n));
   apply(zlib_batch_remaining_limit(n));
-  have remaining <= total by close() using { to_integer(remaining) <= to_integer(total - 5552u64); 5552u64 <= total; total <= 22208u64; };
-  have to_integer(5552u64) <= to_integer(total - remaining) by close() using { remaining <= total; to_integer(remaining) <= to_integer(total - 5552u64); 5552u64 <= total; total <= 22208u64; };
-  close() using {
-   remaining <= total; to_integer(5552u64) <= to_integer(total - remaining);
-   5552u64 <= total; total <= 22208u64;
-   16u64 <= zlib_batch_remaining(n); zlib_batch_remaining(n) <= 5552u64;
-  };
+  have remaining <= total by deduce(to_integer(remaining) <= to_integer(total - 5552u64), 5552u64 <= total, total <= 22208u64);
+  have to_integer(5552u64) <= to_integer(total - remaining) by deduce(remaining <= total, to_integer(remaining) <= to_integer(total - 5552u64), 5552u64 <= total, total <= 22208u64);
+  deduce(
+   remaining <= total, to_integer(5552u64) <= to_integer(total - remaining),
+   5552u64 <= total, total <= 22208u64,
+   16u64 <= zlib_batch_remaining(n), zlib_batch_remaining(n) <= 5552u64
+  );
  }
  ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) < to_integer(total) by {
   apply(zlib_batch_nonempty_remaining(n)); apply(zlib_batch_remaining_limit(n));
-  have remaining <= total by close() using { to_integer(remaining) <= to_integer(total - 5552u64); 5552u64 <= total; total <= 22208u64; };
-  have to_integer(5552u64) <= to_integer(total - remaining) by close() using { remaining <= total; to_integer(remaining) <= to_integer(total - 5552u64); 5552u64 <= total; total <= 22208u64; };
-  close() using { remaining <= total; to_integer(5552u64) <= to_integer(total - remaining); 5552u64 <= total; total <= 22208u64; 16u64 <= zlib_batch_remaining(n); zlib_batch_remaining(n) <= 5552u64; };
+  have remaining <= total by deduce(to_integer(remaining) <= to_integer(total - 5552u64), 5552u64 <= total, total <= 22208u64);
+  have to_integer(5552u64) <= to_integer(total - remaining) by deduce(remaining <= total, to_integer(remaining) <= to_integer(total - 5552u64), 5552u64 <= total, total <= 22208u64);
+  deduce(remaining <= total, to_integer(5552u64) <= to_integer(total - remaining), 5552u64 <= total, total <= 22208u64, 16u64 <= zlib_batch_remaining(n), zlib_batch_remaining(n) <= 5552u64);
  }
  ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + 16u64) <= to_integer(total) by {
   apply(zlib_batch_nonempty_remaining(n)); apply(zlib_batch_remaining_limit(n));
-  have remaining <= total by close() using { to_integer(remaining) <= to_integer(total - 5552u64); 5552u64 <= total; total <= 22208u64; };
-  have to_integer(5552u64) <= to_integer(total - remaining) by close() using { remaining <= total; to_integer(remaining) <= to_integer(total - 5552u64); 5552u64 <= total; total <= 22208u64; };
-  close() using { remaining <= total; to_integer(5552u64) <= to_integer(total - remaining); 5552u64 <= total; total <= 22208u64; 16u64 <= zlib_batch_remaining(n); zlib_batch_remaining(n) <= 5552u64; };
+  have remaining <= total by deduce(to_integer(remaining) <= to_integer(total - 5552u64), 5552u64 <= total, total <= 22208u64);
+  have to_integer(5552u64) <= to_integer(total - remaining) by deduce(remaining <= total, to_integer(remaining) <= to_integer(total - 5552u64), 5552u64 <= total, total <= 22208u64);
+  deduce(remaining <= total, to_integer(5552u64) <= to_integer(total - remaining), 5552u64 <= total, total <= 22208u64, 16u64 <= zlib_batch_remaining(n), zlib_batch_remaining(n) <= 5552u64);
  }
 
 }
@@ -185,9 +185,9 @@ theorem zlib_native_cursor_join(base: const uint8*, first: uint64, second: uint6
  requires second <= 5552u64;
  requires to_integer(first + second) <= to_integer(22208u64);
  ensures base + first + second == base + (first + second) by {
-  have to_integer(first) + to_integer(second) <= 18446744073709551615 by close() using {
-   to_integer(first) <= to_integer(22208u64); to_integer(second) <= to_integer(5552u64);
-  };
+  have to_integer(first) + to_integer(second) <= 18446744073709551615 by deduce(
+   to_integer(first) <= to_integer(22208u64), to_integer(second) <= to_integer(5552u64)
+  );
   apply(integer::uint8_pointer_add_associate_uint64(base, first, second));
  }
 }
@@ -202,23 +202,23 @@ theorem zlib_stream_batch_lane_bound(total: uint64, remaining: uint64, n: uint32
  ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + lane) < to_integer(total) by {
   apply(zlib_stream_batch_read_bound(total, remaining, n));
   apply(zlib_batch_remaining_limit(n));
-  have to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(22208u64) by close() using {
-   to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(total - 16u64);
-   remaining <= total; to_integer(5552u64) <= to_integer(total - remaining);
-   5552u64 <= total; total <= 22208u64; zlib_batch_remaining(n) <= 5552u64;
-  };
-  have to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) + to_integer(lane) <= 18446744073709551615 by close() using {
-   to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(22208u64); to_integer(lane) <= to_integer(15u64);
-  };
+  have to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(22208u64) by deduce(
+   to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(total - 16u64),
+   remaining <= total, to_integer(5552u64) <= to_integer(total - remaining),
+   5552u64 <= total, total <= 22208u64, zlib_batch_remaining(n) <= 5552u64
+  );
+  have to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) + to_integer(lane) <= 18446744073709551615 by deduce(
+   to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(22208u64), to_integer(lane) <= to_integer(15u64)
+  );
   have to_integer(((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) + lane) == to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) + to_integer(lane);
-  have to_integer(16u64) <= to_integer(total) by close() using { to_integer(5552u64) <= to_integer(total); };
+  have to_integer(16u64) <= to_integer(total) by deduce(to_integer(5552u64) <= to_integer(total));
   have to_integer(total - 16u64) == to_integer(total) - to_integer(16u64);
-  have to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + lane) < to_integer(total) by close() using {
-   to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + lane) == to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) + to_integer(lane);
-   to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(total - 16u64);
-   to_integer(total - 16u64) == to_integer(total) - to_integer(16u64);
-   to_integer(lane) <= to_integer(15u64);
-  };
+  have to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + lane) < to_integer(total) by deduce(
+   to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + lane) == to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) + to_integer(lane),
+   to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <= to_integer(total - 16u64),
+   to_integer(total - 16u64) == to_integer(total) - to_integer(16u64),
+   to_integer(lane) <= to_integer(15u64)
+  );
   close();
  }
 }
@@ -232,7 +232,7 @@ theorem zlib_uint64_difference_bound(left: uint64, right: uint64, bound: uint64)
   have to_integer(left) <= to_integer(bound);
   have 0 <= to_integer(right);
   rewrite(to_integer(left - right), to_integer(left) - to_integer(right));
-  close() using { to_integer(left) <= to_integer(bound); 0 <= to_integer(right); };
+  deduce(to_integer(left) <= to_integer(bound), 0 <= to_integer(right));
  }
 }
 
@@ -259,13 +259,13 @@ theorem zlib_stream_remaining_step(total: uint64, remaining: uint64, amount: uin
   have to_integer(total - remaining) == to_integer(total) - to_integer(remaining);
   have to_integer(total - (remaining - amount)) == to_integer(total) - to_integer(remaining - amount);
   have to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount);
-  close() using {
-   to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(total - (remaining - amount));
-   to_integer(zlib_prefix_count(total, remaining)) == to_integer(total - remaining);
-   to_integer(total - (remaining - amount)) == to_integer(total) - to_integer(remaining - amount);
-   to_integer(total - remaining) == to_integer(total) - to_integer(remaining);
-   to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount);
-  };
+  deduce(
+   to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(total - (remaining - amount)),
+   to_integer(zlib_prefix_count(total, remaining)) == to_integer(total - remaining),
+   to_integer(total - (remaining - amount)) == to_integer(total) - to_integer(remaining - amount),
+   to_integer(total - remaining) == to_integer(total) - to_integer(remaining),
+   to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount)
+  );
  }
 }
 
@@ -279,7 +279,7 @@ theorem zlib_stream_prefix_step_defined(total: uint64, remaining: uint64, amount
  ensures defined(zlib_prefix_count(total, remaining) + amount as uint32 as int32) by {
   apply(zlib_stream_remaining_step(total, remaining, amount));
   apply(zlib_uint64_difference_bound(total, remaining, 22208u64));
-  have amount <= 22208u64 by close() using { amount <= remaining; remaining <= total; total <= 22208u64; };
+  have amount <= 22208u64 by deduce(amount <= remaining, remaining <= total, total <= 22208u64);
   apply(zlib_prefix_observation(total, remaining));
   apply(zlib_prefix_observation(total, remaining - amount));
   apply(adler_count_observation(amount)); apply(adler_count_bounds(amount));
@@ -295,17 +295,17 @@ theorem zlib_stream_prefix_step(total: uint64, remaining: uint64, amount: uint64
  ensures to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining) + amount as uint32 as int32) by {
   apply(zlib_stream_remaining_step(total, remaining, amount));
   apply(zlib_uint64_difference_bound(total, remaining, 22208u64));
-  have amount <= 22208u64 by close() using { amount <= remaining; remaining <= total; total <= 22208u64; };
+  have amount <= 22208u64 by deduce(amount <= remaining, remaining <= total, total <= 22208u64);
   apply(zlib_prefix_observation(total, remaining));
   apply(zlib_prefix_observation(total, remaining - amount));
   apply(adler_count_observation(amount)); apply(adler_count_bounds(amount));
   have defined(zlib_prefix_count(total, remaining) + amount as uint32 as int32) by close();
   have to_integer(zlib_prefix_count(total, remaining) + amount as uint32 as int32) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount as uint32 as int32);
-  have to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining) + amount as uint32 as int32) by close() using {
-   to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount);
-   to_integer(amount as uint32 as int32) == to_integer(amount);
-   to_integer(zlib_prefix_count(total, remaining) + amount as uint32 as int32) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount as uint32 as int32);
-  };
+  have to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining) + amount as uint32 as int32) by deduce(
+   to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount),
+   to_integer(amount as uint32 as int32) == to_integer(amount),
+   to_integer(zlib_prefix_count(total, remaining) + amount as uint32 as int32) == to_integer(zlib_prefix_count(total, remaining)) + to_integer(amount as uint32 as int32)
+  );
   close();
  }
 }
@@ -319,33 +319,33 @@ theorem zlib_stream_capacity_step(n: uint32, remaining: uint64) {
      and to_integer(16u64 * (n - 1u32) as uint64 + remaining) <= to_integer(22208u64) by {
   have to_integer(n - 1u32) == to_integer(n) - to_integer(1u32); apply(zlib_batch_predecessor(n));
   apply(zlib_batch_native_capacity_observation(n)); apply(zlib_batch_native_capacity_observation(n - 1u32));
-  have to_integer(16u64 * n as uint64) <= 5552 by close() using { to_integer(16u64 * n as uint64) == 16 * to_integer(n); to_integer(n) <= 347; };
-  have to_integer(16u64 * (n - 1u32) as uint64) <= 5552 by close() using { to_integer(16u64 * (n - 1u32) as uint64) == 16 * to_integer(n - 1u32); to_integer(n - 1u32) <= 347; };
-  have to_integer(16u64) <= to_integer(16u64 * n as uint64) by close() using { to_integer(16u64 * n as uint64) == 16 * to_integer(n); 1 <= to_integer(n); };
-  have to_integer(16u64 * n as uint64) + to_integer(remaining) <= 18446744073709551615 by close() using { to_integer(16u64 * n as uint64) <= 5552; to_integer(remaining) <= 16656; };
-  have to_integer(16u64 * (n - 1u32) as uint64) + to_integer(remaining) <= 18446744073709551615 by close() using { to_integer(16u64 * (n - 1u32) as uint64) <= 5552; to_integer(remaining) <= 16656; };
+  have to_integer(16u64 * n as uint64) <= 5552 by deduce(to_integer(16u64 * n as uint64) == 16 * to_integer(n), to_integer(n) <= 347);
+  have to_integer(16u64 * (n - 1u32) as uint64) <= 5552 by deduce(to_integer(16u64 * (n - 1u32) as uint64) == 16 * to_integer(n - 1u32), to_integer(n - 1u32) <= 347);
+  have to_integer(16u64) <= to_integer(16u64 * n as uint64) by deduce(to_integer(16u64 * n as uint64) == 16 * to_integer(n), 1 <= to_integer(n));
+  have to_integer(16u64 * n as uint64) + to_integer(remaining) <= 18446744073709551615 by deduce(to_integer(16u64 * n as uint64) <= 5552, to_integer(remaining) <= 16656);
+  have to_integer(16u64 * (n - 1u32) as uint64) + to_integer(remaining) <= 18446744073709551615 by deduce(to_integer(16u64 * (n - 1u32) as uint64) <= 5552, to_integer(remaining) <= 16656);
   have to_integer((16u64 * n as uint64) + remaining) == to_integer(16u64 * n as uint64) + to_integer(remaining); have to_integer((16u64 * (n - 1u32) as uint64) + remaining) == to_integer(16u64 * (n - 1u32) as uint64) + to_integer(remaining);
-  have to_integer(16u64 * n as uint64 + remaining) <= to_integer(22208u64) by close() using {
-   to_integer(16u64 * n as uint64 + remaining) == to_integer(16u64 * n as uint64) + to_integer(remaining);
-   to_integer(16u64 * n as uint64) <= 5552; to_integer(remaining) <= 16656;
-  };
-  have to_integer(16u64 * (n - 1u32) as uint64 + remaining) <= to_integer(22208u64) by close() using {
-   to_integer(16u64 * (n - 1u32) as uint64 + remaining) == to_integer(16u64 * (n - 1u32) as uint64) + to_integer(remaining);
-   to_integer(16u64 * (n - 1u32) as uint64) <= 5552; to_integer(remaining) <= 16656;
-  };
-  have to_integer(16u64) <= to_integer(16u64 * n as uint64 + remaining) by close() using {
-   to_integer(16u64) <= to_integer(16u64 * n as uint64); 0 <= to_integer(remaining);
-   to_integer(16u64 * n as uint64 + remaining) == to_integer(16u64 * n as uint64) + to_integer(remaining);
-  };
+  have to_integer(16u64 * n as uint64 + remaining) <= to_integer(22208u64) by deduce(
+   to_integer(16u64 * n as uint64 + remaining) == to_integer(16u64 * n as uint64) + to_integer(remaining),
+   to_integer(16u64 * n as uint64) <= 5552, to_integer(remaining) <= 16656
+  );
+  have to_integer(16u64 * (n - 1u32) as uint64 + remaining) <= to_integer(22208u64) by deduce(
+   to_integer(16u64 * (n - 1u32) as uint64 + remaining) == to_integer(16u64 * (n - 1u32) as uint64) + to_integer(remaining),
+   to_integer(16u64 * (n - 1u32) as uint64) <= 5552, to_integer(remaining) <= 16656
+  );
+  have to_integer(16u64) <= to_integer(16u64 * n as uint64 + remaining) by deduce(
+   to_integer(16u64) <= to_integer(16u64 * n as uint64), 0 <= to_integer(remaining),
+   to_integer(16u64 * n as uint64 + remaining) == to_integer(16u64 * n as uint64) + to_integer(remaining)
+  );
   have to_integer((16u64 * n as uint64 + remaining) - 16u64) == to_integer(16u64 * n as uint64 + remaining) - to_integer(16u64);
-  have to_integer(16u64 * (n - 1u32) as uint64 + remaining) == to_integer(16u64 * n as uint64 + remaining - 16u64) by close() using {
-   to_integer(16u64 * n as uint64) == 16 * to_integer(n);
-   to_integer(16u64 * (n - 1u32) as uint64) == 16 * to_integer(n - 1u32);
-   to_integer(n - 1u32) == to_integer(n) - to_integer(1u32);
-   to_integer(16u64 * n as uint64 + remaining) == to_integer(16u64 * n as uint64) + to_integer(remaining);
-   to_integer(16u64 * (n - 1u32) as uint64 + remaining) == to_integer(16u64 * (n - 1u32) as uint64) + to_integer(remaining);
-   to_integer(16u64 * n as uint64 + remaining - 16u64) == to_integer(16u64 * n as uint64 + remaining) - to_integer(16u64);
-  };
+  have to_integer(16u64 * (n - 1u32) as uint64 + remaining) == to_integer(16u64 * n as uint64 + remaining - 16u64) by deduce(
+   to_integer(16u64 * n as uint64) == 16 * to_integer(n),
+   to_integer(16u64 * (n - 1u32) as uint64) == 16 * to_integer(n - 1u32),
+   to_integer(n - 1u32) == to_integer(n) - to_integer(1u32),
+   to_integer(16u64 * n as uint64 + remaining) == to_integer(16u64 * n as uint64) + to_integer(remaining),
+   to_integer(16u64 * (n - 1u32) as uint64 + remaining) == to_integer(16u64 * (n - 1u32) as uint64) + to_integer(remaining),
+   to_integer(16u64 * n as uint64 + remaining - 16u64) == to_integer(16u64 * n as uint64 + remaining) - to_integer(16u64)
+  );
   close();
  }
 }
@@ -355,8 +355,8 @@ theorem zlib_stream_tail_read_bound(total: uint64, remaining: uint64, lane: uint
  requires total <= 22208u64;
  requires 16u64 <= remaining;
  requires lane <= 15u64;
- ensures to_integer(total - remaining) <= to_integer(22192u64) by close() using { remaining <= total; total <= 22208u64; 16u64 <= remaining; };
- ensures to_integer(total - remaining + lane) < to_integer(total) by close() using { remaining <= total; total <= 22208u64; 16u64 <= remaining; lane <= 15u64; };
+ ensures to_integer(total - remaining) <= to_integer(22192u64) by deduce(remaining <= total, total <= 22208u64, 16u64 <= remaining);
+ ensures to_integer(total - remaining + lane) < to_integer(total) by deduce(remaining <= total, total <= 22208u64, 16u64 <= remaining, lane <= 15u64);
 }
 
 theorem zlib_scalar_seeded_component_step(bytes: uint8[], n: int32, a: uint64, b: uint64, value: uint8, a0: uint64, b0: uint64) {
@@ -373,64 +373,64 @@ theorem zlib_scalar_seeded_component_step(bytes: uint8[], n: int32, a: uint64, b
      and to_integer(b + (a + value as uint32 as uint64)) == to_integer(b0) + to_integer(n + 1) * to_integer(a0) + adler_weighted_sum(bytes, n + 1, n + 1)
      and to_integer(a + value as uint32 as uint64) <= 1500000 + 255 * to_integer(n + 1)
      and to_integer(b + (a + value as uint32 as uint64)) <= 10000000000 + 1504080 * to_integer(n + 1) by {
-  have n <= 15 by close() using { n < 16; };
-  have n < 2147483647 by close() using { n < 16; };
+  have n <= 15 by deduce(n < 16);
+  have n < 2147483647 by deduce(n < 16);
   have defined(n + 1) by close();
   have to_integer(n + 1) == to_integer(n) + to_integer(1);
   apply(zlib_byte_u64(value));
   apply(zlib_byte_integer_identity(value));
   apply(zlib_equal_byte_integers(value, bytes[n]));
   apply(zlib_component_step(bytes, n));
-  have to_integer(a) + to_integer(value as uint32 as uint64) <= 1504080 by close() using {
-   to_integer(a) <= 1500000 + 255 * to_integer(n);
-   to_integer(n) <= 15;
-   to_integer(value as uint32 as uint64) == to_integer(value as int32);
-   to_integer(value as int32) <= 255;
-  };
-  have to_integer(a) + to_integer(value as uint32 as uint64) <= 18446744073709551615 by close() using { to_integer(a) + to_integer(value as uint32 as uint64) <= 1504080; };
+  have to_integer(a) + to_integer(value as uint32 as uint64) <= 1504080 by deduce(
+   to_integer(a) <= 1500000 + 255 * to_integer(n),
+   to_integer(n) <= 15,
+   to_integer(value as uint32 as uint64) == to_integer(value as int32),
+   to_integer(value as int32) <= 255
+  );
+  have to_integer(a) + to_integer(value as uint32 as uint64) <= 18446744073709551615 by deduce(to_integer(a) + to_integer(value as uint32 as uint64) <= 1504080);
   have to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64);
-  have to_integer(a + value as uint32 as uint64) <= 1504080 by close() using {
-   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64);
-   to_integer(a) + to_integer(value as uint32 as uint64) <= 1504080;
-  };
-  have to_integer(b) + to_integer(a + value as uint32 as uint64) <= 18446744073709551615 by close() using {
-   to_integer(b) <= 10000000000 + 1504080 * to_integer(n);
-   to_integer(n) <= 15;
-   to_integer(a + value as uint32 as uint64) <= 1504080;
-  };
+  have to_integer(a + value as uint32 as uint64) <= 1504080 by deduce(
+   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64),
+   to_integer(a) + to_integer(value as uint32 as uint64) <= 1504080
+  );
+  have to_integer(b) + to_integer(a + value as uint32 as uint64) <= 18446744073709551615 by deduce(
+   to_integer(b) <= 10000000000 + 1504080 * to_integer(n),
+   to_integer(n) <= 15,
+   to_integer(a + value as uint32 as uint64) <= 1504080
+  );
   have to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64);
-  have to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1) by close() using {
-   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64);
-   to_integer(a) == to_integer(a0) + adler_byte_sum(bytes, n);
-   to_integer(value as uint32 as uint64) == to_integer(value as int32);
-   zlib_byte_integer(value) == to_integer(value as int32);
-   zlib_byte_integer(value) == zlib_byte_integer(bytes[n]);
-   adler_byte_sum(bytes, n + 1) == adler_byte_sum(bytes, n) + zlib_byte_integer(bytes[n]);
-  };
+  have to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1) by deduce(
+   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64),
+   to_integer(a) == to_integer(a0) + adler_byte_sum(bytes, n),
+   to_integer(value as uint32 as uint64) == to_integer(value as int32),
+   zlib_byte_integer(value) == to_integer(value as int32),
+   zlib_byte_integer(value) == zlib_byte_integer(bytes[n]),
+   adler_byte_sum(bytes, n + 1) == adler_byte_sum(bytes, n) + zlib_byte_integer(bytes[n])
+  );
   have to_integer(n + 1) * to_integer(a0) == to_integer(n) * to_integer(a0) + to_integer(a0) by {
    rewrite(to_integer(n + 1), to_integer(n) + to_integer(1));
-   close() using {  };
+   deduce();
   }
-  have to_integer(b + (a + value as uint32 as uint64)) == to_integer(b0) + to_integer(n + 1) * to_integer(a0) + adler_weighted_sum(bytes, n + 1, n + 1) by close() using {
-   to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64);
-   to_integer(b) == to_integer(b0) + to_integer(n) * to_integer(a0) + adler_weighted_sum(bytes, n, n);
-   to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1);
-   adler_weighted_sum(bytes, n + 1, n + 1) == adler_weighted_sum(bytes, n, n) + adler_byte_sum(bytes, n + 1);
-   to_integer(n + 1) * to_integer(a0) == to_integer(n) * to_integer(a0) + to_integer(a0);
-  };
-  have to_integer(a + value as uint32 as uint64) <= 1500000 + 255 * to_integer(n + 1) by close() using {
-   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64);
-   to_integer(a) <= 1500000 + 255 * to_integer(n);
-   to_integer(value as uint32 as uint64) == to_integer(value as int32);
-   to_integer(value as int32) <= 255;
-   to_integer(n + 1) == to_integer(n) + to_integer(1);
-  };
-  have to_integer(b + (a + value as uint32 as uint64)) <= 10000000000 + 1504080 * to_integer(n + 1) by close() using {
-   to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64);
-   to_integer(b) <= 10000000000 + 1504080 * to_integer(n);
-   to_integer(a + value as uint32 as uint64) <= 1504080;
-   to_integer(n + 1) == to_integer(n) + to_integer(1);
-  };
+  have to_integer(b + (a + value as uint32 as uint64)) == to_integer(b0) + to_integer(n + 1) * to_integer(a0) + adler_weighted_sum(bytes, n + 1, n + 1) by deduce(
+   to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64),
+   to_integer(b) == to_integer(b0) + to_integer(n) * to_integer(a0) + adler_weighted_sum(bytes, n, n),
+   to_integer(a + value as uint32 as uint64) == to_integer(a0) + adler_byte_sum(bytes, n + 1),
+   adler_weighted_sum(bytes, n + 1, n + 1) == adler_weighted_sum(bytes, n, n) + adler_byte_sum(bytes, n + 1),
+   to_integer(n + 1) * to_integer(a0) == to_integer(n) * to_integer(a0) + to_integer(a0)
+  );
+  have to_integer(a + value as uint32 as uint64) <= 1500000 + 255 * to_integer(n + 1) by deduce(
+   to_integer(a + value as uint32 as uint64) == to_integer(a) + to_integer(value as uint32 as uint64),
+   to_integer(a) <= 1500000 + 255 * to_integer(n),
+   to_integer(value as uint32 as uint64) == to_integer(value as int32),
+   to_integer(value as int32) <= 255,
+   to_integer(n + 1) == to_integer(n) + to_integer(1)
+  );
+  have to_integer(b + (a + value as uint32 as uint64)) <= 10000000000 + 1504080 * to_integer(n + 1) by deduce(
+   to_integer(b + (a + value as uint32 as uint64)) == to_integer(b) + to_integer(a + value as uint32 as uint64),
+   to_integer(b) <= 10000000000 + 1504080 * to_integer(n),
+   to_integer(a + value as uint32 as uint64) <= 1504080,
+   to_integer(n + 1) == to_integer(n) + to_integer(1)
+  );
   close();
  }
 }
@@ -442,8 +442,8 @@ theorem zlib_stream_split_count_defined(total: uint64, middle: uint64, remaining
  requires middle <= total;
  requires total <= 22208u64;
  ensures defined(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining)) by {
-  have remaining <= total by close() using { remaining <= middle; middle <= total; total <= 22208u64; };
-  have middle <= 22208u64 by close() using { middle <= total; total <= 22208u64; };
+  have remaining <= total by deduce(remaining <= middle, middle <= total, total <= 22208u64);
+  have middle <= 22208u64 by deduce(middle <= total, total <= 22208u64);
   apply(zlib_uint64_difference_bound(total, middle, 22208u64));
   apply(zlib_uint64_difference_bound(total, remaining, 22208u64));
   apply(zlib_uint64_difference_bound(middle, remaining, 22208u64));
@@ -458,8 +458,8 @@ theorem zlib_stream_split_count(total: uint64, middle: uint64, remaining: uint64
  requires total <= 22208u64;
  requires defined(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining));
  ensures to_integer(zlib_prefix_count(total, remaining)) == to_integer(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining)) by {
-  have remaining <= total by close() using { remaining <= middle; middle <= total; total <= 22208u64; };
-  have middle <= 22208u64 by close() using { middle <= total; total <= 22208u64; };
+  have remaining <= total by deduce(remaining <= middle, middle <= total, total <= 22208u64);
+  have middle <= 22208u64 by deduce(middle <= total, total <= 22208u64);
   apply(zlib_uint64_difference_bound(total, middle, 22208u64));
   apply(zlib_uint64_difference_bound(total, remaining, 22208u64));
   apply(zlib_uint64_difference_bound(middle, remaining, 22208u64));
@@ -467,15 +467,15 @@ theorem zlib_stream_split_count(total: uint64, middle: uint64, remaining: uint64
   have to_integer(total - middle) == to_integer(total) - to_integer(middle); have to_integer(total - remaining) == to_integer(total) - to_integer(remaining); have to_integer(middle - remaining) == to_integer(middle) - to_integer(remaining);
   have defined(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining)) by close();
   have to_integer(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining)) == to_integer(zlib_prefix_count(total, middle)) + to_integer(zlib_prefix_count(middle, remaining));
-  have to_integer(zlib_prefix_count(total, remaining)) == to_integer(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining)) by close() using {
-   to_integer(zlib_prefix_count(total, middle)) == to_integer(total - middle);
-   to_integer(zlib_prefix_count(total, remaining)) == to_integer(total - remaining);
-   to_integer(zlib_prefix_count(middle, remaining)) == to_integer(middle - remaining);
-   to_integer(total - middle) == to_integer(total) - to_integer(middle);
-   to_integer(total - remaining) == to_integer(total) - to_integer(remaining);
-   to_integer(middle - remaining) == to_integer(middle) - to_integer(remaining);
-   to_integer(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining)) == to_integer(zlib_prefix_count(total, middle)) + to_integer(zlib_prefix_count(middle, remaining));
-  };
+  have to_integer(zlib_prefix_count(total, remaining)) == to_integer(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining)) by deduce(
+   to_integer(zlib_prefix_count(total, middle)) == to_integer(total - middle),
+   to_integer(zlib_prefix_count(total, remaining)) == to_integer(total - remaining),
+   to_integer(zlib_prefix_count(middle, remaining)) == to_integer(middle - remaining),
+   to_integer(total - middle) == to_integer(total) - to_integer(middle),
+   to_integer(total - remaining) == to_integer(total) - to_integer(remaining),
+   to_integer(middle - remaining) == to_integer(middle) - to_integer(remaining),
+   to_integer(zlib_prefix_count(total, middle) + zlib_prefix_count(middle, remaining)) == to_integer(zlib_prefix_count(total, middle)) + to_integer(zlib_prefix_count(middle, remaining))
+  );
   close();
  }
 }
@@ -502,22 +502,22 @@ theorem zlib_raw_seeded_batch_concat(bytes: uint8[], prefix: int32, length: int3
   }
   have to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)) by {
    rewrite(adler_spec_a(bytes, prefix, 1), to_integer(a0 % 65521u64));
-   close() using {
-    to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, to_integer(a0));
-    adler_spec_a(bytes + prefix, length, to_integer(a0)) == adler_spec_a(bytes + prefix, length, to_integer(a0 % 65521u64));
-   };
+   deduce(
+    to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, to_integer(a0)),
+    adler_spec_a(bytes + prefix, length, to_integer(a0)) == adler_spec_a(bytes + prefix, length, to_integer(a0 % 65521u64))
+   );
   }
   apply(adler_spec_a_concat(bytes, prefix, length, 1));
-  close() using { to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)); adler_spec_a(bytes, prefix + length, 1) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)); };
+  deduce(to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)), adler_spec_a(bytes, prefix + length, 1) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)));
  }
  ensures to_integer(b % 65521u64) == adler_spec_b(bytes, prefix + length, 1, 0) by {
   apply(zlib_seeded_reduced_components(bytes + prefix, length, a, b, a0, b0));
   apply(integer::uint64_remainder_to_integer(a0, 65521u64)); apply(integer::uint64_remainder_to_integer(b0, 65521u64));
   apply(adler_weighted_nonnegative(bytes + prefix, length));
   have length <= 2147483647 by close();
-  have to_integer(a0) <= 549755879424 by close() using { to_integer(a0) <= 1500000; };
-  have 0 <= to_integer(length) by close() using { to_integer(0) <= to_integer(length); };
-  have to_integer(length) <= 2147483647 by close() using { to_integer(length) <= to_integer(2147483647); };
+  have to_integer(a0) <= 549755879424 by deduce(to_integer(a0) <= 1500000);
+  have 0 <= to_integer(length) by deduce(to_integer(0) <= to_integer(length));
+  have to_integer(length) <= 2147483647 by deduce(to_integer(length) <= to_integer(2147483647));
   apply(adler_residue_seed_update(to_integer(a0), to_integer(b0), to_integer(length), adler_weighted_sum(bytes + prefix, length, length)));
   have adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)) == adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64)) by {
    unfold(adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)));
@@ -528,13 +528,13 @@ theorem zlib_raw_seeded_batch_concat(bytes: uint8[], prefix: int32, length: int3
   have to_integer(b % 65521u64) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0)) by {
    rewrite(adler_spec_a(bytes, prefix, 1), to_integer(a0 % 65521u64));
    rewrite(adler_spec_b(bytes, prefix, 1, 0), to_integer(b0 % 65521u64));
-   close() using {
-    to_integer(b % 65521u64) == adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0));
-    adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)) == adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64));
-   };
+   deduce(
+    to_integer(b % 65521u64) == adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)),
+    adler_spec_b(bytes + prefix, length, to_integer(a0), to_integer(b0)) == adler_spec_b(bytes + prefix, length, to_integer(a0 % 65521u64), to_integer(b0 % 65521u64))
+   );
   }
   apply(adler_spec_b_concat(bytes, prefix, length, 1, 0));
-  close() using { to_integer(b % 65521u64) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0)); adler_spec_b(bytes, prefix + length, 1, 0) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0)); };
+  deduce(to_integer(b % 65521u64) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0)), adler_spec_b(bytes, prefix + length, 1, 0) == adler_spec_b(bytes + prefix, length, adler_spec_a(bytes, prefix, 1), adler_spec_b(bytes, prefix, 1, 0)));
  }
 }
 
@@ -544,23 +544,23 @@ theorem zlib_components_pack(bytes: uint8[], length: int32, a: uint64, b: uint64
  ensures to_integer((a % 65521u64) | ((b % 65521u64) << 16)) == adler_spec_checksum(bytes, length, 1, 0) by {
   apply(zlib_reduced_component_bound(a));
   apply(zlib_reduced_component_bound(b));
-  have to_integer(a % 65521u64) <= 65535 by close() using { to_integer(a % 65521u64) <= 65520; };
-  have to_integer(b % 65521u64) <= 65535 by close() using { to_integer(b % 65521u64) <= 65520; };
+  have to_integer(a % 65521u64) <= 65535 by deduce(to_integer(a % 65521u64) <= 65520);
+  have to_integer(b % 65521u64) <= 65535 by deduce(to_integer(b % 65521u64) <= 65520);
   apply(integer::uint64_pack_uint16_to_integer(a % 65521u64, b % 65521u64));
   unfold(adler_spec_checksum(bytes, length, 1, 0));
-  close() using {
-   to_integer((a % 65521u64) | ((b % 65521u64) << 16)) == to_integer(a % 65521u64) + 65536 * to_integer(b % 65521u64);
-   to_integer(a % 65521u64) == adler_spec_a(bytes, length, 1);
-   to_integer(b % 65521u64) == adler_spec_b(bytes, length, 1, 0);
-  };
+  deduce(
+   to_integer((a % 65521u64) | ((b % 65521u64) << 16)) == to_integer(a % 65521u64) + 65536 * to_integer(b % 65521u64),
+   to_integer(a % 65521u64) == adler_spec_a(bytes, length, 1),
+   to_integer(b % 65521u64) == adler_spec_b(bytes, length, 1, 0)
+  );
  }
 }
 
 
 theorem zlib_stream_scalar_read_bound(total: uint64, remaining: uint64) {
  requires 1u64 <= remaining; requires remaining <= total; requires total <= 22208u64;
- ensures to_integer(total - remaining) < to_integer(total) by close() using { 1u64 <= remaining; remaining <= total; total <= 22208u64; };
- ensures to_integer(total - remaining) <= to_integer(22207u64) by close() using { 1u64 <= remaining; remaining <= total; total <= 22208u64; };
+ ensures to_integer(total - remaining) < to_integer(total) by deduce(1u64 <= remaining, remaining <= total, total <= 22208u64);
+ ensures to_integer(total - remaining) <= to_integer(22207u64) by deduce(1u64 <= remaining, remaining <= total, total <= 22208u64);
 }
 
 theorem zlib_stream_concat_bound(prefix: int32, count: int32) {
@@ -569,7 +569,7 @@ theorem zlib_stream_concat_bound(prefix: int32, count: int32) {
  ensures to_integer(prefix) <= to_integer(2147483647 - count) by {
   have defined(2147483647 - count) by close();
   have to_integer(2147483647 - count) == to_integer(2147483647) - to_integer(count);
-  have to_integer(prefix) <= to_integer(2147483647 - count) by close() using { to_integer(prefix) <= 22208; to_integer(count) <= 22208; to_integer(2147483647 - count) == to_integer(2147483647) - to_integer(count); };
+  have to_integer(prefix) <= to_integer(2147483647 - count) by deduce(to_integer(prefix) <= 22208, to_integer(count) <= 22208, to_integer(2147483647 - count) == to_integer(2147483647) - to_integer(count));
   close();
  }
 }
