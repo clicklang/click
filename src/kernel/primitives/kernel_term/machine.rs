@@ -1253,11 +1253,7 @@ impl KernelTermImport {
     ) -> KernelTerm {
         let arguments = (0..application.arity())
             .map(|index| {
-                if let Some(root) = application
-                    .written_machine_argument(index)
-                    .and_then(crate::kernel::RetainedProgramValue::root)
-                    && matches!(root.node(), KernelTermNode::Match(_))
-                {
+                if let Some(root) = application.retained_match_argument(index) {
                     // A stored match already owns its written scrutinee, arm
                     // declarations, and scalar bodies at the argument's type.
                     return root.clone();

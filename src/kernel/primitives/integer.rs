@@ -535,6 +535,11 @@ impl SharedPureApplication {
         Some(producer)
     }
 
+    pub(crate) fn retained_match_argument(&self, index: usize) -> Option<&KernelTerm> {
+        let root = self.written_machine_argument(index)?.root()?;
+        matches!(root.node(), KernelTermNode::Match(_)).then_some(root)
+    }
+
     pub(super) fn has_written_machine_arguments(&self) -> bool {
         let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
             return false;
