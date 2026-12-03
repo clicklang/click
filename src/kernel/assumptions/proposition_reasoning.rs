@@ -196,6 +196,9 @@ pub(super) fn normalized_contradiction_condition(
     if let Some((format, relation, mut operands)) = condition.producer_view().comparison()
         && super::literal_machine_match_operand(format, relation, operands).is_some()
     {
+        if format.format().bits() == 64 {
+            return None;
+        }
         // The written literal sorts before the match in the word order.
         if operands[1].written_word32().is_some() {
             operands.swap(0, 1);

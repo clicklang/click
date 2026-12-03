@@ -800,13 +800,19 @@ pub(in crate::kernel) fn literal_machine_match_operand<'a>(
     relation: CompareRelation,
     [left, right]: [MachineOperandView<'a>; 2],
 ) -> Option<&'a crate::kernel::KernelMatch> {
-    if format.format().bits() != 32 || relation != CompareRelation::Equal {
+    if relation != CompareRelation::Equal {
         return None;
     }
     for (matched, literal) in [(left, right), (right, left)] {
         if let MachineOperandView::Shared(root) = matched
             && let KernelTermNode::Match(matched) = root.node()
-            && literal.written_word32().is_some()
+            && match format.format().bits() {
+                32 => literal.written_word32().is_some(),
+                64 => literal
+                    .written_literal_bits()
+                    .is_some_and(|(carrier, _)| carrier.format().bits() == 64),
+                _ => false,
+            }
         {
             return Some(matched);
         }
