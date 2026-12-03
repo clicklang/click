@@ -2703,6 +2703,13 @@ impl Elaborator<'_> {
         if matches!(term, SyntaxTerm::Add(..)) {
             return self.native_addition(term, typing);
         }
+        // A read through a region's record result or by-value parameter,
+        // as lowering resolves it in the execution: the typed load, at the
+        // producer's exit for an aggregate result. With no execution here
+        // it stays `Untyped`.
+        if let Some(read) = self.region_record_read(&term) {
+            return read;
+        }
         // A conversion to a machine integer converts an Integer operand.
         if let SyntaxTerm::Call { name, arguments } = &term
             && arguments.len() == 1
@@ -3656,6 +3663,35 @@ impl Elaborator<'_> {
         self.refuse_untyped_pointer_access(term, typing)
             .is_ok()
             .then(|| expression.clone())
+    }
+
+    /// A read through a region's record result or by-value parameter, as
+    /// lowering resolves it, or the reason lowering refuses it; `None` for
+    /// any other term, or with no execution to resolve it in.
+    fn region_record_read(&self, term: &SyntaxTerm) -> Option<SurfaceTerm> {
+        self.retained_states?;
+        let resolved = match region_result_record_read(self.retained_states, term) {
+            Err(message) => return Some(SurfaceTerm::Refused { message }),
+            Ok(Some((region, accesses, through_pointer))) => {
+                resolve_region_result_read(self.retained_states, region, &accesses, through_pointer)
+                    .map(|(expression, exit)| {
+                        let read = SurfaceTerm::Program { expression };
+                        match exit {
+                            None => read,
+                            Some(selector) => SurfaceTerm::At {
+                                selector,
+                                operand: Box::new(read),
+                            },
+                        }
+                    })
+            }
+            Ok(None) => {
+                let (region, name, accesses) = region_parameter_read(term)?;
+                resolve_region_parameter_read(self.retained_states, region, name, &accesses)
+                    .map(|expression| SurfaceTerm::Program { expression })
+            }
+        };
+        Some(resolved.unwrap_or_else(|message| SurfaceTerm::Refused { message }))
     }
 
     /// Whether `term` is a field read lowering reads as the front end

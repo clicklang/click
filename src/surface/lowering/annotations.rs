@@ -7055,22 +7055,10 @@ impl AnnotationLowerer<'_> {
             return Err(format!("unbound specification binder `{id}`"));
         }
 
-        if let Some((region, accesses)) = region_result_read(expression)
-            && let Some(retained_states) = self.retained_states
+        if let Some((region, accesses, through_pointer)) =
+            region_result_record_read(self.retained_states, expression)?
         {
-            let index = retained_states.result_region_index(region)?;
-            // An aggregate result is read in its storage at the producer's
-            // exit; a pointer to a record is read through, here. Other
-            // pointer results keep their usual indexing.
-            let layout = retained_states.source_layout.as_ref();
-            if layout.is_some_and(|layout| layout.is_aggregate_result(index)) {
-                return self.lower_region_result_read(region, &accesses, false, environment);
-            }
-            if layout.is_some_and(|layout| layout.is_pointee_result(index))
-                && matches!(accesses.first(), Some(RegionParameterAccess::Field(_)))
-            {
-                return self.lower_region_result_read(region, &accesses, true, environment);
-            }
+            return self.lower_region_result_read(region, &accesses, through_pointer, environment);
         }
         if let Some((region, name, accesses)) = region_parameter_read(expression) {
             return self.lower_region_parameter_read(region, name, &accesses, environment);
@@ -9198,100 +9186,13 @@ impl AnnotationLowerer<'_> {
         through_pointer: bool,
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
-        let retained_states = self
-            .retained_states
-            .ok_or("aggregate result requires a function execution")?;
-        let index = retained_states.result_region_index(region)?;
-        let layout = retained_states
-            .source_layout
-            .as_ref()
-            .ok_or("aggregate result requires a source layout")?;
-        let mut path = String::new();
-        for access in accesses {
-            match access {
-                RegionParameterAccess::Field(name) => {
-                    if !path.is_empty() {
-                        path.push('.');
-                    }
-                    path.push_str(name);
-                }
-                RegionParameterAccess::Index(index) => {
-                    let i = literal_element_index(index)
-                        .ok_or("aggregate result array fields require a literal index")?;
-                    path.push_str(&format!("[{i}]"));
-                }
-            }
+        let (read, exit) =
+            resolve_region_result_read(self.retained_states, region, accesses, through_pointer)?;
+        let read = SyntaxTerm::ProgramExpression(read);
+        match exit {
+            None => self.lower_contract_expression_to_spec_one(&read, environment),
+            Some(selector) => self.lower_at_expression_to_spec(&selector, &read, environment),
         }
-        let field_of = |path: &str| {
-            if through_pointer {
-                layout.pointee_result_field(index, path)
-            } else {
-                layout.aggregate_result_field(index, path)
-            }
-        };
-        let (field, element) = match field_of(&path) {
-            Some(field) => (field, None),
-            None => {
-                let Some((last, _)) = accesses.split_last() else {
-                    unreachable!()
-                };
-                let RegionParameterAccess::Index(position) = last else {
-                    return Err(format!(
-                        "`{}.result` has no aggregate field `{path}`",
-                        diagnostics::describe_code_region_ref(region)
-                    ));
-                };
-                let position = literal_element_index(position)
-                    .ok_or("aggregate result array fields require a literal index")?;
-                let cut = path.rfind('[').expect("indexed path");
-                let field = field_of(&path[..cut])
-                    .ok_or_else(|| format!("aggregate result has no field `{}`", &path[..cut]))?;
-                (field, Some(position))
-            }
-        };
-        let (offset, value_type) = match element {
-            Some(position) => {
-                let (element, count) =
-                    super::resource_lowering::array_field_elements(field.program_type())
-                        .ok_or("result field is not an array")?;
-                if position >= count {
-                    return Err(format!("result array field has {count} elements"));
-                }
-                (
-                    field.offset_bytes() + position * element.byte_width(),
-                    element,
-                )
-            }
-            None => (field.offset_bytes(), field.program_type()),
-        };
-        if super::resource_lowering::array_field_elements(value_type).is_some() {
-            return Err("read an element of the aggregate result array field".into());
-        }
-        let pointer = retained_states
-            .region_result_value(region)?
-            .into_native_compat();
-        let read = SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
-            pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-                ProgramExpression::value(pointer),
-                offset,
-            )),
-            value_type,
-            volatile: false,
-            pointee_constant: false,
-            access_class: None,
-            source: Default::default(),
-        });
-        if through_pointer {
-            return self.lower_contract_expression_to_spec_one(&read, environment);
-        }
-        self.lower_at_expression_to_spec(
-            &ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                region: CodeRegionRef::Region(index),
-                kind: ProgramPointKind::Exit,
-            }),
-            &read,
-            environment,
-        )
     }
 
     /// `R.parameter(name)`: the object itself, as an aggregate local is, its
@@ -9328,92 +9229,11 @@ impl AnnotationLowerer<'_> {
         accesses: &[RegionParameterAccess<'_>],
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
-        let spelled = || {
-            format!(
-                "{}.parameter({name})",
-                diagnostics::describe_code_region_ref(region)
-            )
-        };
-        let retained_states = self.retained_states.ok_or_else(|| {
-            format!(
-                "`{}` names a call of a function body being executed",
-                spelled()
-            )
-        })?;
-        let (object, layout) = retained_states.region_parameter(region, name)?;
-        let layout = &layout;
-        let field_count = accesses
-            .iter()
-            .take_while(|access| matches!(access, RegionParameterAccess::Field(_)))
-            .count();
-        if field_count == 0 {
-            return Err(format!("read a field of `{}`", spelled()));
-        }
-        // Aggregate layouts flatten embedded records into dotted field paths.
-        // Keep that exact path when reading a copied parameter, just as a
-        // returned aggregate field does; a span's size is such a nested field.
-        let field_name = accesses[..field_count]
-            .iter()
-            .map(|access| match access {
-                RegionParameterAccess::Field(name) => *name,
-                _ => unreachable!(),
-            })
-            .collect::<Vec<_>>()
-            .join(".");
-        let rest = &accesses[field_count..];
-        let field = layout
-            .fields()
-            .iter()
-            .find(|field| {
-                field.name() == field_name
-                    || field.name().strip_prefix('_') == Some(field_name.as_str())
-            })
-            .ok_or_else(|| format!("`{}` has no field `{field_name}`", spelled()))?;
-        let (offset, value_type) = match rest {
-            [] => (field.offset_bytes(), field.program_type()),
-            [RegionParameterAccess::Index(index)] => {
-                let (element, length) =
-                    super::resource_lowering::array_field_elements(field.program_type())
-                        .ok_or_else(|| format!("`{}.{field_name}` is not an array", spelled()))?;
-                let position = literal_element_index(index).ok_or_else(|| {
-                    format!(
-                        "an element of `{}.{field_name}` is selected by a literal index",
-                        spelled()
-                    )
-                })?;
-                if position >= length {
-                    return Err(format!(
-                        "`{}.{field_name}` has {length} elements",
-                        spelled()
-                    ));
-                }
-                (
-                    field.offset_bytes() + position * element.byte_width(),
-                    element,
-                )
-            }
-            _ => {
-                return Err(format!(
-                    "`{}` is read one field, or one element of an array field, at a time",
-                    spelled()
-                ));
-            }
-        };
-        if super::resource_lowering::array_field_elements(value_type).is_some() {
-            return Err(format!("read an element of `{}.{field_name}`", spelled()));
-        }
-        let read = SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad {
-            pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
-                ProgramExpression::Variable(object),
-                offset,
-            )),
-            value_type,
-            volatile: false,
-            pointee_constant: false,
-            access_class: None,
-            source: Default::default(),
-        });
-        self.lower_contract_expression_to_spec_one(&read, environment)
+        let read = resolve_region_parameter_read(self.retained_states, region, name, accesses)?;
+        self.lower_contract_expression_to_spec_one(
+            &SyntaxTerm::ProgramExpression(read),
+            environment,
+        )
     }
 
     fn lower_at_expression_to_spec(
@@ -12104,4 +11924,228 @@ pub(super) fn exact_memory_read(
             "`exact` takes a memory read, such as `p[i]` or `h->next`; `{place}` is not one"
         )),
     }
+}
+
+/// A read of a field of a region's record result, with whether it reads
+/// through a pointer result: an aggregate result is read in its storage
+/// at the producer's exit; a pointer to a record is read through, here.
+/// Other pointer results keep their usual indexing, and with no
+/// execution there is none.
+#[allow(clippy::type_complexity)]
+pub(super) fn region_result_record_read<'t>(
+    retained_states: Option<&RecordedStates>,
+    expression: &'t SyntaxTerm,
+) -> Result<Option<(&'t CodeRegionRef, Vec<RegionParameterAccess<'t>>, bool)>, String> {
+    let Some((region, accesses)) = region_result_read(expression) else {
+        return Ok(None);
+    };
+    let Some(retained_states) = retained_states else {
+        return Ok(None);
+    };
+    let index = retained_states.result_region_index(region)?;
+    let layout = retained_states.source_layout.as_ref();
+    if layout.is_some_and(|layout| layout.is_aggregate_result(index)) {
+        return Ok(Some((region, accesses, false)));
+    }
+    if layout.is_some_and(|layout| layout.is_pointee_result(index))
+        && matches!(accesses.first(), Some(RegionParameterAccess::Field(_)))
+    {
+        return Ok(Some((region, accesses, true)));
+    }
+    Ok(None)
+}
+
+/// The typed load a region result read resolves to, and the producer's
+/// exit it is read at for an aggregate result; one through a pointer
+/// result is read in the state in scope.
+pub(super) fn resolve_region_result_read(
+    retained_states: Option<&RecordedStates>,
+    region: &CodeRegionRef,
+    accesses: &[RegionParameterAccess<'_>],
+    through_pointer: bool,
+) -> Result<(ProgramExpression, Option<ProgramPointSelector>), String> {
+    let retained_states =
+        retained_states.ok_or("aggregate result requires a function execution")?;
+    let index = retained_states.result_region_index(region)?;
+    let layout = retained_states
+        .source_layout
+        .as_ref()
+        .ok_or("aggregate result requires a source layout")?;
+    let mut path = String::new();
+    for access in accesses {
+        match access {
+            RegionParameterAccess::Field(name) => {
+                if !path.is_empty() {
+                    path.push('.');
+                }
+                path.push_str(name);
+            }
+            RegionParameterAccess::Index(index) => {
+                let i = literal_element_index(index)
+                    .ok_or("aggregate result array fields require a literal index")?;
+                path.push_str(&format!("[{i}]"));
+            }
+        }
+    }
+    let field_of = |path: &str| {
+        if through_pointer {
+            layout.pointee_result_field(index, path)
+        } else {
+            layout.aggregate_result_field(index, path)
+        }
+    };
+    let (field, element) = match field_of(&path) {
+        Some(field) => (field, None),
+        None => {
+            let Some((last, _)) = accesses.split_last() else {
+                unreachable!()
+            };
+            let RegionParameterAccess::Index(position) = last else {
+                return Err(format!(
+                    "`{}.result` has no aggregate field `{path}`",
+                    diagnostics::describe_code_region_ref(region)
+                ));
+            };
+            let position = literal_element_index(position)
+                .ok_or("aggregate result array fields require a literal index")?;
+            let cut = path.rfind('[').expect("indexed path");
+            let field = field_of(&path[..cut])
+                .ok_or_else(|| format!("aggregate result has no field `{}`", &path[..cut]))?;
+            (field, Some(position))
+        }
+    };
+    let (offset, value_type) = match element {
+        Some(position) => {
+            let (element, count) =
+                super::resource_lowering::array_field_elements(field.program_type())
+                    .ok_or("result field is not an array")?;
+            if position >= count {
+                return Err(format!("result array field has {count} elements"));
+            }
+            (
+                field.offset_bytes() + position * element.byte_width(),
+                element,
+            )
+        }
+        None => (field.offset_bytes(), field.program_type()),
+    };
+    if super::resource_lowering::array_field_elements(value_type).is_some() {
+        return Err("read an element of the aggregate result array field".into());
+    }
+    let pointer = retained_states
+        .region_result_value(region)?
+        .into_native_compat();
+    let read = ProgramExpression::TypedLoad {
+        pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
+            ProgramExpression::value(pointer),
+            offset,
+        )),
+        value_type,
+        volatile: false,
+        pointee_constant: false,
+        access_class: None,
+        source: Default::default(),
+    };
+    let exit = (!through_pointer).then(|| {
+        ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index),
+            kind: ProgramPointKind::Exit,
+        })
+    });
+    Ok((read, exit))
+}
+
+/// The typed load a read of a call's by-value aggregate parameter
+/// resolves to, read in the state in scope.
+pub(super) fn resolve_region_parameter_read(
+    retained_states: Option<&RecordedStates>,
+    region: &CodeRegionRef,
+    name: &str,
+    accesses: &[RegionParameterAccess<'_>],
+) -> Result<ProgramExpression, String> {
+    let spelled = || {
+        format!(
+            "{}.parameter({name})",
+            diagnostics::describe_code_region_ref(region)
+        )
+    };
+    let retained_states = retained_states.ok_or_else(|| {
+        format!(
+            "`{}` names a call of a function body being executed",
+            spelled()
+        )
+    })?;
+    let (object, layout) = retained_states.region_parameter(region, name)?;
+    let layout = &layout;
+    let field_count = accesses
+        .iter()
+        .take_while(|access| matches!(access, RegionParameterAccess::Field(_)))
+        .count();
+    if field_count == 0 {
+        return Err(format!("read a field of `{}`", spelled()));
+    }
+    // Aggregate layouts flatten embedded records into dotted field paths.
+    // Keep that exact path when reading a copied parameter, just as a
+    // returned aggregate field does; a span's size is such a nested field.
+    let field_name = accesses[..field_count]
+        .iter()
+        .map(|access| match access {
+            RegionParameterAccess::Field(name) => *name,
+            _ => unreachable!(),
+        })
+        .collect::<Vec<_>>()
+        .join(".");
+    let rest = &accesses[field_count..];
+    let field = layout
+        .fields()
+        .iter()
+        .find(|field| {
+            field.name() == field_name
+                || field.name().strip_prefix('_') == Some(field_name.as_str())
+        })
+        .ok_or_else(|| format!("`{}` has no field `{field_name}`", spelled()))?;
+    let (offset, value_type) = match rest {
+        [] => (field.offset_bytes(), field.program_type()),
+        [RegionParameterAccess::Index(index)] => {
+            let (element, length) =
+                super::resource_lowering::array_field_elements(field.program_type())
+                    .ok_or_else(|| format!("`{}.{field_name}` is not an array", spelled()))?;
+            let position = literal_element_index(index).ok_or_else(|| {
+                format!(
+                    "an element of `{}.{field_name}` is selected by a literal index",
+                    spelled()
+                )
+            })?;
+            if position >= length {
+                return Err(format!(
+                    "`{}.{field_name}` has {length} elements",
+                    spelled()
+                ));
+            }
+            (
+                field.offset_bytes() + position * element.byte_width(),
+                element,
+            )
+        }
+        _ => {
+            return Err(format!(
+                "`{}` is read one field, or one element of an array field, at a time",
+                spelled()
+            ));
+        }
+    };
+    if super::resource_lowering::array_field_elements(value_type).is_some() {
+        return Err(format!("read an element of `{}.{field_name}`", spelled()));
+    }
+    Ok(ProgramExpression::TypedLoad {
+        pointer: Box::new(crate::kernel::program_expression::pointer_offset_bytes(
+            ProgramExpression::Variable(object),
+            offset,
+        )),
+        value_type,
+        volatile: false,
+        pointee_constant: false,
+        access_class: None,
+        source: Default::default(),
+    })
 }
