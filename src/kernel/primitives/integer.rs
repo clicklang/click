@@ -1512,6 +1512,13 @@ impl SharedMachineIntegerTerm {
         }
     }
 
+    pub(crate) fn written_call_parts(&self) -> Option<(&str, &[WrittenWordSlot])> {
+        let WrittenWordSlot::Call(call) = self.written_call_slot()? else {
+            return None;
+        };
+        Some(call.parts())
+    }
+
     /// A stored Integer or a raising consumer needs the producer's declared
     /// address and written point. Numeric queries can keep the existing root.
     pub(crate) fn written_root(&self) -> Option<&KernelTerm> {

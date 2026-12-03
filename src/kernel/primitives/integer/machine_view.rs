@@ -764,6 +764,11 @@ impl<'a> MachineOperandView<'a> {
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     Some((name, MachineCallWords::Shared(arguments)))
                 }
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if let Some((name, slots)) = observation.written_call_parts() =>
+                {
+                    Some((name, MachineCallWords::Written(slots)))
+                }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_)
                 | KernelTermNode::ImportedScalar(_) => root

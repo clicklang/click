@@ -343,11 +343,6 @@ impl KernelTermNode {
     }
 
     pub(crate) fn written_word_slots(&self) -> Option<(&str, &[WrittenWordSlot])> {
-        if let Self::MachineObservationInput { observation, .. } = self
-            && let Some(WrittenWordSlot::Call(call)) = observation.written_call_slot()
-        {
-            return Some(call.parts());
-        }
         self.written_word_input()?.call()
     }
 }
