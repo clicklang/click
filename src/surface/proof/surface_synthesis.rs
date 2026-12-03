@@ -2242,35 +2242,36 @@ fn synthesize_named_range_loadable_segment(
             Some(state)
         };
     if let Some(byte_count) = bytes.word32_constant() {
-        let (named, width, start) =
-            named_range_bases(parameter_binding, named_pointer_state, state)
-                .into_iter()
-                .filter_map(|named| {
-                    if matches!(named.pointer.offset.view(), OffsetView::Constant(0))
-                        || byte_count % named.width != 0
-                    {
-                        return None;
-                    }
-                    let start =
-                        base.element_index_from_base_with_width(&named.pointer, named.width)?;
-                    let width = named.width;
-                    Some((named, width, start))
-                })
-                .find(|(_, _, start)| start.as_const().is_some_and(|start| start != 0))?;
-        let element_count = byte_count / width;
-        let end = OldMachineTerm::add(start.clone(), OldMachineTerm::constant(element_count));
-        let start = contract_expression_to_program_expression(&synthesize_surface_bitvector(
-            &start,
-            parameter_binding,
-            state,
-            bound_variables,
-        )?)?;
-        let end = contract_expression_to_program_expression(&synthesize_surface_bitvector(
-            &end,
-            parameter_binding,
-            state,
-            bound_variables,
-        )?)?;
+        let (named, start) = named_range_bases(parameter_binding, named_pointer_state, state)
+            .into_iter()
+            .find_map(|named| {
+                if matches!(named.pointer.offset.view(), OffsetView::Constant(0))
+                    || !byte_count.is_multiple_of(named.width)
+                {
+                    return None;
+                }
+                let start =
+                    base.shared_element_index_from_base_with_width(&named.pointer, named.width)?;
+                (start.operand_view().word32_constant()? != 0).then_some((named, start))
+            })?;
+        let format = MachineIntegerType::Int32;
+        let start_root = KernelTerm::retained_machine_operand(format, start.operand_view());
+        let length = KernelTerm::int32_literal(byte_count / named.width);
+        let operands = [start_root, length];
+        let sum = KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, operands.clone());
+        let end = crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
+            &sum, &operands,
+        )?;
+        let raise = |operand| {
+            contract_expression_to_program_expression(&raise_written_word(
+                operand,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?)
+        };
+        let start = raise(start.operand_view())?;
+        let end = raise(MachineOperandView::Shared(&end))?;
         return Some(SyntaxProposition::Loadable {
             segment: ContractSegment {
                 uninitialized: false,

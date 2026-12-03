@@ -1751,6 +1751,55 @@ fn non_external_named_range_still_uses_general_synthesis() {
 }
 
 #[test]
+fn named_range_raises_a_retained_compound_constant_as_its_written_start() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let origin = Address::new("shifted-range".into(), AddressOffset::constant(8));
+    let pointer = ProgramValue::typed_pointer(origin.clone(), ProgramType::UInt8Pointer);
+    let state = ExecutionState::new().with_local("p", pointer);
+    let word = MachineIntegerType::Int32;
+    let start = KernelTerm::machine_binary_shared(
+        word,
+        MachineBinaryOp::Add,
+        [KernelTerm::int32_literal(1), KernelTerm::int32_literal(2)],
+    );
+    let index = MachineOperandView::Shared(&start).retain(word);
+    let offset = AddressOffset::int32_scaled(index, 1);
+    let base = origin.with_offset(AddressOffset::raw_add(origin.offset.clone(), offset));
+    let width = OldMachineTerm::constant(2);
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let raised = synthesize_named_range_loadable_segment(
+        &base,
+        MachineOperandView::Old(&width),
+        ParameterBinding::default(),
+        &state,
+        &BTreeMap::new(),
+    )
+    .expect("named range from a closed compound start");
+    let SyntaxProposition::Loadable { segment } = &raised else {
+        panic!("loadable range");
+    };
+    let literal = |bits| ProgramExpression::value(int32(bits));
+    let add = |left, right| ProgramExpression::Add(Box::new(left), Box::new(right));
+    let written_start = add(literal(1), literal(2));
+    assert_eq!(segment.base, ProgramExpression::Variable("p".into()));
+    assert_eq!(segment.start, written_start);
+    assert_eq!(segment.end, add(written_start, literal(2)));
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    assert!(!start.has_cached_native_argument());
+    assert!(!start.has_cached_machine_leaf());
+    let lowered = relower_written_proposition(&raised, &state).expect("the raised range lowers");
+    let Proposition::MemoryLoadable { base, bytes, .. } = lowered else {
+        panic!("memory loadability");
+    };
+    assert_eq!(base.base, origin.base);
+    assert_eq!(base.offset.as_const(), Some(11));
+    assert_eq!(bytes.as_const(), Some(2));
+}
+
+#[test]
 fn strlen_quantified_element_range_requirement_round_trips() {
     let memory = SymbolicMemory::new().with_block("strlen:quantified-bytes", 16);
     let (parameters, arguments, state) = external_symbolic_element_context(memory.clone());
