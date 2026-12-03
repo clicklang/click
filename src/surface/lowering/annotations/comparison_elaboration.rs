@@ -3761,7 +3761,36 @@ impl Elaborator<'_> {
                 left: self.native_operand(left, typing)?,
                 right: self.native_operand(right, typing)?,
             }),
-            _ => self.user_predicate(name, arguments, typing),
+            // A call lowering refuses for its name or its number of
+            // arguments is refused with lowering's reason.
+            ("held", _) => Some(SurfaceProposition::Refused {
+                message: format!("held expects one mutex pointer, got {}", arguments.len()),
+            }),
+            ("little_endian", _) => Some(SurfaceProposition::Refused {
+                message: "little_endian expects no arguments".to_string(),
+            }),
+            ("same_allocation", _) => Some(SurfaceProposition::Refused {
+                message: format!(
+                    "same_allocation expects two pointer arguments, got {}",
+                    arguments.len()
+                ),
+            }),
+            _ => match self.definitions.predicates.get(name) {
+                None => Some(SurfaceProposition::Refused {
+                    message: format!("unknown predicate `{name}`"),
+                }),
+                Some(definition) if definition.parameters().len() != arguments.len() => {
+                    Some(SurfaceProposition::Refused {
+                        message: format!(
+                            "predicate `{}` expects {} argument(s), got {}",
+                            definition.name(),
+                            definition.parameters().len(),
+                            arguments.len()
+                        ),
+                    })
+                }
+                Some(_) => self.user_predicate(name, arguments, typing),
+            },
         }
     }
 
@@ -3770,7 +3799,7 @@ impl Elaborator<'_> {
     /// the parameter's own elements when its elements are of the other
     /// signedness, or a native value. A predicate with any other parameter
     /// is inlined by lowering, and stays `Untyped`, as does a call lowering
-    /// refuses: the wrong number of arguments, or incompatible elements.
+    /// refuses for incompatible elements.
     fn user_predicate(
         &self,
         name: &str,
