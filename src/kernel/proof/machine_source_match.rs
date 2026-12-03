@@ -3,7 +3,9 @@
 //! Opaque native leaves use the existing native equality rule, but their
 //! enclosing shared DAG is never exported. These keys are matching evidence,
 //! not new term identities: the original typed operands and states survive.
-use crate::kernel::execution_value::storage_keys::{AlgebraicStorageKey, algebraic_for_root};
+use crate::kernel::execution_value::storage_keys::{
+    AlgebraicStorageKey, ScalarStorageKey, algebraic_for_root,
+};
 use crate::kernel::program_point::ReadKey;
 use crate::kernel::*;
 use std::collections::HashMap;
@@ -24,6 +26,7 @@ enum Shape {
     Native(OldMachineTerm),
     Application(std::sync::Arc<PureApplicationIdentity>),
     WordCall(String, Vec<usize>),
+    WrittenWordCall(ScalarStorageKey),
     Binary(MachineIntegerType, MachineBinaryOp, [usize; 2]),
     Unary(MachineIntegerType, MachineUnaryOp, usize),
     Cast(
@@ -175,6 +178,11 @@ impl<'a> MachineSourceMatcher<'a> {
                     name.clone(),
                     arguments.iter().map(|arg| self.nodes[&arg.id()]).collect(),
                 ),
+                node @ KernelTermNode::WrittenMachine(_)
+                    if let Some((name, slots)) = node.written_word_slots() =>
+                {
+                    Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
+                }
                 KernelTermNode::IntegerAddress { .. } => {
                     Shape::Native(term.machine_conversion_leaf()?.clone())
                 }
@@ -326,6 +334,74 @@ mod tests {
             KernelTermExport::algebraic_export_count(),
             algebraic_exports
         );
+    }
+
+    #[test]
+    fn unsized_word_call_sources_match_without_building_written_output() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let name = "unsized_machine_source";
+        let variable = Variable(1_006_613);
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let cell = Address::symbolic(Variable(1_006_614));
+        let source = |name: &str, variable, read_cell: &Address, reverse: bool| {
+            let mut arguments = vec![
+                OldMachineTerm::var(variable),
+                OldMachineTerm::PureFunctionApplication {
+                    name: "inner".into(),
+                    arguments: vec![OldMachineTerm::read_named(
+                        point.clone(),
+                        read_cell.clone(),
+                        LoadKind::UInt16,
+                    )],
+                },
+            ];
+            if reverse {
+                arguments.reverse();
+            }
+            OldMachineTerm::PureFunctionApplication {
+                name: name.into(),
+                arguments,
+            }
+        };
+        let native = source(name, variable, &cell, false);
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&native));
+        for candidate in [
+            source(name, variable, &cell, false),
+            source("different_name", variable, &cell, false),
+            source(name, Variable(variable.0 + 1), &cell, false),
+            source(name, variable, &cell, true),
+            source(
+                name,
+                variable,
+                &Address::symbolic(Variable(1_006_615)),
+                false,
+            ),
+        ] {
+            let root = KernelTerm::written_machine_operand(format, &candidate);
+            assert!(!root.node().written_call_has_native_output());
+            assert_eq!(matcher.matches(format, &root), Some(candidate == native));
+            assert!(!root.node().written_call_has_native_output());
+            assert!(
+                !matcher.sources[&format]
+                    .node()
+                    .written_call_has_native_output()
+            );
+        }
+        let retained = &matcher.sources[&format];
+        let (_, slots) = MachineOperandView::Shared(retained).word_call().unwrap();
+        let (format, _, nested) = slots.nested_call(1).unwrap();
+        assert_eq!(format, None);
+        assert!(nested.argument(0).unwrap().1.reads_written_cell(
+            &point,
+            cell.shared(),
+            LoadKind::UInt16
+        ));
+        assert!(!retained.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine(retained).unwrap(), native);
     }
 
     #[test]
