@@ -4577,22 +4577,37 @@ pub(super) fn retained_program_truthiness_paths(
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<TruthinessPath> {
-    if let Some((
-        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-        operand @ MachineOperandView::Shared(root),
-    )) = value.machine()
-        && matches!(root.node(), KernelTermNode::Match(_))
-    {
-        // C's 32-bit truth test uses the signed word equality with zero.
-        let zero = OldMachineTerm::constant(0);
-        let is_zero = StoredConditionTerm::machine_compare_views(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [operand, MachineOperandView::Old(&zero)],
-        );
+    if let Some(is_zero) = retained_word_match_zero_test(&value) {
         return truthiness_from_zero(is_zero, facts, obligations, assumptions);
     }
     program_truthiness_paths(value.into_native(), facts, obligations, assumptions)
+}
+
+pub(super) fn retained_program_nonzero_test(value: &ExecutionValue) -> Option<StoredConditionTerm> {
+    if let Some(is_zero) = retained_word_match_zero_test(value) {
+        return Some(is_zero.negated());
+    }
+    StoredConditionTerm::nonzero_test(&value.clone().into_native())
+}
+
+fn retained_word_match_zero_test(value: &ExecutionValue) -> Option<StoredConditionTerm> {
+    let (
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        operand @ MachineOperandView::Shared(root),
+    ) = value.machine()?
+    else {
+        return None;
+    };
+    if !matches!(root.node(), KernelTermNode::Match(_)) {
+        return None;
+    }
+    // C's 32-bit truth test uses the signed word equality with zero.
+    let zero = OldMachineTerm::constant(0);
+    Some(StoredConditionTerm::machine_compare_views(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [operand, MachineOperandView::Old(&zero)],
+    ))
 }
 
 pub(in crate::kernel) fn program_truthiness_paths(
@@ -4927,13 +4942,13 @@ fn truthiness_from_zero(
     }
 }
 
-pub(in crate::kernel) fn program_truthiness_as_program_int32_paths(
-    value: ProgramValue,
+pub(super) fn retained_truthiness_as_program_int32_paths(
+    value: ExecutionValue,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    program_truthiness_paths(value, facts, obligations, assumptions)
+    retained_program_truthiness_paths(value, facts, obligations, assumptions)
         .into_iter()
         .map(|path| ExpressionPath {
             outcome: ExpressionOutcome::Value(int32(if path.is_true { 1 } else { 0 })),

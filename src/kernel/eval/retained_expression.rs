@@ -1057,7 +1057,7 @@ fn combine_int32_increments(operands: &[KernelTerm; 2]) -> Option<[KernelTerm; 2
 mod tests {
     use super::*;
     #[test]
-    fn symbolic_machine_match_reaches_both_ternary_paths_without_native_output() {
+    fn symbolic_machine_match_reaches_truthiness_paths_without_native_output() {
         use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
 
         for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
@@ -1079,8 +1079,9 @@ mod tests {
             )
             .unwrap()
             .into_term();
+            let condition = Box::new(ProgramExpression::value(ExecutionValue::Shared(matched)));
             let expression = ProgramExpression::Ternary {
-                condition: Box::new(ProgramExpression::value(ExecutionValue::Shared(matched))),
+                condition: condition.clone(),
                 then_branch: Box::new(ProgramExpression::value(crate::kernel::int32(5))),
                 else_branch: Box::new(ProgramExpression::value(crate::kernel::int32(8))),
             };
@@ -1094,6 +1095,36 @@ mod tests {
                 };
                 assert_eq!(value.machine().unwrap().1.word32_constant(), Some(expected));
                 assert!(!path.facts.is_empty());
+            }
+            let constant = |bits| Box::new(ProgramExpression::value(crate::kernel::int32(bits)));
+            let connectives = [
+                ProgramExpression::Not(condition.clone()),
+                ProgramExpression::And(condition.clone(), constant(1)),
+                ProgramExpression::And(constant(1), condition.clone()),
+                ProgramExpression::Or(condition.clone(), constant(0)),
+                ProgramExpression::Or(constant(0), condition),
+            ];
+            for expression in &connectives {
+                let mut results: Vec<_> = evaluate(expression)
+                    .into_iter()
+                    .map(|path| {
+                        let ExpressionOutcome::Value(value) = path.outcome else {
+                            panic!("connective result");
+                        };
+                        value.machine().unwrap().1.word32_constant().unwrap()
+                    })
+                    .collect();
+                results.sort_unstable();
+                assert_eq!(results, [0, 1]);
+            }
+            let _scope = super::super::ConditionValueScope::enter();
+            for expression in &connectives {
+                let paths = evaluate(expression);
+                assert!(matches!(
+                    paths.as_slice(),
+                    [ExecutionValuePath { outcome: ExpressionOutcome::Value(value), .. }]
+                        if value.machine().unwrap().1.boolean_conversion().is_some()
+                ));
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
