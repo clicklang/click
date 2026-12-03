@@ -1285,8 +1285,6 @@ pub(in crate::kernel) fn stored_machine_spelling(
     operator: IntegerComparisonOperator,
     operands: [&KernelTerm; 2],
 ) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
-    use crate::kernel::{KernelTermImport, StoredConditionTerm};
-
     match operands.map(KernelTerm::node) {
         [
             KernelTermNode::MachineObservation { .. },
@@ -1303,41 +1301,27 @@ pub(in crate::kernel) fn stored_machine_spelling(
         _ => return None,
     }
     let (relation, left, right) = order_integer_operands(operator, operands, true);
-    let (native, truth) = structural_native_comparison_from_operands(
+    let view = structural_native_comparison_from_operands(
         relation,
         left.integer_native_compat()?,
         right.integer_native_compat()?,
-    )?
-    .boxed_condition()?;
-    if native.producer_view().constant().is_some() {
+    )?;
+    let comparison = match relation {
+        Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
+        Relation::Less => CompareRelation::LessThan,
+        Relation::LessEqual => CompareRelation::LessEqual,
+    };
+    let condition = StoredConditionTerm::machine_compare_views(
+        view.format,
+        comparison,
+        view.operands
+            .each_ref()
+            .map(ComparisonOperand::operand_view),
+    );
+    if condition.producer_view().constant().is_some() {
         return None;
     }
-    if let Some((format, relation, [written_left, written_right])) =
-        native.written_comparison_operands()
-    {
-        // Canonical comparison construction preserves a variable observation
-        // and converts a literal to the selected machine format. More complex
-        // operands can be rewritten and must come from the canonical output.
-        let operand = |root: &KernelTerm, written: &OldMachineTerm| match root.node() {
-            KernelTermNode::MachineObservation { operand, .. }
-                if matches!(operand.node(), KernelTermNode::Variable(_)) =>
-            {
-                Some(operand.with_machine_observation_type(format))
-            }
-            KernelTermNode::IntegerLiteral(_) => {
-                Some(KernelTermImport::for_exact_field_inputs().machine(format, written))
-            }
-            _ => None,
-        };
-        if let (Some(a), Some(b)) = (operand(left, written_left), operand(right, written_right)) {
-            let root = KernelTerm::boolean_comparison_raw(format, relation, [a, b]);
-            return Some((
-                StoredConditionTerm::from_root(root).expect("machine comparison"),
-                truth,
-            ));
-        }
-    }
-    Some((native, truth))
+    Some((condition, relation != Relation::NotEqual))
 }
 
 pub(crate) fn structural_native_comparison_view(
@@ -2083,5 +2067,114 @@ mod borrowed_comparison_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod stored_spelling_tests {
+    use super::*;
+    use crate::kernel::{
+        KernelFold, KernelFoldIndex, KernelTermImport, KernelType, MachineBinaryOp, ProgramType,
+        Variable, VerificationSession,
+    };
+
+    #[test]
+    fn stored_machine_spelling_retains_a_fold_under_arithmetic() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let accumulator = Variable(1_021_801);
+        let item = Variable(1_021_802);
+        let variable = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), id);
+        let seed = variable(Variable(1_021_803));
+        let body = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [variable(accumulator), variable(item)],
+        );
+        let children = [
+            KernelTerm::int32_literal(1),
+            KernelTerm::int32_literal(2),
+            seed,
+            body,
+        ];
+        let fold = KernelFold::new(KernelFoldIndex::Int32, accumulator, item, children.clone())
+            .unwrap()
+            .into_term();
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [fold.clone(), KernelTerm::int32_literal(1)],
+        );
+        let observation = SharedMachineIntegerTerm::from_shared(format, sum.clone()).unwrap();
+        let integer = SharedIntegerTerm::from(IntegerTerm::Machine(observation));
+        let bound = KernelTerm::integer_literal(9.into());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        for (operator, expected_relation, expected_truth, fold_side) in [
+            (
+                IntegerComparisonOperator::Equal,
+                CompareRelation::Equal,
+                true,
+                0,
+            ),
+            (
+                IntegerComparisonOperator::NotEqual,
+                CompareRelation::Equal,
+                false,
+                0,
+            ),
+            (
+                IntegerComparisonOperator::GreaterThan,
+                CompareRelation::LessThan,
+                true,
+                1,
+            ),
+        ] {
+            let (condition, truth) =
+                stored_machine_spelling(operator, [integer.root(), &bound]).unwrap();
+            let KernelTermNode::BoolCompare {
+                format: written_format,
+                relation,
+                arguments,
+            } = condition.root().unwrap().node()
+            else {
+                panic!("expected a written machine comparison");
+            };
+            assert_eq!(
+                (*written_format, *relation, truth),
+                (format, expected_relation, expected_truth)
+            );
+            assert_eq!(arguments[fold_side], sum);
+            assert_eq!(
+                MachineOperandView::Shared(&arguments[1 - fold_side]).written_word32(),
+                Some(9)
+            );
+            let KernelTermNode::Fold(retained) = arguments[fold_side].children()[0].node() else {
+                panic!("expected the original fold");
+            };
+            assert_eq!((retained.accumulator, retained.item), (accumulator, item));
+            assert_eq!(retained.arguments, children);
+        }
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
+    }
+
+    #[test]
+    fn stored_machine_spelling_still_declines_a_decided_unsigned_bound() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let word = KernelTerm::variable(
+            KernelType::Program(ProgramType::UInt64),
+            Variable(1_021_804),
+        );
+        let observation = SharedMachineIntegerTerm::from_shared(format, word).unwrap();
+        let integer =
+            KernelTermImport::default().integer(&IntegerTerm::Machine(observation).into());
+        let zero = KernelTerm::integer_literal(0.into());
+        assert!(
+            stored_machine_spelling(IntegerComparisonOperator::LessEqual, [&zero, &integer])
+                .is_none()
+        );
     }
 }
