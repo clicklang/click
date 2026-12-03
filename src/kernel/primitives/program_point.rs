@@ -1993,7 +1993,10 @@ impl ProgramPoint {
     /// The key of the read this point names. Every read is named by a
     /// version, selected when its term is built.
     pub(in crate::kernel) fn read_key(&self) -> ReadKey {
-        self.read_key_at(self.read_version_id().expect("a read is named by a version"))
+        self.read_key_at(
+            self.read_version_id()
+                .expect("a read is named by a version"),
+        )
     }
 
     /// A retained read can be raised back into a proof with its producer's
@@ -2018,7 +2021,10 @@ impl ProgramPoint {
     }
 
     pub(in crate::kernel) fn observation_key(&self) -> ReadKey {
-        self.read_key_at(self.id().expect("an observation is made at a point on a path"))
+        self.read_key_at(
+            self.id()
+                .expect("an observation is made at a point on a path"),
+        )
     }
 
     /// The read can be identified by the point alone, including through a

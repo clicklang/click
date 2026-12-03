@@ -550,7 +550,14 @@ mod tests {
             for_operand(MachineOperandView::Old(&read)).unwrap().bytes,
             8
         );
-        assert!(existing(&memory, &pointer, LoadKind::Int32).is_none());
+        assert!(
+            existing_at(
+                &MachineOperandView::Old(&read).read_point().unwrap().0,
+                &pointer,
+                LoadKind::Int32
+            )
+            .is_none()
+        );
         let live = intern_memory(memory.memory().clone().store(
             pointer.offset_by_bytes(16),
             ProgramValue::Int32(1u32.into()),
