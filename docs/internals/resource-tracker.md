@@ -359,10 +359,9 @@ corridor itself — a block's answer is shared across paths — so the refusal f
 a whole-array fact says what is missing instead of naming a repair the walk
 would never consult.
 
-The cell walk is also asked a second question by memory-load reasoning — "are
-these two loads equal" — and that caller keeps the whole path as retained
-evidence. Both questions read the same edges under the same rules, which is
-why the walk lives in `src/kernel/resource_tracker/cell_source.rs`.
+Memory-load reasoning does not ask the cell walk whether two loads are equal:
+it compares the reads' versions in the touch index (see "And the touch index
+has to agree"). The walk lives in `src/kernel/resource_tracker/cell_source.rs`.
 
 ## What the user sees
 
