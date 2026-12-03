@@ -240,6 +240,9 @@ pub(crate) use contracts::{
     memory_range_span_guard_spellings, memory_range_span_guards, scaled_span_element_width,
     stated_loadable_span_guard_spellings, stated_loadable_span_guards, wide_loadable_element_count,
 };
+pub(in crate::kernel) use contracts::{
+    memory_range_byte_count_span_views, memory_range_element_count_guard_views,
+};
 mod integer;
 pub(in crate::kernel) use integer::ApplicationSlot;
 pub(crate) use integer::clear_machine_observation_memo;
