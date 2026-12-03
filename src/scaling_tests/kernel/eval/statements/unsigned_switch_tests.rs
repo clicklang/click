@@ -138,6 +138,63 @@ fn switch_match_reaches_case_comparison_without_export() {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
 
+            // A separately supplied written guard can decide or warm the same
+            // case without ever asking the query to build its written operands.
+            let label = 7u32;
+            let query = selected.case_condition(label);
+            let mut written_body = OldMachineTerm::var(Variable(996_015));
+            for _ in 0..depth {
+                written_body =
+                    OldMachineTerm::written_unary(format, MachineUnaryOp::BitwiseNot, written_body);
+            }
+            let native = OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+                arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: BindingNames::default(),
+                    body: written_body,
+                }],
+            };
+            let written = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [
+                    KernelTerm::written_machine_operand(format, &native),
+                    KernelTerm::written_machine_literal(format, u128::from(label)),
+                ],
+            ))
+            .unwrap();
+            assert_ne!(query.root(), written.root());
+            let written_key = crate::kernel::assumptions::condition_match_key(&written).unwrap();
+            let before = KernelMatch::scalar_output_count();
+            assert!(crate::kernel::assumptions::condition_match_key(&query) == Some(written_key));
+            assert_eq!(KernelMatch::scalar_output_count(), before);
+            for expected in [true, false] {
+                let context =
+                    PureFactContext::new().assume_condition_field(written.clone(), expected);
+                let before = KernelMatch::scalar_output_count();
+                let exports = KernelTermExport::machine_export_count();
+                assert_eq!(
+                    context.decide_boolean_operand(query.producer_view()),
+                    Some(expected)
+                );
+                assert_eq!(KernelMatch::scalar_output_count(), before);
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(query.root().unwrap().cached_predicate_operands().is_none());
+            }
+            assert_eq!(
+                assumptions.decide_boolean_operand(written.producer_view()),
+                None
+            );
+            let before = KernelMatch::scalar_output_count();
+            assert_eq!(
+                assumptions.decide_boolean_operand(query.producer_view()),
+                None
+            );
+            assert_eq!(KernelMatch::scalar_output_count(), before);
+            assert!(query.root().unwrap().cached_predicate_operands().is_none());
+
             let statement = crate::kernel::program_switch(
                 expression,
                 vec![returning_case(Some(u32::MAX), 1), returning_case(None, 0)],

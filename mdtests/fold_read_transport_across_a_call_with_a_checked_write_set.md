@@ -4,8 +4,8 @@
 `i <= n` that range is well formed and starts exactly where `zeros(v, 0, i)`
 ends, so the application survives the call. The proof applies
 `separate_adjacent_ranges`, restricts separation to the
-call's recorded footprint and each selected cell, then uses `preserve` and
-an ordinary induction lemma for the fold.
+call's recorded footprint and each selected cell, then uses `preserve` to equate each entry
+read with its current value. An induction lemma lifts those equalities to the fold.
 
 ```c filename=fold_read_transport_across_a_call_with_a_checked_write_set.c
 void fill(int32 *v, int32 lo, int32 n) {
@@ -48,7 +48,7 @@ void caller(int32 *v, int32 i, int32 n) {
     have to_integer(n - i) <= 1073741823 by { close(); }
     step();
     have zeros(v, 0, i) == zeros(at(entry, v), 0, i) by {
-        have forall (k: int32) { 0 <= k and k < i implies v[k] == at(entry, v[k]) } by {
+        have forall (k: int32) { 0 <= k and k < i implies at(entry, v[k]) == v[k] } by {
             intro() {
                 intro() {
                     have separate(memory(v[0..i]), memory(v[i..n])) by {
@@ -78,7 +78,7 @@ void caller(int32 *v, int32 i, int32 n) {
         }
         have viewable(v[0..i]) by { observe(v[0..i]); close(); }
         have i <= 1073741823 by { close(); }
-        apply(same_zeros(v, at(entry, v), 0, i, i));
+        apply(same_zeros(at(entry, v), v, 0, i, i));
         close();
     }
 }

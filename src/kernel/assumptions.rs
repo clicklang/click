@@ -801,11 +801,11 @@ fn machine_comparison_match_key(
     if format.format().bits() > 32 {
         return None;
     }
+    if format.format().bits() == 32 {
+        return Some(word_comparison_match_key_views(format, relation, operands));
+    }
     let written = operands.map(MachineOperandView::written_predicate_operand);
     let [left, right] = written.each_ref().map(|operand| operand.as_ref());
-    if format.format().bits() == 32 {
-        return Some(word_comparison_match_key(format, relation, left, right));
-    }
     // Narrow comparisons and the signed order of their widened operands
     // use the same bucket (K8). Apply the written widening constructor so
     // a folded result has no word comparison key.
@@ -843,23 +843,43 @@ fn word_comparison_match_key(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> crate::kernel::primitives::ConditionMatchKey {
+    word_comparison_match_key_views(format, relation, [left, right].map(MachineOperandView::Old))
+}
+
+fn word_comparison_match_key_views(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> crate::kernel::primitives::ConditionMatchKey {
     use crate::kernel::primitives::ConditionMatchKey;
-    let canonical = crate::kernel::eval::canonical_term;
-    let (strict, lower, upper) = match relation {
-        CompareRelation::LessThan => (true, left, right),
-        CompareRelation::LessEqual => (false, left, right),
-        CompareRelation::GreaterThan => (true, right, left),
-        CompareRelation::GreaterEqual => (false, right, left),
+    let equality = relation == CompareRelation::Equal;
+    let [left, right] = operands.map(|operand| {
+        // Canonicalization leaves a machine match intact. Its retained storage
+        // key already names the same scrutinee, bindings, and written bodies.
+        if let MachineOperandView::Shared(root) = operand
+            && matches!(root.node(), KernelTermNode::Match(_))
+        {
+            return NumericWordKey::Compound(root.scalar_storage_key());
+        }
+        let word = operand.written_predicate_operand();
+        if equality {
+            let canonical = crate::kernel::eval::canonical_term(word.sign_cast32_bits());
+            condition_side_word_key(&canonical.constant_word32())
+        } else {
+            condition_side_word_key(&crate::kernel::eval::canonical_term(&word))
+        }
+    });
+    let (strict, sides) = match relation {
+        CompareRelation::LessThan => (true, [left, right]),
+        CompareRelation::LessEqual => (false, [left, right]),
+        CompareRelation::GreaterThan => (true, [right, left]),
+        CompareRelation::GreaterEqual => (false, [right, left]),
         CompareRelation::Equal => {
-            // A 32-bit equality compares bits through either signedness (K6).
-            let mut sides = [left, right].map(|operand| {
-                condition_side_word_key(&canonical(operand.sign_cast32_bits()).constant_word32())
-            });
+            let mut sides = [left, right];
             sides.sort();
             return ConditionMatchKey::Equal(sides);
         }
     };
-    let sides = [lower, upper].map(|operand| condition_side_word_key(&canonical(operand)));
     if format == MachineIntegerType::UInt32 {
         ConditionMatchKey::UnsignedOrder(strict, sides)
     } else {
@@ -1751,16 +1771,25 @@ enum ComparisonDecisionOperand {
 }
 
 impl ConditionDecisionKey {
+    #[cfg(test)]
     fn from_written_comparison(
         format: MachineIntegerType,
         relation: CompareRelation,
         operands: [&OldMachineTerm; 2],
     ) -> Self {
+        Self::from_comparison(format, relation, operands.map(MachineOperandView::Old))
+    }
+
+    fn from_comparison(
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Self {
         use crate::kernel::machine_integer::comparison::{FactOperand, fact_operand_identity_with};
         let (format, operands) = fact_operand_identity_with(
             format,
             relation,
-            operands.map(MachineOperandView::Old),
+            operands,
             MachineOperandView::written_word32,
         );
         let operands = operands.map(|operand| match operand {
@@ -1768,8 +1797,12 @@ impl ConditionDecisionKey {
                 ComparisonDecisionOperand::Term(NumericWordKey::written(word))
             }
             FactOperand::Value(value) => ComparisonDecisionOperand::Value(value),
-            FactOperand::Term(MachineOperandView::Shared(_)) => {
-                unreachable!("written comparison has written operands")
+            FactOperand::Term(operand @ MachineOperandView::Shared(_)) => {
+                let key = operand.written_scalar_key();
+                ComparisonDecisionOperand::Term(match key.atom() {
+                    Some(atom) => NumericWordKey::Atom(atom.clone()),
+                    None => NumericWordKey::Compound(key),
+                })
             }
         });
         Self::Comparison(format, relation, std::sync::Arc::new(operands))
