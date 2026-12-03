@@ -352,6 +352,7 @@ fn normalize_sum(operator: MachineBinaryOp, left: &KernelTerm, right: &KernelTer
     let zero = std::cell::LazyCell::new(|| KernelTerm::int32_literal(0));
     let (mut left, mut right) = (left, right);
     loop {
+        crate::instrumentation::record_deterministic_work(1);
         let (a, b) = (word32_literal(left), word32_literal(right));
         if let (Some((_, a)), Some((_, b))) = (a, b) {
             return KernelTerm::int32_literal(a.wrapping_sub(b));
