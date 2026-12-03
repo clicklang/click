@@ -188,8 +188,60 @@ pub(crate) fn missing_enumerated_obligation<'a>(
         }
         // An undecided guard leaves the entire implication to prove.
         Proposition::Implies(..) => Some(instance),
+        _ if mirrored_equality_leaf(instance).is_some_and(|mirror| facts.contains(&mirror)) => None,
         _ => (!normalizes_context_free_leaf(instance)).then_some(instance),
     }
+}
+
+/// Form the one alternate fact key for a positive equality leaf. Swap its
+/// retained operands so the comparison keeps its exact type and program points.
+fn mirrored_equality_leaf(leaf: &Proposition) -> Option<Proposition> {
+    if let Proposition::Equal(left, right) = leaf {
+        return Some(Proposition::Equal(right.clone(), left.clone()));
+    }
+    let Proposition::ConditionIs(condition, true) = leaf else {
+        return None;
+    };
+    let mirror = match condition.root()?.node() {
+        KernelTermNode::BoolCompare {
+            format,
+            relation: CompareRelation::Equal,
+            arguments: [a, b],
+        } => KernelTerm::boolean_comparison_raw(
+            *format,
+            CompareRelation::Equal,
+            [b.clone(), a.clone()],
+        ),
+        KernelTermNode::IntegerCompare {
+            operator: IntegerComparisonOperator::Equal,
+            arguments: [a, b],
+        } => {
+            KernelTerm::integer_comparison(IntegerComparisonOperator::Equal, [b.clone(), a.clone()])
+                .ok()?
+        }
+        KernelTermNode::FloatCompare {
+            format,
+            operator: ComparisonOperator::Equal,
+            arguments: [a, b],
+        } => KernelTerm::float_compare(*format, ComparisonOperator::Equal, [b.clone(), a.clone()])
+            .ok()?,
+        KernelTermNode::BoolEqual { arguments: [a, b] } => {
+            KernelTerm::boolean_equal_raw([b.clone(), a.clone()])
+        }
+        KernelTermNode::AlgebraicEqual { arguments: [a, b] } => {
+            KernelTerm::algebraic_equal_raw([b.clone(), a.clone()])
+        }
+        _ => {
+            return Some(Proposition::condition_is(
+                condition.mirrored_pointer_equality()?,
+                true,
+            ));
+        }
+    };
+    Some(Proposition::condition_is(
+        StoredConditionTerm::from_root(mirror)?,
+        true,
+    ))
 }
 
 /// Whether an instance guard folds to true with no ambient fact and no
