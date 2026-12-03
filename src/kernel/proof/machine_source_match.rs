@@ -519,12 +519,33 @@ mod tests {
         };
         let retained_float =
             KernelTermImport::for_exact_field_inputs().float(KernelFloatType::Float32, &float);
-        let number: SharedIntegerTerm = IntegerTerm::constant_i64(11).into();
-        let typed = KernelTerm::checked_call(
-            KernelType::Program(format.program_type()),
-            "with_guard".into(),
-            vec![stored, retained_float.clone(), number.root().clone()],
+        let source_application = SharedPureApplication::intern(
+            "written_float_argument".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::Float32(
+                float.clone(),
+            ))],
         );
+        let exports = KernelTermExport::machine_export_count();
+        let arms = KernelMatch::scalar_output_count();
+        let selected = KernelTermImport::for_exact_field_inputs()
+            .boolean_call(&source_application)
+            .children()[0]
+            .clone();
+        assert_eq!(selected.ty(), &KernelType::Program(ProgramType::Float32));
+        assert_eq!(
+            selected
+                .written_scalar_slot()
+                .and_then(crate::kernel::RetainedProgramValue::root),
+            Some(&retained_float),
+        );
+        let number: SharedIntegerTerm = IntegerTerm::constant_i64(11).into();
+        let typed = [retained_float.clone(), selected].map(|argument| {
+            KernelTerm::checked_call(
+                KernelType::Program(format.program_type()),
+                "with_guard".into(),
+                vec![stored.clone(), argument, number.root().clone()],
+            )
+        });
         let written = |to| OldMachineTerm::ClickFunctionApplication {
             name: "with_guard".into(),
             arguments: vec![
@@ -536,15 +557,16 @@ mod tests {
                 PureFunctionArgument::Integer(number.clone()),
             ],
         };
-        let exports = KernelTermExport::machine_export_count();
-        let arms = KernelMatch::scalar_output_count();
         for (carrier, matches) in [
             (MachineIntegerType::UInt8, true),
             (MachineIntegerType::UInt32, false),
         ] {
             let source = written(carrier);
             let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&source));
-            assert_eq!(matcher.matches(format, &typed), Some(matches));
+            for typed in &typed {
+                assert_eq!(matcher.matches(format, typed), Some(matches));
+                assert!(!typed.has_cached_machine_leaf());
+            }
             let Some(WrittenWordSlot::MixedCall(call)) =
                 matcher.sources[&format].node().written_word_slot()
             else {
@@ -552,8 +574,9 @@ mod tests {
             };
             assert!(!call.has_native_output());
         }
-        assert!(!typed.has_cached_machine_leaf());
         assert!(!retained_float.has_cached_native_argument());
+        assert!(!source_application.has_written_scalar_argument_output(0));
+        assert!(!source_application.has_native_call_output());
         assert!(!guard.has_written_scalar_argument_output(0));
         assert!(!guard.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);

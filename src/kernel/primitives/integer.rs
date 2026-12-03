@@ -214,26 +214,28 @@ enum PureApplicationArgumentKey {
 
 impl PureApplicationArgumentKey {
     fn from_written_slot(slot: &ApplicationSlot) -> Self {
-        if let Some(producer) = slot.scalar_producer() {
-            use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
+        slot.scalar_producer()
+            .and_then(Self::from_scalar_producer)
+            .unwrap_or_else(|| Self::from_descriptor(slot.written()))
+    }
 
-            let ty = producer.program_type();
-            if producer.is_pointer_integer() {
-                return Self::Descriptor(ArgumentKey::Program(producer.storage_key().clone()));
-            }
-            if KernelFloatType::from_program_type(ty).is_some()
-                && let ProgramStorageKey::Scalar(_, key) = producer.storage_key()
-            {
-                return Self::Float(ty, key.clone());
-            }
-            if let Some(format) = MachineIntegerType::from_program_type(ty)
-                && let Some(root) = producer.producer_root()
-                && let Some(identity) = SharedMachineIntegerTerm::observe_shared(format, root)
-            {
-                return Self::Machine(identity);
-            }
+    fn from_scalar_producer(producer: &crate::kernel::RetainedProgramValue) -> Option<Self> {
+        use crate::kernel::execution_value::storage_keys::ProgramStorageKey;
+
+        let ty = producer.program_type();
+        if producer.is_pointer_integer() {
+            return Some(Self::Descriptor(ArgumentKey::Program(
+                producer.storage_key().clone(),
+            )));
         }
-        Self::from_descriptor(slot.written())
+        if KernelFloatType::from_program_type(ty).is_some()
+            && let ProgramStorageKey::Scalar(_, key) = producer.storage_key()
+        {
+            return Some(Self::Float(ty, key.clone()));
+        }
+        let format = MachineIntegerType::from_program_type(ty)?;
+        SharedMachineIntegerTerm::observe_shared(format, producer.producer_root()?)
+            .map(Self::Machine)
     }
 
     fn from_descriptor(argument: &PureFunctionArgument) -> Self {
@@ -501,6 +503,12 @@ impl SharedPureApplication {
         let keys = arguments
             .iter()
             .map(|argument| {
+                if let Some(key) = argument
+                    .written_scalar_slot()
+                    .and_then(PureApplicationArgumentKey::from_scalar_producer)
+                {
+                    return Some(key);
+                }
                 if let Some(descriptor) = argument.written_argument() {
                     return Some(PureApplicationArgumentKey::from_descriptor(descriptor));
                 }
