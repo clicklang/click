@@ -43,7 +43,7 @@ const QUARANTINED: &[(&str, &str)] = &[
     ),
     (
         "aggregate_parameter_pointee_expires.md",
-        "point-named reads: the pointer-field read crosses the local lifetime end before the proof reaches the pointee release diagnostic",
+        "point-named reads: the pointer-field diagnostic starts at an intermediate read and reports the local lifetime end; the fixture expects a comparison with function entry",
     ),
     (
         "aggregate_parameter_pointee_resource.md",
