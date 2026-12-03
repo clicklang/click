@@ -336,6 +336,9 @@ impl KernelTermNode {
 
     #[cfg(test)]
     pub(crate) fn written_call_has_native_output(&self) -> bool {
+        if let Self::MachineObservationInput { observation, .. } = self {
+            return matches!(observation.written_call_slot(), Some(WrittenWordSlot::Call(call)) if call.native.get().is_some());
+        }
         matches!(self.written_word_input(), Some(WrittenWordInput::Call(call)) if call.native.get().is_some())
     }
 

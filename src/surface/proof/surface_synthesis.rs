@@ -5243,6 +5243,13 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 )?
+            } else if observation.written_call_parts().is_some() {
+                raise_machine_word_call(
+                    MachineOperandView::Shared(term),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
             } else {
                 synthesize_surface_bitvector(
                     observation.value(),

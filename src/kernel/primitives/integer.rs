@@ -1500,6 +1500,25 @@ impl SharedMachineIntegerTerm {
         }
     }
 
+    pub(super) fn written_call_slot(&self) -> Option<&WrittenWordSlot> {
+        match &self.0.operand {
+            MachineIntegerOperand::Written(value)
+            | MachineIntegerOperand::ExactWritten { value, .. }
+                if matches!(value.as_ref(), WrittenWordSlot::Call(_)) =>
+            {
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn written_call_parts(&self) -> Option<(&str, &[WrittenWordSlot])> {
+        let WrittenWordSlot::Call(call) = self.written_call_slot()? else {
+            return None;
+        };
+        Some(call.parts())
+    }
+
     /// A stored Integer or a raising consumer needs the producer's declared
     /// address and written point. Numeric queries can keep the existing root.
     pub(crate) fn written_root(&self) -> Option<&KernelTerm> {
@@ -1623,7 +1642,10 @@ impl SharedMachineIntegerTerm {
     }
 
     pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
-        if self.has_written_address() || self.captured_machine_application().is_some() {
+        if self.has_written_address()
+            || self.captured_machine_application().is_some()
+            || self.written_call_slot().is_some()
+        {
             return None;
         }
         // This check only needs the written destination and the literal
@@ -1648,7 +1670,10 @@ impl SharedMachineIntegerTerm {
     /// through this. Computed once per interned observation: a bounded walk
     /// through at most three conversions, one interning of the operand.
     pub fn value_reading(&self) -> Option<&IntegerTerm> {
-        if self.has_written_address() || self.captured_machine_application().is_some() {
+        if self.has_written_address()
+            || self.captured_machine_application().is_some()
+            || self.written_call_slot().is_some()
+        {
             return None;
         }
         // Reading work is session-local even when the interned observation's
@@ -3400,6 +3425,18 @@ mod tests {
         let observed_call = observation.captured_machine_application().unwrap();
         assert_eq!(observed_call.name(), call.name());
         assert_eq!(observed_call.argument(1), argument);
+        let observed_call = observed_call.clone();
+        let integer: SharedIntegerTerm = IntegerTerm::Machine(observation).into();
+        let observed_root = &integer.root().children()[0];
+        let operand = MachineOperandView::Shared(observed_root);
+        assert!(operand.written_leaf().is_none());
+        assert!(operand.word_call().is_none());
+        assert!(operand.conditional_view().is_none());
+        assert!(operand.integer_address_parts().is_none());
+        assert!(operand.counted_application().is_none());
+        assert!(operand.written_read_point().is_none());
+        assert!(operand.read_point().is_none());
+        assert!(observed_root.machine_literal().is_none());
         assert!(!observed_call.has_native_call_output());
     }
 
