@@ -526,8 +526,14 @@ pub(in crate::surface) fn initial_call_state(
 
     // Install ordinary function storage before adding symbolic loadable
     // cells. Otherwise a loadable clause can create a block first and leave
-    // entry initialization unable to install its stable typed cells.
-    let initial = ExecutionState::new().with_population_creation_tracking();
+    // entry initialization unable to install its stable typed cells. The
+    // setup starts a path, so reads made while it builds the entry state
+    // (input objects copied from by-value arguments) are named at points
+    // rather than by a bare memory.
+    let initial = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(
+        &crate::kernel::SymbolicMemory::new(),
+    ))
+    .with_population_creation_tracking();
     let mut state = crate::kernel::initialize_program_function_globals(&initial, function);
     if function.contract_interface().aggregate_return_mode()
         == crate::kernel::AggregateReturnMode::Construction
