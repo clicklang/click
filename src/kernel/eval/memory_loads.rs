@@ -3122,8 +3122,22 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
     // whole cell, never a word of it.
     if kind == LoadKind::SliceCount {
         let load = pointer.load();
-        let count = stored_slice_at(load.point(), load.cell())?.slice_length()?;
-        let (_, operand) = count.written_machine()?;
+        let stored = stored_slice_at(load.point(), load.cell())?;
+        let pointer = stored.shared_pointer()?;
+        let count = pointer.len()?;
+        let operand = if matches!(
+            count.node(),
+            KernelTermNode::MachineCast { .. }
+                | KernelTermNode::IntegerToMachine { .. }
+                | KernelTermNode::BoolCast { .. }
+                | KernelTermNode::MachineIf { .. }
+        ) {
+            // An earlier written pointer view can fill the count's native
+            // cache. The proof still reads the selected producer.
+            MachineOperandView::Shared(count)
+        } else {
+            pointer.element_count_operand()?
+        };
         // A read from the same cell cannot resolve to itself. Only reads
         // can match that word, so a cast or conditional never needs export.
         if operand.read_kind().is_some() && operand.read_source().as_deref() == Some(term) {
