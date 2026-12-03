@@ -6167,8 +6167,9 @@ pub(in crate::kernel) fn execute_program_assert_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let mut paths = Vec::new();
-    for condition_path in evaluate_program_condition_paths(state, condition, assumptions, budget)? {
-        let ExpressionPath {
+    for condition_path in evaluate_retained_condition_paths(state, condition, assumptions, budget)?
+    {
+        let ExecutionValuePath {
             outcome,
             facts,
             obligations,
@@ -6177,7 +6178,7 @@ pub(in crate::kernel) fn execute_program_assert_paths(
             ExpressionOutcome::Value(value) => {
                 let assertion_obligation = assertion_truthiness_obligation(&value, label);
                 for truthiness_path in
-                    program_truthiness_paths(value, facts, obligations, assumptions)
+                    retained_program_truthiness_paths(value, facts, obligations, assumptions)
                 {
                     let mut obligations = truthiness_path.obligations;
                     if !truthiness_path.is_true {
@@ -6209,10 +6210,7 @@ pub(in crate::kernel) fn execute_program_assert_paths(
     Ok(paths)
 }
 
-pub(in crate::kernel) fn assertion_truthiness_obligation(
-    value: &ProgramValue,
-    label: Option<&str>,
-) -> ProofObligation {
+fn assertion_truthiness_obligation(value: &ExecutionValue, label: Option<&str>) -> ProofObligation {
     let obligation = ProofObligation::verification_condition(Proposition::Equal(
         Term::ProgramValue(value.clone().into()),
         Term::ProgramValue(int32(1).into()),
