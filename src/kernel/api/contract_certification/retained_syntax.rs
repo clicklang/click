@@ -133,28 +133,10 @@ impl Comparison {
         };
         a == b
             && ar == br
-            && (0..2).all(|i| {
-                let (av, bv) = (lhs[i], rhs[i]);
-                if let (Operand::Old(a), Operand::Old(b)) = (av, bv) {
-                    return self.machine(Operand::Old(a), Operand::Old(b));
-                }
-                if let (Some(a), Some(b)) = (av.written_literal_bits(), bv.written_literal_bits()) {
-                    return a == b;
-                }
-                if let (Some(a), Some(b)) = (av.variable(), bv.variable()) {
-                    return a == b;
-                }
-                if let (Some(a), Some(b)) = (av.written_read_point(), bv.written_read_point()) {
-                    return self.same_read(a, b);
-                }
-                // Compound operands retain the written comparison's admission rules.
-                let (_, _, a) = left
-                    .written_comparison_operands()
-                    .expect("machine comparison");
-                let (_, _, b) = right
-                    .written_comparison_operands()
-                    .expect("machine comparison");
-                self.machine(Operand::Old(a[i]), Operand::Old(b[i]))
+            && lhs.into_iter().zip(rhs).all(|(left, right)| {
+                // A comparison admits the same written operands as a bounds width.
+                // In particular, sharing a compound root cannot admit a refused operation.
+                self.machine_operands(left, right, true)
             })
     }
 
@@ -1061,6 +1043,51 @@ mod tests {
             assert!(!candidate.root().unwrap().has_cached_machine_leaf());
             assert!(!selected.has_cached_machine_leaf());
         }
+    }
+
+    #[test]
+    fn compound_comparison_replay_checks_operand_order_and_refuses_unadmitted_children() {
+        use crate::kernel::{Address, KernelMemoryRead, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let cell = Address::symbolic(Variable(999765));
+        let memory = SymbolicMemory::new();
+        let index =
+            |point| KernelMemoryRead::at(point, &cell).scalar_operand(format, LoadKind::Int32);
+        let read = index(ProgramPoint::starting_at(&memory).for_exact_read());
+        let other = index(ProgramPoint::starting_at(&memory).for_exact_read());
+        let var = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(999766));
+        let sum = |left, right| {
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, right])
+        };
+        let guard = |word| {
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessEqual,
+                [word, KernelTerm::int32_literal(8)],
+            ))
+            .unwrap()
+        };
+        let original = guard(sum(read.clone(), var.clone()));
+        let unsupported = KernelTerm::integer_to_machine(
+            format,
+            KernelTerm::variable(KernelType::Integer, Variable(999767)),
+        )
+        .unwrap();
+        let refused = guard(sum(read.clone(), unsupported));
+        let count = KernelTermExport::machine_export_count();
+        assert!(conditions_equal(&original, &original));
+        assert!(!conditions_equal(
+            &original,
+            &guard(sum(other.clone(), var.clone()))
+        ));
+        assert!(!conditions_equal(&original, &guard(sum(var, read.clone()))));
+        assert!(!conditions_equal(&refused, &refused));
+        assert_eq!(KernelTermExport::machine_export_count(), count);
+        assert!(!original.root().unwrap().has_cached_machine_leaf());
+        assert!(!refused.root().unwrap().has_cached_machine_leaf());
+        assert!(!read.has_cached_native_argument());
+        assert!(!other.has_cached_native_argument());
     }
 
     #[test]
