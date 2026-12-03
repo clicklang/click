@@ -128,7 +128,8 @@ fn rebuild_goal_machine_comparison(
     rebuilt
 }
 
-pub(crate) use shared::normalize_node as rebuild_normalized_machine_node;
+pub(in crate::kernel) use shared::normalize_node as rebuild_normalized_machine_node;
+pub(crate) use shared::normalize_node_comparing as rebuild_selected_machine_node;
 pub(in crate::kernel) use shared::transport_node as rebuild_transported_machine_node;
 
 use super::fact_reasoning::exactly_available_fact;

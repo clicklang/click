@@ -253,11 +253,15 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     .iter()
                     .map(|child| values[&child.id()].clone())
                     .collect();
-                let result =
-                    crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
-                        term, &children,
-                    )
-                    .expect("checked machine operator and its operands");
+                let result = crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(
+                    term,
+                    &children,
+                    |left, right| {
+                        MachineOperandView::Shared(left)
+                            .same_predicate_operand(MachineOperandView::Shared(right))
+                    },
+                )
+                .expect("checked machine operator and its operands");
                 (term, result)
             }
             Work::WordCall(term, name, arguments) => {

@@ -1,9 +1,15 @@
 //! Smart constructors used by exact-load normalization, preserving native syntax.
 use super::*;
 
-pub(crate) fn normalize_node(
+pub(crate) fn normalize_node(node: &KernelTerm, children: &[KernelTerm]) -> Option<KernelTerm> {
+    normalize_node_comparing(node, children, crate::kernel::shared_machine_syntax_equal)
+}
+
+/// Rebuild a selected operator using the caller's written operand equality.
+pub(crate) fn normalize_node_comparing(
     node: &KernelTerm,
     children: &[KernelTerm],
+    equal: fn(&KernelTerm, &KernelTerm) -> bool,
 ) -> Option<KernelTerm> {
     let result = match node.node() {
         KernelTermNode::MachineBinary {
@@ -12,7 +18,7 @@ pub(crate) fn normalize_node(
             ..
         } if matches!(ty, T::Int32 | T::UInt32) => {
             let [left, right] = children else { return None };
-            binary32(*ty, *operator, left.clone(), right.clone())
+            binary32(*ty, *operator, left.clone(), right.clone(), equal)
         }
         KernelTermNode::MachineUnary {
             format: ty,
@@ -40,12 +46,18 @@ pub(crate) fn normalize_node(
     Some(result.with_machine_observation_type(format(node)))
 }
 
-fn binary32(ty: T, op: O, left: KernelTerm, right: KernelTerm) -> KernelTerm {
+fn binary32(
+    ty: T,
+    op: O,
+    left: KernelTerm,
+    right: KernelTerm,
+    equal: fn(&KernelTerm, &KernelTerm) -> bool,
+) -> KernelTerm {
     if let (Some(a), Some(b)) = (left.machine_literal(), right.machine_literal()) {
         return KernelTerm::checked_word32_literal_binary(ty, op, (&left, &a), (&right, &b));
     }
     if matches!(op, O::Add | O::Subtract) {
-        return sum32(ty, op, left, right);
+        return sum32(ty, op, left, right, equal);
     }
     let (left, right) = (restyle(ty, left), restyle_binary_right(ty, op, right));
     let (a, b) = (word(&left), word(&right));
@@ -55,9 +67,7 @@ fn binary32(ty: T, op: O, left: KernelTerm, right: KernelTerm) -> KernelTerm {
         O::ShiftLeft if ty == T::Int32 => {
             return KernelTerm::machine_binary_shared(ty, op, [left, right]);
         }
-        O::BitwiseAnd | O::BitwiseOr
-            if crate::kernel::shared_machine_syntax_equal(&left, &right) =>
-        {
+        O::BitwiseAnd | O::BitwiseOr if equal(&left, &right) => {
             return left;
         }
         O::BitwiseOr => match (a, b) {
@@ -74,8 +84,13 @@ fn binary32(ty: T, op: O, left: KernelTerm, right: KernelTerm) -> KernelTerm {
 
 // Follow the native cancellation order. Each subtraction iteration removes
 // selected addends; shared syntax equality is memoized independently of facts.
-fn sum32(ty: T, op: O, mut left: KernelTerm, mut right: KernelTerm) -> KernelTerm {
-    use crate::kernel::shared_machine_syntax_equal as equal;
+fn sum32(
+    ty: T,
+    op: O,
+    mut left: KernelTerm,
+    mut right: KernelTerm,
+    equal: fn(&KernelTerm, &KernelTerm) -> bool,
+) -> KernelTerm {
     'reduce: loop {
         crate::instrumentation::record_deterministic_work(1);
         (left, right) = (restyle(ty, left), restyle(ty, right));

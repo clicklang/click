@@ -517,7 +517,7 @@ pub(in crate::kernel) fn transport_node(
 }
 
 mod exact_normalization;
-pub(crate) use exact_normalization::normalize_node;
+pub(crate) use exact_normalization::{normalize_node, normalize_node_comparing};
 
 /// Existing load canonicalization over a retained carrier. Operator rebuilding
 /// is raw, except generic casts, exactly as in the native canonical walk.
