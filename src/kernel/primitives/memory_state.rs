@@ -8908,7 +8908,13 @@ impl SymbolicMemory {
 }
 
 impl ProgramPoint {
-    fn symbolic_scalar_read(&self, pointer: &Address, kind: LoadKind) -> OldMachineTerm {
+    /// A `kind` read of `pointer` made at this point: named at the version
+    /// the touch index selects, else exactly at this point.
+    pub(in crate::kernel) fn symbolic_scalar_read(
+        &self,
+        pointer: &Address,
+        kind: LoadKind,
+    ) -> OldMachineTerm {
         let point = self
             .point_for_read(pointer, kind)
             .unwrap_or_else(|| self.clone().for_exact_read());
@@ -10207,8 +10213,8 @@ impl ExecutionState {
             components.push((
                 description.clone(),
                 Some(
-                    crate::kernel::KernelMemoryRead::at(self.memory_named_point(), &anchor)
-                        .written_scalar(LoadKind::Int32),
+                    self.program_point()
+                        .symbolic_scalar_read(&anchor, LoadKind::Int32),
                 ),
             ));
         }
@@ -11194,13 +11200,6 @@ impl ExecutionState {
     /// The point this state stands at on its path.
     pub(crate) fn program_point(&self) -> super::ProgramPoint {
         super::ProgramPoint::of_state(&self.state_at().memory, &self.state_at().point)
-    }
-
-    /// This state's memory as a memory-named point placed where the state
-    /// stands: the point a legacy read of this state is named by.
-    pub(crate) fn memory_named_point(&self) -> super::ProgramPoint {
-        let point = self.program_point();
-        super::ProgramPoint::viewing(point.shared_memory(), &point)
     }
 
     /// A fresh state standing at `point`: its memory and its place on the

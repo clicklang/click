@@ -7871,13 +7871,12 @@ pub(super) fn collect_loop_effect_check_obligations(
             };
             !has_disjoint_effect_summary
                 || !explicit_atomic_equality_from_memory_derivations(
-                    &crate::kernel::KernelMemoryRead::at(
-                        before_state.memory_named_point(),
-                        pointer,
-                    )
-                    .written_scalar(kind),
-                    &crate::kernel::KernelMemoryRead::at(after_state.memory_named_point(), pointer)
-                        .written_scalar(kind),
+                    &before_state
+                        .program_point()
+                        .symbolic_scalar_read(pointer, kind),
+                    &after_state
+                        .program_point()
+                        .symbolic_scalar_read(pointer, kind),
                     &effective_assumptions,
                 )
         })
