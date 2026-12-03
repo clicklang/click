@@ -30,6 +30,13 @@ pub(super) fn collect_match_carriers(matched: &KernelMatch, variables: &mut Carr
                         .chain(nested.arms.iter().flat_map(|arm| &arm.bindings)),
                 );
             }
+        } else if variables.pointer_terms.is_none()
+            && let KernelTermNode::Constructor(constructor) = child.node()
+        {
+            if !variables.visit() {
+                return;
+            }
+            pending.extend(constructor.fields.iter().rev());
         } else if let KernelType::Program(ty) = child.ty()
             && MachineIntegerType::from_program_type(*ty).is_some()
         {
@@ -502,6 +509,9 @@ mod tests {
                         .unwrap();
                 let exports = KernelTermExport::machine_export_count();
                 let match_outputs = KernelMatch::scalar_output_count();
+                let mut carriers = CarrierVariables::for_rewrite(false);
+                collect_match_carriers(&matched, &mut carriers);
+                assert!(carriers.program_values.contains(&Variable(996_022)));
                 let reduced = TermRewrite::empty()
                     .reduce_retained_match(&matched)
                     .unwrap();
