@@ -2120,8 +2120,8 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                     }
                     let remaining = if missing == &lo { &hi } else { &lo };
                     let omitted = source.replace(
-                        &format!("using {{ {lo}; {hi}; }}"),
-                        &format!("using {{ {remaining}; }}"),
+                        &format!("deduce({lo}, {hi})"),
+                        &format!("deduce({remaining})"),
                     );
                     assert!(verify_c_sources(&omitted, &[]).is_err(), "{omitted}");
                 }

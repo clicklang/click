@@ -2840,7 +2840,7 @@ theorem append_one(bytes: uint8[], n: int32, m: int32) {
     })
     .unwrap();
 
-    let without_cited_index = source.replace("            to_integer(m) == to_integer(n);\n", "");
+    let without_cited_index = source.replace("            to_integer(m) == to_integer(n)\n", "");
     assert_ne!(without_cited_index, source);
     assert!(verify_c_sources(&without_cited_index, &[]).is_err());
 }
@@ -12456,7 +12456,7 @@ theorem unsigned_tail(n: uint64, d: uint64) {
     assert!(!expanded.contains("normalize()"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
 
-    let omitted = source.replace("using { 0u64 < d; }", "using {}");
+    let omitted = source.replace("deduce(0u64 < d)", "deduce()");
     assert!(verify_click_theorems(&omitted).is_err());
     let wrong_divisor = "theorem wrong_divisor(n: uint32, d: uint32, other: uint32) {
         requires other != 0u32;
@@ -12525,7 +12525,7 @@ theorem remainder_sign(n: int32, d: int32) {
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
-    let omitted = source.replace("using { 0 <= n; d != 0; }", "using { 0 <= n; }");
+    let omitted = source.replace("deduce(0 <= n, d != 0)", "deduce(0 <= n)");
     assert!(verify_click_theorems(&omitted).is_err());
 }
 
@@ -12556,10 +12556,7 @@ theorem exact_integer_sign(n: Integer, d: Integer) {
     assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
-    let omitted = source.replace(
-        "using { n <= 0; d <= 0; d != 0; }",
-        "using { n <= 0; d <= 0; }",
-    );
+    let omitted = source.replace("deduce(n <= 0, d <= 0, d != 0)", "deduce(n <= 0, d <= 0)");
     let error = verify_click_theorems(&omitted).unwrap_err().report();
     assert!(error.contains("from only its listed premises"), "{error}");
     let maybe_overflow = source.replace("requires n != -2147483648 or d != -1;", "");
@@ -13403,15 +13400,15 @@ fn restricted_solve_rewrites_pointer_aliases_inside_memory_loads() {
     assert!(!expanded_have.contains("solve("), "{expanded_have}");
     assert!(!expanded_have.contains("normalize("), "{expanded_have}");
     verify_c_sources(&expanded, &sources).unwrap();
-    let (before_using, after_using) = click_source.split_once("deduce").unwrap();
+    let (before_call, arguments_and_rest) = click_source.split_once("deduce").unwrap();
     for (premise, clause) in [
-        ("original[0] == value;", "fact data[0] == value;"),
-        ("alias == original;", "requires alias == original;"),
-        ("index == 0;", "requires index == 0;"),
+        ("original[0] == value,", "fact data[0] == value;"),
+        ("alias == original,", "requires alias == original;"),
+        ("index == 0", "requires index == 0;"),
     ] {
-        let omitted = after_using.replacen(premise, "", 1);
-        assert_ne!(omitted, after_using);
-        let restricted = format!("{before_using}deduce(omitted)");
+        let omitted = arguments_and_rest.replacen(premise, "", 1);
+        assert_ne!(omitted, arguments_and_rest);
+        let restricted = format!("{before_call}deduce{omitted}");
         assert!(
             verify_c_sources(&restricted, &sources).is_err(),
             "{premise}"
@@ -22020,9 +22017,9 @@ fn restricted_solve_does_not_borrow_the_ambient_equality_graph() {
                 "{omitted}\n{}",
                 expand_c_claim_source_by_label(&omitted, &[], "restricted.ensures_0").unwrap()
             );
-            let selected = omitted.replace("using { a == b; }", "using { a == b; b == c; }");
+            let selected = omitted.replace("deduce(a == b)", "deduce(a == b, b == c)");
             verify_c_sources(&selected, &[]).expect("the selected graph establishes transitivity");
-            let ambient = omitted.replace("deduce(a == b)", "close();");
+            let ambient = omitted.replace("deduce(a == b)", "close()");
             verify_c_sources(&ambient, &[]).expect("ordinary closure may use the ambient graph");
         }
     }
@@ -22213,7 +22210,7 @@ fn transported_int32_load_congruence_expands_and_rechecks() {
     assert!(verify_c_sources(&overlap, &c_sources).is_err());
     let missing_separation = source
         .replace("requires i != k;", "")
-        .replace("using { i != k; }", "using { }");
+        .replace("deduce(i != k)", "deduce()");
     assert_ne!(missing_separation, source);
     assert!(verify_c_sources(&missing_separation, &c_sources).is_err());
     let bridge_start = source

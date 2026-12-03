@@ -63,7 +63,7 @@ fn integer_solve_expansion_rechecks_without_smart_search() {
             "x: Integer, y: Integer",
             "requires x <= y; requires y <= x;",
             "x == y",
-            "deduce(x <= y, y <= x)",
+            "deduce(x <= y, y <= x);",
         ),
     ] {
         let source = format!(
@@ -1500,7 +1500,7 @@ fn integer_arithmetic_using_proves_a_chain_longer_than_three_premises() {
     );
     assert_ne!(rechecked, source);
     verify_click_theorems(&rechecked).expect("the expanded chain certificate should recheck");
-    let missing = source.replace(" c <= d; d <= e; }", " d <= e; }");
+    let missing = source.replace(", c <= d, d <= e)", ", d <= e)");
     verify_click_theorems(&missing).expect_err("a chain with a missing link must not close");
 }
 

@@ -693,7 +693,7 @@ theorem identity(x: {ty}) {{
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(expanded.contains("close();"), "{expanded}");
         without_implicit_solve(|| crate::surface::verify_click_theorems(&expanded)).unwrap();
-        let omitted = source.replace(&format!("using {{ {bound}; }}"), "using {}");
+        let omitted = source.replace(&format!("deduce({bound})"), "deduce()");
         assert!(
             crate::surface::verify_click_theorems(&omitted).is_err(),
             "an unlisted no-wrap bound must not be read: {omitted}"

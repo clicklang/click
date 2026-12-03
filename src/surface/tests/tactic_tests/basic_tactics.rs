@@ -548,8 +548,7 @@ fn rejects_redundant_exact_premise_forms_with_migrations() {
             }
         }
     "#;
-    let error = parse(old_fact_prefix).expect_err("using fact prefix should be rejected");
-    assert!(error.message().contains("redundant"), "{}", error.message());
+    parse(old_fact_prefix).expect_err("deduce takes proposition arguments without a fact prefix");
 }
 
 #[test]

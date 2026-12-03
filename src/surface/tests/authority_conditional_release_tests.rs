@@ -367,7 +367,7 @@ void bound(int32 value) {
 
         let weak = source
             .replace("requires 2 <= value", "requires 1 <= value")
-            .replace("using { 2 <= old(value); }", "using { 1 <= old(value); }");
+            .replace("deduce(2 <= old(value))", "deduce(1 <= old(value))");
         assert!(verify_c_sources(&weak, &c).is_err());
     });
 }

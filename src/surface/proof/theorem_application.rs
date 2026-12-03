@@ -1581,7 +1581,7 @@ mod observed_integer_argument_tests {
             ("requires b == a;", ""),
             ("requires b == a;", "requires b != a;"),
             ("equal_arguments(a, b)", "equal_arguments(a + 1, b)"),
-            ("using { b == a; }", "using {}"),
+            ("deduce(b == a)", "deduce()"),
             (
                 "ensures a == b by {\n                    deduce(b == a);",
                 "ensures a != b by {\n                    deduce(b == a);",
