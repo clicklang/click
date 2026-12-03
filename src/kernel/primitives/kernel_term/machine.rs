@@ -404,24 +404,9 @@ impl KernelTerm {
             // keep their shared handles; no surrounding prefix is exported.
             return Some(self.0.machine_leaf.get_or_init(|| {
                 crate::instrumentation::record_deterministic_work(name.len() + arguments.len() + 1);
-                let mut export = KernelTermExport::default();
-                let arguments = arguments
-                    .iter()
-                    .map(|argument| {
-                        if let KernelType::Program(ty) = argument.ty()
-                            && let Some(format) = MachineIntegerType::from_program_type(*ty)
-                            && let Some(value) =
-                                SharedMachineIntegerTerm::from_shared(format, argument.clone())
-                        {
-                            PureFunctionArgument::SharedMachine(value)
-                        } else {
-                            export.argument(argument).expect("typed call argument")
-                        }
-                    })
-                    .collect();
                 OldMachineTerm::ClickFunctionApplication {
                     name: name.clone(),
-                    arguments,
+                    arguments: KernelTermExport::default().machine_call_arguments(arguments),
                 }
             }));
         }
@@ -1494,6 +1479,28 @@ thread_local! {
 }
 
 impl KernelTermExport {
+    /// Keep a typed call's original scalar producers for an argument consumer
+    /// that still reads non-machine inputs as written descriptors.
+    pub(in crate::kernel) fn machine_call_arguments(
+        &mut self,
+        arguments: &[KernelTerm],
+    ) -> Vec<PureFunctionArgument> {
+        arguments
+            .iter()
+            .map(|argument| {
+                if let KernelType::Program(ty) = argument.ty()
+                    && let Some(format) = MachineIntegerType::from_program_type(*ty)
+                    && let Some(value) =
+                        SharedMachineIntegerTerm::from_shared(format, argument.clone())
+                {
+                    PureFunctionArgument::SharedMachine(value)
+                } else {
+                    self.argument(argument).expect("typed call argument")
+                }
+            })
+            .collect()
+    }
+
     #[cfg(test)]
     pub(crate) fn machine_export_count() -> usize {
         MACHINE_EXPORT_COUNT.with(std::cell::Cell::get)
