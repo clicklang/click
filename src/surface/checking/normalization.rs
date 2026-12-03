@@ -576,6 +576,43 @@ mod tests {
     }
 
     #[test]
+    fn normalizing_a_wide_pointer_leaves_its_selected_count_cold() {
+        use crate::kernel::{
+            ExecutionValue, KernelTermExport, KernelType, ProgramType, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let address = Address::symbolic(Variable(985_684));
+        let ProgramValue::Pointer(thin) =
+            ProgramValue::typed_pointer(address, ProgramType::UInt8Pointer)
+        else {
+            panic!("thin pointer");
+        };
+        let format = MachineIntegerType::UInt64;
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(985_685));
+        let count = KernelTerm::machine_if_shared(
+            format,
+            [
+                guard,
+                KernelTerm::written_machine_literal(format, 1),
+                KernelTerm::written_machine_literal(format, 5),
+            ],
+        );
+        let pointer = thin.shared().with_element_count(count.clone());
+        let root = KernelTerm::shared_pointer_value(pointer);
+        let term = Term::ProgramValue(ExecutionValue::Shared(root.clone()).into());
+        let exports = KernelTermExport::machine_export_count();
+        let Term::ProgramValue(normalized) = normalize_term(&term) else {
+            panic!("retained wide pointer");
+        };
+        assert_eq!(normalized.root(), Some(&root));
+        assert_eq!(root.pointer_payload().unwrap().len(), Some(&count));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!count.has_cached_machine_leaf());
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
     fn normalizing_an_opaque_machine_call_keeps_its_argument_producer() {
         use crate::kernel::{ExecutionValue, KernelTermExport, KernelType};
         let _session = crate::kernel::VerificationSession::enter();
