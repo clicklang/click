@@ -258,16 +258,27 @@ fn statement_truth_tests_keep_symbolic_match_guards_retained() {
         KernelTermExport::machine_export_count(),
         KernelMatch::scalar_output_count(),
     );
+    let state = ExecutionState::new();
+    let facts = PureFactContext::new();
     for statement in statements {
         let paths = execute_execution_statement_paths(
-            &ExecutionState::new(),
+            &state,
             &statement,
-            &PureFactContext::new(),
+            &facts,
             ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
             &mut ExecutionBudget::for_new_execution(),
         )
         .unwrap();
         assert_eq!(paths.len(), 2);
+        assert!(
+            crate::kernel::eval::locate_undefined_behavior(
+                &state,
+                &statement,
+                &facts,
+                &UndefinedBehavior::DivisionByZero,
+            )
+            .is_none()
+        );
         for truth in [false, true] {
             assert!(paths.iter().any(|path| match &path.outcome {
                 StatementOutcome::Normal(_) => truth,
@@ -279,10 +290,10 @@ fn statement_truth_tests_keep_symbolic_match_guards_retained() {
         }
     }
     let paths = execute_program_assert_paths(
-        &ExecutionState::new(),
+        &state,
         &condition,
         Some("matched value"),
-        &PureFactContext::new(),
+        &facts,
         &mut ExecutionBudget::for_new_execution(),
     )
     .unwrap();
@@ -298,6 +309,15 @@ fn statement_truth_tests_keep_symbolic_match_guards_retained() {
         Proposition::Equal(Term::ProgramValue(value), _)
             if value.value().shared() == Some(&matched)
     ));
+    assert!(
+        crate::kernel::eval::locate_undefined_behavior(
+            &state,
+            &ProgramStatement::Return(condition),
+            &facts,
+            &UndefinedBehavior::DivisionByZero,
+        )
+        .is_none()
+    );
     assert_eq!(
         (
             KernelTermExport::machine_export_count(),
