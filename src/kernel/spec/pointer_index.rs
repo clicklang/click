@@ -8,11 +8,30 @@ pub(super) fn pointer_index_displacement(
     use crate::kernel::SharedAddressOffset;
     use MachineIntegerType as T;
 
-    let (format, operand) = if let Some(guard) = value.boolean() {
+    let bool_guard = || {
+        if let Some(guard) = value.boolean() {
+            return Some(guard);
+        }
+        let root = value.shared()?;
+        if root.ty() != &crate::kernel::KernelType::Program(ProgramType::Bool) {
+            return None;
+        }
+        let truth =
+            |word: &OldMachineTerm| StoredConditionTerm::truth_of_bool_word(word).kernel_operand();
+        match root.node() {
+            KernelTermNode::Variable(variable) => Some(truth(&OldMachineTerm::var(*variable))),
+            KernelTermNode::ImportedScalar(input) => Some(truth(input.value())),
+            _ => match root.written_argument()? {
+                PureFunctionArgument::Value(ProgramValue::Bool(word)) => Some(truth(word)),
+                _ => None,
+            },
+        }
+    };
+    let (format, operand) = if let Some(guard) = bool_guard() {
         (T::Int32, KernelTerm::boolean_cast(T::Int32, guard))
     } else {
-        let (source, word) = match value.native_payload() {
-            Some(ProgramValue::PointerInteger(record)) => {
+        let (source, word) = match value {
+            SpecValue::Native(ProgramValue::PointerInteger(record)) => {
                 let numeric = record.numeric.numeric_value();
                 let (crate::kernel::integer_c_value!(word)) = numeric else {
                     return None;
@@ -157,6 +176,29 @@ mod tests {
                 selected.push(read);
             }
             assert_ne!(selected[0], selected[1]);
+        }
+    }
+
+    #[test]
+    fn specification_pointer_indices_promote_a_declared_c_boolean_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let name = Variable(10993689);
+        let declared =
+            KernelTerm::variable(crate::kernel::KernelType::Program(ProgramType::Bool), name);
+        let input = ProgramValue::Bool(OldMachineTerm::var(name));
+        let expected = pointer_index_displacement(&input.into(), 4).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let selected = pointer_index_displacement(&declared.clone().into(), 4).unwrap();
+        assert_eq!(selected, expected);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!declared.has_cached_native_argument());
+        for (truth, bytes) in [(false, 0), (true, 4)] {
+            assert_eq!(
+                pointer_index_displacement(&KernelTerm::boolean_literal(truth).into(), 4)
+                    .unwrap()
+                    .as_const(),
+                Some(bytes)
+            );
         }
     }
 
