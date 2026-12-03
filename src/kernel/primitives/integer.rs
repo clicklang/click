@@ -563,6 +563,14 @@ impl SharedPureApplication {
         self.0.native_output.get().is_some()
     }
 
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_written_scalar_argument_output(&self, index: usize) -> bool {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
+            return false;
+        };
+        matches!(&slots[index], ApplicationSlot::Scalar { output, .. } if output.get().is_some())
+    }
+
     /// Compatibility output for callers that still borrow a complete machine
     /// word. Reading the name, slots, or identity does not construct this output.
     pub(crate) fn native_call(&self) -> &OldMachineTerm {
