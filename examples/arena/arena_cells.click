@@ -894,9 +894,9 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     }
                     have (to_integer(at(iteration, run_length)) + 1) <= 2147483647 by {
                         deduce( (let integer_value: Integer = to_integer(at(region(13).entry,
-                                (i as int32))) + 1, integer_value) <= to_integer(at(region(0).entry,
+                                (i as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
                                 (arena->capacity as int32))), (let integer_value: Integer = to_integer((lo as int32)) +
-                                to_integer(at(region(13).entry, (run_length as int32))),
+                                to_integer(at(region(13).entry, (run_length as int32)));
                                 integer_value) == to_integer(at(region(13).entry, (i as int32))), 0 <= to_integer((lo as int32)), to_integer(at(region(0).entry, (arena->capacity as int32)))
                                 <= 536870911 );
                     }
@@ -920,7 +920,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         }
                         have (to_integer(at(iteration, run_length)) + 1) <= 2147483647 by {
                             deduce( (let integer_value: Integer =
-                                    to_integer(at(region(13).entry, (i as int32))) + 1,
+                                    to_integer(at(region(13).entry, (i as int32))) + 1;
                                     integer_value) <= to_integer(at(region(0).entry,
                                     (arena->capacity as int32))), (to_integer(lo) + to_integer(at(iteration, run_length)))
                                     == to_integer(at(iteration, i)), 0 <= to_integer(lo), to_integer(at(region(0).entry, (arena->capacity as
@@ -935,7 +935,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                         }
                         have (to_integer(at(iteration, i)) + 1) <= 2147483647 by {
                             deduce( (let integer_value: Integer =
-                                    to_integer(at(region(13).entry, (i as int32))) + 1,
+                                    to_integer(at(region(13).entry, (i as int32))) + 1;
                                     integer_value) <= to_integer(at(region(0).entry,
                                     (arena->capacity as int32))), to_integer(at(region(0).entry, (arena->capacity as
                                     int32))) <= 536870911 );
@@ -980,7 +980,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     }
                     have (to_integer(at(iteration, i)) + 1) <= 2147483647 by {
                         deduce( (let integer_value: Integer = to_integer(at(region(13).entry,
-                                (i as int32))) + 1, integer_value) <= to_integer(at(region(0).entry,
+                                (i as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
                                 (arena->capacity as int32))), to_integer(at(region(0).entry, (arena->capacity as int32)))
                                 <= 536870911 );
                     }
@@ -991,7 +991,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 }
                 have 0 <= (to_integer(arena->capacity) - to_integer((at(iteration, i) + 1))) by {
                     deduce( (let integer_value: Integer = to_integer(at(region(13).entry, (i
-                            as int32))) + 1, integer_value) <= to_integer(at(region(0).entry,
+                            as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
                             (arena->capacity as int32))), to_integer((at(iteration, i) + 1)) == (to_integer(at(iteration,
                             i)) + 1) );
                 }
@@ -1056,7 +1056,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     }
                     have (to_integer(at(iteration, i)) + 1) <= 2147483647 by {
                         deduce( (let integer_value: Integer = to_integer(at(region(13).entry,
-                                (i as int32))) + 1, integer_value) <= to_integer(at(region(0).entry,
+                                (i as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
                                 (arena->capacity as int32))), to_integer(at(region(0).entry, (arena->capacity as int32)))
                                 <= 536870911 );
                     }
@@ -1067,7 +1067,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                 }
                 have 0 <= (to_integer(arena->capacity) - to_integer((at(iteration, i) + 1))) by {
                     deduce( (let integer_value: Integer = to_integer(at(region(13).entry, (i
-                            as int32))) + 1, integer_value) <= to_integer(at(region(0).entry,
+                            as int32))) + 1; integer_value) <= to_integer(at(region(0).entry,
                             (arena->capacity as int32))), to_integer((at(iteration, i) + 1)) == (to_integer(at(iteration,
                             i)) + 1) );
                 }
@@ -1579,7 +1579,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                             have (to_integer(at(opened, i)) + 1) <= to_integer(k);
                             have k < end;
                             have at(opened, i) < k by {
-                                deduce( (let integer_value: Integer = to_integer((i as int32)) + 1,
+                                deduce( (let integer_value: Integer = to_integer((i as int32)) + 1;
                                         integer_value) <= to_integer((k as int32)) );
                             }
                             have at(opened, i) <= k by {
@@ -1648,7 +1648,7 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                                 close();
                             } else {
                                 have k <= at(opened, i) by {
-                                    deduce( (let integer_value: Integer = to_integer((k as int32)),
+                                    deduce( (let integer_value: Integer = to_integer((k as int32));
                                             integer_value) < (to_integer((i as int32)) + 1) );
                                 }
                                 have k == at(opened, i) by {
@@ -1742,11 +1742,11 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                                 }
                                 have (to_integer(at(opened, i)) + 1) <= 2147483647 by {
                                     deduce( (let integer_value: Integer = to_integer((run_lo as
-                                            int32)) + to_integer((count as int32)), integer_value) <=
-                                            2147483647, (let integer_value: Integer = to_integer((end as int32)),
+                                            int32)) + to_integer((count as int32)); integer_value) <=
+                                            2147483647, (let integer_value: Integer = to_integer((end as int32));
                                             integer_value) == (to_integer((run_lo as int32)) +
                                             to_integer((count as int32))), to_integer(at(opened, i)) < to_integer((let
-                                            integer_value: Integer = to_integer((end as int32)),
+                                            integer_value: Integer = to_integer((end as int32));
                                             integer_value)) );
                                 }
                                 have to_integer((i as int32)) == (to_integer(at(opened, i)) + 1) by {
@@ -1771,11 +1771,11 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                                 }
                                 have (to_integer(at(opened, i)) + 1) <= 2147483647 by {
                                     deduce( (let integer_value: Integer = to_integer((run_lo as
-                                            int32)) + to_integer((count as int32)), integer_value) <=
-                                            2147483647, (let integer_value: Integer = to_integer((end as int32)),
+                                            int32)) + to_integer((count as int32)); integer_value) <=
+                                            2147483647, (let integer_value: Integer = to_integer((end as int32));
                                             integer_value) == (to_integer((run_lo as int32)) +
                                             to_integer((count as int32))), to_integer(at(opened, i)) < to_integer((let
-                                            integer_value: Integer = to_integer((end as int32)),
+                                            integer_value: Integer = to_integer((end as int32));
                                             integer_value)) );
                                 }
                                 have to_integer((i as int32)) == (to_integer(at(opened, i)) + 1) by {
@@ -1817,10 +1817,10 @@ int32 arena_alloc(struct arena* arena, int32 count, struct region* region) {
                     }
                     have (to_integer(at(opened, i)) + 1) <= 2147483647 by {
                         deduce( (let integer_value: Integer = to_integer((run_lo as int32)) +
-                                to_integer((count as int32)), integer_value) <= 2147483647, (let integer_value: Integer = to_integer((end as int32)),
+                                to_integer((count as int32)); integer_value) <= 2147483647, (let integer_value: Integer = to_integer((end as int32));
                                 integer_value) == (to_integer((run_lo as int32)) + to_integer((count
                                 as int32))), to_integer(at(opened, i)) < to_integer((let integer_value:
-                                Integer = to_integer((end as int32)), integer_value)) );
+                                Integer = to_integer((end as int32)); integer_value)) );
                     }
                     have to_integer(i) == (to_integer(at(opened, i)) + 1) by {
                         deduce(-2147483648 <= (to_integer(at(opened, i)) + 1), (to_integer(at(opened, i)) + 1) <= 2147483647);
@@ -5334,7 +5334,7 @@ int32 arena_pipeline(
             }
             have (to_integer(r3.start) + to_integer(3)) <= 2147483647 by {
                 deduce( (let integer_value: Integer = to_integer((combined->start as int32))
-                        + 4, integer_value) <= 2147483647 );
+                        + 4; integer_value) <= 2147483647 );
             }
             close();
         }

@@ -223,3 +223,106 @@ fn loop_test_retires_aggregate_storage_on_true_and_false_outcomes() {
         "each decision forks the original state"
     );
 }
+
+#[test]
+fn statement_truth_tests_keep_symbolic_match_guards_retained() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
+
+    let _session = VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_037)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let condition = ProgramExpression::value(ExecutionValue::Shared(matched.clone()));
+    let branch = |value| ProgramStatement::Return(ProgramExpression::value(int32(value)));
+    let statements = [
+        crate::kernel::program_if(condition.clone(), branch(1), branch(0)),
+        ProgramStatement::LoopTest {
+            condition: condition.clone(),
+            aggregate_steps: vec![],
+        },
+    ];
+    let before = (
+        KernelTermExport::machine_export_count(),
+        KernelMatch::scalar_output_count(),
+    );
+    let state = ExecutionState::new();
+    let facts = PureFactContext::new();
+    for statement in statements {
+        let paths = execute_execution_statement_paths(
+            &state,
+            &statement,
+            &facts,
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+            &mut ExecutionBudget::for_new_execution(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 2);
+        assert!(
+            crate::kernel::eval::locate_undefined_behavior(
+                &state,
+                &statement,
+                &facts,
+                &UndefinedBehavior::DivisionByZero,
+            )
+            .is_none()
+        );
+        for truth in [false, true] {
+            assert!(paths.iter().any(|path| match &path.outcome {
+                StatementOutcome::Normal(_) => truth,
+                StatementOutcome::LoopTestFalse(_) => !truth,
+                StatementOutcome::Return { value, .. } =>
+                    value.matches_native(&int32(u32::from(truth))),
+                _ => false,
+            }));
+        }
+    }
+    let paths = execute_program_assert_paths(
+        &state,
+        &condition,
+        Some("matched value"),
+        &facts,
+        &mut ExecutionBudget::for_new_execution(),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 2);
+    let obligations: Vec<_> = paths.iter().flat_map(|path| &path.obligations).collect();
+    let [obligation] = obligations.as_slice() else {
+        panic!("exactly one assertion failure");
+    };
+    assert!(obligation.assertion_failure);
+    assert_eq!(obligation.context.as_deref(), Some("matched value"));
+    assert!(matches!(
+        &obligation.proposition,
+        Proposition::Equal(Term::ProgramValue(value), _)
+            if value.value().shared() == Some(&matched)
+    ));
+    assert!(
+        crate::kernel::eval::locate_undefined_behavior(
+            &state,
+            &ProgramStatement::Return(condition),
+            &facts,
+            &UndefinedBehavior::DivisionByZero,
+        )
+        .is_none()
+    );
+    assert_eq!(
+        (
+            KernelTermExport::machine_export_count(),
+            KernelMatch::scalar_output_count(),
+        ),
+        before
+    );
+}

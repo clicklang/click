@@ -15,6 +15,7 @@ void pipeline(struct pool* pool, struct payload* first, struct payload* second) 
 
 ```click
 import click::integer;
+import click::separation;
 
 authorized resource slot(pool: struct pool*) {}
 authorized resource item(pool: struct pool*, p: struct payload*) { owns *p; }
@@ -400,11 +401,30 @@ void pipeline(struct pool* pool, struct payload* first, struct payload* second) 
     have to_integer(count(item(pool, second))) == 1 by {
         close();
     }
-    step();
+    with(item(pool, first)) {
+        step();
+    }
     have to_integer(count(item(pool, first))) == 1 by {
         close();
     }
+    have second->value == 22 by { close(); }
+    have first->value == 11 by { close(); }
+    have separate(control(pool), memory(second->value)) by { close(); }
+    have separate(item(pool, first), memory(second->value)) by { close(); }
+    apply(separation::separate_star(control(pool), item(pool, first), memory(second->value)));
+    mark before_first_return;
     step();
+    have contains(at(before_first_return, control(pool) * item(pool, first)), statement(6).footprint) by { close(); }
+    apply(separation::contains_refl(memory(second->value)));
+    apply(separation::separate_restrict(at(before_first_return, control(pool) * item(pool, first)), memory(second->value), statement(6).footprint, memory(second->value)));
+    have first->value == 11 by { close(); }
+    have second->value == at(before_first_return, second->value) by {
+        preserve(memory(second->value), statement(6));
+    }
+    have second->value == 22 by {
+        rewrite(second->value, at(before_first_return, second->value));
+        close();
+    }
     step();
     close();
     have pool->checked_out == 0 by {

@@ -1197,7 +1197,12 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
         let projected = memory;
         let read = Address::symbolic(Variable(98_000 + u64::from(count)));
         record_load_access_width(&projected, &address, 8);
-        context.register_pointer_read(&read, &intern_memory(projected.clone()), &address);
+        let at = |memory: SymbolicMemory| {
+            crate::kernel::ExecutionState::new()
+                .with_memory(memory)
+                .program_point()
+        };
+        context.register_pointer_read_at(&read, &at(projected.clone()), &address);
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::memory_history::pointer_read_has_stored_value(&read, &stored, &context)
         });
@@ -1220,7 +1225,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
             );
         let changed_read = Address::symbolic(Variable(99_000 + u64::from(count)));
         record_load_access_width(&changed, &address, 8);
-        context.register_pointer_read(&changed_read, &intern_memory(changed), &address);
+        context.register_pointer_read_at(&changed_read, &at(changed), &address);
         assert!(
             !crate::kernel::memory_history::pointer_read_has_stored_value(
                 &changed_read,
@@ -1258,7 +1263,12 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
         }
         let read = Address::symbolic(Variable(99_200 + u64::from(count)));
         record_load_access_width(&memory, &address, 8);
-        assumptions.register_pointer_read(&read, &intern_memory(memory.clone()), &address);
+        let at = |memory: SymbolicMemory| {
+            crate::kernel::ExecutionState::new()
+                .with_memory(memory)
+                .program_point()
+        };
+        assumptions.register_pointer_read_at(&read, &at(memory.clone()), &address);
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::memory_history::pointer_read_has_recorded_value(
                 &read,
@@ -1277,13 +1287,13 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
         );
         let read = Address::symbolic(Variable(101_000 + u64::from(count)));
         record_load_access_width(&memory, &address, 8);
-        let memory = intern_memory(memory);
-        assumptions.register_pointer_read(&read, &memory, &address);
+        let point = at(memory);
+        assumptions.register_pointer_read_at(&read, &point, &address);
         for index in 0..count {
             let unrelated = Address::symbolic(Variable(
                 120_000 + u64::from(count) * 2048 + u64::from(index),
             ));
-            assumptions.register_pointer_read(&unrelated, &memory, &address);
+            assumptions.register_pointer_read_at(&unrelated, &point, &address);
         }
         let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
             crate::kernel::memory_history::pointer_read_has_recorded_value(

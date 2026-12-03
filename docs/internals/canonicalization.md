@@ -351,14 +351,13 @@ variable. None of these creation paths chooses a member of a proved equality
 class.
 
 A load variable is identified by its cell and the cell's *version*: the
-state the version walk (`resource_tracker::last_same_version_point`, through
-`cell_last_same_version_point`, called from `load_variable_for_cell_with_origin`) reaches from
-the load's state by crossing only edges proven, without assumptions, not
-to write the cell — block declarations, cells forgotten, stores and call
-havocs at constant-disjoint offsets or in distinct blocks. The walk runs on
-the live state before the canonical form restricts it, since the
-restricted state is a fresh intern with no derivation. Two states
-that reach one version produce the same load variable, and the frame checks'
+version point the touch index names for the read
+(`ProgramPoint::unchanged_since`, through
+`resource_tracker::last_same_version_point`), the last step on the read's
+path that could have written the cell's bytes. The index is assumption-free:
+a step whose separation from the cell needs facts is not crossed, and the
+proof carries the read across it with an explicit `preserve`. Two reads that
+name one version produce the same load variable, and the frame checks'
 endpoint matching (`memories_directly_match_for_pointer_load`) accepts
 that identity, so a fact carried unchanged through several steps still
 meets a later effect summary.

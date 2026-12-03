@@ -30,7 +30,7 @@ pub(crate) use float::FloatOperandView;
 pub use float::{KernelFloatCall, KernelFloatType, StoredFloatArithmetic};
 pub(in crate::kernel) use written_word::PredicateWord;
 use written_word::WrittenWordInput;
-pub(crate) use written_word::{WrittenCompoundPart, WrittenWordSlot};
+pub(crate) use written_word::{WrittenCompoundPart, WrittenMixedCall, WrittenWordSlot};
 mod matches;
 pub(crate) use matches::KernelMatchArm;
 pub(crate) use matches::{KernelConstructor, KernelMatch};

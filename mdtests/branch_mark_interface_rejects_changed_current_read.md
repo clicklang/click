@@ -28,7 +28,10 @@ void put(struct pair *p, struct pair *q, int32 x) {
     } {
         true => {
             step();
-            have child->tag == at(before, child->tag);
+            have separate(statement(1).statement(0).footprint, memory(child->tag)) by { close(); }
+            have child->tag == at(before, child->tag) by {
+                preserve(memory(child->tag), statement(1).statement(0));
+            }
         }
         false => {
             step();

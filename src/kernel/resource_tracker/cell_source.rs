@@ -1098,15 +1098,6 @@ thread_local! {
     static CELL_LOOKUPS_IN_PROGRESS: std::cell::RefCell<
         std::collections::BTreeSet<((u32, u32), Address)>,
     > = const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
-    static CELL_LOOKUP_REFUSALS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
-}
-
-/// How many cell lookups have been refused because the same lookup was in
-/// progress. The set of lookups in progress changes an answer only through
-/// such a refusal, so an answer computed while this count stayed put is the
-/// one any set of lookups in progress would allow, or stronger.
-pub(in crate::kernel) fn memory_dag_cell_lookup_refusals() -> u64 {
-    CELL_LOOKUP_REFUSALS.with(std::cell::Cell::get)
 }
 
 pub(in crate::kernel) struct CellLookupGuard {
@@ -1120,9 +1111,6 @@ impl CellLookupGuard {
         // the cycle path would run `drop` and unregister the outer lookup.
         let entered =
             CELL_LOOKUPS_IN_PROGRESS.with(|lookups| lookups.borrow_mut().insert(key.clone()));
-        if !entered {
-            CELL_LOOKUP_REFUSALS.with(|refusals| refusals.set(refusals.get() + 1));
-        }
         entered.then(|| Self { key })
     }
 }
@@ -1706,22 +1694,11 @@ pub(in crate::kernel) fn write_supplies_read(
                     == Some(0))
 }
 
-pub(in crate::kernel) fn memory_dag_cell_source(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    cross_loop_havoc: bool,
-) -> Option<MemoryDagCell> {
-    memory_dag_cell_source_with_stop(memory, pointer, bytes, assumptions, cross_loop_havoc)
-        .map(|(cell, _)| cell)
-}
-
-/// [`memory_dag_cell_source`] with the reason the walk stopped, for the one
-/// caller that asks the history whether two loads can be one value at all.
-/// Like the ordinary lookup, it inspects at most one immediate transition.
-/// Reaching that limit is inconclusive, not evidence of preservation across
-/// any earlier transition.
+/// The cell a read's bytes come from, and the reason the walk stopped, for
+/// the one caller that asks the history whether two loads can be one value
+/// at all. It inspects at most one immediate transition. Reaching that limit
+/// is inconclusive, not evidence of preservation across any earlier
+/// transition.
 pub(in crate::kernel) fn memory_dag_cell_source_with_stop(
     memory: &SharedMemory,
     pointer: &Address,
@@ -1745,6 +1722,7 @@ pub(in crate::kernel) fn memory_dag_cell_source_with_stop(
 /// A locally bounded read-value query. Reaching the limit preserves only the
 /// stopping state's own cell; it never assumes that an unchecked hop frames
 /// the read. This prevents a simple normalization from scanning a whole path.
+#[cfg(test)]
 pub(in crate::kernel) fn memory_dag_cell_source_with_hop_limit(
     memory: &SharedMemory,
     pointer: &Address,
@@ -1806,6 +1784,15 @@ fn memory_dag_cell_source_walk_inner(
         assumptions,
         cross_loop_havoc,
     };
+    // A step is crossed only when it is separate from the cell without the
+    // proof's facts. A separation that needs them is the proof's to state:
+    // it carries the read across that step with an explicit `preserve`
+    // (`docs/concepts/tracing.md`).
+    let no_facts = PureFactContext::new();
+    let fact_free = super::step_effect::Evidence {
+        assumptions: &no_facts,
+        cross_loop_havoc,
+    };
     let mut current = memory.clone();
     let mut path = Vec::new();
     // The walk ends at a state with no derivation: ids strictly
@@ -1863,15 +1850,33 @@ fn memory_dag_cell_source_walk_inner(
         // One rule decides every step for every resource; this walk's part is
         // to keep the hop it justified, and to read the written value off the
         // edge when the step turns out to be the write itself.
-        let justification = match super::step_effect::affects(
-            derivation.as_ref(),
-            &current,
-            super::TrackedResource::Cell {
-                pointer,
-                bytes: bytes.into(),
-            },
-            &evidence,
-        ) {
+        let cell = super::TrackedResource::Cell {
+            pointer,
+            bytes: bytes.into(),
+        };
+        let effect =
+            match super::step_effect::affects(derivation.as_ref(), &current, cell, &fact_free) {
+                separate @ super::step_effect::StepEffect::Separate(_) => separate,
+                // The facts may still show that the step writes this cell.
+                _ => match super::step_effect::affects(
+                    derivation.as_ref(),
+                    &current,
+                    cell,
+                    &evidence,
+                ) {
+                    super::step_effect::StepEffect::Separate(_) => {
+                        return (
+                            MemoryDagCell::Unwritten {
+                                node: current,
+                                path,
+                            },
+                            CellWalkStop::NotShownSeparate,
+                        );
+                    }
+                    other => other,
+                },
+            };
+        let justification = match effect {
             super::step_effect::StepEffect::Affected => {
                 let seeded = matches!(derivation.as_ref(), MemoryDerivation::CellsSeeded { .. })
                     .then(|| {

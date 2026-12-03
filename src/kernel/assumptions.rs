@@ -4645,7 +4645,7 @@ impl PureFactContext {
             {
                 return None;
             }
-            crate::kernel::memory_history::complete_pointer_read_value(value.provenance(), self)
+            crate::kernel::memory_history::complete_pointer_read_value(value.provenance())
         };
         pointer_checks::complete_match(
             left,
@@ -7691,6 +7691,13 @@ impl PureFactContext {
         let view = condition.producer_view();
         if view.overflow().is_some() {
             return self.fast_overflow_decision(view);
+        }
+        if let Some((format, relation, operands)) = view.comparison()
+            && literal_machine_match_operand(format, relation, operands).is_some()
+        {
+            // The literal and the opaque match are unchanged by native read
+            // canonicalization. The graph accepts their retained endpoints.
+            return graph().decide_comparison_operands(format, relation, operands);
         }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             return self

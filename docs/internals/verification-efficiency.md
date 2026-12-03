@@ -1006,12 +1006,12 @@ graph's retained wide-index producer rather than a narrow alias's form.
 
 ## Memory-history checking boundaries
 
-These boundaries hold now; keep them while the legacy version walk
-(`resource_tracker::last_same_version_point`) is migrated away.
+These boundaries hold now; keep them while the remaining memory-history
+callers move to point-named reads.
 
 - `Pointer::from_read` (`src/kernel/primitives.rs`) names a complete pointer
-  read through the state's O(1) `unchanged_bytes_source()` link, not the
-  legacy walk. The link crosses cache-only observations, never actual
+  read through the state's O(1) `unchanged_bytes_source()` link, not a
+  memory walk. The link crosses cache-only observations, never actual
   writes. `LoadedPointer`, its registry, and initialization and lifetime
   checks are separate.
 - Bounded cell-source checking (`resource_tracker/cell_source.rs`) does not
@@ -1167,7 +1167,7 @@ need scoped checks.
 **M1, reads, caches and history (coverage gap).** Fix the read or store while
 growing prior states, cached cells, compact runs and holes independently;
 measure cold misses and repeated reads, and grow overwritten pieces as a
-separate output-sized control. The open legacy-walk work is in
+separate output-sized control. The open program-point migration work is in
 [the smart-tactics roadmap item](https://github.com/clicklang/click/blob/master/roadmap/smart-tactics.md).
 
 **J1, branches and loops (coverage gap).**

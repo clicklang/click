@@ -13,6 +13,7 @@ enum Binary {
     CShift(Op),
     Narrow(MachineIntegerType, Op),
     Comparison(ComparisonOperator),
+    SliceFromRawParts,
 }
 
 pub(in crate::kernel) fn evaluate_expression_value_paths(
@@ -315,6 +316,9 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         narrow
     } else {
         match expression {
+            ProgramExpression::SliceFromRawParts { data, count } => {
+                (Binary::SliceFromRawParts, data, count)
+            }
             ProgramExpression::ShiftLeft(left, right) => {
                 (Binary::CShift(Op::ShiftLeft), left, right)
             }
@@ -443,6 +447,14 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 });
                 continue;
             };
+            if let Binary::SliceFromRawParts = operation {
+                paths.push(ExecutionValuePath {
+                    outcome: slice_from_raw_parts(&left_value, right_value),
+                    facts,
+                    obligations,
+                });
+                continue;
+            }
             if let Binary::CShift(op) = operation {
                 let operands = left_value.machine().zip(right_value.machine()).and_then(
                     |((left_format, left), (right_format, right))| {
@@ -823,12 +835,13 @@ fn conditional_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
     let mut paths = Vec::new();
-    for path in evaluate_program_condition_paths(state, condition, assumptions, budget)? {
+    for path in evaluate_retained_condition_paths(state, condition, assumptions, budget)? {
         let ExpressionOutcome::Value(value) = path.outcome else {
-            paths.push(path.into());
+            paths.push(path);
             continue;
         };
-        for truthiness in program_truthiness_paths(value, path.facts, path.obligations, assumptions)
+        for truthiness in
+            retained_program_truthiness_paths(value, path.facts, path.obligations, assumptions)
         {
             let branch = if truthiness.is_true {
                 then_branch
@@ -873,6 +886,37 @@ pub(super) fn freed_expression_value_pointer_use(
     value
         .native_payload()
         .and_then(|native| freed_pointer_use(state, native, assumptions))
+}
+
+fn slice_from_raw_parts(
+    data: &ExecutionValue,
+    count: ExecutionValue,
+) -> ExpressionOutcome<ExecutionValue> {
+    let Some(pointer) = data.shared_pointer() else {
+        return ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
+    };
+    if pointer.element_count_operand().is_some() {
+        return ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
+            operation: "`slice::from_raw_parts`",
+        });
+    }
+    if SliceElement::of_thin_pointer_type(pointer.node().program_type).is_none()
+        || count.program_type() != ProgramType::UInt64
+    {
+        return ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
+    }
+    if let Some(count) = count.shared()
+        && !count.requires_native_argument_input()
+    {
+        return ExpressionOutcome::Value(
+            KernelTerm::shared_pointer_value(pointer.with_element_count(count.clone())).into(),
+        );
+    }
+    crate::kernel::spec::slice_from_raw_parts_outcome(
+        data.clone().into_native(),
+        count.into_native(),
+    )
+    .map_value(ExecutionValue::retain_formed_pointer)
 }
 
 fn refuse_freed_pointer(
@@ -1055,6 +1099,81 @@ fn combine_int32_increments(operands: &[KernelTerm; 2]) -> Option<[KernelTerm; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn symbolic_machine_match_reaches_truthiness_paths_without_native_output() {
+        use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let ty = KernelType::Program(format.program_type());
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let matched = KernelMatch::new(
+                ty.clone(),
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![],
+                        binding_names: Default::default(),
+                    },
+                    KernelTerm::variable(ty, Variable(996_025)),
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let condition = Box::new(ProgramExpression::value(ExecutionValue::Shared(matched)));
+            let expression = ProgramExpression::Ternary {
+                condition: condition.clone(),
+                then_branch: Box::new(ProgramExpression::value(crate::kernel::int32(5))),
+                else_branch: Box::new(ProgramExpression::value(crate::kernel::int32(8))),
+            };
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            let paths = evaluate(&expression);
+            assert_eq!(paths.len(), 2);
+            for (path, expected) in paths.iter().zip([5, 8]) {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    panic!("ternary result");
+                };
+                assert_eq!(value.machine().unwrap().1.word32_constant(), Some(expected));
+                assert!(!path.facts.is_empty());
+            }
+            let constant = |bits| Box::new(ProgramExpression::value(crate::kernel::int32(bits)));
+            let connectives = [
+                ProgramExpression::Not(condition.clone()),
+                ProgramExpression::And(condition.clone(), constant(1)),
+                ProgramExpression::And(constant(1), condition.clone()),
+                ProgramExpression::Or(condition.clone(), constant(0)),
+                ProgramExpression::Or(constant(0), condition),
+            ];
+            for expression in &connectives {
+                let mut results: Vec<_> = evaluate(expression)
+                    .into_iter()
+                    .map(|path| {
+                        let ExpressionOutcome::Value(value) = path.outcome else {
+                            panic!("connective result");
+                        };
+                        value.machine().unwrap().1.word32_constant().unwrap()
+                    })
+                    .collect();
+                results.sort_unstable();
+                assert_eq!(results, [0, 1]);
+            }
+            let _scope = super::super::ConditionValueScope::enter();
+            for expression in &connectives {
+                let paths = evaluate(expression);
+                assert!(matches!(
+                    paths.as_slice(),
+                    [ExecutionValuePath { outcome: ExpressionOutcome::Value(value), .. }]
+                        if value.machine().unwrap().1.boolean_conversion().is_some()
+                ));
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        }
+    }
+
     #[test]
     fn retained_pointer_numeric_results_match_native_casts_and_differences() {
         let _session = crate::kernel::VerificationSession::enter();

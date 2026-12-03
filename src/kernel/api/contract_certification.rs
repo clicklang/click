@@ -642,7 +642,7 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                     .is_some_and(|byte_width| {
                         assumptions.proves_loadable_cell_from_region_elements(
                             fact_base,
-                            fact_bytes.old_form(),
+                            fact_bytes.operand_view(),
                             base,
                             byte_width,
                         )
@@ -3495,6 +3495,71 @@ mod shared_contract_operand_tests {
     use crate::kernel::KernelTermExport;
 
     #[test]
+    fn loadability_range_pointers_keep_each_wide_endpoint_read() {
+        use crate::kernel::{
+            KernelMemoryRead, LoadKind, OffsetTree as _, OffsetView, RangeIndexKind,
+            StoredMachineTerm,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let cell = Address::symbolic(Variable(1_031_852));
+        let later = state
+            .clone()
+            .with_memory(state.memory().clone().store(cell.clone(), int32(7)));
+        let points = [
+            state.program_point().for_exact_read(),
+            later.program_point().for_exact_read(),
+        ];
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let reads = points.each_ref().map(|point| {
+            KernelMemoryRead::at(point.clone(), &cell)
+                .scalar_operand(MachineIntegerType::UInt64, kind)
+        });
+        let [start, end] = reads
+            .each_ref()
+            .map(|root| StoredMachineTerm::from_root(root.clone()).unwrap());
+        let base = Address::symbolic(Variable(1_031_853));
+        let range =
+            MemoryRange::from_bound_operands(base.clone(), start, end, 8, RangeIndexKind::UInt64);
+        let exports = KernelTermExport::machine_export_count();
+        let endpoints = [range.start_pointer(), range.end_pointer()];
+        assert_ne!(endpoints[0], endpoints[1]);
+        for (pointer, point) in endpoints.iter().zip(&points) {
+            let OffsetView::Int64Scaled {
+                index,
+                byte_width: 8,
+                unsigned: true,
+            } = pointer.offset.view()
+            else {
+                panic!("wide endpoint scale")
+            };
+            assert!(
+                index
+                    .operand_view()
+                    .reads_written_cell(point, cell.shared(), kind)
+            );
+        }
+        for bits in [0, 2, (i64::MAX as u64 / 8) + 1, 1u64 << 63] {
+            let root =
+                KernelTerm::written_machine_literal(MachineIntegerType::UInt64, u128::from(bits));
+            let bound = StoredMachineTerm::from_root(root).unwrap();
+            let range = MemoryRange::from_bound_operands(
+                base.clone(),
+                bound.clone(),
+                bound,
+                8,
+                RangeIndexKind::UInt64,
+            );
+            let expected =
+                base.offset_by_typed_elements(OldMachineTerm::uint64_constant(bits), 8, true, true);
+            assert_eq!(range.start_pointer(), expected);
+            assert_eq!(range.end_pointer(), expected);
+        }
+        assert!(reads.iter().all(|root| !root.has_cached_machine_leaf()));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
     fn quantified_index_reads_both_machine_arms_and_skips_the_guard() {
         use crate::kernel::{KernelTermImport, StoredConditionTerm, VerificationSession};
         let _session = VerificationSession::enter();
@@ -3526,15 +3591,22 @@ mod shared_contract_operand_tests {
             OldMachineTerm::var(Variable(1017151)),
             OldMachineTerm::constant(7),
         );
+        // A stored value answers only a read of its own width, and an
+        // unrecorded width is the widest scalar access.
+        crate::kernel::eval::declare_load_access_width(&pointer, 4);
         let before = crate::kernel::SymbolicMemory::new().with_block("contract-expression-cell", 4);
         let after = before
             .clone()
             .store(pointer.clone(), ProgramValue::Int32(written.clone()));
+        // Each read is made at a point on a path, where the touch index names
+        // the step that last changed its cell.
         let load = |memory| {
             SharedMachineIntegerTerm::index(
                 MachineIntegerType::Int32,
                 crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                    crate::kernel::ExecutionState::new()
+                        .with_memory(memory)
+                        .program_point(),
                     pointer.clone(),
                     crate::kernel::LoadKind::Int32,
                 ),

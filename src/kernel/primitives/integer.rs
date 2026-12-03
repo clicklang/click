@@ -174,6 +174,23 @@ impl ApplicationSlot {
             Self::Input(argument) => argument,
         }
     }
+
+    fn scalar_producer(&self) -> Option<&crate::kernel::RetainedProgramValue> {
+        match self {
+            Self::Scalar { producer, .. } => Some(producer),
+            Self::Input(_) => None,
+        }
+    }
+
+    pub(super) fn retained_match_argument(&self) -> Option<&KernelTerm> {
+        let producer = self.scalar_producer()?;
+        if producer.is_pointer_integer() {
+            return None;
+        }
+        MachineIntegerType::from_program_type(producer.program_type())?;
+        let root = producer.root()?;
+        matches!(root.node(), KernelTermNode::Match(_)).then_some(root)
+    }
 }
 
 struct PreparedApplicationArguments {
@@ -445,15 +462,19 @@ impl SharedPureApplication {
         name: &str,
         arguments: &[KernelTerm],
     ) -> Option<Arc<PureApplicationIdentity>> {
-        if arguments
-            .iter()
-            .any(|argument| !argument.is_shared_machine_operand())
-        {
-            return None;
-        }
         let keys = arguments
             .iter()
             .map(|argument| {
+                if let Some(descriptor) = argument.written_argument() {
+                    return Some(PureApplicationArgumentKey::from_descriptor(descriptor));
+                }
+                if argument.ty() == &KernelType::Integer {
+                    let key = ArgumentKey::Integer(SharedIntegerTerm::from_root(argument.clone()));
+                    return Some(PureApplicationArgumentKey::Descriptor(key));
+                }
+                if !argument.is_shared_machine_operand() {
+                    return None;
+                }
                 let KernelType::Program(ty) = argument.ty() else {
                     return None;
                 };
@@ -513,10 +534,7 @@ impl SharedPureApplication {
         let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
             return None;
         };
-        match &slots[index] {
-            ApplicationSlot::Scalar { producer, .. } => Some(producer),
-            ApplicationSlot::Input(_) => None,
-        }
+        slots[index].scalar_producer()
     }
 
     pub(in crate::kernel) fn written_machine_argument(
@@ -529,6 +547,13 @@ impl SharedPureApplication {
         }
         MachineIntegerType::from_program_type(producer.program_type())?;
         Some(producer)
+    }
+
+    pub(crate) fn retained_match_argument(&self, index: usize) -> Option<&KernelTerm> {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
+            return None;
+        };
+        slots[index].retained_match_argument()
     }
 
     pub(super) fn has_written_machine_arguments(&self) -> bool {
@@ -555,8 +580,16 @@ impl SharedPureApplication {
         }
     }
     #[cfg(test)]
-    pub(in crate::kernel) fn has_native_call_output(&self) -> bool {
+    pub(crate) fn has_native_call_output(&self) -> bool {
         self.0.native_output.get().is_some()
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_written_scalar_argument_output(&self, index: usize) -> bool {
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
+            return false;
+        };
+        matches!(&slots[index], ApplicationSlot::Scalar { output, .. } if output.get().is_some())
     }
 
     /// Compatibility output for callers that still borrow a complete machine
@@ -1481,11 +1514,30 @@ impl SharedMachineIntegerTerm {
             .intern(key, fingerprint, operand)
     }
 
-    pub(super) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
+    pub(crate) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
         match &self.0.operand {
             MachineIntegerOperand::Application { producer, .. } => Some(producer),
             _ => None,
         }
+    }
+
+    pub(super) fn written_call_slot(&self) -> Option<&WrittenWordSlot> {
+        match &self.0.operand {
+            MachineIntegerOperand::Written(value)
+            | MachineIntegerOperand::ExactWritten { value, .. }
+                if matches!(value.as_ref(), WrittenWordSlot::Call(_)) =>
+            {
+                Some(value)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn written_call_parts(&self) -> Option<(&str, &[WrittenWordSlot])> {
+        let WrittenWordSlot::Call(call) = self.written_call_slot()? else {
+            return None;
+        };
+        Some(call.parts())
     }
 
     /// A stored Integer or a raising consumer needs the producer's declared
@@ -1611,7 +1663,10 @@ impl SharedMachineIntegerTerm {
     }
 
     pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
-        if self.has_written_address() {
+        if self.has_written_address()
+            || self.captured_machine_application().is_some()
+            || self.written_call_slot().is_some()
+        {
             return None;
         }
         // This check only needs the written destination and the literal
@@ -1636,7 +1691,10 @@ impl SharedMachineIntegerTerm {
     /// through this. Computed once per interned observation: a bounded walk
     /// through at most three conversions, one interning of the operand.
     pub fn value_reading(&self) -> Option<&IntegerTerm> {
-        if self.has_written_address() {
+        if self.has_written_address()
+            || self.captured_machine_application().is_some()
+            || self.written_call_slot().is_some()
+        {
             return None;
         }
         // Reading work is session-local even when the interned observation's
@@ -3388,6 +3446,18 @@ mod tests {
         let observed_call = observation.captured_machine_application().unwrap();
         assert_eq!(observed_call.name(), call.name());
         assert_eq!(observed_call.argument(1), argument);
+        let observed_call = observed_call.clone();
+        let integer: SharedIntegerTerm = IntegerTerm::Machine(observation).into();
+        let observed_root = &integer.root().children()[0];
+        let operand = MachineOperandView::Shared(observed_root);
+        assert!(operand.written_leaf().is_none());
+        assert!(operand.word_call().is_none());
+        assert!(operand.conditional_view().is_none());
+        assert!(operand.integer_address_parts().is_none());
+        assert!(operand.counted_application().is_none());
+        assert!(operand.written_read_point().is_none());
+        assert!(operand.read_point().is_none());
+        assert!(observed_root.machine_literal().is_none());
         assert!(!observed_call.has_native_call_output());
     }
 

@@ -746,6 +746,84 @@ fn symbolic_floating_conditions_split_and_preserve_float_truthiness() {
 }
 
 #[test]
+fn float_classification_keeps_symbolic_match_arms_unexported() {
+    use crate::kernel::{KernelFloatType, KernelMatch, KernelTermExport, KernelTermImport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        let word = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::var(Variable(997_181)),
+            }],
+        };
+        let ty = format.program_type();
+        let root = KernelTermImport::default().float(format, &word);
+        let mut state = ExecutionState::new();
+        state.locals.set_retained_typed_with_all_qualifiers(
+            "value",
+            crate::kernel::ExecutionValue::Shared(root.clone()),
+            ty,
+            false,
+            false,
+            false,
+            false,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let outputs = KernelMatch::scalar_output_count();
+        let expression = crate::kernel::program_expression::float_classification(
+            ProgramExpression::Variable("value".into()),
+            FloatClassification::Nan,
+        );
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 2);
+        for (path, holds) in paths.iter().zip([true, false]) {
+            assert_eq!(
+                path.outcome,
+                ExpressionOutcome::Value(int32(u32::from(holds)))
+            );
+            let condition = path.facts.iter().find_map(|fact| {
+                let Proposition::ConditionIs(condition, truth) = fact.proposition() else {
+                    return None;
+                };
+                assert_eq!(*truth, holds);
+                condition.producer_view().float_classification()
+            });
+            let Some((written_format, FloatClassification::Nan, operand)) = condition else {
+                panic!("expected the retained NaN guard");
+            };
+            assert_eq!(written_format, format);
+            assert_eq!(operand.retained_operand().id(), root.id());
+        }
+        let admitted = StoredConditionTerm::from_root(
+            crate::kernel::KernelTerm::float_classify(format, FloatClassification::Nan, root)
+                .unwrap(),
+        )
+        .unwrap();
+        let paths = evaluate_program_expression_paths(
+            &state,
+            &expression,
+            &PureFactContext::new().assume_proposition(Proposition::condition_is(admitted, true)),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        assert_eq!(paths[0].outcome, ExpressionOutcome::Value(int32(1)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    }
+}
+
+#[test]
 fn floating_point_arithmetic_rounds_both_widths_in_integer_space() {
     let state = ExecutionState::new();
     let evaluate = |expression| {
@@ -4768,84 +4846,6 @@ fn implicit_byte_pointer_coercion_retains_the_selected_bounds() {
             assert_eq!(explicit.bounds(), pointer.bounds());
         }
     }
-}
-
-#[test]
-fn complete_pointer_reads_keep_stored_bounds_across_different_cells() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let a = Address::symbolic(Variable(22_111));
-    let b = Address::symbolic(Variable(22_112));
-    let stored = subobject_pointer(0, 0, 4);
-    let before_b = SymbolicMemory::new().store(a.clone(), ProgramValue::Pointer(stored.clone()));
-    let memory = before_b
-        .clone()
-        .store(b.clone(), ProgramValue::Pointer(stored.clone()));
-    let read = |memory: &SymbolicMemory, address: &Address| {
-        Pointer::from_read(
-            stored.address().clone(),
-            ProgramType::Int32Pointer,
-            &crate::kernel::intern_memory_ref(memory),
-            address,
-        )
-    };
-    let separation = |left: MemoryRange, right: MemoryRange| {
-        crate::kernel::region_footprint::byte_premise(&Proposition::ResourceSeparate {
-            left: Box::new(Resource::Memory(left)),
-            right: Box::new(Resource::Memory(right)),
-        })
-        .unwrap()
-    };
-    let context = PureFactContext::new().assume_proposition(separation(
-        memory_range(a.clone(), 0, 2),
-        memory_range(b.clone(), 0, 2),
-    ));
-    let (_, _, equality) =
-        super::explicit_frame(&before_b, &memory, &a, ProgramType::Int32Pointer, &context)
-            .expect("separate pointer cell survives the selected write");
-    let context = context.assume_proposition(equality);
-    let first = read(&memory, &a);
-    let second = read(&memory, &b);
-    assert!(context.pointer_provenance_match(&first, &stored));
-    assert!(context.pointer_provenance_match(&first, &second));
-    assert!(!context.pointer_provenance_match(&first.clone().with_root_bounds(), &stored));
-    assert!(!context.pointer_provenance_match(
-        &first.clone().with_bounds(Some(SubobjectBounds::new(
-            stored.address().clone(),
-            2u32.into()
-        ))),
-        &stored,
-    ));
-    let c = Address::symbolic(Variable(22_113));
-    let before = SymbolicMemory::new();
-    let original = read(&before, &c);
-    let changed = before.clone().store(b.clone(), int32(1));
-    let later = read(&changed, &c);
-    let copied = changed
-        .clone()
-        .store(a.clone(), ProgramValue::Pointer(later));
-    let framed = context
-        .clone()
-        .assume_proposition(separation(
-            memory_range(c.clone(), 0, 2),
-            memory_range(b.clone(), 0, 1),
-        ))
-        .assume_proposition(separation(
-            memory_range(c.clone(), 0, 2),
-            memory_range(a.clone(), 0, 2),
-        ));
-    let (_, _, equality) =
-        super::explicit_frame(&before, &changed, &c, ProgramType::Int32Pointer, &framed)
-            .expect("the selected write preserves the copied pointer's source");
-    let framed = framed.assume_proposition(equality);
-    assert!(framed.pointer_provenance_match(&read(&copied, &a), &original));
-    assert!(!context.pointer_provenance_match(&first, &stored.clone().with_root_bounds()));
-    let partial = memory.store(a.clone().offset_by_bytes(4), int32(0));
-    assert!(!context.pointer_provenance_match(&read(&partial, &a), &stored));
-    let numeric = SymbolicMemory::new().store(
-        a.clone(),
-        ProgramValue::UInt64(OldMachineTerm::integer_address(stored.address().clone())),
-    );
-    assert!(!context.pointer_provenance_match(&read(&numeric, &a), &stored));
 }
 
 fn checked_term(value: &ProgramValue) -> OldMachineTerm {

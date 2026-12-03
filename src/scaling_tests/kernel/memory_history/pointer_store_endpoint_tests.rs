@@ -4,10 +4,12 @@
 
 use super::*;
 
-/// The endpoint rule checks a full typed pointer and its exact address;
-/// it cannot answer from an older store, missing alias, or partial bytes.
+/// The version's own store answers only for a full typed pointer at an
+/// address the cited conditions prove the read's; it cannot answer from an
+/// older store, a missing alias, or partial bytes, and its work does not
+/// grow with unrelated stores or facts.
 #[test]
-fn selected_pointer_store_endpoint_preserves_width_history_and_scales() {
+fn version_pointer_store_preserves_width_history_and_scales() {
     let _session = crate::kernel::VerificationSession::enter();
     let base = |id| {
         Address::new(
@@ -21,15 +23,26 @@ fn selected_pointer_store_endpoint_preserves_width_history_and_scales() {
         StoredConditionTerm::address_equal(&base(160_001), &base(160_002)),
         true,
     );
-    let endpoint = |memory: SymbolicMemory| MemoryDagCell::Unwritten {
-        node: intern_memory(memory),
-        path: Vec::new(),
+    let step = |state: &ExecutionState, pointer: Address, value: ProgramValue| {
+        state
+            .clone()
+            .with_memory(state.memory().clone().store(pointer, value))
     };
+    let pointer = |target: Address| ProgramValue::typed_pointer(target, ProgramType::Int32Pointer);
+    fn read(
+        state: &ExecutionState,
+        address: &Address,
+        kind: LoadKind,
+        bytes: u32,
+        context: &PureFactContext,
+    ) -> Option<ProgramValue> {
+        version_read_value(&state.program_point(), address, kind, bytes, context)
+    }
     let mut samples = Vec::new();
     let sizes = [4u64, 16, 64, 256];
     for count in sizes {
         let mut context = PureFactContext::new().assume_proposition(alias.clone());
-        let mut memory = SymbolicMemory::new();
+        let mut state = ExecutionState::new();
         for index in 0..count {
             context = context.assume_condition_field(
                 StoredConditionTerm::address_equal(
@@ -38,37 +51,29 @@ fn selected_pointer_store_endpoint_preserves_width_history_and_scales() {
                 ),
                 true,
             );
-            memory = memory.store(
+            state = step(
+                &state,
                 written.offset_by_bytes(32 + index as u32 * 8),
                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(index)),
             );
         }
         let stored = Address::symbolic(Variable(180_000 + count));
-        memory = memory.store(
-            written.clone(),
-            ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
-        );
-        let cell = endpoint(memory.clone());
+        let state = step(&state, written.clone(), pointer(stored.clone()));
         let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
-            pointer_value_at_stopping_store(&cell, &address, LoadKind::Int32, 8, &context)
+            read(&state, &address, LoadKind::Int32, 8, &context)
         });
-        assert_eq!(
-            value,
-            Some(Pointer::new(stored.clone(), ProgramType::Int32Pointer))
-        );
+        assert_eq!(value, Some(pointer(stored.clone())));
         samples.push(work);
         for (kind, bytes) in [
             (LoadKind::Int32, 4),
             (LoadKind::Int32, 16),
             (LoadKind::Bits64, 8),
         ] {
-            assert!(
-                pointer_value_at_stopping_store(&cell, &address, kind, bytes, &context).is_none()
-            );
+            assert!(read(&state, &address, kind, bytes, &context).is_none());
         }
         assert!(
-            pointer_value_at_stopping_store(
-                &cell,
+            read(
+                &state,
                 &address,
                 LoadKind::Int32,
                 8,
@@ -77,8 +82,8 @@ fn selected_pointer_store_endpoint_preserves_width_history_and_scales() {
             .is_none()
         );
         assert!(
-            pointer_value_at_stopping_store(
-                &cell,
+            read(
+                &state,
                 &address.offset_by_bytes(4),
                 LoadKind::Int32,
                 8,
@@ -88,8 +93,8 @@ fn selected_pointer_store_endpoint_preserves_width_history_and_scales() {
         );
         // Same offset in another object is not the stored address.
         assert!(
-            pointer_value_at_stopping_store(
-                &cell,
+            read(
+                &state,
                 &Address::symbolic(Variable(190_000 + count)).offset_by_bytes(8),
                 LoadKind::Int32,
                 8,
@@ -97,27 +102,19 @@ fn selected_pointer_store_endpoint_preserves_width_history_and_scales() {
             )
             .is_none()
         );
-        let overwritten = endpoint(memory.clone().store(
-            written.clone(),
-            ProgramValue::typed_pointer(Address::null(), ProgramType::Int32Pointer),
-        ));
+        let overwritten = step(&state, written.clone(), pointer(Address::null()));
         assert_eq!(
-            pointer_value_at_stopping_store(&overwritten, &address, LoadKind::Int32, 8, &context),
-            Some(Pointer::new(Address::null(), ProgramType::Int32Pointer))
+            read(&overwritten, &address, LoadKind::Int32, 8, &context),
+            Some(pointer(Address::null()))
         );
-        assert_ne!(
-            pointer_value_at_stopping_store(&overwritten, &address, LoadKind::Int32, 8, &context),
-            Some(Pointer::new(stored, ProgramType::Int32Pointer))
-        );
-        for offset in [0, 4, 32] {
-            let changed = endpoint(memory.clone().store(
+        // A later narrower store over the cell leaves no complete pointer.
+        for offset in [0, 4] {
+            let changed = step(
+                &state,
                 written.offset_by_bytes(offset),
                 ProgramValue::Int32(OldMachineTerm::constant(1)),
-            ));
-            assert!(
-                pointer_value_at_stopping_store(&changed, &address, LoadKind::Int32, 8, &context)
-                    .is_none()
             );
+            assert!(read(&changed, &address, LoadKind::Int32, 8, &context).is_none());
         }
     }
     assert!(samples[3] <= samples[0] * 4 + 64, "{samples:?}");

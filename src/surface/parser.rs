@@ -10336,9 +10336,9 @@ impl Parser {
             // The earlier `c(name)` / `rust(name)` forms reach their refusal.
             && self.peek_ident() != Some("c")
             && self.peek_ident() != Some("rust")
-            && !(self.peek_ident() == Some("count")
-                && matches!(self.tokens.get(self.position + 2), Some(Token::Ident(_)))
-                && self.tokens.get(self.position + 3) == Some(&Token::LParen))
+            // A pure `count(old(len), len)` is an ordinary call. Only the
+            // complete one-resource form uses the population grammar.
+            && !(self.peek_ident() == Some("count") && self.looks_like_resource_count())
             && !matches!(
                 self.peek_ident(),
                 Some(

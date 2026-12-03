@@ -49,14 +49,8 @@ pub(super) fn assume_contract_proposition(
     match proposition {
         Proposition::Equal(Term::Sequence(left), Term::Sequence(right)) => {
             // Linear decomposition of this explicitly selected premise.
-            for (left, right) in super::super::spec::sequence_elements(&left)
-                .zip(super::super::spec::sequence_elements(&right))
-            {
-                if let Some(equality) =
-                    super::super::spec::integer_sequence_element_equality(left, right)
-                {
-                    *assumptions = assumptions.clone().assume_proposition(equality);
-                }
+            for equality in super::super::spec::paired_sequence_integer_equalities(&left, &right) {
+                *assumptions = assumptions.clone().assume_proposition(equality);
             }
         }
         Proposition::And(left, right) => {

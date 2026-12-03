@@ -57,6 +57,7 @@ pub(in crate::kernel::equality_graph) enum CallHead {
     Pointer,
     PointerIdentity,
     Bool,
+    Machine(W),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -557,6 +558,20 @@ impl TermClasses {
         )
     }
 
+    pub(super) fn intern_captured_machine_call(
+        &mut self,
+        application: &SharedPureApplication,
+        width: W,
+    ) -> u64 {
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((application, CallHead::Machine(width))),
+        )
+    }
+
     /// The class of a `-> Bool` pure function's application: its head and
     /// argument classes, so applications to equal arguments are congruent.
     pub(super) fn intern_bool_call(&mut self, application: &SharedPureApplication) -> u64 {
@@ -582,7 +597,7 @@ impl TermClasses {
         algebraic: Option<&crate::kernel::AlgebraicTerm>,
         integer: Option<&crate::kernel::IntegerTerm>,
         value: Option<&ProgramValue>,
-        pointer_call: Option<(&SharedPureApplication, CallHead)>,
+        application: Option<(&SharedPureApplication, CallHead)>,
     ) -> u64 {
         enum Binary {
             Int32Add,
@@ -590,7 +605,7 @@ impl TermClasses {
             UInt64(UInt64Binary),
         }
         enum Work<'a> {
-            PointerCall(&'a SharedPureApplication, CallHead),
+            Application(&'a SharedPureApplication, CallHead),
             Algebraic(&'a crate::kernel::AlgebraicTerm),
             Integer(&'a crate::kernel::IntegerTerm),
             RememberInteger(crate::kernel::SharedIntegerTerm),
@@ -622,8 +637,8 @@ impl TermClasses {
             vec![Work::Machine(term, width)]
         } else if let Some(term) = integer {
             vec![Work::Integer(term)]
-        } else if let Some((call, identity)) = pointer_call {
-            vec![Work::PointerCall(call, identity)]
+        } else if let Some((call, head)) = application {
+            vec![Work::Application(call, head)]
         } else {
             vec![Work::Algebraic(algebraic.expect("expression"))]
         };
@@ -645,17 +660,34 @@ impl TermClasses {
                 _ => None,
             };
             let node = match work {
-                Work::PointerCall(application, identity) => {
+                Work::Application(application, identity) => {
+                    if let CallHead::Machine(width) = identity {
+                        let symbol = SharedPureApplication::intern(
+                            format!("click:{}", application.name()),
+                            vec![],
+                        );
+                        let arity = application.arity();
+                        let head = self.intern_node(Node::Function(symbol, width, arity));
+                        pending.push(Work::Call(head, arity));
+                        pending.extend(
+                            (0..arity)
+                                .rev()
+                                .map(|index| Work::Argument(application.argument(index))),
+                        );
+                        continue;
+                    }
                     let symbol =
                         SharedPureApplication::intern(application.name().to_owned(), vec![]);
-                    let arity = application.arguments().len();
+                    let arguments = application.arguments();
+                    let arity = arguments.len();
                     let head = self.intern_node(match identity {
                         CallHead::PointerIdentity => Node::PointerFunctionValue(symbol, arity),
                         CallHead::Pointer => Node::PointerFunction(symbol, arity),
                         CallHead::Bool => Node::BoolFunction(symbol, arity),
+                        CallHead::Machine(_) => unreachable!("captured machine call"),
                     });
-                    pending.push(Work::Call(head, application.arguments().len()));
-                    pending.extend(application.arguments().iter().rev().map(Work::Argument));
+                    pending.push(Work::Call(head, arity));
+                    pending.extend(arguments.iter().rev().map(Work::Argument));
                     continue;
                 }
                 Work::OpaqueCount(term) => {
@@ -890,7 +922,7 @@ impl TermClasses {
                                     )
                                 {
                                     let source_head = self.intern_node(Node::AlgebraicMemoryRead(
-                                        ty.clone(),
+                                        ty,
                                         crate::kernel::program_point::ReadKey::Memory(
                                             source.read_identity(),
                                         ),
@@ -898,21 +930,6 @@ impl TermClasses {
                                     let source_read =
                                         self.intern_node(Node::Apply(source_head, address));
                                     self.close(vec![(read, source_read)]);
-                                }
-                                if let Some(origin) = crate::kernel::prelude::value_load_origin(
-                                    memory.shared_memory(),
-                                    pointer,
-                                    crate::kernel::AccessExtent::of_algebraic(&term.algebraic_type),
-                                ) {
-                                    let origin_head = self.intern_node(Node::AlgebraicMemoryRead(
-                                        ty,
-                                        crate::kernel::program_point::ReadKey::Memory(
-                                            origin.read_identity(),
-                                        ),
-                                    ));
-                                    let origin_read =
-                                        self.intern_node(Node::Apply(origin_head, address));
-                                    self.close(vec![(read, origin_read)]);
                                 }
                             }
                             node

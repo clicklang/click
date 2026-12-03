@@ -4688,8 +4688,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         use crate::kernel::proof::arithmetic_special::{
             float_compound_bound_operand, float_finiteness_source, float_zero_product_premise,
             is_float_bound, positive_divisor_product_guards, promoted_right_shift_bound,
-            shift_count_mask_requirements, shifted_one_bounds, signed_max_shift_count_bound,
-            signed_product_guard_candidates, signed_shift_bound_mask_identity,
+            shift_count_mask_requirements, shifted_one_bounds, shifted_one_widened_count_bound,
+            signed_max_shift_count_bound, signed_product_guard_candidates,
+            signed_shift_bound_mask_identity,
         };
         let Some(goal) = search_input.goal() else {
             return Ok(None);
@@ -4755,6 +4756,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 proof = closed.join()?;
             }
             return attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known));
+        }
+
+        if let Some(bound) = shifted_one_widened_count_bound(goal)
+            && let Some(closed) = Self::try_close_after_arithmetic_bounds(
+                search_input,
+                &[bound],
+                introduced_surfaces,
+            )?
+        {
+            return Ok(Some(closed));
         }
 
         'counts: for signed in [false, true] {

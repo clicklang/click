@@ -17,7 +17,9 @@ pub(in crate::kernel) use shared_machine::{
     execution_narrow_binary, execution_narrow_not, execution_rust_shift, promoted_machine_operands,
 };
 mod operation_defined;
+mod pointer_index;
 pub(in crate::kernel) mod pointer_word_cast;
+use pointer_index::pointer_index_displacement;
 pub(in crate::kernel) use pointer_word_cast::PointerWordCastScope;
 pub(in crate::kernel) mod walk;
 
@@ -4864,14 +4866,23 @@ fn sequence_member_comparisons<'a>(
 ) -> impl Iterator<Item = Proposition> + 'a {
     let mut members = sequence_elements(sequence);
     std::iter::from_fn(move || members.next_slot()).filter_map(move |(values, index)| {
-        retained_sequence_word64_equality(Some(element.value()), values.retained_value_ref(index))
-            .or_else(|| {
-                program_value_comparison_proposition(
-                    element.old_form(),
-                    ComparisonOperator::Equal,
-                    values.get(index)?,
-                )
-            })
+        if let (Some(left), Some(right)) = (
+            element.value().written_machine(),
+            values.machine_operand(index),
+        ) && left.0 == right.0
+        {
+            return sequence_machine_equality(Some(left), Some(right));
+        }
+        if let (Some(left), Some(right)) = (element.value().float(), values.float_operand(index))
+            && left.format() == right.format()
+        {
+            return program_float_comparison(left, ComparisonOperator::Equal, right);
+        }
+        program_value_comparison_proposition(
+            element.old_form(),
+            ComparisonOperator::Equal,
+            values.get(index)?,
+        )
     })
 }
 
@@ -5089,18 +5100,10 @@ fn finite_sequence_equalities(
     loop {
         match (left.next_slot(), right.next_slot()) {
             (Some((left, left_index)), Some((right, right_index))) => {
-                equalities.push(
-                    retained_sequence_word64_equality(
-                        left.retained_value_ref(left_index),
-                        right.retained_value_ref(right_index),
-                    )
-                    .or_else(|| {
-                        integer_sequence_element_equality(
-                            left.get(left_index)?,
-                            right.get(right_index)?,
-                        )
-                    })?,
-                );
+                equalities.push(integer_sequence_slot_equality(
+                    (left, left_index),
+                    (right, right_index),
+                )?);
             }
             (None, None) => break,
             _ => {
@@ -5114,21 +5117,22 @@ fn finite_sequence_equalities(
     Some(equalities)
 }
 
-fn retained_sequence_word64_equality(
-    left: Option<&ExecutionValue>,
-    right: Option<&ExecutionValue>,
+fn sequence_machine_equality(
+    left: Option<(MachineIntegerType, MachineOperandView<'_>)>,
+    right: Option<(MachineIntegerType, MachineOperandView<'_>)>,
 ) -> Option<Proposition> {
-    let (MachineIntegerType::UInt64, left) = left?.machine()? else {
+    let (format, left) = left?;
+    let (other_format, right) = right?;
+    if format != other_format {
         return None;
+    }
+    let condition = if format.format().bits() == 128 {
+        // Wide equality uses the bounded mathematical Integer observation.
+        crate::kernel::IntegerComparisonOperator::Equal
+            .condition(left.observe(format)?, right.observe(format)?)
+    } else {
+        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [left, right])
     };
-    let (MachineIntegerType::UInt64, right) = right?.machine()? else {
-        return None;
-    };
-    let condition = StoredConditionTerm::machine_compare_views(
-        MachineIntegerType::UInt64,
-        CompareRelation::Equal,
-        [left, right],
-    );
     Some(Proposition::condition_is(condition, true))
 }
 
@@ -5150,16 +5154,33 @@ fn balance_sequence_equalities(mut equalities: Vec<Proposition>) -> Proposition 
     equalities.pop().expect("nonempty equality tree")
 }
 
-pub(super) fn integer_sequence_element_equality(
-    left: &ProgramValue,
-    right: &ProgramValue,
+fn integer_sequence_slot_equality(
+    (left, left_index): (&SequenceValues, usize),
+    (right, right_index): (&SequenceValues, usize),
 ) -> Option<Proposition> {
-    if left.program_type() != right.program_type()
-        || !matches!(left, crate::kernel::integer64_c_value!(_))
-    {
+    // The refinement rule admits a plain integer in its left slot. Once
+    // admitted, program comparison projects the numeric value on the right.
+    let left = left.machine_operand(left_index)?;
+    if left.0.format().bits() > 64 {
         return None;
     }
-    program_value_comparison_proposition(left, ComparisonOperator::Equal, right)
+    if let Some(right) = right.machine_operand(right_index) {
+        return sequence_machine_equality(Some(left), Some(right));
+    }
+    let numeric = right.pointer_integer_numeric(right_index)?;
+    sequence_machine_equality(Some(left), numeric.value().written_machine())
+}
+
+/// Scalar consequences of the paired prefix, in declaration order. The
+/// refinement premise may contain elements outside the scalar rule.
+pub(super) fn paired_sequence_integer_equalities<'a>(
+    left: &'a SequenceTerm,
+    right: &'a SequenceTerm,
+) -> impl Iterator<Item = Proposition> + 'a {
+    let mut left = sequence_elements(left);
+    let mut right = sequence_elements(right);
+    std::iter::from_fn(move || Some((left.next_slot()?, right.next_slot()?)))
+        .filter_map(|(a, b)| integer_sequence_slot_equality(a, b))
 }
 
 fn evaluate_spec_sequence_at_state_in(
@@ -9216,7 +9237,7 @@ fn evaluate_spec_pointer_offset_paths_in(
         if !ty.is_pointer() {
             continue;
         }
-        let ProgramValue::Pointer(pointer) = pointer_path.value.into_native() else {
+        let Some(pointer) = pointer_path.value.pointer() else {
             continue;
         };
         let element_assumptions = assumptions_with_path_context(
@@ -9230,12 +9251,11 @@ fn evaluate_spec_pointer_offset_paths_in(
             &element_assumptions,
             budget,
         )? {
-            let Some((elements, unsigned, wide)) =
-                crate::kernel::eval::pointer_index_term(element_path.value.into_native())
+            let Some(displacement) = pointer_index_displacement(&element_path.value, byte_width)
             else {
                 continue;
             };
-            let Some((mut facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
+            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
                 &pointer_path.facts,
                 &pointer_path.obligations,
                 &element_path.facts,
@@ -9245,19 +9265,12 @@ fn evaluate_spec_pointer_offset_paths_in(
             ) else {
                 continue;
             };
-            let elements = if wide {
-                elements
-            } else {
-                canonicalized_offset_index_term(elements, &mut facts)
-            };
+            let address = pointer.address();
+            let offset = AddressOffset::add(address.offset.clone(), displacement);
             paths.push(SpecExpressionPath {
-                value: (ProgramValue::Pointer(
-                    pointer.clone().with_address(
-                        pointer
-                            .address()
-                            .offset_by_typed_elements(elements, byte_width, unsigned, wide),
-                    ),
-                ))
+                value: ProgramValue::Pointer(
+                    pointer.clone().with_address(address.with_offset(offset)),
+                )
                 .into(),
                 facts,
                 obligations,
@@ -11285,6 +11298,34 @@ fn bool_comparison_proposition(
     )))
 }
 
+fn program_float_comparison(
+    left: FloatOperandView<'_>,
+    operator: ComparisonOperator,
+    right: FloatOperandView<'_>,
+) -> Option<Proposition> {
+    let format = left.format();
+    if format != right.format() {
+        return None;
+    }
+    // Program values also reduce a constant conditional supplied as a float input.
+    let root = if let Some(a) = left.constant_bits()
+        && let Some(b) = right.constant_bits()
+    {
+        KernelTerm::boolean_literal(format.compare_bits(a, b, operator))
+    } else {
+        KernelTerm::float_compare(
+            format,
+            operator,
+            [left.retained_operand(), right.retained_operand()],
+        )
+        .ok()?
+    };
+    Some(Proposition::condition_is(
+        StoredConditionTerm::from_root(root)?,
+        true,
+    ))
+}
+
 pub(super) fn program_value_comparison_proposition(
     left: &ProgramValue,
     operator: ComparisonOperator,
@@ -11446,9 +11487,7 @@ pub(super) fn program_value_comparison_proposition(
         }
         let left = FloatOperandView::from_value(&left)?;
         let right = FloatOperandView::from_value(&right)?;
-        let root = left.evaluated_comparison(operator, right)?;
-        let condition = StoredConditionTerm::from_root(root).expect("logical float comparison");
-        return Some(Proposition::condition_is(condition, true));
+        return program_float_comparison(left, operator, right);
     }
 
     if matches!(left, ProgramValue::UInt64(_)) || matches!(right, ProgramValue::UInt64(_)) {

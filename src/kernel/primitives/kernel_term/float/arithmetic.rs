@@ -207,7 +207,7 @@ impl KernelFloatType {
             .expect("float width");
         KernelTermExport::float_machine(&root).expect("evaluated float")
     }
-    fn arithmetic_literal(self, bits: u64) -> KernelTerm {
+    pub(crate) fn literal_from_bits(self, bits: u64) -> KernelTerm {
         let carrier = match self {
             Self::Float32 => MachineIntegerType::Int32,
             Self::Float64 => MachineIntegerType::UInt64,
@@ -233,7 +233,7 @@ impl<'a> FloatOperandView<'a> {
     pub(in crate::kernel) fn evaluated_negate(self) -> KernelTerm {
         let format = self.format();
         if let Some(bits) = self.constant_bits() {
-            return format.arithmetic_literal(bits ^ format.sign_bit());
+            return format.literal_from_bits(bits ^ format.sign_bit());
         }
         KernelTerm::float_negate(format, self.retained_operand()).expect("float operand width")
     }
@@ -249,7 +249,7 @@ impl<'a> FloatOperandView<'a> {
         }
         if let Some((left, right)) = self.constant_bits().zip(right.constant_bits()) {
             return Some(
-                format.arithmetic_literal(float_binary_bits_at(format, left, right, operator)),
+                format.literal_from_bits(float_binary_bits_at(format, left, right, operator)),
             );
         }
         KernelTerm::float_binary(

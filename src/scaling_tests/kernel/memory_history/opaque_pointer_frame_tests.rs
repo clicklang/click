@@ -34,13 +34,18 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
             field.clone(),
             ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
         );
-        memory =
-            memory.without_possible_aliasing_cells(&possible_write, 4, &PureFactContext::new());
+        // The read is made at a point on a path, where the touch index names
+        // the step that last changed its cell; the cache forgetting is a step
+        // of its own.
+        let written = crate::kernel::ExecutionState::new().with_memory(memory);
+        memory = written.memory().clone().without_possible_aliasing_cells(
+            &possible_write,
+            4,
+            &PureFactContext::new(),
+        );
+        let point = written.with_memory(memory.clone()).program_point();
         let retained_state = intern_memory(memory);
-        let read = Address::loaded_value(&retained_state, &field);
-        context
-            .equality_graph
-            .register_pointer_read_definition(&read, &retained_state, &field);
+        let read = Address::loaded_value_at(&point, &field);
         let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
             pointer_read_has_recorded_value(&read, &stored, &context)
         });
@@ -400,7 +405,9 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
         let value = OldMachineTerm::narrow_constant(MachineIntegerType::UInt8, 129);
         memory = memory.store(pointer.clone(), ProgramValue::UInt8(value.clone()));
         let load = OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory(memory))),
+            crate::kernel::ExecutionState::new()
+                .with_memory(memory)
+                .program_point(),
             Box::new(pointer),
             LoadKind::UInt8,
         );
@@ -439,48 +446,6 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
         let wide = cast(OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32));
         assert!(!narrow_read_has_recorded_value(&wide, &right, &facts));
     }
-    assert!(
-        samples.windows(2).all(|pair| pair[0] == pair[1]),
-        "{samples:?}"
-    );
-}
-
-#[test]
-fn complete_word_record_at_bounded_stop_has_flat_lookup_work() {
-    let samples = [4u64, 16, 64, 256].map(|size| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let field = Address::new("global:word-carrier".into(), AddressOffset::constant(0));
-        let context = PureFactContext::new();
-        let mut memory = SymbolicMemory::new();
-        for index in 0..size {
-            memory = memory.store(
-                Address::new(
-                    format!("local:carrier-noise-{index}").into(),
-                    AddressOffset::constant(0),
-                ),
-                ProgramValue::Int32(7u32.into()),
-            );
-        }
-        let target = Address::symbolic(Variable(9_887_001));
-        let value = ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::integer_address(
-                target.clone(),
-            ))),
-            pointer: Box::new(Pointer::new(target, ProgramType::Int32Pointer)),
-            kind: PointerIntegerKind::Exact,
-        });
-        let memory = memory
-            .store(field.clone(), value.clone())
-            .without_possible_aliasing_cells(&Address::symbolic(Variable(9_887_002)), 8, &context);
-        assert!(memory.known_value(&field).is_none());
-        let read = Address::loaded_value(&intern_memory(memory), &field);
-        let (recovered, work) = crate::instrumentation::measure_deterministic_work(|| {
-            complete_pointer_carrier_read_value(&read, &context)
-        });
-        assert_eq!(recovered, Some(value));
-        assert!(work > 0);
-        work
-    });
     assert!(
         samples.windows(2).all(|pair| pair[0] == pair[1]),
         "{samples:?}"
