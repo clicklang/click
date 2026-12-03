@@ -14,6 +14,7 @@ void caller(struct Node *p, struct Node *q, struct Node *t, struct Root *root) {
 }
 ```
 ```click
+import click::separation;
 verifying "store_before_resource_call.c";
 spec enum Tag { Here, }
 resource link(p: struct Node*, root: struct Root*) {
@@ -48,10 +49,28 @@ void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
     produces after: link(q, root);
 } by {
     step_until(call(helper, 0).entry);
-    have r->next == 0;
+    have at(statement(3).entry, r->next) == 0 by close();
+    have separate(memory(p->next), memory(r->next)) by close();
+    have separate(statement(3).footprint, memory(r->next)) by {
+        deduce(separate(memory(p->next), memory(r->next)));
+    }
+    have at(statement(3).exit, r->next) == at(statement(3).entry, r->next) by {
+        preserve(memory(r->next), statement(3));
+    }
+    have r->next == 0 by {
+        rewrite(r->next, at(statement(3).entry, r->next));
+        close();
+    }
     mark call_entry;
     let {after: after} = step(helper, {before: before});
-    have r->next == at(call_entry, r->next) by close();
+    have separate(at(call_entry, before) * memory(p->tag), memory(r->next)) by close();
+    have contains(at(call_entry, before) * memory(p->tag), call(helper, 0).footprint) by close();
+    apply(separation::contains_refl(memory(r->next)));
+    apply(separation::separate_restrict(at(call_entry, before) * memory(p->tag), memory(r->next),
+        call(helper, 0).footprint, memory(r->next)));
+    have r->next == at(call_entry, r->next) by {
+        preserve(memory(r->next), call(helper, 0));
+    }
     have r->next == 0;
 }
 ```
