@@ -144,6 +144,17 @@ pub(in crate::surface) fn diagnostic_machine_binder(
     })
 }
 
+/// Read the producer of a floating label, including an explicitly supplied word.
+fn float_label_operand(value: crate::kernel::FloatOperandView<'_>) -> MachineOperandView<'_> {
+    use crate::kernel::FloatOperandView;
+    match value {
+        FloatOperandView::Native(_, word) => MachineOperandView::Old(word),
+        FloatOperandView::Shared(root) => value
+            .written_input()
+            .map_or(MachineOperandView::Shared(root), MachineOperandView::Old),
+    }
+}
+
 impl MemoryStateLabels {
     pub(crate) fn source_type(
         &mut self,
@@ -161,18 +172,26 @@ impl MemoryStateLabels {
     }
 
     pub(crate) fn source_retained_result(&mut self, value: &crate::kernel::StoredExecutionValue) {
-        if let Some((format, word)) = value.written_machine() {
-            let widened = word
-                .narrow_widening32_operand()
-                .map_or(word, |(_, child)| child);
-            if let Some(variable) = widened.variable() {
-                self.source_type(*variable, format.program_type());
-            }
-            if let Some(variable) = word.variable() {
-                self.name_result_variable(*variable);
-            }
-        } else {
+        let scalar = value
+            .written_machine()
+            .map(|(format, word)| (format.program_type(), word))
+            .or_else(|| {
+                value
+                    .float()
+                    .map(|float| (float.format().program_type(), float_label_operand(float)))
+            });
+        let Some((ty, word)) = scalar else {
             self.source_result(&value.native());
+            return;
+        };
+        let widened = word
+            .narrow_widening32_operand()
+            .map_or(word, |(_, child)| child);
+        if let Some(variable) = widened.variable() {
+            self.source_type(*variable, ty);
+        }
+        if let Some(variable) = word.variable() {
+            self.name_result_variable(*variable);
         }
     }
 
@@ -252,13 +271,13 @@ impl MemoryStateLabels {
                 }
             }
             let numeric = value.retained().numeric_value();
+            let float = numeric.value().float();
             let word = match numeric.value().written_machine() {
                 Some((format, word)) if format.format().bits() <= 64 => word.written_input_view(),
                 Some(_) => continue,
+                None if let Some(float) = float => float_label_operand(float),
                 None => match numeric.old_form() {
-                    crate::kernel::ProgramValue::Bool(term)
-                    | crate::kernel::ProgramValue::Float32(term)
-                    | crate::kernel::ProgramValue::Float64(term) => MachineOperandView::Old(term),
+                    crate::kernel::ProgramValue::Bool(term) => MachineOperandView::Old(term),
                     _ => continue,
                 },
             };
@@ -269,7 +288,11 @@ impl MemoryStateLabels {
                 crate::surface::diagnostics::rust_variable_spelling(parameter.name())
                     .unwrap_or_else(|| parameter.name().to_string())
             };
-            if let Some(cell) = word.written_cell() {
+            let cell = word.written_cell().or_else(|| {
+                let (format, read) = crate::surface::recorded_float_read(float?)?;
+                Some((read, format.load_kind()))
+            });
+            if let Some(cell) = cell {
                 labels.source_read_names.entry(cell).or_insert_with(name);
             }
             if let Some(variable) = diagnostic_machine_binder(word) {
@@ -3327,6 +3350,90 @@ mod tests {
     use super::render_internal_proposition_labeled as render_proposition_labeled;
     use super::*;
     use crate::kernel::SharedIntegerTerm;
+
+    #[test]
+    fn retained_float_parameter_and_result_labels_keep_only_the_selected_producer() {
+        use crate::kernel::{
+            AddressBase, AddressOffset, ExecutionState, ExecutionValue, KernelFloatType,
+            KernelTerm, KernelTermNode, KernelType, ProgramExpression,
+        };
+        use crate::languages::interface::{ImportedParameter, InterfaceType};
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let points = [(); 2].map(|()| {
+            ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point()
+                .entry_integer_version(&cell, LoadKind::Int32)
+                .unwrap()
+        });
+        assert_eq!(
+            points[0].shared_memory().arena_id(),
+            points[1].shared_memory().arena_id()
+        );
+        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+        for (format, interface, wrong_kind) in [
+            (
+                KernelFloatType::Float32,
+                InterfaceType::Float32,
+                LoadKind::Float64,
+            ),
+            (
+                KernelFloatType::Float64,
+                InterfaceType::Float64,
+                LoadKind::Float32,
+            ),
+        ] {
+            let var = Variable(985_417);
+            let variable = KernelTerm::variable(KernelType::Program(format.program_type()), var);
+            let compound = KernelTerm::float_negate(format, variable.clone()).unwrap();
+            let reads = points
+                .each_ref()
+                .map(|p| KernelTerm::float_read(format, p.clone(), cell.shared().clone()));
+            let parameters = ["first", "second", "expression", "declared"]
+                .map(|name| ImportedParameter::new(interface, name.into(), None));
+            let arguments = [&reads[0], &reads[1], &compound, &variable]
+                .map(|root| ProgramExpression::value(ExecutionValue::Shared(root.clone())));
+            let mut labels =
+                MemoryStateLabels::naming(ParameterBinding::new(&parameters, &arguments));
+            for (root, name) in reads.iter().zip(["first", "second"]) {
+                let KernelTermNode::FloatRead(read) = root.node() else {
+                    panic!("float read")
+                };
+                assert_eq!(
+                    labels.source_read_name_for((read.clone(), format.load_kind())),
+                    Some(name)
+                );
+                assert_eq!(
+                    labels.source_read_name_for((read.clone(), wrong_kind)),
+                    None
+                );
+            }
+            let returned = |root: &KernelTerm| {
+                crate::kernel::StoredExecutionValue::from(ExecutionValue::Shared(root.clone()))
+            };
+            labels.source_retained_result(&returned(&variable));
+            assert_eq!(
+                labels.source_names.get(&var).map(String::as_str),
+                Some("declared")
+            );
+            let mut results = MemoryStateLabels::default();
+            for root in [&reads[0], &compound] {
+                results.source_retained_result(&returned(root));
+            }
+            assert!(results.source_names.is_empty() && results.source_types.is_empty());
+            results.source_retained_result(&returned(&variable));
+            assert_eq!(
+                results.source_names.get(&var).map(String::as_str),
+                Some("result")
+            );
+            assert_eq!(results.source_types.get(&var), Some(&format.program_type()));
+            for root in [&reads[0], &reads[1], &compound, &variable] {
+                assert!(!root.has_cached_native_argument());
+                assert!(!root.has_cached_machine_leaf());
+            }
+        }
+    }
 
     #[test]
     fn diagnostic_read_names_follow_each_written_declaration() {
