@@ -17,7 +17,9 @@ pub(in crate::kernel) use shared_machine::{
     execution_narrow_binary, execution_narrow_not, execution_rust_shift, promoted_machine_operands,
 };
 mod operation_defined;
+mod pointer_index;
 pub(in crate::kernel) mod pointer_word_cast;
+use pointer_index::pointer_index_displacement;
 pub(in crate::kernel) use pointer_word_cast::PointerWordCastScope;
 pub(in crate::kernel) mod walk;
 
@@ -9222,7 +9224,7 @@ fn evaluate_spec_pointer_offset_paths_in(
         if !ty.is_pointer() {
             continue;
         }
-        let ProgramValue::Pointer(pointer) = pointer_path.value.into_native() else {
+        let Some(pointer) = pointer_path.value.pointer() else {
             continue;
         };
         let element_assumptions = assumptions_with_path_context(
@@ -9236,12 +9238,11 @@ fn evaluate_spec_pointer_offset_paths_in(
             &element_assumptions,
             budget,
         )? {
-            let Some((elements, unsigned, wide)) =
-                crate::kernel::eval::pointer_index_term(element_path.value.into_native())
+            let Some(displacement) = pointer_index_displacement(&element_path.value, byte_width)
             else {
                 continue;
             };
-            let Some((mut facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
+            let Some((facts, obligations)) = merge_execution_pure_facts_and_obligations_under(
                 &pointer_path.facts,
                 &pointer_path.obligations,
                 &element_path.facts,
@@ -9251,19 +9252,12 @@ fn evaluate_spec_pointer_offset_paths_in(
             ) else {
                 continue;
             };
-            let elements = if wide {
-                elements
-            } else {
-                canonicalized_offset_index_term(elements, &mut facts)
-            };
+            let address = pointer.address();
+            let offset = AddressOffset::add(address.offset.clone(), displacement);
             paths.push(SpecExpressionPath {
-                value: (ProgramValue::Pointer(
-                    pointer.clone().with_address(
-                        pointer
-                            .address()
-                            .offset_by_typed_elements(elements, byte_width, unsigned, wide),
-                    ),
-                ))
+                value: ProgramValue::Pointer(
+                    pointer.clone().with_address(address.with_offset(offset)),
+                )
                 .into(),
                 facts,
                 obligations,
