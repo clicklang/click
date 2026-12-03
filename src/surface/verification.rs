@@ -7043,7 +7043,7 @@ fn compile_resource_body_clause(
             && let Some(record) = environment.struct_layouts().get(name)
             && record.symbolic_layout().is_none()
         {
-            layout.fields = Some(crate::surface::lowering::resource_cell_fields(record));
+            crate::surface::lowering::set_resource_record_layout(&mut layout, record);
         }
         spec.cell_layout = Some(std::sync::Arc::new(layout));
     }

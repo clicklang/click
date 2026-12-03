@@ -3834,10 +3834,11 @@ pub(in crate::surface) fn contract_segment_element_width_with_pointer_types(
         })
 }
 
-pub(in crate::surface) fn resource_cell_fields(
-    layout: &crate::languages::interface::RecordLayout,
-) -> std::sync::Arc<[(u32, ProgramType, u32)]> {
-    layout
+pub(in crate::surface) fn set_resource_record_layout(
+    cells: &mut crate::kernel::ResourceCellLayout,
+    record: &crate::languages::interface::RecordLayout,
+) {
+    let mut fields: Vec<_> = record
         .fields()
         .values()
         .map(|field| {
@@ -3845,7 +3846,25 @@ pub(in crate::surface) fn resource_cell_fields(
             let (ty, count) = array_field_elements(ty).unwrap_or((ty, 1));
             (field.offset_bytes(), ty, count)
         })
-        .collect()
+        .collect();
+    fields.sort_by_key(|&(offset, _, _)| offset);
+    // A packed sequence of int32 fields exposes the same word range as an
+    // int32 array. Retain the run's read source across a later disjoint store,
+    // including when the object is reached through a local pointer.
+    let width = ProgramType::Int32.byte_width();
+    let covered = fields.iter().try_fold(0u32, |next, &(offset, ty, count)| {
+        if next != offset || ty != ProgramType::Int32 {
+            return None;
+        }
+        next.checked_add(count.checked_mul(width)?)
+    });
+    if covered == Some(record.size_bytes()) && !fields.is_empty() {
+        cells.element_type = ProgramType::Int32;
+        cells.field_count = Some(record.size_bytes() / width);
+        cells.fields = None;
+    } else {
+        cells.fields = Some(fields.into());
+    }
 }
 
 pub(in crate::surface) fn resource_cell_layout(
@@ -3853,13 +3872,10 @@ pub(in crate::surface) fn resource_cell_layout(
     segment: &ContractSegment,
     plain_body: bool,
 ) -> crate::kernel::ResourceCellLayout {
-    let fields = object_segment_layout(parameters, segment)
-        .filter(|record| record.symbolic_layout().is_none())
-        .map(resource_cell_fields);
-    crate::kernel::ResourceCellLayout {
+    let mut layout = crate::kernel::ResourceCellLayout {
         element_type: contract_segment_element_type(parameters, segment),
         field_count: declared_segment_observation_count(segment),
-        fields,
+        fields: None,
         plain_integer: plain_body
             && matches!(
                 segment.base,
@@ -3867,7 +3883,13 @@ pub(in crate::surface) fn resource_cell_layout(
             )
             && contract_expression_element_type(parameters, &segment.base)
                 == Some(ProgramType::Int32),
+    };
+    if let Some(record) = object_segment_layout(parameters, segment)
+        && record.symbolic_layout().is_none()
+    {
+        set_resource_record_layout(&mut layout, record);
     }
+    layout
 }
 
 pub(in crate::surface) fn declared_segment_observation_count(
