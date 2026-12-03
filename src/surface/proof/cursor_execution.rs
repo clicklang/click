@@ -201,6 +201,15 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     execution.presentation.case_assumptions.clear();
     execution.core.execution_abstraction = true;
 
+    // An observation at the abstract successor names the same point in both
+    // arms, even when their concrete memory histories ended at different
+    // points. Name it before the interface's resources are read there, so
+    // each arm reads their arguments at that one point.
+    abstract_state.prepare_interface_join_point(
+        join_inputs.arm_endpoints,
+        join_inputs.split_state,
+        join_inputs.other_abstraction,
+    );
     let mut exported_resources = ResourceContext::new();
     // Extend one indexed context as the interface publishes each fact.
     // Rebuilding the growing prefix for every assertion is quadratic even
@@ -309,13 +318,6 @@ pub(super) fn apply_branch_interface_with_proof_facts(
         }
     }
     abstract_state = abstract_state.with_resource_context(exported_resources.clone());
-    // An observation at the abstract successor names the same point in both
-    // arms, even when their concrete memory histories ended at different points.
-    abstract_state.prepare_interface_join_point(
-        join_inputs.arm_endpoints,
-        join_inputs.split_state,
-        join_inputs.other_abstraction,
-    );
     let interface_records = execution.presentation.recorded_states.for_branch_interface(
         join_inputs.recorded_states,
         target,
