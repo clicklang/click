@@ -2604,6 +2604,14 @@ impl Pointer {
             .with_array_object(ArrayObject::opaque(Some(address)))
     }
 
+    /// The cell read that supplied an opaque pointer's provenance and bounds.
+    pub(crate) fn complete_word_read_origin(&self) -> Option<LoadedPointerView> {
+        if self.bounds_are_known() || self.bounds_owner() != Some(self.provenance()) {
+            return None;
+        }
+        self.provenance().as_loaded_value()
+    }
+
     /// The read that introduced this complete pointer's opaque domain when
     /// its numeric address alone names a different read version. This is
     /// the producing read, not an address-alias or preservation query.
