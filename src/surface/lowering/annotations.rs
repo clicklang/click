@@ -6920,41 +6920,8 @@ impl AnnotationLowerer<'_> {
         place: &SyntaxTerm,
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
-        let refuse = || {
-            format!(
-                "`exact` takes a memory read, such as `p[i]` or `h->next`; `{}` is not one",
-                diagnostics::describe_contract_expression(place)
-            )
-        };
-        fn exact_read(read: SpecExpression) -> Result<SpecExpression, SpecExpression> {
-            match read {
-                SpecExpression::MemoryLoad {
-                    point,
-                    pointer,
-                    value_type,
-                    ..
-                } if exact_readable_type(value_type) => Ok(SpecExpression::MemoryLoad {
-                    point,
-                    pointer,
-                    value_type,
-                    exact: true,
-                }),
-                // A loop-entry read keeps its state selector.
-                SpecExpression::LoopEntryState(inner) => match exact_read(*inner) {
-                    Ok(read) => Ok(SpecExpression::LoopEntryState(Box::new(read))),
-                    Err(inner) => Err(SpecExpression::LoopEntryState(Box::new(inner))),
-                },
-                other => Err(other),
-            }
-        }
-        match exact_read(self.lower_contract_expression_to_spec(place, environment)?) {
-            Ok(read) => Ok(read),
-            Err(SpecExpression::MemoryLoad { .. }) => Err(format!(
-                "`exact` does not support the cell type of `{}`",
-                diagnostics::describe_contract_expression(place)
-            )),
-            Err(_) => Err(refuse()),
-        }
+        let read = self.lower_contract_expression_to_spec(place, environment)?;
+        exact_memory_read(read, &diagnostics::describe_contract_expression(place))
     }
 
     /// `count(R(arguments))` of the declared resource `name`, each argument
@@ -12085,4 +12052,42 @@ fn point_environment(
         contract_exception_type: environment.contract_exception_type,
         checking_definedness: environment.checking_definedness,
     }))
+}
+
+/// `read`, the lowered operand of `exact(place)`, as its cell's exact
+/// value; refused where it is not a memory read of a supported cell type.
+pub(super) fn exact_memory_read(
+    read: SpecExpression,
+    place: &str,
+) -> Result<SpecExpression, String> {
+    fn exact_read(read: SpecExpression) -> Result<SpecExpression, SpecExpression> {
+        match read {
+            SpecExpression::MemoryLoad {
+                point,
+                pointer,
+                value_type,
+                ..
+            } if exact_readable_type(value_type) => Ok(SpecExpression::MemoryLoad {
+                point,
+                pointer,
+                value_type,
+                exact: true,
+            }),
+            // A loop-entry read keeps its state selector.
+            SpecExpression::LoopEntryState(inner) => match exact_read(*inner) {
+                Ok(read) => Ok(SpecExpression::LoopEntryState(Box::new(read))),
+                Err(inner) => Err(SpecExpression::LoopEntryState(Box::new(inner))),
+            },
+            other => Err(other),
+        }
+    }
+    match exact_read(read) {
+        Ok(read) => Ok(read),
+        Err(SpecExpression::MemoryLoad { .. }) => Err(format!(
+            "`exact` does not support the cell type of `{place}`"
+        )),
+        Err(_) => Err(format!(
+            "`exact` takes a memory read, such as `p[i]` or `h->next`; `{place}` is not one"
+        )),
+    }
 }

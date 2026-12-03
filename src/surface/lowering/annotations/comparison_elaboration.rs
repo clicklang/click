@@ -822,6 +822,10 @@ impl AnnotationLowerer<'_> {
                 let entry = self.entry_scope(environment)?;
                 self.lower_surface_native(operand, &entry)
             }
+            SurfaceTerm::Exact { operand, place } => {
+                let read = self.lower_surface_native(operand, environment)?;
+                super::exact_memory_read(read, place)
+            }
             // As the Syntax lowering reaches a native conditional: its
             // condition, then its branches.
             SurfaceTerm::NativeIf {
@@ -1131,6 +1135,15 @@ impl AnnotationLowerer<'_> {
                 Ok(SpecExpression::value(
                     retained_states
                         .region_result_value_at(region, environment.call_result_point.as_ref())?,
+                ))
+            }
+            // As the Syntax lowering reads a region's recorded allocation.
+            SurfaceTerm::RegionAllocation { region, .. } => {
+                let retained_states = self
+                    .retained_states
+                    .ok_or("`.allocation` requires a function execution")?;
+                Ok(SpecExpression::value(
+                    retained_states.region_allocation(region)?,
                 ))
             }
             // As the Syntax lowering reads a C name the program binds.
@@ -1588,6 +1601,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::ResourceCount { .. }
             | SurfaceTerm::ProgramBinding { .. }
             | SurfaceTerm::RegionResult { .. }
+            | SurfaceTerm::RegionAllocation { .. }
             | SurfaceTerm::Program { .. }
             | SurfaceTerm::AlgebraicConstructor { .. }
             | SurfaceTerm::AlgebraicApply { .. }
@@ -1612,6 +1626,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Requires { .. }
             | SurfaceTerm::NativeMatch { .. }
             | SurfaceTerm::NativeRangeFold { .. }
+            | SurfaceTerm::Exact { .. }
             | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::NativeIf { .. }
@@ -3058,6 +3073,18 @@ impl Elaborator<'_> {
                     Err(message) => SurfaceTerm::Refused { message },
                 }
             }
+            // A region's allocation, at the type of the value its call
+            // recorded; one the execution has no allocation for is refused
+            // with the reason. With no execution here it stays `Untyped`.
+            SyntaxTerm::RegionAllocation(region) if let Some(states) = self.retained_states => {
+                match states.region_allocation(&region) {
+                    Ok(value) => SurfaceTerm::RegionAllocation {
+                        region,
+                        ty: value.program_type(),
+                    },
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
+            }
             // A C name the program binds, at the type its declaration
             // gives it; one with no known type stays `Untyped`.
             SyntaxTerm::ProgramBinding(name)
@@ -3225,6 +3252,10 @@ impl Elaborator<'_> {
                     operand: Box::new(operand),
                 }
             }
+            SyntaxTerm::Exact(operand) => SurfaceTerm::Exact {
+                place: diagnostics::describe_contract_expression(&operand),
+                operand: Box::new(self.native_surface_term(*operand, typing)),
+            },
             term => SurfaceTerm::Untyped(term),
         }
     }

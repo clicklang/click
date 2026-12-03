@@ -196,6 +196,12 @@ pub(crate) enum SurfaceTerm {
         region: super::CodeRegionRef,
         ty: super::ProgramType,
     },
+    /// `R.allocation`: the allocation the region's call produced, recorded
+    /// in the function's execution, at that value's type.
+    RegionAllocation {
+        region: super::CodeRegionRef,
+        ty: super::ProgramType,
+    },
     /// A C name the program binds, outside the binder namespace, at the
     /// type its declaration gives it.
     ProgramBinding {
@@ -398,6 +404,13 @@ pub(crate) enum SurfaceTerm {
     /// `old(operand)`: the operand read at the function's entry, typed in
     /// the entry's scope.
     Old { operand: Box<SurfaceTerm> },
+    /// `exact(operand)`: the memory read `operand` as its cell's exact
+    /// value. `place` is the operand as written, for the refusal of an
+    /// operand that is not a memory read.
+    Exact {
+        operand: Box<SurfaceTerm>,
+        place: String,
+    },
     /// `at(selector, operand)`: the operand read at the recorded state
     /// `selector` names, typed in that point's scope.
     At {
@@ -1795,6 +1808,13 @@ where
             T::Old { operand },
             T::Old {
                 operand: context_operand,
+            },
+        )
+        | (
+            T::Exact { operand, .. },
+            T::Exact {
+                operand: context_operand,
+                ..
             },
         )
         | (
