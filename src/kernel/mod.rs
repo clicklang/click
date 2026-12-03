@@ -74,15 +74,6 @@ mod borrows;
 #[cfg(test)]
 pub(crate) use borrows::BorrowLedger;
 
-/// The memory a canonical load projection was built from, for a read of
-/// `pointer`: the source `reasoning::memory_resolution` recorded when it
-/// built the projection. One lookup; the canonical form is not rebuilt.
-pub(crate) fn load_projection_source(
-    projected: &SharedMemory,
-    pointer: &Address,
-) -> Option<SharedMemory> {
-    reasoning::memory_resolution::canonical_load_projection_source(projected, pointer)
-}
 #[cfg(test)]
 pub(crate) use borrows::BorrowRefusal;
 pub(crate) use borrows::owned_reservation_miss_for;
