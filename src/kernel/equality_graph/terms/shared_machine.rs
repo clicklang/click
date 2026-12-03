@@ -502,11 +502,13 @@ impl TermClasses {
                 N::Call { .. } if let Some(application) = term.captured_machine_application() => {
                     self.intern_captured_machine_call(application, width)
                 }
+                N::Call { name, arguments } => {
+                    self.intern_retained_machine_call(name, arguments, width)
+                }
                 N::ApplicationCount(_)
                 | N::IntegerAddress { .. }
                 | N::MachineObservationInput { .. }
-                | N::WrittenMachine(_)
-                | N::Call { .. } => self.intern_typed_machine(
+                | N::WrittenMachine(_) => self.intern_typed_machine(
                     term.machine_conversion_leaf().expect("conversion leaf"),
                     width,
                 ),

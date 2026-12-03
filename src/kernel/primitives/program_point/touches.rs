@@ -405,6 +405,12 @@ impl TouchIndex {
                 Some(bucket) => self.stamp(bucket, touch),
                 None => self.reset(touch),
             },
+            // A run stands for stores into its own object only, such as a
+            // by-value aggregate copy into an argument temporary.
+            MemoryDerivation::CellsSeeded { run, .. } => match touch_bucket(&run.base().base) {
+                Some(bucket) => self.stamp(bucket, touch),
+                None => self.reset(touch),
+            },
             MemoryDerivation::CallHavoc { mutable_ranges, .. }
             | MemoryDerivation::LoopHavoc {
                 mutable_ranges: Some(mutable_ranges),

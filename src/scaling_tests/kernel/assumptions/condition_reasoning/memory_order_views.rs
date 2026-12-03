@@ -103,4 +103,3 @@ fn shared_read_order_bucket_ignores_unrelated_addresses() {
         "{samples:?}"
     );
 }
-

@@ -36,6 +36,11 @@ impl WrittenWordCall {
         (&self.name, &self.slots)
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_native_output(&self) -> bool {
+        self.native.get().is_some()
+    }
+
     fn word(&self) -> &OldMachineTerm {
         self.native
             .get_or_init(|| OldMachineTerm::PureFunctionApplication {
@@ -214,6 +219,21 @@ impl From<OldMachineTerm> for WrittenWordSlot {
 }
 
 impl WrittenWordSlot {
+    pub(crate) fn match_scrutinee(&self) -> Option<&StoredAlgebraicTerm> {
+        let Self::Compound(word) = self else {
+            return None;
+        };
+        let Some(WrittenCompoundPart::Match(scrutinee, _)) = word.parts().first() else {
+            return None;
+        };
+        Some(scrutinee)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn match_has_native_output(&self) -> bool {
+        matches!(self, Self::Compound(word) if word.has_native_output())
+    }
+
     /// Supply a retained call for an argument whose result has no known carrier.
     pub(in crate::kernel) fn untyped_call(
         name: String,

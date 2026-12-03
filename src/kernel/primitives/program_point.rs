@@ -2156,13 +2156,6 @@ impl ProgramPoint {
         self
     }
 
-    /// The same view identified by its memory, as an unselected point is.
-    /// Reads through it still use the recorded path's cell versions.
-    pub(crate) fn for_legacy_read(mut self) -> Self {
-        self.read = ReadSelection::Legacy;
-        self
-    }
-
     /// This point selected as an indexed cell read, as an unwritten static
     /// cell's entry version is: for tests that build one cell's load from
     /// two selection kinds of one point.
@@ -3024,25 +3017,6 @@ mod tests {
     }
 
     #[test]
-    fn int32_through_an_unanchored_pointer_does_not_claim_an_entry_version() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let entry = ExecutionState::new().begin_function_entry_memory();
-        let point = entry.program_point();
-        let slot = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-        let pointer = Pointer::from_point_read(
-            point.clone().for_legacy_read(),
-            ProgramType::Int32Pointer,
-            &slot,
-        );
-        assert!(matches!(pointer.address().base, AddressBase::Load(_)));
-        assert!(
-            point
-                .ordinary_typed_version(pointer.address(), ProgramType::Int32)
-                .is_none()
-        );
-    }
-
-    #[test]
     fn caller_read_versions_survive_both_outcomes_of_fresh_allocation() {
         let _session = crate::kernel::VerificationSession::enter();
         let entry = ExecutionState::new().begin_function_entry_memory();
@@ -3351,6 +3325,41 @@ mod tests {
         let rewritten = stored(&head, 7);
         exit.join_loop_exit_program_points(&[&head, &rewritten]);
         assert_eq!(version(&exit, &slot), None);
+    }
+
+    /// Seeding a run copied from one object into another, as a by-value
+    /// aggregate argument does, changes only the run's object.
+    #[test]
+    fn a_seeded_copy_keeps_the_source_object_version() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let slot = slot();
+        let copy = Address::new("local:copy".into(), AddressOffset::constant(0));
+        let start = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block(slot.base.clone(), 4)
+                .with_block(copy.base.clone(), 4),
+        );
+        let written = stored(&start, 7);
+        let version = |state: &ExecutionState, pointer: &Address| {
+            state
+                .program_point()
+                .unchanged_since(pointer, 4)
+                .map(|point| point.id())
+        };
+        let expected = version(&written, &slot);
+        assert!(expected.is_some());
+        let memory = written.memory().clone().with_seeded_cells_at(
+            copy.clone(),
+            4,
+            ProgramType::Int32,
+            0,
+            1,
+            written.program_point(),
+        );
+        let seeded = written.clone().with_memory(memory);
+        assert_ne!(seeded.program_point_id(), written.program_point_id());
+        assert_eq!(version(&seeded, &slot), expected);
+        assert_ne!(version(&seeded, &copy), version(&written, &copy));
     }
 
     #[test]

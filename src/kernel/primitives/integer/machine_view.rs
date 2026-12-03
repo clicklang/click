@@ -872,25 +872,34 @@ impl<'a> MachineOperandView<'a> {
         alignment.is_power_of_two().then_some((pointer, alignment))
     }
 
+    pub(crate) fn is_match(self) -> bool {
+        matches!(self, Self::Old(OldMachineTerm::AlgebraicMatch { .. }))
+            || matches!(self, Self::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+    }
+
     /// The selected scrutinee alone; equality-premise selection does not need arms.
-    pub(crate) fn match_scrutinee(self) -> Option<std::borrow::Cow<'a, AlgebraicTerm>> {
-        use std::borrow::Cow;
+    pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
         match self {
-            Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => {
-                Some(Cow::Borrowed(scrutinee))
+            Self::Old(OldMachineTerm::AlgebraicMatch { scrutinee, .. }) => Some(scrutinee),
+            Self::Shared(root) if let Some(slot) = root.node().written_word_slot() => {
+                Some(slot.match_scrutinee()?.old_form())
             }
-            Self::Shared(root) => {
-                let KernelTermNode::Match(matched) = root.node() else {
-                    return None;
-                };
-                let PureFunctionArgument::Algebraic(value) = KernelTermExport::default()
-                    .argument(&matched.arguments[0])
-                    .ok()?
-                else {
-                    return None;
-                };
-                Some(Cow::Owned(value))
+            Self::Shared(root) if let KernelTermNode::WrittenMachine(input) = root.node() => root
+                .retained_address_index(input.format())?
+                .match_scrutinee(),
+            Self::Shared(root)
+                if let KernelTermNode::MachineObservationInput { observation, .. } =
+                    root.node() =>
+            {
+                observation.match_scrutinee()
             }
+            Self::Shared(root) => match root.node() {
+                KernelTermNode::Match(matched) => matched.arguments[0].algebraic_native_term(),
+                _ => match root.written_machine_slot().and_then(|value| value.root()) {
+                    Some(producer) => Self::Shared(producer).match_scrutinee(),
+                    None => Self::Old(root.written_machine_input()?).match_scrutinee(),
+                },
+            },
             _ => None,
         }
     }
@@ -918,11 +927,7 @@ impl<'a> MachineOperandView<'a> {
                     return None;
                 };
                 let mut export = KernelTermExport::default();
-                let PureFunctionArgument::Algebraic(scrutinee) =
-                    export.argument(&matched.arguments[0]).ok()?
-                else {
-                    return None;
-                };
+                let scrutinee = self.match_scrutinee()?;
                 let arms = matched
                     .arms
                     .iter()
@@ -937,7 +942,7 @@ impl<'a> MachineOperandView<'a> {
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some(MachineMatchView {
-                    scrutinee: Cow::Owned(scrutinee),
+                    scrutinee: Cow::Borrowed(scrutinee),
                     arms,
                 })
             }

@@ -349,7 +349,6 @@ impl AccessInRangeEvidence {
         let width = range.element_width();
         (bytes != 0 && width != 0).then(|| ((bytes - 1) / width) * width)
     }
-
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -398,8 +397,7 @@ pub(in crate::kernel) struct SeparatedRangeEvidence {
     pub(in crate::kernel) membership: AccessInRangeEvidence,
 }
 
-impl SeparatedRangeEvidence {
-}
+impl SeparatedRangeEvidence {}
 
 /// A complete mutable footprint and read selected from one live borrowed
 /// view/owner partition. The selected members are explicit certificate input;
@@ -412,8 +410,7 @@ pub(in crate::kernel) struct BorrowPartitionRangeEvidence {
     pub(in crate::kernel) membership: AccessInRangeEvidence,
 }
 
-impl BorrowPartitionRangeEvidence {
-}
+impl BorrowPartitionRangeEvidence {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::kernel) enum PositiveTermEvidence {
@@ -433,7 +430,6 @@ impl MemoryDagHopJustification {
             _ => true,
         }
     }
-
 }
 
 impl PositiveTermEvidence {
@@ -460,11 +456,9 @@ impl PositiveTermEvidence {
         (assumptions.selected_stored_comparison_value(&lower_bound) == Some(true))
             .then_some(Self::OneLowerBound(lower_bound))
     }
-
 }
 
-impl RangeDisjointFromPointerEvidence {
-}
+impl RangeDisjointFromPointerEvidence {}
 
 impl MemoryDagCell {
     pub(in crate::kernel) fn has_only_typed_hops(&self) -> bool {
@@ -588,7 +582,6 @@ impl RangeBoundEvidence {
             .exact_signed_order_source_path(left, right, strict)
             .map(Self::SignedOrderPath)
     }
-
 }
 
 impl PointerInRangeEvidence {
@@ -755,7 +748,6 @@ impl PointerInRangeEvidence {
             upper: RangeBoundEvidence::for_true_condition(&upper_condition, assumptions)?,
         })
     }
-
 }
 
 /// Whether `step` retires an allocation that the call retiring it had
@@ -1171,7 +1163,10 @@ mod unsigned_index_membership_tests {
         let range = bytes(&base, 4);
         let (_, mut guards) = unsigned_index_in_range(&read, &range).unwrap();
         let upper = guards.next().unwrap();
-        assert!(upper.root().is_some(), "unsigned range bound has a typed root");
+        assert!(
+            upper.root().is_some(),
+            "unsigned range bound has a typed root"
+        );
         let word = OldMachineTerm::var(k);
         let end = OldMachineTerm::uint64_constant(4);
         let (format, relation, [left, right]) = upper.producer_view().comparison().unwrap();

@@ -321,6 +321,22 @@ fn cast(
 /// The framed-transport walker uses raw 32-bit operators and the existing
 /// checked constructors for other widths and casts, just like its native path.
 fn transport_binary(format: T, op: O, left: KernelTerm, right: KernelTerm) -> KernelTerm {
+    transport_binary_comparing(
+        format,
+        op,
+        left,
+        right,
+        crate::kernel::shared_machine_syntax_equal,
+    )
+}
+
+fn transport_binary_comparing(
+    format: T,
+    op: O,
+    left: KernelTerm,
+    right: KernelTerm,
+    equal: fn(&KernelTerm, &KernelTerm) -> bool,
+) -> KernelTerm {
     if matches!(format, T::Int32 | T::UInt32) {
         return KernelTerm::machine_binary_shared(
             format,
@@ -336,10 +352,7 @@ fn transport_binary(format: T, op: O, left: KernelTerm, right: KernelTerm) -> Ke
     {
         return KernelTerm::checked_wide_literal_binary(format, op, (&left, &a), (&right, &b));
     }
-    if format == T::Int64
-        && op == O::Subtract
-        && crate::kernel::shared_machine_syntax_equal(&left, &right)
-    {
+    if format == T::Int64 && op == O::Subtract && equal(&left, &right) {
         return constant(format, 0);
     }
     let number = |node: &KernelTerm| match format {
@@ -517,7 +530,7 @@ pub(in crate::kernel) fn transport_node(
 }
 
 mod exact_normalization;
-pub(in crate::kernel) use exact_normalization::normalize_node;
+pub(crate) use exact_normalization::{normalize_node, normalize_selected_node};
 
 /// Existing load canonicalization over a retained carrier. Operator rebuilding
 /// is raw, except generic casts, exactly as in the native canonical walk.

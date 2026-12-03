@@ -72,6 +72,18 @@ int32 bubble_pass3(int32 p[3]) {
                     step();
                     step();
                     have defined(j + 1);
+                    have j != j + 1 by close();
+                    have at(loop(0).statement(0).statement(1).exit, p[j]) == at(before_swap, p[j + 1]) by close();
+                    have separate(memory(p[j + 1]), memory(p[j])) by {
+                        apply(separation::separate_elements(p, (j + 1) as uint64, j as uint64));
+                    }
+                    have separate(loop(0).statement(0).statement(2).footprint, memory(p[j])) by {
+                        deduce(separate(memory(p[j + 1]), memory(p[j])));
+                    }
+                    have p[j] == at(loop(0).statement(0).statement(1).exit, p[j]) by {
+                        preserve(memory(p[j]), loop(0).statement(0).statement(2));
+                    }
+                    have p[j] == at(before_swap, p[j + 1]) by close();
                     have p[j] <= p[j + 1];
                     have all_le_range(p, 0, j, p[j + 1]) by {
                         if j == 0 {

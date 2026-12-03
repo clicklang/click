@@ -70,7 +70,10 @@ fn borrowed_range_frame_is_indexed_full_width_and_authority_scoped() {
         let (proof, work) = crate::instrumentation::measure_deterministic_work(|| {
             typed_range_disjoint_from_pointer_evidence(&backing, &field, 8, &context)
         });
-        assert!(proof.is_some(), "held view is separate from the backing owner");
+        assert!(
+            proof.is_some(),
+            "held view is separate from the backing owner"
+        );
         eprintln!("borrowed range frame: owners={size}, work={work}");
         assert!(work < 200, "size={size}, work={work}");
         let wider_range = MemoryRange::new_with_element_width(

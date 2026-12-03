@@ -1011,6 +1011,31 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::BitwiseNot { operand } => Ok(SpecExpression::BitwiseNot(Box::new(
                 self.lower_surface_native(operand, environment)?,
             ))),
+            // As the Syntax lowering reaches a C-valued fold: its endpoints,
+            // then its seed, then its body with both binders bound.
+            SurfaceTerm::NativeRangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                let start = self.lower_surface_native(start, environment)?;
+                let end = self.lower_surface_native(end, environment)?;
+                let initial = self.lower_surface_native(initial, environment)?;
+                self.native_range_fold(
+                    start,
+                    end,
+                    initial,
+                    accumulator,
+                    item,
+                    environment,
+                    |lowerer, body_environment| {
+                        lowerer.lower_surface_native(body, body_environment)
+                    },
+                )
+            }
             // As the Syntax lowering applies a C-valued function: its
             // arguments at their parameters' types.
             SurfaceTerm::NativeApply {
@@ -1586,6 +1611,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::SliceFromRawParts { .. }
             | SurfaceTerm::Requires { .. }
             | SurfaceTerm::NativeMatch { .. }
+            | SurfaceTerm::NativeRangeFold { .. }
             | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::NativeIf { .. }
@@ -2975,6 +3001,30 @@ impl Elaborator<'_> {
                     None => SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch { scrutinee, arms }),
                 }
             }
+            // A C-valued fold: its endpoints, seed and body native terms,
+            // the body seeing both binders at `int32`, as lowering binds
+            // them.
+            SyntaxTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                let int32 = ClickType::Program(InterfaceType::Int32);
+                let body_typing = typing
+                    .with_declared(accumulator.clone(), int32.clone())
+                    .with_declared(item.clone(), int32);
+                SurfaceTerm::NativeRangeFold {
+                    start: Box::new(self.native_surface_term(*start, typing)),
+                    end: Box::new(self.native_surface_term(*end, typing)),
+                    initial: Box::new(self.native_surface_term(*initial, typing)),
+                    body: Box::new(self.native_surface_term(*body, &body_typing)),
+                    accumulator,
+                    item,
+                }
+            }
             // A native conditional: its condition a clause, its branches
             // native terms.
             SyntaxTerm::If {
@@ -3064,16 +3114,13 @@ impl Elaborator<'_> {
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
             },
-            // A generated binder the clause declares is read at the type
-            // its binder declares. One the clause does not declare has no
-            // declaration here: only a value lowering bound it to types it,
-            // so it stays `Untyped`.
+            // A generated binder bound to a native value, by the clause or
+            // an enclosing scope, is read at that value's type.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 name @ crate::kernel::BindingName::Generated(_),
-            )) if typing.declares(&name)
-                && typing
-                    .program_binding_click_type(&name)
-                    .is_some_and(|click_type| click_type.interface_type().is_some()) =>
+            )) if typing
+                .program_binding_click_type(&name)
+                .is_some_and(|click_type| click_type.interface_type().is_some()) =>
             {
                 SurfaceTerm::Program {
                     expression: ProgramExpression::Variable(name),
@@ -3288,6 +3335,22 @@ impl Elaborator<'_> {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self.declared_name_array(name),
+            // A pointer-valued pure call steps by its result's pointee, as
+            // lowering reads it at the current state: `slice::as_ptr(s)[1]`
+            // reads the element at offset 1. A call whose result has no
+            // known pointee stays `Untyped`, so lowering decides it.
+            SyntaxTerm::Call { .. } => {
+                let element = self
+                    .infer_unconstrained_call_argument_type(base, typing)
+                    .ok()??
+                    .interface_type()?
+                    .pointee_type()?
+                    .to_kernel_type();
+                Some((
+                    SurfaceArray::Pointer(Box::new(self.native_surface_term(base.clone(), typing))),
+                    element,
+                ))
+            }
             SyntaxTerm::Old(array) => {
                 let entry = typing.at_entry(&self.point_inputs()).ok();
                 let (array, element) = match &entry {
@@ -4408,15 +4471,22 @@ impl Elaborator<'_> {
         arms: &[crate::surface::AlgebraicMatchArm],
         typing: &TypingEnvironment<'_>,
     ) -> Option<Vec<Vec<AlgebraicValueType>>> {
-        let ClickType::Algebraic(application) =
-            self.contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
-        else {
-            return None;
+        // A program value that holds a Rust enum or tuple is matched as
+        // the algebraic value it holds, of that value's own type.
+        let kernel = match self.enum_program_value_type(scrutinee, typing) {
+            Some(enum_type) => enum_type.algebraic_type(),
+            None => {
+                let ClickType::Algebraic(application) = self
+                    .contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
+                else {
+                    return None;
+                };
+                if application.rigid {
+                    return None;
+                }
+                super::algebraic_kernel_type(self.definitions.functions, &application).ok()?
+            }
         };
-        if application.rigid {
-            return None;
-        }
-        let kernel = super::algebraic_kernel_type(self.definitions.functions, &application).ok()?;
         let mut seen = std::collections::BTreeSet::new();
         let field_types = arms
             .iter()

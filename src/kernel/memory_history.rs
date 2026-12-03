@@ -1278,8 +1278,7 @@ pub(crate) fn checked_recorded_atomic_load_equality(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> bool {
-    let Some(equality) =
-        CheckedLoadEquality::new_with_canonical_fallback(left, right, false)
+    let Some(equality) = CheckedLoadEquality::new_with_canonical_fallback(left, right, false)
     else {
         return false;
     };
@@ -2990,9 +2989,7 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
         if left
             .read_source()
             .zip(right.read_source())
-            .is_some_and(|(left, right)| {
-                atomic_loads_equal_along_memory_derivations(&left, &right)
-            })
+            .is_some_and(|(left, right)| atomic_loads_equal_along_memory_derivations(&left, &right))
         {
             return true;
         }
@@ -3867,11 +3864,9 @@ pub(crate) fn wide_read_has_recorded_value(
             crate::kernel::MachineOperandView::Old(term),
         )
         .map(|read| {
-            crate::kernel::KernelMemoryRead::at(
-                read.origin.unwrap_or(read.point).for_legacy_read(),
-                &read.pointer,
-            )
-            .written_scalar(read.kind)
+            read.origin
+                .unwrap_or(read.point)
+                .symbolic_scalar_read(&read.pointer, read.kind)
         }),
         _ => None,
     };
@@ -4034,7 +4029,11 @@ fn touch_version_reason(version: Option<&ProgramPoint>, bytes: u32) -> &'static 
         MemoryDerivation::Store { value, .. } if value.byte_width() >= bytes => {
             "a store of the whole cell"
         }
+        MemoryDerivation::CellsSeeded { run, .. } if run.value_width() >= bytes => {
+            "a store of the whole cell"
+        }
         MemoryDerivation::Store { .. }
+        | MemoryDerivation::CellsSeeded { .. }
         | MemoryDerivation::RepresentationWrite { .. }
         | MemoryDerivation::ObjectInitializationRecorded { .. } => "a narrower store to the cell",
         MemoryDerivation::CallHavoc { .. } | MemoryDerivation::LoopHavoc { .. } => {
@@ -4051,9 +4050,9 @@ fn touch_version_reason(version: Option<&ProgramPoint>, bytes: u32) -> &'static 
     }
 }
 
-/// A read of at most four bytes whose recorded stored value is `other`, by
-/// the same bounded walk the 64-bit rule above takes, read against the cited
-/// conditions only. The store a frame ends at must write the read's whole
+/// A read of at most four bytes whose recorded stored value is `other`, read
+/// from its touch-index version as the 64-bit rule above reads it, against the
+/// cited conditions only. The store a frame ends at must write the read's whole
 /// width: `t[j + 1] = 0` under a cited `j == 2` is the value `t[3]` reads.
 pub(crate) fn narrow_read_has_recorded_value(
     left: &OldMachineTerm,
@@ -5064,6 +5063,63 @@ fn collect_pointer_offset_read_points(offset: &AddressOffset, points: &mut Vec<P
     });
 }
 
+fn collect_written_call_read_points(
+    slots: &[crate::kernel::WrittenWordSlot],
+    points: &mut Vec<ProgramPoint>,
+    seen: &mut BTreeSet<u64>,
+) {
+    use crate::kernel::{WrittenCompoundPart as Part, WrittenWordSlot as Slot};
+
+    let mut pending = vec![slots.iter()];
+    while let Some(slots) = pending.last_mut() {
+        let Some(slot) = slots.next() else {
+            pending.pop();
+            continue;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        match slot {
+            Slot::Call(call) => pending.push(call.parts().1.iter()),
+            Slot::MixedCall(_)
+            | Slot::Count(..)
+            | Slot::Address(..)
+            | Slot::IntegerConversion(..) => {}
+            Slot::Produced(producer) => {
+                collect_operand_read_points(producer.operand_view(), points, seen);
+            }
+            Slot::Read(read, _) => {
+                let (point, _, _) = read.written_read_parts();
+                if !points.contains(point) {
+                    points.push(point.clone());
+                }
+            }
+            Slot::Compound(compound) => {
+                for part in compound.parts() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    match part {
+                        Part::Leaf(slot) => {
+                            collect_written_call_read_points(
+                                std::slice::from_ref(slot),
+                                points,
+                                seen,
+                            );
+                        }
+                        Part::Choice(condition) => {
+                            collect_condition_operand_read_points(
+                                condition.producer_view(),
+                                points,
+                            );
+                        }
+                        // Only arm bodies contribute search points. Their
+                        // prefix children are visited by this same iterator.
+                        Part::Match(..) | Part::Fold(..) | Part::Cast(..) | Part::Atom(_) => {}
+                    }
+                }
+            }
+            _ => collect_bitvector_read_points(slot.written(), points),
+        }
+    }
+}
+
 fn collect_operand_read_points(
     view: crate::kernel::MachineOperandView<'_>,
     points: &mut Vec<ProgramPoint>,
@@ -5086,7 +5142,19 @@ fn collect_operand_read_points(
             if !seen.insert(root.id()) {
                 continue;
             }
-            if let crate::kernel::KernelTermNode::Match(matched) = root.node() {
+            if let crate::kernel::KernelTermNode::MachineWordCall { arguments, .. } = root.node() {
+                pending.extend(arguments.iter().rev().map(V::Shared));
+            } else if let Some((_, slots)) = match root.node() {
+                crate::kernel::KernelTermNode::MachineObservationInput { observation, .. } => {
+                    observation.written_call_parts()
+                }
+                node => node.written_word_slots(),
+            } {
+                collect_written_call_read_points(slots, points, seen);
+            } else if root.captured_machine_application().is_some() {
+                // The written mixed application is opaque to this search.
+                continue;
+            } else if let crate::kernel::KernelTermNode::Match(matched) = root.node() {
                 pending.extend(matched.arguments[1..].iter().rev().map(V::Shared));
             } else if let Some((_, _, children)) = operand.fold() {
                 pending.extend(children.into_iter().rev());
@@ -6548,7 +6616,9 @@ mod opaque_pointer_frame_tests {
         );
         for remaining in [alias, separation] {
             let missing = PureFactContext::new().assume_proposition(remaining);
-            assert!(typed_store_separated_ranges_evidence(&write, 4, &field, 8, &missing).is_none());
+            assert!(
+                typed_store_separated_ranges_evidence(&write, 4, &field, 8, &missing).is_none()
+            );
         }
     }
 
@@ -8034,6 +8104,58 @@ mod common_boolean_read_tests {
             vec![new]
         );
     }
+}
+
+#[test]
+fn retained_pure_call_read_candidates_keep_the_written_order() {
+    use crate::kernel::{
+        KernelMatch, KernelTerm, KernelTermExport, MachineOperandView, SharedMachineIntegerTerm,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = SymbolicMemory::new();
+    let first = ProgramPoint::starting_at(&memory).for_exact_read();
+    let second = ProgramPoint::starting_at(&memory).for_indexed_cell_read();
+    let cell = Address::symbolic(Variable(989_795));
+    let read = |point| OldMachineTerm::read_named(point, cell.clone(), LoadKind::Int32);
+    let written = OldMachineTerm::PureFunctionApplication {
+        name: "outer".into(),
+        arguments: vec![OldMachineTerm::PureFunctionApplication {
+            name: "inner".into(),
+            arguments: vec![
+                read(first.clone()),
+                OldMachineTerm::AlgebraicMatch {
+                    scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+                    arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![],
+                        binding_names: Default::default(),
+                        body: read(second.clone()),
+                    }],
+                },
+            ],
+        }],
+    };
+    let mut expected = Vec::new();
+    collect_bitvector_read_points(&written, &mut expected);
+    assert_eq!(expected, [first, second]);
+    let format = MachineIntegerType::Int32;
+    let observation = SharedMachineIntegerTerm::intern(format, written);
+    let root = KernelTerm::machine_observation_leaf(format, observation);
+    let before = KernelTermExport::machine_export_count();
+    let outputs = KernelMatch::scalar_output_count();
+    let mut actual = Vec::new();
+    collect_operand_read_points(
+        MachineOperandView::Shared(&root),
+        &mut actual,
+        &mut BTreeSet::new(),
+    );
+    assert_eq!(actual, expected);
+    assert!(actual[0].is_exact_read());
+    assert!(!actual[1].is_exact_read());
+    assert!(!root.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+    assert_eq!(KernelMatch::scalar_output_count(), outputs);
 }
 
 #[test]

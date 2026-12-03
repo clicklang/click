@@ -6452,15 +6452,9 @@ fn lower_spec_predicate_proposition_at_state_in(
                     let point = argument_path.value.pointer().and_then(|pointer| {
                         indexed_array_version(&source, &pointer.address().base)
                     });
-                    // A certified source can name the entire array when
-                    // the history has no earlier indexed version.
-                    let point = point.unwrap_or_else(|| {
-                        if source.has_certified_read_view() {
-                            source.for_exact_read()
-                        } else {
-                            source.for_legacy_read()
-                        }
-                    });
+                    // With no earlier indexed version, the array is read
+                    // at the source itself.
+                    let point = point.unwrap_or_else(|| source.for_exact_read());
                     arguments.push(Term::ArrayReadPoint(point));
                 }
                 arguments.push(Term::ProgramValue(argument_path.value.clone().into()));
