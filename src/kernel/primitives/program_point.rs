@@ -2091,15 +2091,7 @@ impl ProgramPoint {
     /// snapshot is known to hold can supply the cell's version.
     pub(crate) fn unchanged_since(&self, pointer: &Address, bytes: u32) -> Option<Self> {
         let node = self.memory_node()?;
-        // A cell reached through a pointer read is in the object that read's
-        // defining store pointed at: the store's value names the object.
-        let stored = pointer.as_loaded_value().and_then(|read| {
-            let stored = read.point.indexed_pointer_store(&read.defining_address)?;
-            let OffsetView::Constant(bytes) = read.displacement.view() else {
-                return None;
-            };
-            Some(stored.address().offset_by_bytes(u32::try_from(bytes).ok()?))
-        });
+        let stored = Self::stored_cell(pointer);
         let version = node
             .touch_index
             .last_change(stored.as_ref().unwrap_or(pointer), bytes)
@@ -2108,6 +2100,36 @@ impl ProgramPoint {
             memory: PointMemory::OfPoint,
             path: PathLink(Some(version), IndexedView::Recorded),
             read: ReadSelection::CellVersion,
+        })
+    }
+
+    /// [`Self::unchanged_since`] for a read of `extent`. A value of an
+    /// abstract type has no fixed width, `sizeof(T)` bytes, so it is named
+    /// after the last change to any byte of its object: coarser than its own
+    /// bytes, never later than they last changed, and one lookup.
+    pub(crate) fn unchanged_since_extent(
+        &self,
+        pointer: &Address,
+        extent: crate::kernel::AccessExtent,
+    ) -> Option<Self> {
+        match extent {
+            crate::kernel::AccessExtent::Bytes(bytes) => self.unchanged_since(pointer, bytes),
+            crate::kernel::AccessExtent::Object(_) => {
+                let stored = Self::stored_cell(pointer);
+                self.block_unchanged_since(&stored.as_ref().unwrap_or(pointer).base)
+            }
+        }
+    }
+
+    /// A cell reached through a pointer read is in the object that read's
+    /// defining store pointed at: the store's value names the object.
+    fn stored_cell(pointer: &Address) -> Option<Address> {
+        pointer.as_loaded_value().and_then(|read| {
+            let stored = read.point.indexed_pointer_store(&read.defining_address)?;
+            let OffsetView::Constant(bytes) = read.displacement.view() else {
+                return None;
+            };
+            Some(stored.address().offset_by_bytes(u32::try_from(bytes).ok()?))
         })
     }
 
@@ -2910,6 +2932,45 @@ mod tests {
             joined.path_link().split().and_then(PathLink::id),
             start.program_point().id()
         );
+    }
+
+    /// A value of an abstract type is `sizeof(T)` bytes, a width Click does
+    /// not know. Its read is named after the last change to its object, so a
+    /// store to another object leaves it one read, and a store into its own
+    /// object starts a new one.
+    #[test]
+    fn an_abstract_value_read_is_named_by_its_object() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = TypeParameterName::of(&AlgebraicType::parameter("T".into()));
+        assert!(parameter.has_abstract_size());
+        let extent = AccessExtent::Object(parameter);
+        let value = Address::new("local:value".into(), AddressOffset::constant(0));
+        let start = ExecutionState::new().with_memory(
+            SymbolicMemory::new()
+                .with_block("local:slot", 4)
+                .with_block("local:value", 8),
+        );
+        let written = start.clone().with_memory(start.memory().clone().store(
+            value.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(1)),
+        ));
+        let named = |state: &ExecutionState| {
+            state
+                .program_point()
+                .unchanged_since_extent(&value, extent)
+                .expect("an indexed object")
+                .id()
+        };
+        let elsewhere = stored(&written, 7);
+        assert_ne!(elsewhere.program_point_id(), written.program_point_id());
+        assert_eq!(named(&elsewhere), named(&written));
+        let own = elsewhere
+            .clone()
+            .with_memory(elsewhere.memory().clone().store(
+                value.clone(),
+                ProgramValue::Int32(OldMachineTerm::constant(2)),
+            ));
+        assert_ne!(named(&own), named(&written));
     }
 
     #[test]

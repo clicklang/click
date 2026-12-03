@@ -4992,9 +4992,8 @@ impl AlgebraicTermNode {
         // A value is named by the point after which nothing changed its
         // bytes, so a read after unrelated stores is the read before them.
         let extent = AccessExtent::of_algebraic(&parameter.algebraic_type());
-        let version = extent
-            .bytes()
-            .and_then(|bytes| site.unchanged_since(&pointer, bytes))
+        let version = site
+            .unchanged_since_extent(&pointer, extent)
             .unwrap_or_else(|| site.clone().for_exact_read());
         Self::parameter_load_at(version, pointer, parameter)
     }
