@@ -59,6 +59,7 @@ fn stored_graph_comparison(
         || format == MachineIntegerType::Int32
         || (format == MachineIntegerType::UInt32
             && (relation != CompareRelation::Equal
+                || crate::kernel::assumptions::literal_machine_match_operand(format, relation, operands).is_some()
                 || operands.iter().all(|operand| {
                     matches!(operand, V::Shared(root) if root.plain_word_depth().is_some())
                 })))

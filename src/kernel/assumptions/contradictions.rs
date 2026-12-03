@@ -165,6 +165,16 @@ impl Contradictions {
             normalized_contradiction_condition(condition).unwrap_or_else(|| condition.clone()),
             value,
         );
+        if let Some((format, relation, operands)) = view.comparison()
+            && super::literal_machine_match_operand(format, relation, operands).is_some()
+        {
+            if let Some(view) =
+                crate::kernel::machine_integer::comparison::comparison_field_view(view, value)
+            {
+                self.adjust_equalities(view, false);
+            }
+            return;
+        }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             let view = machine_comparison_view(
                 format,

@@ -431,21 +431,30 @@ impl ObservationComparisons {
         truth: bool,
         source: &Proposition,
     ) {
-        if !matches!(
-            condition.producer_view().comparison(),
-            Some((_, CompareRelation::Equal, _))
-        ) {
-            return;
-        }
-        let Some((format, relation, operands)) = condition.written_comparison_operands() else {
+        let producer = condition.producer_view();
+        let Some((format, CompareRelation::Equal, operands)) = producer.comparison() else {
             return;
         };
-        let view = machine_comparison_view(
-            format,
-            relation,
-            operands.map(ComparisonOperand::Written),
-            truth,
-        );
+        let view = if super::literal_machine_match_operand(format, CompareRelation::Equal, operands)
+            .is_some()
+        {
+            let Some(view) =
+                crate::kernel::machine_integer::comparison::comparison_field_view(producer, truth)
+            else {
+                return;
+            };
+            view
+        } else {
+            let Some((format, relation, operands)) = condition.written_comparison_operands() else {
+                return;
+            };
+            machine_comparison_view(
+                format,
+                relation,
+                operands.map(ComparisonOperand::Written),
+                truth,
+            )
+        };
         let key = key(&view);
         let sources = self
             .selected_native_equalities
