@@ -1559,10 +1559,13 @@ unsigned operation is used this way only when those bounds prove it does not wra
 
 Available verified theorems are reasoning rules, not extra hypotheses. If the
 existing strategies miss, `deduce` searches for one theorem application
-whose conclusion structurally matches the goal. Every value argument must be
-determined by that conclusion; generic type arguments are inferred by ordinary
-application checking. The solver checks the instantiated requirements and argument guards against
-the listed facts before choosing the application.
+whose conclusion structurally matches the goal. The goal supplies arguments
+that appear in the conclusion. For a remaining
+argument, the matcher can match a theorem requirement against a listed premise.
+For example, given a theorem from `P(x, k)` to `Q(x)`, the goal `Q(a)` and
+`deduce(P(a, b))` supply `x = a` and `k = b`. Ordinary application checking
+infers generic type arguments. The solver checks the instantiated requirements
+and argument guards against the listed facts before choosing the application.
 An unconditional theorem can therefore close `deduce()`.
 
 Conclusion matching treats reversed `==` and `!=` operands and mirrored
@@ -1598,7 +1601,8 @@ theorem test(value: Integer) {
 This first slice supports binder-free structural matching of comparisons,
 predicate calls, definedness, and proposition expressions, including ordinary
 arithmetic and function-call operands. It does not invent arguments absent
-from the conclusion, match modulo arbitrary equality, or chain applications.
+from both the conclusion and matched premises, match modulo arbitrary equality,
+or chain applications.
 Discovery uses an index of conclusion shapes and function/predicate symbols,
 runs under the normal solve work budget, and expands to
 `apply(theorem(args))` when its obligations can be checked from the facts in

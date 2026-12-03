@@ -28,15 +28,16 @@ work expands into simple tactics:
   closes immediately and expands to `close()`.
   `deduce(P, ...)` closes it from only the listed premises, trying
   arithmetic over them before a final indexed one-theorem search; a miss
-  adds arithmetic's reason. Theorem discovery infers arguments from a
-  structurally matching conclusion and checks prerequisites against only the
-  listed facts. Expansion writes an ordinary `apply(...)` when its
+  adds arithmetic's reason. Theorem discovery matches the conclusion to the
+  goal, then fills missing value arguments by matching requirements to listed
+  facts. It checks the resulting application against those same facts.
+  Expansion writes an ordinary `apply(...)` when its
   prerequisites can replay directly, and writes selected evidence for
   applications that still need it.
   A failed discovery reports a bounded sample from candidates already examined:
   a missing listed prerequisite (instantiated with the inferred arguments), an
-  argument the goal does not determine (use explicit `apply`), no conclusion
-  matching the supported structural fragment, or exhausted search work. A
+  argument the goal and cited premises do not determine (use explicit `apply`),
+  no conclusion matching the supported structural fragment, or exhausted search work. A
   structural miss does not mean that no theorem could prove the goal; discovery
   does not invent witnesses or chain applications. Successful search discards
   failed alternatives' explanations.
