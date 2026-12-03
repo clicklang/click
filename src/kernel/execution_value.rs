@@ -2110,7 +2110,7 @@ impl RetainedProgramValue {
     }
 
     #[cfg(test)]
-    pub(in crate::kernel) fn has_written_machine_output(&self) -> bool {
+    pub(crate) fn has_written_machine_output(&self) -> bool {
         matches!(&self.0.value, StoredProgramPayload::Machine { output, .. } if output.get().is_some())
     }
 
