@@ -8149,6 +8149,37 @@ impl<'a> TermRewrite<'a> {
                         return false;
                     }
                 }
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if let Some(application) = observation.captured_machine_application() =>
+                {
+                    let OldMachineTerm::ClickFunctionApplication { name, arguments } = native
+                    else {
+                        return false;
+                    };
+                    if name != application.name()
+                        || arguments.len() != application.arity()
+                        || SharedPureApplication::identity_for(name, arguments)
+                            != application.identity()
+                    {
+                        return false;
+                    }
+                }
+                KernelTermNode::Call {
+                    name: written_name,
+                    arguments: written_arguments,
+                } if shared.is_shared_machine_operand() => {
+                    let OldMachineTerm::ClickFunctionApplication { name, arguments } = native
+                    else {
+                        return false;
+                    };
+                    if name != written_name
+                        || arguments.len() != written_arguments.len()
+                        || shared.machine_call_identity()
+                            != Some(SharedPureApplication::identity_for(name, arguments))
+                    {
+                        return false;
+                    }
+                }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::ApplicationCount(_)
                 | KernelTermNode::WrittenMachine(_)
@@ -8802,6 +8833,60 @@ mod tests {
             })
         });
         assert_eq!(work[0], work[1]);
+    }
+
+    #[test]
+    fn rewrite_matches_mixed_calls_without_building_argument_outputs() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let word = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::var(Variable(996_040)),
+            }],
+        };
+        let call = |number| OldMachineTerm::ClickFunctionApplication {
+            name: "captured_mixed".into(),
+            arguments: vec![
+                PureFunctionArgument::Value(ProgramValue::Int32(word.clone())),
+                PureFunctionArgument::Integer(IntegerTerm::constant_i64(number).into()),
+            ],
+        };
+        let native = call(7);
+        let observation = SharedMachineIntegerTerm::intern(format, native.clone());
+        let application = observation.captured_machine_application().unwrap().clone();
+        let retained = KernelTerm::machine_observation_leaf(format, observation);
+        let integer: SharedIntegerTerm = IntegerTerm::constant_i64(7).into();
+        let typed = KernelTerm::checked_call(
+            KernelType::Program(format.program_type()),
+            application.name().into(),
+            vec![
+                KernelTermImport::for_exact_field_inputs().machine(format, &word),
+                integer.root().clone(),
+            ],
+        );
+        let mut reordered = native.clone();
+        let OldMachineTerm::ClickFunctionApplication { arguments, .. } = &mut reordered else {
+            unreachable!()
+        };
+        arguments.swap(0, 1);
+        let exports = KernelTermExport::machine_export_count();
+        let arms = KernelMatch::scalar_output_count();
+        for root in [&retained, &typed] {
+            let operand = MachineOperandView::Shared(root);
+            let mut rewrite = TermRewrite::empty();
+            assert!(rewrite.matches_machine_source(&native, operand));
+            assert!(!rewrite.matches_machine_source(&call(8), operand));
+            assert!(!rewrite.matches_machine_source(&reordered, operand));
+        }
+        assert!(!typed.has_cached_machine_leaf());
+        assert!(!application.has_written_scalar_argument_output(0));
+        assert!(!application.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arms);
     }
 
     #[test]
