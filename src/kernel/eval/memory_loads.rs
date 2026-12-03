@@ -6753,7 +6753,6 @@ pub(in crate::kernel) fn symbolic_load_value_unrecorded(
     pointer: &Address,
     value_type: ProgramType,
 ) -> Option<ProgramValue> {
-    let memory = site.memory();
     let point_for_width = || {
         site.unchanged_since(pointer, value_type.byte_width())
             .unwrap_or_else(|| site.clone().for_exact_read())
