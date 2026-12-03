@@ -10443,6 +10443,55 @@ fn recorded_machine_names_keep_the_selected_call_and_read_event_without_export()
     assert_eq!(KernelTermExport::machine_export_count(), exports);
 }
 
+#[test]
+fn integer_observations_of_pointer_words_round_trip_under_a_mask() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().with_local(
+        "target",
+        ProgramValue::typed_pointer(
+            Address::symbolic(Variable(999_964)),
+            ProgramType::UInt64Pointer,
+        ),
+    );
+    for (text, integer_comparison) in [
+        (
+            "(address(target) & 18446744073709551612u64) as uint64 == address(target)",
+            true,
+        ),
+        (
+            "to_integer(address(target) & 18446744073709551612u64) == to_integer(address(target))",
+            false,
+        ),
+    ] {
+        let file = parser::parse(&format!(
+            "theorem probe() {{ requires {text}; ensures true; }}"
+        ))
+        .unwrap();
+        let Requirement::Proposition(written) = &file.theorem_definitions()[0].requires()[0] else {
+            panic!("word comparison");
+        };
+        let original = relower_written_proposition(written, &state).unwrap();
+        assert_eq!(
+            original.written_integer_comparison().is_some(),
+            integer_comparison,
+            "{text}"
+        );
+        let Proposition::ConditionIs(condition, _) = &original else {
+            panic!("expected the retained condition for {text}");
+        };
+        let root = condition.root().unwrap();
+        assert!(!root.has_cached_native_argument());
+        let raised =
+            synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(
+            relower_written_proposition(&raised, &state).unwrap(),
+            original,
+            "{raised:?}"
+        );
+    }
+}
+
 /// Lowering keeps a comparison of two identical or literal machine words,
 /// `address(p) + 3u64 == address(p) + 3u64`, rather than deciding it;
 /// checking decides it. A comparison its operands' type range decides,
