@@ -91,9 +91,13 @@ pub(in crate::kernel) fn checked_value(
             let MemoryDerivation::Store { pointer, value, .. } = edge.as_ref() else {
                 return None;
             };
-            (value.byte_width() == C_POINTER_BYTE_WIDTH
-                && assumptions.addresses_known_equal(pointer, &cell))
-            .then(|| value.value().clone())
+            if value.byte_width() != C_POINTER_BYTE_WIDTH {
+                return None;
+            }
+            let alias =
+                Proposition::condition_is(StoredConditionTerm::address_equal(pointer, &cell), true);
+            assumptions.consult_pointer_equality_premise(&alias)?;
+            Some(value.value().clone())
         })?;
     let ExecutionValue::Native(value @ ProgramValue::PointerInteger(_)) = stored else {
         return None;
@@ -287,4 +291,9 @@ mod tests {
                 .has_written_machine_output()
         );
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../scaling_tests/kernel/spec/pointer_word_cast.rs");
 }
