@@ -4572,6 +4572,10 @@ fn value_function_address(value: &ProgramValue) -> Option<&str> {
     let ProgramValue::Pointer(pointer) = value else {
         return None;
     };
+    pointer_function_address(pointer)
+}
+
+fn pointer_function_address(pointer: &Pointer) -> Option<&str> {
     match &pointer.address().base {
         AddressBase::Function(name) => Some(name),
         _ => None,
@@ -4831,9 +4835,12 @@ fn function_address_taken(function: &ProgramFunction, taken: &mut BTreeSet<Strin
                 .flat_map(|aggregate| &aggregate.initializers),
         )
         .map(|initializer| &initializer.value);
-    for value in scalars.chain(arrays).chain(aggregates) {
+    for name in scalars
+        .map(|value| value.pointer().and_then(pointer_function_address))
+        .chain(arrays.chain(aggregates).map(value_function_address))
+    {
         charge_termination_work(1);
-        if let Some(name) = value_function_address(value) {
+        if let Some(name) = name {
             taken.insert(name.to_string());
         }
     }

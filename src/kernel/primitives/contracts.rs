@@ -154,6 +154,15 @@ impl Global {
         program_type: ProgramType,
         initial_value: ProgramValue,
     ) -> Self {
+        Self::with_stored_initializer(source_name, kernel_name, program_type, initial_value.into())
+    }
+
+    pub(crate) fn with_stored_initializer(
+        source_name: impl Into<String>,
+        kernel_name: impl Into<BindingName>,
+        program_type: ProgramType,
+        initial_value: StoredProgramValue,
+    ) -> Self {
         assert!(
             Self::supports_type(program_type),
             "C globals currently support scalar integer, floating-point, and pointer types"
@@ -217,8 +226,12 @@ impl Global {
         self.program_type
     }
 
-    pub fn initial_value(&self) -> &ProgramValue {
+    pub(crate) fn retained_initializer(&self) -> &StoredProgramValue {
         &self.initial_value
+    }
+
+    pub fn initial_value(&self) -> &ProgramValue {
+        self.retained_initializer().old_form()
     }
 
     pub fn is_volatile(&self) -> bool {
@@ -495,6 +508,15 @@ impl StaticLocal {
         program_type: ProgramType,
         initial_value: ProgramValue,
     ) -> Self {
+        Self::with_stored_initializer(source_name, kernel_name, program_type, initial_value.into())
+    }
+
+    pub(crate) fn with_stored_initializer(
+        source_name: impl Into<String>,
+        kernel_name: impl Into<BindingName>,
+        program_type: ProgramType,
+        initial_value: StoredProgramValue,
+    ) -> Self {
         assert!(
             matches!(
                 program_type,
@@ -563,8 +585,12 @@ impl StaticLocal {
         self.program_type
     }
 
-    pub fn initial_value(&self) -> &ProgramValue {
+    pub(crate) fn retained_initializer(&self) -> &StoredProgramValue {
         &self.initial_value
+    }
+
+    pub fn initial_value(&self) -> &ProgramValue {
+        self.retained_initializer().old_form()
     }
 
     pub fn is_volatile(&self) -> bool {
