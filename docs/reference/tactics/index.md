@@ -1155,7 +1155,6 @@ goal. Closers recognize equivalent order spellings such as `0 <= e` and
 | `all { P => { ... } Q => { ... } }` | control | Expansion output | Prove each conjunct. | [Reference](#conjunctions) |
 | `outcomes { returned => { ... } threw => { ... } }` | control | Specialized | Prove each returned or exceptional outcome. | [Reference](#execution-outcomes) |
 | `close() using { P; ... }` | smart | Specialized | Close one goal from written premises only. | [Reference](#simplification-with-selected-premises) |
-| `close() using bounds { P; ... }` | simple | Expansion output | Check a float or signed arithmetic bound from exact citations. | [Reference](#checked-bounds) |
 | `check_termination_local("f")` | simple | Expansion output | Establish the generated local descent classification. | [Reference](#termination-checks) |
 | `check_termination_component("f", mode)` | simple | Expansion output | Classify a generated recursive component using established premises. | [Reference](#termination-checks) |
 | `check_termination_callbacks()` | simple | Expansion output | Classify callback safety using established strict return premises. | [Reference](#termination-checks) |
@@ -1512,6 +1511,12 @@ including a scope's own `have`s and pointer equalities reaching the goal's loads
 through their addresses; each link keeps up to four goal-changing rewrites,
 continuing from the first and probing the others one link further.
 
+For a rounded integer cast, `close()` can use a bound on the integer operand.
+Expansion applies the monotonicity law for the two types, such as
+`float_order::uint64_to_float32_le`. A strict integer bound first moves to the
+adjacent inclusive endpoint because distinct integers can round to the same float.
+[`close_with_checked_bounds.md`](https://github.com/clicklang/click/blob/master/mdtests/close_with_checked_bounds.md)
+
 It never executes C.
 
 **Failure, checking, and tools:**
@@ -1521,18 +1526,6 @@ chosen operations; expansion prints its proof steps, and profiling reports
 search plus leaves.
 
 **Checked examples:** [`solve_postconditions.md`](https://github.com/clicklang/click/blob/master/mdtests/solve_postconditions.md)
-
-### Checked bounds
-
-**Form:** `close() using bounds { P; ... }`
-
-Each cited premise must already be available. The checker matches the goal
-and premises against fixed rules for rounded bounds, float interval operations
-and finiteness, a signed product constrained by a quotient guard, or a signed
-`int32` comparison on a chain of literal additions. The addition rule takes
-one lower bound and one upper bound on the base expression. It checks that
-the interval stays within the signed range at every addition and entails the
-goal. Expansion writes the selected citations for replay without search.
 
 ### Simplification with selected premises
 
@@ -2508,8 +2501,8 @@ with constant `lo` and `hi` is one), when:
 **Failure, checking, and tools:**
 
 "requires a universal goal with constant bounds" means no constant table was
-found; "requires each in-range instance as an exact available fact" means some
-instance failed; neither names the instance. Click checks the finite table
+found. If an instance fails, the error names the first proposition still
+needed for that instance, such as `f(1) == 1`. Click checks the finite table
 with work proportional to it, one unit per instance, so a table beyond the
 simple-tactic work budget (about 750,000 instances) exhausts it; expansion is
 unchanged, and profiling reports that work.

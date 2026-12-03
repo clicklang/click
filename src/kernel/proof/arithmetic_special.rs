@@ -9,7 +9,7 @@ use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::binary_term;
 use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
 use crate::kernel::{CompareRelation, OffsetTree, OffsetView, OverflowOperation};
-use crate::kernel::{IntegerTerm, MachineIntegerType, PureFactContext};
+use crate::kernel::{IntegerTerm, MachineIntegerConstant, MachineIntegerType, PureFactContext};
 use crate::kernel::{MachineBinaryOp, MachineUnaryOp};
 use crate::kernel::{MachineCastSpelling, cast_term};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
@@ -1169,43 +1169,37 @@ fn matches_selected_guards(premises: &[Proposition], required: &[Proposition]) -
         })
 }
 
-/// Check a signed order on a chain of literal additions from two explicit
-/// bounds on its base. Each original addition must fit, even if later
-/// additions would move the final range back inside the signed domain.
-pub(crate) fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
-    signed_addition_bounds(goal, premises).is_some()
-}
-
-fn signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> Option<()> {
-    use crate::kernel::MachineOperandView;
-    use crate::kernel::machine_integer::comparison::{
-        NativeComparisonView, structural_comparison_field_view,
-    };
-    fn order(proposition: &Proposition) -> Option<NativeComparisonView<'_>> {
-        let Proposition::ConditionIs(condition, truth) = proposition else {
-            return None;
-        };
-        let view = structural_comparison_field_view(condition.producer_view(), *truth)?;
-        (view.format == MachineIntegerType::Int32
-            && matches!(view.relation, Relation::LessEqual | Relation::Less))
-        .then_some(view)
-    }
-
-    let [first, second] = premises else {
+fn int32_order(
+    proposition: &Proposition,
+) -> Option<crate::kernel::machine_integer::comparison::NativeComparisonView<'_>> {
+    use crate::kernel::machine_integer::comparison::structural_comparison_field_view;
+    let Proposition::ConditionIs(condition, truth) = proposition else {
         return None;
     };
-    let constant = |operand: MachineOperandView<'_>| {
-        operand
-            .literal()
-            .and_then(|term| term.constant32())
-            .map(|bits| bits as i32)
-    };
-    let goal = order(goal)?;
+    let view = structural_comparison_field_view(condition.producer_view(), *truth)?;
+    (view.format == MachineIntegerType::Int32
+        && matches!(view.relation, Relation::LessEqual | Relation::Less))
+    .then_some(view)
+}
+
+fn int32_literal(operand: crate::kernel::MachineOperandView<'_>) -> Option<i32> {
+    operand
+        .literal()
+        .and_then(|term| term.constant32())
+        .map(|bits| bits as i32)
+}
+
+/// Walk the written signed additions and require each intermediate range to fit.
+fn signed_addition_bounds(
+    goal: &Proposition,
+    interval: impl FnOnce(crate::kernel::MachineOperandView<'_>) -> Option<(i32, i32)>,
+) -> Option<()> {
+    let goal = int32_order(goal)?;
     let [left, right] = goal
         .operands
         .each_ref()
         .map(|operand| operand.operand_view());
-    let (goal_lower, target, mut base) = match (constant(left), constant(right)) {
+    let (goal_lower, target, mut base) = match (int32_literal(left), int32_literal(right)) {
         (Some(value), None) => (true, value, right),
         (None, Some(value)) => (false, value, left),
         _ => return None,
@@ -1222,26 +1216,7 @@ fn signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> Optio
         return None;
     }
 
-    let mut lower = None;
-    let mut upper = None;
-    for premise in [first, second] {
-        let premise = order(premise)?;
-        let [left, right] = premise
-            .operands
-            .each_ref()
-            .map(|operand| operand.operand_view());
-        let strict = i32::from(premise.relation == Relation::Less);
-        match (constant(left), constant(right)) {
-            (Some(value), None) if operand_identity::equal(base, right) => {
-                lower = value.checked_add(strict);
-            }
-            (None, Some(value)) if operand_identity::equal(base, left) => {
-                upper = value.checked_sub(strict);
-            }
-            _ => return None,
-        }
-    }
-    let (mut lower, mut upper) = (lower?, upper?);
+    let (mut lower, mut upper) = interval(base)?;
     if lower > upper {
         return None;
     }
@@ -1255,6 +1230,43 @@ fn signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> Optio
         (upper, target)
     };
     (left < right || (left == right && goal.relation == Relation::LessEqual)).then_some(())
+}
+
+pub(crate) fn known_signed_addition_bound(goal: &Proposition, facts: &PureFactContext) -> bool {
+    signed_addition_bounds(goal, |base| {
+        let (lo, hi) = facts.indexed_constant_interval_view(base, false)?;
+        Some((lo.try_into().ok()?, hi.try_into().ok()?))
+    })
+    .is_some()
+}
+
+pub(crate) fn checks_signed_addition_bounds(goal: &Proposition, premises: &[Proposition]) -> bool {
+    let [first, second] = premises else {
+        return false;
+    };
+    signed_addition_bounds(goal, |base| {
+        let mut lower = None;
+        let mut upper = None;
+        for premise in [first, second] {
+            let premise = int32_order(premise)?;
+            let [left, right] = premise
+                .operands
+                .each_ref()
+                .map(|operand| operand.operand_view());
+            let strict = i32::from(premise.relation == Relation::Less);
+            match (int32_literal(left), int32_literal(right)) {
+                (Some(value), None) if operand_identity::equal(base, right) => {
+                    lower = value.checked_add(strict);
+                }
+                (None, Some(value)) if operand_identity::equal(base, left) => {
+                    upper = value.checked_sub(strict);
+                }
+                _ => return None,
+            }
+        }
+        Some((lower?, upper?))
+    })
+    .is_some()
 }
 
 pub(crate) fn checks_signed_product_guards(goal: &Proposition, premises: &[Proposition]) -> bool {
@@ -4172,21 +4184,16 @@ pub(crate) fn rounded_integer_float_bound(
     })
 }
 
-pub(crate) fn rounded_int32_to_float32_bound(
+pub(crate) fn rounded_integer_cast_plan(
     source: &Proposition,
     goal: &Proposition,
-) -> Option<(FloatBoundWeakening, i32, bool)> {
+) -> Option<(FloatBoundWeakening, MachineIntegerConstant, bool)> {
     let bound = float_bound(goal)?;
-    if bound.format != KernelFloatType::Float32 {
-        return None;
-    }
     let (format, endpoint, strict, bits) = rounded_integer_float_endpoint(&bound, Some(source))?;
-    if format != MachineIntegerType::Int32 {
-        return None;
-    }
+    let endpoint = MachineIntegerConstant::from_integer(format.format(), &endpoint.into())?;
     Some((
         FloatBoundWeakening::new(&bound, bits, false)?,
-        endpoint.try_into().ok()?,
+        endpoint,
         strict,
     ))
 }

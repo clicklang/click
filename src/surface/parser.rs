@@ -12515,12 +12515,6 @@ impl Parser {
                 let start = self.position - 1;
                 self.expect_empty_tactic_args(&name)?;
                 if self.peek_ident() == Some("using") {
-                    if matches!(self.peek_next(), Some(Token::Ident(rule)) if rule == "bounds") {
-                        self.position += 2;
-                        let premises = self.parse_premise_block()?;
-                        self.skip_redundant_semicolon();
-                        return Ok(ProofTactic::CloseBounds(premises));
-                    }
                     let premises = self.parse_exact_premises()?;
                     self.skip_redundant_semicolon();
                     return Ok(ProofTactic::SolveUsing(ProofSolveUsing { premises }));
@@ -20359,7 +20353,6 @@ mod tactic_classification_tests {
         ("rewrite", "rewrite(x, 1);"),
         ("instantiate", "instantiate(F, 1);"),
         ("close-using", "close() using { x == 1; };"),
-        ("close-bounds", "close() using bounds { x <= 1; };"),
         ("check-termination-local", "check_termination_local(\"f\");"),
         (
             "check-termination-component",
@@ -20370,6 +20363,11 @@ mod tactic_classification_tests {
             "check_termination_callbacks();",
         ),
     ];
+
+    #[test]
+    fn rejects_retired_bounds_selector() {
+        assert!(parse("theorem f() { ensures true by { close() using bounds {}; } }").is_err());
+    }
 
     #[test]
     fn retired_contradiction_forms_are_rejected() {

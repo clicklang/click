@@ -258,7 +258,6 @@ fn ordinary_arithmetic_work_size(steps: &[ProofStep]) -> Option<usize> {
                 pending.extend(then_proof.steps());
                 pending.extend(else_proof.steps());
             }
-            ProofStep::CloseBounds(premises) => count += premises.len(),
             ProofStep::ApplyTheorem(application) => count += application.arguments.len(),
             ProofStep::ApplyTheoremUsing {
                 application,
@@ -1585,10 +1584,8 @@ fn proof_failure_preserves_ancestor_and_selected_lineage() {
     assert!(Arc::ptr_eq(&root.node, &fork.node));
 
     assert!(
-        fork.driver()
-            .apply_step(ProofStep::CloseBounds(Vec::new()))
-            .is_err(),
-        "the cited bounds do not establish the comparison"
+        fork.driver().apply_step(ProofStep::Intro).is_err(),
+        "an atomic comparison cannot be introduced"
     );
     assert!(!root.is_complete());
     assert!(root.certificate().steps().is_empty());
@@ -3381,14 +3378,12 @@ fn execution_frontier_rejects_proposition_closers_transactionally() {
     assert!(root.goal().is_none());
     assert!(root.state.shares_state_with(&fork.state));
     assert!(Arc::ptr_eq(&root.node, &fork.node));
-    for closer in [ProofStep::Known, ProofStep::CloseBounds(Vec::new())] {
-        let error = fork
-            .driver()
-            .apply_step(closer)
-            .err()
-            .expect("a proposition closer cannot close an execution frontier");
-        assert!(error.message().contains("proposition goal"), "{error:?}");
-    }
+    let error = fork
+        .driver()
+        .apply_step(ProofStep::Known)
+        .err()
+        .expect("a proposition closer cannot close an execution frontier");
+    assert!(error.message().contains("proposition goal"), "{error:?}");
     assert!(!root.is_complete());
     assert!(root.added_facts().is_empty());
     assert!(root.certificate().steps().is_empty());
@@ -14236,13 +14231,13 @@ fn fixed_state_source_failure_is_only_a_miss_at_an_explicit_search_boundary() {
         &[],
     );
     let retained = root.clone();
-    let script = [ProofTactic::CloseBounds(Vec::new()), ProofTactic::Known];
+    let script = [ProofTactic::Intro, ProofTactic::Known];
     let error = root
         .driver()
         .try_authoritative_linear_script(&script)
         .err()
-        .expect("the written bound check must fail even though known could close the goal");
-    assert!(error.message().contains("checked bound rule"), "{error:?}");
+        .expect("the written introduction must fail even though known could close the goal");
+    assert!(error.message().contains("intro"), "{error:?}");
     assert!(error.message().contains("tactic 1"), "{error:?}");
     assert!(
         attempt::candidate_outcome(root.driver().try_authoritative_linear_script(&script))

@@ -17,6 +17,8 @@ pub(in crate::kernel) use shared_machine::{
     execution_narrow_binary, execution_narrow_not, execution_rust_shift, promoted_machine_operands,
 };
 mod operation_defined;
+pub(in crate::kernel) mod pointer_word_cast;
+pub(in crate::kernel) use pointer_word_cast::PointerWordCastScope;
 pub(in crate::kernel) mod walk;
 
 type EvaluatedSpecResource = (Resource, ExecutionFacts, Vec<ProofObligation>);
@@ -8057,6 +8059,7 @@ fn evaluate_spec_expression_paths_with_algebraic_bindings_one_in(
             )?
         }
         SpecExpression::Cast(expression, target_type) => {
+            let _written_word = PointerWordCastScope::enter(expression, *target_type);
             let saved = budget.pointer_cast_operand;
             budget.pointer_cast_operand = target_type.is_pointer() || saved;
             let result = evaluate_spec_scalar_unary_paths_retaining_type_in(

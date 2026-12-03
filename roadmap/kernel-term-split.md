@@ -1427,15 +1427,18 @@ can supply an untyped nested call with `WrittenWordSlot::untyped_call`.
 `slots.nested_call(index)` lends its optional result format, name and
 ordered slots directly. Selecting a child leaves both calls’ whole-word
 outputs and the child’s siblings cold. Surface raising reads retained call
-slots directly for standalone and nested word calls.
+slots directly for standalone and nested word calls. For a captured mixed-sort
+machine call, `KernelTerm::captured_machine_application()` lends the written
+producer. Its `name()`, `arity()` and `argument(index)` borrow the name and
+selected descriptor on first access, including for descriptor-only calls.
 
 Step 18 substitutes the application slots directly. Its
 [scope and alpha-key change](https://github.com/clicklang/click/pull/4968)
 moves the count's remaining bound-variable and alpha-key readers to those
-slots. The mixed call's own `MachineLeaf::Application` still borrows
-`SharedPureApplication::native_call()` for explicit machine output in constant
-time, including the first borrow. Word-only layout queries also have explicit
-written outputs, including `TypeParameterName::size_term` and the
+slots. The mixed call's own `MachineLeaf::Application` uses
+`SharedPureApplication::native_call()` for explicit whole-word output. It
+builds that output on first request and reuses it on subsequent requests.
+Word-only layout queries also have explicit written outputs, including `TypeParameterName::size_term` and the
 `ProgramExpression::Value` produced by Surface raising.
 
 ### Step 18 remaining written count reader

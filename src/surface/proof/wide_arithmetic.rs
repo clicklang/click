@@ -182,7 +182,7 @@ fn native_relation_parts(
 }
 
 /// The machine expression `expression` observes, when it is `to_integer(e)`.
-fn observed(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
+pub(super) fn observed(expression: &SyntaxTerm) -> Option<SyntaxTerm> {
     match expression {
         SyntaxTerm::Call { name, arguments } if name == "to_integer" => {
             match arguments.as_slice() {

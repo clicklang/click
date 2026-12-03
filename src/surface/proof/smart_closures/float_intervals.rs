@@ -164,16 +164,16 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         )
     }
 
-    pub(in crate::surface::proof) fn try_rounded_int32_to_float32_bound(
+    pub(in crate::surface::proof) fn try_rounded_integer_cast(
         input: &Proof<'a>,
         source: &Proposition,
         goal: &Proposition,
         source_surface: &SyntaxProposition,
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("try_rounded_int32_to_float32_bound");
-        use crate::kernel::proof::arithmetic_special::rounded_int32_to_float32_bound;
-        let Some((plan, endpoint, strict)) = rounded_int32_to_float32_bound(source, goal) else {
+        crate::kernel::search::record_discovery("try_rounded_integer_cast");
+        use crate::kernel::proof::arithmetic_special::rounded_integer_cast_plan;
+        let Some((plan, endpoint, strict)) = rounded_integer_cast_plan(source, goal) else {
             return Ok(None);
         };
         let comparison = surface_comparison_with_anchored_operands(source_surface);
@@ -186,9 +186,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Ok(None);
         };
         let value = if plan.lower { right } else { left };
+        let value = super::super::wide_arithmetic::observed(&value).unwrap_or(value);
         let observation = super::super::wide_arithmetic::to_integer(&value);
-        let integer_literal = |n: i64| surface_signed_integer_literal(&BigInt::from(n));
-        let endpoint = i64::from(endpoint);
+        let integer_endpoint = |n: &BigInt| {
+            super::super::surface_synthesis::integer_typed_expression(
+                surface_signed_integer_literal(n),
+            )
+        };
+        let native_endpoint = SyntaxTerm::ProgramExpression(
+            crate::kernel::program_expression::checked_integer_literal(endpoint),
+        );
+        let source_type = MachineIntegerType::of_format(endpoint.format());
+        let endpoint = endpoint.to_integer();
         let ordered = |endpoint: SyntaxTerm| {
             if plan.lower {
                 [endpoint, observation.clone()]
@@ -196,7 +205,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 [observation.clone(), endpoint]
             }
         };
-        let [left, right] = ordered(integer_literal(endpoint));
+        let [left, right] = ordered(integer_endpoint(&endpoint));
         let inclusive = at_most(left, right);
         let proof_steps = if strict {
             let (original, law) = if plan.lower {
@@ -204,7 +213,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             } else {
                 (endpoint + 1, "lt_le_predecessor")
             };
-            let [left, right] = ordered(integer_literal(original));
+            let [left, right] = ordered(integer_endpoint(&original));
             let strict = less(left.clone(), right.clone());
             vec![
                 super::super::wide_arithmetic::have(strict.clone(), vec![ProofStep::Known]),
@@ -226,16 +235,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        let endpoint = integer_literal(endpoint);
         let arguments = if plan.lower {
-            vec![endpoint, value]
+            vec![native_endpoint, value]
         } else {
-            vec![value, endpoint]
+            vec![value, native_endpoint]
         };
         Self::try_apply_float_interval_bound(
             &proof,
             &plan,
-            "int32_to_float32_le",
+            &format!(
+                "{}_to_{}_le",
+                source_type.name(),
+                match plan.format {
+                    KernelFloatType::Float32 => "float32",
+                    KernelFloatType::Float64 => "float64",
+                }
+            ),
             arguments,
             vec![inclusive],
         )

@@ -6698,7 +6698,6 @@ pub enum ProofTactic {
     /// The parser reads its written `close()` as `Close`.
     CloseUnreachable,
     Known,
-    CloseBounds(Vec<SyntaxProposition>),
     ArithmeticUsing(Vec<SyntaxProposition>),
     /// An internal introduction step used while building a checked scope.
     Intro,
@@ -7107,11 +7106,6 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "smart",
     },
     PublicTacticForm {
-        id: "close-bounds",
-        syntax: "close() using bounds",
-        class: "simple",
-    },
-    PublicTacticForm {
         id: "check-termination-local",
         syntax: "check_termination_local(",
         class: "simple",
@@ -7259,9 +7253,7 @@ impl ProofTactic {
             Self::CheckTerminationLocal(_)
             | Self::CheckTerminationComponent { .. }
             | Self::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
-            Self::Known | Self::CloseUnreachable | Self::CloseBounds(_) => {
-                TacticClass::Simple(SimpleTactic::Known)
-            }
+            Self::Known | Self::CloseUnreachable => TacticClass::Simple(SimpleTactic::Known),
             Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
             Self::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),

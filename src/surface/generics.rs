@@ -1354,12 +1354,6 @@ fn instantiate_proof_tactic(
                 .map(proposition)
                 .collect::<Result<Vec<_>, _>>()?,
         ),
-        ProofTactic::CloseBounds(premises) => ProofTactic::CloseBounds(
-            premises
-                .iter()
-                .map(proposition)
-                .collect::<Result<Vec<_>, _>>()?,
-        ),
         ProofTactic::Rewrite(value) => ProofTactic::Rewrite(proposition(value)?),
         ProofTactic::Instantiate {
             quantified,

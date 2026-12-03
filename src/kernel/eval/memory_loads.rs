@@ -2786,6 +2786,8 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         return Some((complete_loaded_word(value, memory, site, &address)).into());
     }
     if WordRepresentationScope::keeps_representation()
+        && (purpose != LoadPurpose::Logical
+            || !crate::kernel::spec::PointerWordCastScope::keeps_written_read())
         && matches!(value_type, ProgramType::Int64 | ProgramType::UInt64)
         && let Some(value @ ProgramValue::PointerInteger(_)) =
             crate::kernel::memory_history::complete_pointer_carrier_read_value(

@@ -248,8 +248,8 @@ Two narrowing axioms in `library/float_order.click` preserve an ordered
 operands. The true input comparison excludes NaNs. Rounding preserves
 order for finite values, infinities and signed zeros.
 
-The `int32_to_float32_le` axiom states that rounding signed 32-bit integers
-to float32 preserves non-strict order. Distinct integers can round to the
+The integer-to-float order axioms state that converting native integers of
+8 through 64 bits to float32 or float64 preserves non-strict order. Distinct integers can round to the
 same floating-point value.
 
 The rounded product axioms distinguish two positive lower endpoints from

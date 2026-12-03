@@ -50,7 +50,6 @@ impl SourceContext {
                     | ProofTactic::Known
                     | ProofTactic::ArithmeticUsing(_)
                     | ProofTactic::Preserve(_)
-                    | ProofTactic::CloseBounds(_)
                     | ProofTactic::Intro
                     | ProofTactic::IntroAs(_)
                     | ProofTactic::IntroBinder(_)
@@ -100,7 +99,6 @@ impl SourceContext {
                     | ProofTactic::IntroBinder(_)
                     | ProofTactic::Known
                     | ProofTactic::Enumerate
-                    | ProofTactic::CloseBounds(_)
                     | ProofTactic::ArithmeticUsing(_)
                     | ProofTactic::Preserve(_)
                     | ProofTactic::Rewrite(_)

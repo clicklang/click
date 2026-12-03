@@ -58,14 +58,18 @@ fn common_call_borrowing_scales_with_arity_and_reuses_the_reading() {
             KernelTermImport::default().machine_call(MachineIntegerType::Int32, &application)
         });
         let exports = KernelTermExport::machine_export_count();
-        let (first, cold) = crate::instrumentation::measure_deterministic_work(|| {
-            root.machine_conversion_leaf().unwrap()
-        });
-        let (second, warm) = crate::instrumentation::measure_deterministic_work(|| {
-            root.machine_conversion_leaf().unwrap()
-        });
-        assert!(std::ptr::eq(first, second));
-        assert!(std::ptr::eq(first, application.native_call()));
+        let read = || {
+            let call = root.captured_machine_application().unwrap();
+            (call.name(), call.argument(call.arity() - 1))
+        };
+        let (first, cold) = crate::instrumentation::measure_deterministic_work(read);
+        let (second, warm) = crate::instrumentation::measure_deterministic_work(read);
+        assert_eq!(first.0, "many_args");
+        assert!(std::ptr::eq(first.1, second.1));
+        assert!(std::ptr::eq(
+            first.1,
+            application.argument(size as usize - 1)
+        ));
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(cold, 0, "the input payload is already produced");
         assert_eq!(warm, 0);

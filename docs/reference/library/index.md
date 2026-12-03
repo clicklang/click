@@ -11220,6 +11220,171 @@ axiom int32_to_float32_le(a: int32, b: int32) {
 }
 ```
 
+### `float_order::int8_to_float32_le`
+
+Conversion from `int8` to `float` preserves non-strict order.
+
+```click
+axiom int8_to_float32_le(a: int8, b: int8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+```
+
+### `float_order::int8_to_float64_le`
+
+Conversion from `int8` to `double` preserves non-strict order.
+
+```click
+axiom int8_to_float64_le(a: int8, b: int8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+```
+
+### `float_order::uint8_to_float32_le`
+
+Conversion from `uint8` to `float` preserves non-strict order.
+
+```click
+axiom uint8_to_float32_le(a: uint8, b: uint8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+```
+
+### `float_order::uint8_to_float64_le`
+
+Conversion from `uint8` to `double` preserves non-strict order.
+
+```click
+axiom uint8_to_float64_le(a: uint8, b: uint8) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+```
+
+### `float_order::int16_to_float32_le`
+
+Conversion from `int16` to `float` preserves non-strict order.
+
+```click
+axiom int16_to_float32_le(a: int16, b: int16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+```
+
+### `float_order::int16_to_float64_le`
+
+Conversion from `int16` to `double` preserves non-strict order.
+
+```click
+axiom int16_to_float64_le(a: int16, b: int16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+```
+
+### `float_order::uint16_to_float32_le`
+
+Conversion from `uint16` to `float` preserves non-strict order.
+
+```click
+axiom uint16_to_float32_le(a: uint16, b: uint16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+```
+
+### `float_order::uint16_to_float64_le`
+
+Conversion from `uint16` to `double` preserves non-strict order.
+
+```click
+axiom uint16_to_float64_le(a: uint16, b: uint16) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+```
+
+### `float_order::int32_to_float64_le`
+
+Conversion from `int32` to `double` preserves non-strict order.
+
+```click
+axiom int32_to_float64_le(a: int32, b: int32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+```
+
+### `float_order::uint32_to_float32_le`
+
+Conversion from `uint32` to `float` preserves non-strict order.
+
+```click
+axiom uint32_to_float32_le(a: uint32, b: uint32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+```
+
+### `float_order::uint32_to_float64_le`
+
+Conversion from `uint32` to `double` preserves non-strict order.
+
+```click
+axiom uint32_to_float64_le(a: uint32, b: uint32) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+```
+
+### `float_order::int64_to_float32_le`
+
+Conversion from `int64` to `float` preserves non-strict order.
+
+```click
+axiom int64_to_float32_le(a: int64, b: int64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+```
+
+### `float_order::int64_to_float64_le`
+
+Conversion from `int64` to `double` preserves non-strict order.
+
+```click
+axiom int64_to_float64_le(a: int64, b: int64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+```
+
+### `float_order::uint64_to_float32_le`
+
+Conversion from `uint64` to `float` preserves non-strict order.
+
+```click
+axiom uint64_to_float32_le(a: uint64, b: uint64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as float) <= (b as float);
+}
+```
+
+### `float_order::uint64_to_float64_le`
+
+Conversion from `uint64` to `double` preserves non-strict order.
+
+```click
+axiom uint64_to_float64_le(a: uint64, b: uint64) {
+    requires to_integer(a) <= to_integer(b);
+    ensures (a as double) <= (b as double);
+}
+```
+
 ### `float_order::float32_divide_positive_lower`
 
 Rounded division by a finite positive divisor preserves non-strict order.
