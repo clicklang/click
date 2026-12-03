@@ -171,6 +171,16 @@ fn with_stored_machine_operand<T>(
     Some(render(format, word))
 }
 
+/// A Boolean query must leave compact non-Boolean words in their stored form.
+fn stored_bool_operand(
+    value: &crate::kernel::RetainedProgramValue,
+) -> Option<MachineOperandView<'_>> {
+    if value.program_type() != crate::kernel::ProgramType::Bool {
+        return None;
+    }
+    crate::surface::written_program_bool(value.value())
+}
+
 impl MemoryStateLabels {
     pub(crate) fn source_type(
         &mut self,
@@ -3237,7 +3247,7 @@ impl Renderer<'_> {
         self.push(")");
     }
     fn stored_cvalue(&mut self, value: &crate::kernel::RetainedProgramValue) {
-        if let Some(word) = crate::surface::written_program_bool(value.value()) {
+        if let Some(word) = stored_bool_operand(value) {
             self.bool_word(word);
             return;
         }

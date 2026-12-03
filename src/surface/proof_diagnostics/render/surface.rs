@@ -2924,7 +2924,7 @@ impl Printer<'_> {
         }) {
             return spelling;
         }
-        if let Some(word) = crate::surface::written_program_bool(value.value()) {
+        if let Some(word) = stored_bool_operand(value) {
             if let Err(elided) = self.enter(depth) {
                 return elided;
             }
