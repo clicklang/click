@@ -5235,12 +5235,22 @@ fn raise_kernel_term_dispatch(
             if format.format().bits() < 32 {
                 return None;
             }
-            synthesize_surface_bitvector(
-                observation.value(),
-                parameter_binding,
-                state,
-                bound_variables,
-            )?
+            if let Some(application) = observation.captured_machine_application() {
+                synthesize_surface_call(
+                    application.name(),
+                    (0..application.arity()).map(|index| application.argument(index)),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            } else {
+                synthesize_surface_bitvector(
+                    observation.value(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            }
         }
         Node::ImportedScalar(input) => match term.ty() {
             KernelType::Program(ProgramType::Bool) => {
@@ -7483,9 +7493,9 @@ fn synthesize_surface_bitvector(
 /// they are exactly the current or function-entry state; no frame search
 /// or memory-content comparison is used to choose the spelling.
 #[inline(never)]
-fn synthesize_surface_call(
+fn synthesize_surface_call<'a>(
     name: &str,
-    values: &[crate::kernel::PureFunctionArgument],
+    values: impl IntoIterator<Item = &'a crate::kernel::PureFunctionArgument>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -7493,7 +7503,7 @@ fn synthesize_surface_call(
     let _frame = SurfaceSynthesisFrame::enter("function-call")?;
     let mut importer = crate::kernel::KernelTermImport::default();
     let arguments = values
-        .iter()
+        .into_iter()
         .map(|value| {
             if !consume_surface_synthesis_work("function-argument") {
                 return None;
