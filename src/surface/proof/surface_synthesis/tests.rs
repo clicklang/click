@@ -2182,7 +2182,9 @@ fn function_array_synthesis_requires_the_exact_named_state() {
         .clone()
         .with_memory(SymbolicMemory::new().with_block("other", 4));
     let values = [crate::kernel::PureFunctionArgument::ArrayRef {
-        point: Some(crate::kernel::ProgramPoint::of_memory(entry.memory())),
+        point: Some(crate::kernel::ProgramPoint::detached(
+            &crate::kernel::intern_memory(entry.memory().clone()),
+        )),
         pointer,
         element_type: ProgramType::Int32,
     }];

@@ -8874,11 +8874,8 @@ mod common_boolean_transport_tests {
             BooleanOperandView::Shared(&transported).overflow().unwrap();
         assert_eq!((written_format, written_operation), (format, operation));
         let [left, right] = operands.map(|operand| operand.written_predicate_operand());
-        let expected_read = OldMachineTerm::read_named(
-            ProgramPoint::viewing(point.shared_memory(), &point),
-            address.clone(),
-            LoadKind::Int32,
-        );
+        let expected_read =
+            OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Int32);
         assert_eq!(left.as_ref(), &expected_read);
         assert_eq!(right.as_ref(), &one);
 
