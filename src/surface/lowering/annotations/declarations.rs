@@ -536,28 +536,28 @@ impl Declarations<'_> {
     }
 
     /// Whether an index through the projection root `root` may project an
-    /// aggregate's entry value, as lowering decides for `root[i]`: a by-value
-    /// aggregate parameter, or a binding the entry state lays out as an
-    /// aggregate. With no entry state, any root may, except the carrier of
-    /// a reference parameter to a scalar, which its declaration says holds
-    /// no aggregate.
+    /// aggregate's entry value, as lowering decides for `root[i]`. Only the
+    /// carrier of a reference parameter to a scalar is known not to, from
+    /// its declaration alone, so elaboration answers it alike with or
+    /// without an entry state; the entry state, where there is one, agrees.
     pub(super) fn may_project_aggregate(&self, root: &crate::kernel::BindingName) -> bool {
-        if root
-            .named()
-            .is_some_and(|parameter| self.aggregate_parameters.contains(parameter))
-        {
+        if !self.is_scalar_reference_parameter_carrier(root) {
             return true;
         }
-        match self.entry_state {
-            Some(entry_state) => entry_state.locals().aggregate_layout(root).is_some(),
-            None => !self.is_scalar_reference_parameter_carrier(root),
-        }
+        debug_assert!(
+            self.entry_state
+                .is_none_or(|entry_state| entry_state.locals().aggregate_layout(root).is_none()),
+            "a scalar reference parameter's carrier has no aggregate layout"
+        );
+        false
     }
 
     /// Whether `root` carries a reference parameter whose referent is a
     /// scalar: the parameter is a typed pointer to no struct.
     fn is_scalar_reference_parameter_carrier(&self, root: &crate::kernel::BindingName) -> bool {
-        let Some(referent) = root.reference_referent().and_then(|referent| referent.named())
+        let Some(referent) = root
+            .reference_referent()
+            .and_then(|referent| referent.named())
         else {
             return false;
         };
