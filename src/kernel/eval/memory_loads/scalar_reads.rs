@@ -28,11 +28,7 @@ impl<'a> ScalarReadDescriptor<'a> {
         (load, self.kind)
     }
 
-    pub(super) fn memory(&self) -> &'a SharedMemory {
-        self.point.shared_memory()
-    }
-
-    /// The read's own point, whose memory [`Self::memory`] is.
+    /// The read's own point.
     pub(super) fn point(&self) -> &'a ProgramPoint {
         self.point
     }
