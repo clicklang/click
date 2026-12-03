@@ -559,7 +559,7 @@ impl SharedPureApplication {
         }
     }
     #[cfg(test)]
-    pub(in crate::kernel) fn has_native_call_output(&self) -> bool {
+    pub(crate) fn has_native_call_output(&self) -> bool {
         self.0.native_output.get().is_some()
     }
 
@@ -1485,7 +1485,7 @@ impl SharedMachineIntegerTerm {
             .intern(key, fingerprint, operand)
     }
 
-    pub(super) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
+    pub(crate) fn captured_machine_application(&self) -> Option<&SharedPureApplication> {
         match &self.0.operand {
             MachineIntegerOperand::Application { producer, .. } => Some(producer),
             _ => None,

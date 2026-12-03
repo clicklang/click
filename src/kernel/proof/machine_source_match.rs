@@ -164,6 +164,11 @@ impl<'a> MachineSourceMatcher<'a> {
                     destination,
                     operand,
                 } => Shape::Cast(*encoding, *source, *destination, self.nodes[&operand.id()]),
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if let Some(application) = observation.captured_machine_application() =>
+                {
+                    Shape::Application(application.identity())
+                }
                 node @ KernelTermNode::WrittenMachine(_)
                     if let Some((name, slots)) = node.written_word_slots() =>
                 {
@@ -405,6 +410,32 @@ mod tests {
         ));
         assert!(!retained.node().written_call_has_native_output());
         assert_eq!(KernelTermExport::machine(retained).unwrap(), native);
+    }
+
+    #[test]
+    fn mixed_call_observation_sources_select_the_retained_application_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let observe = |amount| {
+            let input = OldMachineTerm::ClickFunctionApplication {
+                name: "observed_source".into(),
+                arguments: vec![PureFunctionArgument::Integer(
+                    IntegerTerm::constant_i64(amount).into(),
+                )],
+            };
+            let observation = SharedMachineIntegerTerm::intern(format, input);
+            let application = observation.captured_machine_application().unwrap().clone();
+            let integer: SharedIntegerTerm = IntegerTerm::Machine(observation).into();
+            (integer.root().children()[0].clone(), application)
+        };
+        let (source, source_application) = observe(17);
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&source));
+        for (amount, expected) in [(17, true), (8, false)] {
+            let (candidate, application) = observe(amount);
+            assert_eq!(matcher.matches(format, &candidate), Some(expected));
+            assert!(!application.has_native_call_output());
+        }
+        assert!(!source_application.has_native_call_output());
     }
 
     #[test]
