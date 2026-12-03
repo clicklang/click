@@ -6519,10 +6519,12 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
                 describe_contract_expression(start),
                 describe_contract_expression(end),
             );
-            // The same place once its base is an address value.
-            match rendered_base.strip_prefix('&') {
-                Some(_) => format!("({rendered_base})[{start}..{end}]"),
-                _ => format!("{rendered_base}[{start}..{end}]"),
+            // A postfix range binds tighter than a prefix operator: a base
+            // that is not one operand, `&a` or `*slot`, is parenthesized.
+            if is_place_spelling(&rendered_base) {
+                format!("{rendered_base}[{start}..{end}]")
+            } else {
+                format!("({rendered_base})[{start}..{end}]")
             }
         }
         ContractSegmentSurface::Field {
