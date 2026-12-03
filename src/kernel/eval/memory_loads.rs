@@ -4962,15 +4962,29 @@ fn canonical_address(address: &Address) -> Address {
 pub(crate) fn canonical_machine_condition(
     view: BooleanOperandView<'_>,
 ) -> Option<StoredConditionTerm> {
+    use crate::kernel::{MachineOperandView, SharedMachineIntegerTerm};
     let (operator, operands) = view.machine_predicate()?;
+    if operands.iter().any(|operand| {
+        matches!(operand, MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::MachineWordCall { .. } | KernelTermNode::Call { .. }))
+    }) {
+        let canonical = |operand| {
+            let MachineOperandView::Shared(root) = operand else {
+                return None;
+            };
+            let KernelType::Program(ty) = root.ty() else {
+                return None;
+            };
+            let format = MachineIntegerType::from_program_type(*ty)?;
+            let term = SharedMachineIntegerTerm::from_shared(format, root.clone())?;
+            crate::kernel::proof::equality_rewrite::canonical_pointer_index(&term)
+        };
+        if let [Some(left), Some(right)] = operands.map(canonical) {
+            return Some(operator.build_written([left.operand_view(), right.operand_view()]));
+        }
+    }
     let operands = operands.map(|operand| canonical_term(&operand.written_predicate_operand()));
-    Some(
-        operator.build_written(
-            operands
-                .each_ref()
-                .map(crate::kernel::MachineOperandView::Old),
-        ),
-    )
+    Some(operator.build_written(operands.each_ref().map(MachineOperandView::Old)))
 }
 
 fn canonical_float_condition(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
@@ -10734,6 +10748,104 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
 mod structural_read_connective_tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn canonical_machine_conditions_keep_pure_and_mixed_call_producers() {
+        use crate::kernel::{
+            PureFunctionArgument, SharedMachineIntegerTerm, SharedPureApplication,
+        };
+
+        let _session = VerificationSession::enter();
+        let cell = SymbolicMemory::global_pointer("canonical-call-cell");
+        let narrow = MachineIntegerType::UInt16;
+        let memory = SymbolicMemory::new()
+            .with_block("canonical-call-cell", 4)
+            .store(
+                cell.clone(),
+                ProgramValue::UInt16(OldMachineTerm::narrow_constant(narrow, 6)),
+            );
+        let point = ProgramPoint::of_memory(&memory);
+        let read = KernelTermImport::default().machine(
+            narrow,
+            &OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
+        );
+        let format = MachineIntegerType::Int32;
+        let sibling =
+            KernelTerm::variable(KernelType::Program(ProgramType::UInt64), Variable(989_044));
+        let word_call = KernelTerm::machine_word_call(
+            format,
+            "canonical_word_call".into(),
+            vec![read.clone(), sibling.clone()],
+        );
+        let mixed_call = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::Int32),
+            "canonical_mixed_call".into(),
+            vec![
+                read.clone(),
+                KernelTerm::variable(KernelType::Integer, Variable(989_045)),
+            ],
+        );
+        let application = SharedPureApplication::intern(
+            "canonical_captured_call".into(),
+            vec![
+                PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                PureFunctionArgument::SharedMachine(
+                    SharedMachineIntegerTerm::from_shared(narrow, read).unwrap(),
+                ),
+            ],
+        );
+        let captured =
+            KernelTermImport::for_exact_field_inputs().machine_call(format, &application);
+        let canonical = |call| {
+            let constant = OldMachineTerm::constant(9);
+            let condition = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(call),
+                    MachineOperandView::Old(&constant),
+                ],
+            );
+            canonical_machine_condition(condition.producer_view()).unwrap()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let result = canonical(&word_call);
+        let (_, _, operands) = result.producer_view().comparison().unwrap();
+        let (name, slots) = operands
+            .into_iter()
+            .find_map(MachineOperandView::word_call)
+            .unwrap();
+        assert_eq!(name, "canonical_word_call");
+        let (read_format, resolved) = slots.argument(0).unwrap();
+        assert_eq!(read_format, Some(narrow));
+        assert_eq!(resolved.written_literal_bits(), Some((narrow, 6)));
+        let (sibling_format, retained) = slots.argument(1).unwrap();
+        assert_eq!(sibling_format, Some(MachineIntegerType::UInt64));
+        assert!(matches!(retained, MachineOperandView::Shared(root) if root == &sibling));
+
+        for call in [&mixed_call, &captured] {
+            let result = canonical(call);
+            let (_, _, operands) = result.producer_view().comparison().unwrap();
+            assert!(operands.iter().any(
+                |operand| matches!(operand, MachineOperandView::Shared(root) if *root == call)
+            ));
+        }
+        let producer = captured.captured_machine_application().unwrap();
+        assert_eq!(producer.name(), "canonical_captured_call");
+        let PureFunctionArgument::SharedMachine(selected) = producer.argument(1) else {
+            panic!("selected read descriptor");
+        };
+        assert_eq!(selected.ty(), narrow);
+        let (at, address, kind) = selected.operand_view().written_read_point().unwrap();
+        assert!(at.written_read_key() == point.written_read_key());
+        assert_eq!((address, kind), (cell, LoadKind::UInt16));
+        assert!(!producer.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!word_call.has_cached_native_argument());
+        assert!(!mixed_call.has_cached_native_argument());
+        assert!(!word_call.has_cached_machine_leaf());
+        assert!(!mixed_call.has_cached_machine_leaf());
+    }
 
     #[test]
     fn memory_load_presence_stops_at_a_nested_pure_call_read() {
