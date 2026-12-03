@@ -2009,7 +2009,7 @@ impl KernelTerm {
         Self::machine_observation_input(format, observation, false)
     }
 
-    fn machine_observation_input(
+    pub(super) fn machine_observation_input(
         format: MachineIntegerType,
         observation: SharedMachineIntegerTerm,
         exact: bool,
