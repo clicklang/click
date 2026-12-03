@@ -32,7 +32,10 @@ impl<'a> CallArguments<'a> {
         match self {
             Self::Native(arguments) => CallArgument::Native(&arguments[index]),
             Self::Shared(arguments) => CallArgument::Shared(&arguments[index]),
-            Self::Captured(application) => CallArgument::Native(application.argument(index)),
+            Self::Captured(application) => application.retained_match_argument(index).map_or_else(
+                || CallArgument::Native(application.argument(index)),
+                CallArgument::Shared,
+            ),
         }
     }
 
@@ -1454,6 +1457,68 @@ mod tests {
             assert!(!application.has_native_call_output());
         }
         assert!(costs.iter().all(|work| *work == costs[0]), "{costs:?}");
+    }
+
+    #[test]
+    fn mixed_observation_certification_borrows_the_selected_match() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, AlgebraicValue, AlgebraicValueType, BindingNames,
+            IntegerTerm, KernelMatch, SharedIntegerTerm,
+        };
+
+        let _session = VerificationSession::enter();
+        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+            let scrutinee = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(
+                format.program_type(),
+            )]);
+            let call = |binding| OldMachineTerm::ClickFunctionApplication {
+                name: "certify_match_slot".into(),
+                arguments: vec![
+                    A::Value(format.value_from_term(OldMachineTerm::AlgebraicMatch {
+                        scrutinee: Box::new(scrutinee.clone()),
+                        arms: vec![AlgebraicBitvectorMatchArm {
+                            variant: "Arm".into(),
+                            bindings: vec![AlgebraicValue::Program(
+                                format.value_from_term(OldMachineTerm::var(binding)),
+                            )],
+                            binding_names: BindingNames::written(&["field".into()]),
+                            body: OldMachineTerm::var(binding),
+                        }],
+                    })),
+                    A::Value(ProgramValue::bool_constant(true)),
+                ],
+            };
+            let written = call(Variable(999_985));
+            let changed = call(Variable(999_986));
+            let stored =
+                SharedMachineIntegerTerm::intern(MachineIntegerType::Int32, written.clone());
+            let application = stored.captured_machine_application().unwrap().clone();
+            assert!(application.retained_match_argument(0).is_some());
+            let observation: SharedIntegerTerm = IntegerTerm::Machine(stored).into();
+            let retained = Operand::Shared(&observation.root().children()[0]);
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            for width in [false, true] {
+                for (call, expected) in [(&written, true), (&changed, false)] {
+                    let old = Operand::Old(call);
+                    assert_eq!(
+                        Comparison::default().machine_operands(Operand::Old(&written), old, width),
+                        expected,
+                    );
+                    assert_eq!(
+                        Comparison::default().machine_operands(retained, old, width),
+                        expected,
+                    );
+                    assert_eq!(
+                        Comparison::default().machine_operands(old, retained, width),
+                        expected,
+                    );
+                }
+            }
+            assert!(!application.has_native_call_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        }
     }
 
     #[test]
