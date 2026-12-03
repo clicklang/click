@@ -3180,25 +3180,22 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
             };
             let mut paths = Vec::new();
             for pointer_path in
-                evaluate_program_expression_paths(state, pointer_expression, assumptions, budget)?
+                evaluate_expression_value_paths(state, pointer_expression, assumptions, budget)?
             {
-                paths.push(match pointer_path.outcome {
+                let outcome = pointer_path
+                    .outcome
+                    .map_value(|value| value.pointer().cloned());
+                paths.push(match outcome {
                     // A dereference reads through a thin pointer; a slice's
                     // elements are read through `s.as_ptr()`.
-                    ExpressionOutcome::Value(ProgramValue::Pointer(pointer))
-                        if pointer.is_wide() =>
-                    {
-                        LValuePath {
-                            outcome: LValueOutcome::RuntimeError(
-                                RuntimeError::ThinPointerRequired {
-                                    operation: "a dereference",
-                                },
-                            ),
-                            facts: pointer_path.facts,
-                            obligations: pointer_path.obligations,
-                        }
-                    }
-                    ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => LValuePath {
+                    ExpressionOutcome::Value(Some(pointer)) if pointer.is_wide() => LValuePath {
+                        outcome: LValueOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
+                            operation: "a dereference",
+                        }),
+                        facts: pointer_path.facts,
+                        obligations: pointer_path.obligations,
+                    },
+                    ExpressionOutcome::Value(Some(pointer)) => LValuePath {
                         outcome: LValueOutcome::LValue(
                             LValue::memory_with_volatile(
                                 pointer.address().clone(),
@@ -3211,7 +3208,7 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                         facts: pointer_path.facts,
                         obligations: pointer_path.obligations,
                     },
-                    ExpressionOutcome::Value(_) => LValuePath {
+                    ExpressionOutcome::Value(None) => LValuePath {
                         outcome: LValueOutcome::RuntimeError(RuntimeError::TypeMismatch),
                         facts: pointer_path.facts,
                         obligations: pointer_path.obligations,
@@ -3243,25 +3240,22 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                 .or_else(|| CAccessClass::of_kernel_type(*value_type));
             let mut paths = Vec::new();
             for pointer_path in
-                evaluate_program_expression_paths(state, pointer_expression, assumptions, budget)?
+                evaluate_expression_value_paths(state, pointer_expression, assumptions, budget)?
             {
-                paths.push(match pointer_path.outcome {
+                let outcome = pointer_path
+                    .outcome
+                    .map_value(|value| value.pointer().cloned());
+                paths.push(match outcome {
                     // A dereference reads through a thin pointer; a slice's
                     // elements are read through `s.as_ptr()`.
-                    ExpressionOutcome::Value(ProgramValue::Pointer(pointer))
-                        if pointer.is_wide() =>
-                    {
-                        LValuePath {
-                            outcome: LValueOutcome::RuntimeError(
-                                RuntimeError::ThinPointerRequired {
-                                    operation: "a dereference",
-                                },
-                            ),
-                            facts: pointer_path.facts,
-                            obligations: pointer_path.obligations,
-                        }
-                    }
-                    ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) => LValuePath {
+                    ExpressionOutcome::Value(Some(pointer)) if pointer.is_wide() => LValuePath {
+                        outcome: LValueOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
+                            operation: "a dereference",
+                        }),
+                        facts: pointer_path.facts,
+                        obligations: pointer_path.obligations,
+                    },
+                    ExpressionOutcome::Value(Some(pointer)) => LValuePath {
                         outcome: LValueOutcome::LValue(
                             LValue::memory_with_volatile(
                                 pointer.address().clone(),
@@ -3275,7 +3269,7 @@ pub(in crate::kernel) fn evaluate_program_lvalue_paths(
                         facts: pointer_path.facts,
                         obligations: pointer_path.obligations,
                     },
-                    ExpressionOutcome::Value(_) => LValuePath {
+                    ExpressionOutcome::Value(None) => LValuePath {
                         outcome: LValueOutcome::RuntimeError(RuntimeError::TypeMismatch),
                         facts: pointer_path.facts,
                         obligations: pointer_path.obligations,
