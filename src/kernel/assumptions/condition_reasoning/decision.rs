@@ -1342,6 +1342,15 @@ impl PureFactContext {
         &self,
         condition: &StoredConditionTerm,
     ) -> Option<bool> {
+        if condition
+            .producer_view()
+            .comparison()
+            .is_some_and(|(format, relation, operands)| {
+                literal_machine_match_operand(format, relation, operands).is_some()
+            })
+        {
+            return None;
+        }
         let (
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             CompareRelation::Equal,
