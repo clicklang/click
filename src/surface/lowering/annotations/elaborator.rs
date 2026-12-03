@@ -1582,6 +1582,7 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
         algebraic_values: &algebraic_values,
         values: &values,
         contract_result_in_scope: result_in_scope,
+        contract_exception_type: None,
     };
     let mut captures = BTreeSet::<QuantifierCapture>::new();
     collect_click_proposition_referenced_bindings(proposition, &mut captures);
