@@ -2,7 +2,7 @@
 
 Status: approved (2026-11-23); plan revised 2026-11-30 ("Plan"): read terms
 lose their memory snapshot in four steps. Step 4's design (the path-graph
-context) added 2026-12-03, proposed. P0 is implemented, and logical
+context) approved 2026-12-03. P0 is implemented, and logical
 integer reads ask `ProgramPoint::read_version`.
 
 ## Problem
@@ -322,7 +322,11 @@ between copies of a path. After step 3 it has nothing left to say:
   unverified materialization become.
 
 A link then is its id, and step 4e can replace it. If any `Unverified` case
-survives step 3, step 4e waits. A term that carries a view tag beside its id
+survives step 3, step 4e waits. On the gate mdtests (2026-12-03, before
+clicklang/click#5374), no `Unverified` link reached `of_state`, `of_fact`,
+`with_renamed_memory` or `starting_at`. That count did not cover unverified
+materializations made elsewhere, or the selected-version constructors, so
+the question stays open until step 3 removes the variant. A term that carries a view tag beside its id
 has the same problem as a snapshot: the tag has no Surface form.
 
 `ReadSelection::IndexedWrite(Arc<MemoryDerivation>)` holds the version node's
@@ -350,9 +354,8 @@ unchanged. Replay lowers those names again:
 
 **Not in step 4.** Propositions that quote a memory beside a link (loadable
 and viewable facts, `ProgramPoint::of_fact`, `SpecPoint::At`) keep their
-memory field. Their link becomes an id with everything else in 4e. Moving them
-to point-only is the same step-3 decision for facts, and is listed under open
-questions.
+memory field. Their link becomes an id with everything else in 4e. Step 5,
+after step 4, makes them point-only.
 
 **Pull requests.** Each one is behaviour-neutral on proofs and leaves the gate
 green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
@@ -368,17 +371,15 @@ green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
 
 **Open questions.**
 
-- Retention (PR 4a). If keeping every node for the session costs too much
-  memory on large searches, the choices are: release a failed search branch's
-  nodes at its scope boundary, as `restore_state` does for a check, or
-  accept the growth as the arena does. A weak table is not one of them,
+- Retention (PR 4a). 4a measures the cost of keeping every node for the
+  session. If it is costly, the choices are: release a failed search
+  branch's nodes at its scope boundary, as `restore_state` does for a check,
+  or accept the growth as the arena does. A weak table is not one of them,
   because a term's id must always resolve.
-- Unselected points compare by memory (`PartialEq for ProgramPoint`). After
-  4f that comparison looks up both nodes, O(1) each. Comparing them by id
-  instead would change which facts match, and needs a census before anyone
-  proposes it.
-- Facts that quote a memory beside a point (above): whether they become
-  point-only, and in which step.
+- Follow-up: unselected points compare by memory (`PartialEq for
+  ProgramPoint`), and step 4 keeps that. After 4f the comparison looks up
+  both nodes, O(1) each. Comparing them by id instead would change which
+  facts match; whether that is viable is being measured.
 
 A read's cell is an address, and an address can hold reads (a loaded pointer
 base); those inner reads move by the same steps.
