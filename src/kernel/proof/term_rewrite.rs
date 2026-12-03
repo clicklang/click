@@ -7772,6 +7772,65 @@ impl<'a> TermRewrite<'a> {
         SharedIntegerRangeEndpoint::intern(self.bits(endpoint.value()))
     }
 
+    fn matches_written_word_call_source(
+        &mut self,
+        native: &OldMachineTerm,
+        name: &str,
+        slots: &[WrittenWordSlot],
+    ) -> bool {
+        fn arguments<'a>(
+            term: &'a OldMachineTerm,
+            name: &str,
+            arity: usize,
+        ) -> Option<&'a [OldMachineTerm]> {
+            let OldMachineTerm::PureFunctionApplication {
+                name: written,
+                arguments,
+            } = term
+            else {
+                return None;
+            };
+            (written == name && arguments.len() == arity).then_some(arguments)
+        }
+
+        let Some(native) = arguments(native, name, slots.len()) else {
+            return false;
+        };
+        let mut pending = vec![native.iter().zip(slots)];
+        while let Some(arguments_at_level) = pending.last_mut() {
+            let Some((native, slot)) = arguments_at_level.next() else {
+                pending.pop();
+                continue;
+            };
+            self.charge_rewrite_work(1);
+            if self.checked_work_exhausted() {
+                return false;
+            }
+            if let WrittenWordSlot::Call(call) = slot {
+                let (name, slots) = call.parts();
+                let Some(native) = arguments(native, name, slots.len()) else {
+                    return false;
+                };
+                pending.push(native.iter().zip(slots));
+            } else if let (Some(native), Some(retained)) = (
+                MachineOperandView::Old(native).written_leaf(),
+                slot.written_leaf(),
+            ) {
+                if native != retained {
+                    return false;
+                }
+            } else {
+                let same =
+                    ScalarStorageKey::native(native) == ScalarStorageKey::for_written_slot(slot);
+                self.charge_rewrite_work(0);
+                if !same || self.checked_work_exhausted() {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
     /// Match a retained source against an explicit native output carrier.
     /// Visit only the selected syntax; no source is exported for inspection.
     fn matches_machine_source(
@@ -7914,6 +7973,18 @@ impl<'a> TermRewrite<'a> {
                 return false;
             }
             let view = MachineOperandView::Old(native);
+            if let Some((name, slots)) = shared.node().written_word_slots().or_else(|| {
+                if let KernelTermNode::MachineObservationInput { observation, .. } = shared.node() {
+                    observation.written_call_parts()
+                } else {
+                    None
+                }
+            }) {
+                if !self.matches_written_word_call_source(native, name, slots) {
+                    return false;
+                }
+                continue;
+            }
             match shared.node() {
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     let OldMachineTerm::PureFunctionApplication {
@@ -8683,6 +8754,54 @@ mod tests {
             inputs.into_iter().chain(binders).collect()
         );
         assert_eq!(KernelTermExport::machine_export_count(), before);
+    }
+
+    #[test]
+    fn rewrite_matches_written_calls_without_exporting_unselected_arguments() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let call = |name: &str, arguments| OldMachineTerm::PureFunctionApplication {
+            name: name.into(),
+            arguments,
+        };
+        let work = [2, 256].map(|arity| {
+            let variable = |id| OldMachineTerm::var(Variable(id));
+            let large = call("large", vec![variable(996_040); arity]);
+            let outer = |id| call("f", vec![call("g", vec![variable(id), large.clone()])]);
+            let native = outer(996_041);
+            let other = outer(996_042);
+            let written = KernelTerm::owned_written_machine_operand(format, native.clone());
+            let observed = KernelTerm::machine_observation_leaf(
+                format,
+                SharedMachineIntegerTerm::intern(format, native.clone()),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            [written, observed].map(|root| {
+                let operand = MachineOperandView::Shared(&root);
+                let (_, crate::kernel::MachineCallWords::Written(slots)) =
+                    operand.word_call().unwrap()
+                else {
+                    panic!("retained call slots");
+                };
+                let [WrittenWordSlot::Call(inner)] = slots else {
+                    panic!("one nested call");
+                };
+                let [_, WrittenWordSlot::Call(large)] = inner.parts().1 else {
+                    panic!("large second argument");
+                };
+                let (matched, work) = crate::instrumentation::measure_deterministic_work(|| {
+                    TermRewrite::empty().matches_machine_source(&other, operand)
+                });
+                assert!(!matched);
+                assert!(TermRewrite::empty().matches_machine_source(&native, operand));
+                assert!(!root.node().written_call_has_native_output());
+                assert!(!inner.has_native_output());
+                assert!(!large.has_native_output());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                work
+            })
+        });
+        assert_eq!(work[0], work[1]);
     }
 
     #[test]
