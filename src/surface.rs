@@ -4019,7 +4019,7 @@ struct RecordedStates {
     read_event_pointer_names: ReadEventNames<crate::kernel::Address>,
     /// The call that produced each algebraic value a call returned, a Rust
     /// enum's: the value is spelled `<region>.result`.
-    algebraic_call_results: crate::persistent::PersistentMap<crate::kernel::AlgebraicTerm, usize>,
+    algebraic_call_results: crate::persistent::PersistentMap<StoredProgramValue, usize>,
     /// The call that produced each pointer a call returned, by the
     /// pointer's address: the value is spelled `<region>.result`, which
     /// lowers to the exact returned value.
@@ -4554,13 +4554,8 @@ impl RecordedStates {
         })
     }
 
-    fn recorded_algebraic(value: &RetainedProgramValue) -> Option<&crate::kernel::AlgebraicTerm> {
-        if matches!(value.program_type(), ProgramType::Parameter(_))
-            && let ProgramValue::Parameter(term) = value.old_form()
-        {
-            return Some(term);
-        }
-        None
+    fn recorded_algebraic_key(value: &RetainedProgramValue) -> Option<StoredProgramValue> {
+        matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.clone().into())
     }
 
     fn record_read_retained_event_values(
@@ -4877,10 +4872,10 @@ impl RecordedStates {
             if let Some(key) = Self::call_scalar_key(previous) {
                 self.call_result_points.remove(&(key, index));
             }
-            if let Some(term) = Self::recorded_algebraic(previous)
-                && self.algebraic_call_results.get(term) == Some(&index)
+            if let Some(key) = Self::recorded_algebraic_key(previous)
+                && self.algebraic_call_results.get(&key) == Some(&index)
             {
-                self.algebraic_call_results.remove(term);
+                self.algebraic_call_results.remove(&key);
             }
             if let Some(pointer) = previous.value().pointer()
                 && self.pointer_call_results.get(pointer.address()) == Some(&index)
@@ -4897,10 +4892,10 @@ impl RecordedStates {
             if let Some(key) = Self::call_scalar_key(&value) {
                 self.call_result_points.insert((key, index), ());
             }
-            if let Some(term) = Self::recorded_algebraic(&value)
-                && self.algebraic_call_results.get(term).is_none()
+            if let Some(key) = Self::recorded_algebraic_key(&value)
+                && self.algebraic_call_results.get(&key).is_none()
             {
-                self.algebraic_call_results.insert(term.clone(), index);
+                self.algebraic_call_results.insert(key, index);
             }
             if let Some(pointer) = value.value().pointer()
                 && self.pointer_call_results.get(pointer.address()).is_none()
@@ -5086,8 +5081,9 @@ impl RecordedStates {
         term: &crate::kernel::AlgebraicTerm,
     ) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
-        let index = *self.algebraic_call_results.get(term)?;
-        (Self::recorded_algebraic(self.call_results.get(&index)?) == Some(term))
+        let key = StoredProgramValue::from(ProgramValue::Parameter(Box::new(term.clone())));
+        let index = *self.algebraic_call_results.get(&key)?;
+        (Self::recorded_algebraic_key(self.call_results.get(&index)?)? == key)
             .then_some(CodeRegionRef::Region(index))
     }
 

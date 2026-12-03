@@ -10922,6 +10922,88 @@ fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
 }
 
 #[test]
+fn recorded_algebraic_call_names_keep_the_selected_read_without_export() {
+    use crate::kernel::{
+        AlgebraicTerm, AlgebraicTermNode, ExecutionValue, KernelMatch, KernelTerm,
+        KernelTermExport, KernelTermNode, PureFunctionArgument, SpecExpression, SpecPoint,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::new(
+        AddressBase::Concrete("recorded_algebraic_read".into()),
+        AddressOffset::constant(0),
+    );
+    let entry = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("recorded_algebraic_read", 4));
+    let current = entry.clone().begin_function_entry_memory();
+    assert_eq!(entry.memory(), current.memory());
+    assert_ne!(entry.program_point_id(), current.program_point_id());
+    let ty = KernelMatch::test_scrutinee(Vec::new()).algebraic_type;
+    let name = "algebraic_read_result";
+    let expression = SpecExpression::MemoryLoad {
+        point: SpecPoint::Current,
+        pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
+            address.clone(),
+            ProgramType::Int32Pointer,
+        ))),
+        value_type: ProgramType::Int32,
+        exact: true,
+    };
+    let captured = |state: &ExecutionState| {
+        let (value, _) = crate::kernel::evaluate_checked_resource_value(
+            state,
+            &expression,
+            None,
+            &PureFactContext::new(),
+        )
+        .expect("a checked scalar read");
+        let read = value.shared().expect("a retained scalar read").clone();
+        let KernelTermNode::MemoryLoad { point, kind, .. } = read.node() else {
+            panic!("a selected memory load");
+        };
+        let result =
+            KernelTerm::algebraic_call(ty.clone(), name.into(), vec![(read.clone(), None)]);
+        let written = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: name.into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    OldMachineTerm::read_named(point.clone(), address.clone(), *kind),
+                ))],
+            },
+        };
+        (read, result, written)
+    };
+    let (earlier_read, earlier_result, earlier) = captured(&entry);
+    let (later_read, later_result, later) = captured(&current);
+    assert_ne!(earlier, later);
+    let exports = KernelTermExport::algebraic_export_count();
+    let region = Some(CodeRegionRef::Region(0));
+
+    for value in [
+        ExecutionValue::Shared(earlier_result.clone()),
+        ProgramValue::Parameter(Box::new(earlier.clone())).into(),
+    ] {
+        let mut recorded = RecordedStates::new();
+        recorded.record_retained_call_result(0, Some(value.into()));
+        assert_eq!(recorded.call_result_naming_algebraic(&earlier), region);
+        assert_eq!(recorded.call_result_naming_algebraic(&later), None);
+
+        let mut branch = recorded.clone();
+        branch.record_retained_call_result(
+            0,
+            Some(ExecutionValue::Shared(later_result.clone()).into()),
+        );
+        assert_eq!(branch.call_result_naming_algebraic(&earlier), None);
+        assert_eq!(branch.call_result_naming_algebraic(&later), region);
+        assert_eq!(recorded.call_result_naming_algebraic(&earlier), region);
+    }
+    assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+    for root in [earlier_read, later_read, earlier_result, later_result] {
+        assert!(!root.has_cached_native_argument());
+    }
+}
+
+#[test]
 fn recorded_machine_names_keep_the_selected_call_and_read_event_without_export() {
     use crate::kernel::{
         ExecutionValue, KernelTerm, KernelTermExport, KernelType, MachineBinaryOp,
