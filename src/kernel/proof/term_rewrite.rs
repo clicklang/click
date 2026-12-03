@@ -158,9 +158,20 @@ pub(crate) enum BindingCarrier {
 #[derive(Clone)]
 pub(crate) enum TypedProgramValueReplacement {
     Bitvector(OldMachineTerm),
+    Machine(StoredMachineTerm),
     /// The whole value: a use of the bound variable's address adopts its
     /// subobject bounds.
     Pointer(Pointer),
+}
+
+impl TypedProgramValueReplacement {
+    fn written_word(&self) -> Option<&OldMachineTerm> {
+        match self {
+            Self::Bitvector(word) => Some(word),
+            Self::Machine(value) => Some(value.old_form()),
+            Self::Pointer(_) => None,
+        }
+    }
 }
 
 type MatchFieldReplacements = (
@@ -6299,6 +6310,9 @@ impl<'a> TermRewrite<'a> {
                     TypedProgramValueReplacement::Bitvector(value) => {
                         collect_bitvector_carriers(value, &mut variables)
                     }
+                    TypedProgramValueReplacement::Machine(value) => {
+                        collect_machine_operand_carriers(value.operand_view(), &mut variables)
+                    }
                     TypedProgramValueReplacement::Pointer(pointer) => {
                         for address in pointer.pointers() {
                             collect_pointer_carriers(address, &mut variables);
@@ -8221,8 +8235,10 @@ impl<'a> TermRewrite<'a> {
         }
         if let Some(variable) = v.written_variable()
             && let Some(replacements) = &self.typed_variables
-            && let Some(TypedProgramValueReplacement::Bitvector(replacement)) =
-                replacements.program_values.get(variable)
+            && let Some(replacement) = replacements
+                .program_values
+                .get(variable)
+                .and_then(TypedProgramValueReplacement::written_word)
         {
             self.changed = true;
             return replacement.clone();

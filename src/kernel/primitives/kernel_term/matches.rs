@@ -525,13 +525,7 @@ impl KernelConstructor {
             .flatten()
     }
 
-    /// The existing match checker still consumes native typed replacements.
-    /// Check precisely its schema/field policy at that selected boundary;
-    /// constructor selection itself reads the common descriptor.
-    pub(crate) fn checked_native_fields(
-        &self,
-        export: &mut KernelTermExport,
-    ) -> Option<Vec<AlgebraicValue>> {
+    pub(in crate::kernel) fn checked_schema(&self) -> Option<&AlgebraicVariantType> {
         if !self.algebraic_type.has_consistent_root_schema() {
             return None;
         }
@@ -540,9 +534,15 @@ impl KernelConstructor {
             .variants
             .iter()
             .find(|v| v.name == self.variant)?;
-        if schema.fields.len() != self.fields.len() {
-            return None;
-        }
+        (schema.fields.len() == self.fields.len()).then_some(schema)
+    }
+
+    /// Check fields requiring native typed replacements against the selected schema.
+    pub(crate) fn checked_native_fields(
+        &self,
+        export: &mut KernelTermExport,
+    ) -> Option<Vec<AlgebraicValue>> {
+        let schema = self.checked_schema()?;
         self.fields
             .iter()
             .zip(&schema.fields)
