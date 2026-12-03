@@ -409,6 +409,16 @@ impl TermRewrite<'_> {
                         KernelTermImport::for_exact_field_inputs().machine_call(format, &rewritten)
                     }
                 }
+                _ if let Some((name, slots)) = match term.node() {
+                    KernelTermNode::MachineObservationInput { observation, .. } => {
+                        observation.written_call_parts()
+                    }
+                    node => node.written_word_slots(),
+                } && self.can_replay_written_call()
+                    && !is_written_float_conversion(name, slots.len()) =>
+                {
+                    self.replay_written_call(&term, format, name, slots)?
+                }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_) => {
                     let original = term
@@ -544,6 +554,105 @@ impl TermRewrite<'_> {
         }
         get(root)
     }
+
+    fn can_replay_written_call(&self) -> bool {
+        // Exact compound sources have to be matched before descending into
+        // any argument. A variable source cannot be the call itself.
+        self.bitvector.map_or(true, |(source, _)| {
+            source
+                .variable()
+                .is_some_and(|variable| !crate::kernel::is_load_variable(variable))
+        })
+    }
+
+    fn replay_written_call(
+        &mut self,
+        term: &KernelTerm,
+        format: MachineIntegerType,
+        name: &str,
+        slots: &[WrittenWordSlot],
+    ) -> Option<KernelTerm> {
+        if !self.source_variables_reserved {
+            let mut variables = self.new_carrier_variables();
+            if variables.visit() {
+                for slot in slots {
+                    collect_written_word_carriers(slot, &mut variables);
+                    if variables.exhausted() {
+                        break;
+                    }
+                }
+            }
+            self.reserve_source_variables(variables);
+        }
+        if self.checked_work_exhausted() {
+            return None;
+        }
+        self.visit();
+        let mut changed = false;
+        let mut calls = vec![(name, slots.iter(), Vec::new())];
+        loop {
+            if self.checked_work_exhausted() {
+                return None;
+            }
+            let (_, inputs, outputs) = calls.last_mut().expect("written call");
+            if let Some(input) = inputs.next() {
+                if let WrittenWordSlot::Call(call) = input {
+                    let (name, slots) = call.parts();
+                    if !is_written_float_conversion(name, slots.len()) {
+                        self.visit();
+                        calls.push((name, slots.iter(), Vec::new()));
+                        continue;
+                    }
+                }
+                let output = match input {
+                    WrittenWordSlot::Produced(producer) => {
+                        let MachineOperandView::Shared(root) = producer.operand_view() else {
+                            let written = producer.old_form();
+                            let output = self.bits(written);
+                            changed |= &output != written;
+                            outputs.push(
+                                StoredMachineTerm::from_root(
+                                    KernelTerm::owned_written_machine_operand(
+                                        producer.format(),
+                                        output,
+                                    ),
+                                )?
+                                .into(),
+                            );
+                            continue;
+                        };
+                        let rewritten = self.shared_machine_operand(root)?;
+                        changed |= rewritten.id() != root.id();
+                        StoredMachineTerm::from_root(rewritten)?.into()
+                    }
+                    _ => {
+                        let written = input.written();
+                        let output = self.bits(written);
+                        changed |= &output != written;
+                        output.into()
+                    }
+                };
+                outputs.push(output);
+                continue;
+            }
+            let (name, _, outputs) = calls.pop().expect("finished written call");
+            if let Some((_, _, parent)) = calls.last_mut() {
+                parent.push(WrittenWordSlot::untyped_call(name.into(), outputs));
+                continue;
+            }
+            return Some(if changed {
+                KernelTerm::written_word_call(format, name.into(), outputs)
+            } else {
+                term.clone()
+            });
+        }
+    }
+}
+
+fn is_written_float_conversion(name: &str, arity: usize) -> bool {
+    arity == 1
+        && crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name)
+            .is_some()
 }
 
 impl TermRewrite<'_> {
@@ -2130,6 +2239,46 @@ mod call_tests {
             )],
         );
         KernelTermImport::default().machine_call(format, &application)
+    }
+
+    #[test]
+    fn unsized_pure_call_replay_keeps_nested_producers_cold() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let from = OldMachineTerm::var(Variable(996830));
+        let to = OldMachineTerm::var(Variable(996831));
+        let sibling = OldMachineTerm::var(Variable(996832));
+        let written = |first: OldMachineTerm| OldMachineTerm::PureFunctionApplication {
+            name: "outer".into(),
+            arguments: vec![OldMachineTerm::PureFunctionApplication {
+                name: "inner".into(),
+                arguments: vec![first, sibling.clone()],
+            }],
+        };
+        let observation = SharedMachineIntegerTerm::intern(format, written(from.clone()));
+        let root = KernelTerm::machine_observation_leaf(format, observation);
+        let exports = KernelTermExport::machine_export_count();
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let result = rewrite.shared_machine_operand(&root).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        drop(rewrite);
+        assert!(!root.node().written_call_has_native_output());
+        assert!(!result.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+        let (name, slots) = MachineOperandView::Shared(&result).word_call().unwrap();
+        assert_eq!(name, "outer");
+        let (format, name, children) = slots.nested_call(0).unwrap();
+        assert_eq!(format, None);
+        assert_eq!(name, "inner");
+        let (format, selected) = children.argument(0).unwrap();
+        assert_eq!(format, None);
+        assert_eq!(selected.variable(), to.written_variable());
+        assert_eq!(
+            children.get(1).unwrap().variable(),
+            sibling.written_variable()
+        );
+        assert_eq!(KernelTermExport::machine(&result).unwrap(), written(to));
     }
 
     #[test]
