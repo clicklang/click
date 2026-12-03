@@ -1555,10 +1555,15 @@ fn record_point_read_effect(
             clear_overlapping_cells(&mut block.cells, start, end);
             if record_writes
                 && (output_width.is_some()
-                    || integer_store_bits(step).is_some()
                     || matches!(step.as_ref(), MemoryDerivation::Store { value, .. }
-                        if matches!(value.native(), ProgramValue::Bool(_) | ProgramValue::Pointer(_))
-                            || (indexed_local(&pointer.base) && matches!(value.native(), ProgramValue::Parameter(_)))))
+                    if {
+                        let ty = value.program_type();
+                        (MachineIntegerType::from_program_type(ty).is_some()
+                            && !value.is_pointer_integer())
+                            || ty == ProgramType::Bool
+                            || ty.is_pointer()
+                            || (indexed_local(&pointer.base) && matches!(ty, ProgramType::Parameter(_)))
+                    }))
             {
                 block.cells.insert(
                     start,

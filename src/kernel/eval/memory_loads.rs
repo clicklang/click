@@ -185,8 +185,18 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
         },
     );
     if let Some(address) = word_storage {
+        let keeps_representation = WordRepresentationScope::keeps_representation();
         for path in &mut paths {
             if let ExpressionOutcome::Value(value) = &mut path.outcome {
+                // An ordinary read of a match has no pointer representation to remove.
+                if !keeps_representation
+                    && matches!(
+                        value.shared().map(KernelTerm::node),
+                        Some(KernelTermNode::Match(_))
+                    )
+                {
+                    continue;
+                }
                 *value = retained_cell_conversion(
                     value,
                     complete_loaded_word(value.native().into_owned(), point, &address),

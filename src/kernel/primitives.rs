@@ -10613,10 +10613,8 @@ impl MemoryDerivation {
     /// abstract type reaches its whole object, `sizeof(T)` bytes.
     pub(in crate::kernel) fn single_write_extent(&self) -> Option<(&Address, AccessExtent)> {
         match self {
-            Self::Store { pointer, value, .. }
-                if let ProgramValue::Parameter(term) = value.native() =>
-            {
-                Some((pointer, AccessExtent::of_algebraic(&term.algebraic_type)))
+            Self::Store { pointer, value, .. } => {
+                Some((pointer, AccessExtent::of_type(value.program_type())))
             }
             _ => self
                 .single_write()
