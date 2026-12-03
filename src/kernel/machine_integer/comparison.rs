@@ -936,7 +936,7 @@ pub(crate) enum ComparisonOperand<'a> {
 impl ComparisonOperand<'_> {
     pub(crate) fn operand_view(&self) -> crate::kernel::MachineOperandView<'_> {
         match self {
-            Self::Observation(machine) => machine.operand_view_preserving_casts(),
+            Self::Observation(machine) => machine.operand_view(),
             Self::Owned(value) => crate::kernel::MachineOperandView::Old(value),
             Self::Written(value) => crate::kernel::MachineOperandView::Old(value),
         }
