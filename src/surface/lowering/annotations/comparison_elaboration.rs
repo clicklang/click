@@ -2964,16 +2964,16 @@ impl Elaborator<'_> {
                 }
             }
             // A region's result, at the type of the value its call
-            // recorded; one with no recorded value here stays `Untyped`.
-            SyntaxTerm::RegionResult(region)
-                if let Some(ty) = self.retained_states.and_then(|states| {
-                    states
-                        .region_result_value_at(&region, typing.call_result_point())
-                        .ok()
-                        .map(|value| value.value().program_type())
-                }) =>
-            {
-                SurfaceTerm::RegionResult { region, ty }
+            // recorded; one the execution has no value for is refused with
+            // the reason. With no execution here it stays `Untyped`.
+            SyntaxTerm::RegionResult(region) if let Some(states) = self.retained_states => {
+                match states.region_result_value_at(&region, typing.call_result_point()) {
+                    Ok(value) => SurfaceTerm::RegionResult {
+                        region,
+                        ty: value.value().program_type(),
+                    },
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
             }
             // A C name the program binds, at the type its declaration
             // gives it; one with no known type stays `Untyped`.
