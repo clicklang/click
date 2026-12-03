@@ -415,8 +415,8 @@ impl Comparison {
             }
             if left.fold().is_some()
                 || right.fold().is_some()
-                || left.matched().is_some()
-                || right.matched().is_some()
+                || left.is_match()
+                || right.is_match()
             {
                 if !crate::kernel::machine_operand_syntax_cmp(left, right).is_eq() {
                     return false;
