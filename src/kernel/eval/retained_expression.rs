@@ -1458,6 +1458,63 @@ mod tests {
     }
 
     #[test]
+    fn compound_update_keeps_a_symbolic_match_through_the_local_store() {
+        use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, UpdateOperator};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let ty = KernelType::Program(format.program_type());
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched = KernelMatch::new(
+            ty.clone(),
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                KernelTerm::variable(ty, Variable(996_025)),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let state = ExecutionState::new().with_local(
+            "held",
+            ProgramValue::UInt32(OldMachineTerm::uint32_constant(1)),
+        );
+        let statement = ProgramStatement::Update {
+            target: crate::kernel::program_expression::variable("held"),
+            operator: UpdateOperator::Add,
+            operand: ProgramExpression::value(ExecutionValue::Shared(matched.clone())),
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let paths = execute_execution_statement_paths(
+            &state,
+            &statement,
+            &PureFactContext::new(),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        let StatementOutcome::Normal(next) = &paths[0].outcome else {
+            panic!("unsigned compound update should succeed");
+        };
+        let result = next.retained_scalar_local_value("held").unwrap();
+        assert_eq!(result.program_type(), format.program_type());
+        let expected = KernelTerm::machine_binary_shared(
+            format,
+            Op::Add,
+            [KernelTerm::machine_word(format, 1), matched],
+        );
+        assert!(result.same_written_value(&ExecutionValue::Shared(expected)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    }
+
+    #[test]
     fn symbolic_machine_match_reaches_truthiness_paths_without_native_output() {
         use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
 
