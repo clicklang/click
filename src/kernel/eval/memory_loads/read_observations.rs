@@ -173,11 +173,15 @@ fn refresh_record(record: &mut Record, origin: &ProgramPoint, epoch: u64, bytes:
 /// Records that the read of `pointer` named at `point` accesses `bytes`
 /// bytes. One read recorded at two widths keeps the wider.
 pub(super) fn record_width(point: &ProgramPoint, pointer: &Address, kind: LoadKind, bytes: u32) {
-    // One insert, made as the read is built: part of building it.
+    // One insert, made as the read is built: part of building it. A point
+    // that selects no version names no read and records no width.
+    let Some(read) = point.selected_read_key() else {
+        return;
+    };
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     STATE.with(|state| {
         let mut state = state.borrow_mut();
-        let key = (point.read_key(), pointer.clone(), kind);
+        let key = (read, pointer.clone(), kind);
         let width = match state.widths.get(&key) {
             Some(&(recorded, known)) if recorded == epoch => known.max(bytes),
             _ => bytes,
@@ -189,12 +193,13 @@ pub(super) fn record_width(point: &ProgramPoint, pointer: &Address, kind: LoadKi
 /// The width the producer of this read recorded in the current epoch.
 pub(super) fn width(point: &ProgramPoint, pointer: &Address, kind: LoadKind) -> Option<u32> {
     crate::instrumentation::record_deterministic_work(1);
+    let read = point.selected_read_key()?;
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     STATE.with(|state| {
         state
             .borrow()
             .widths
-            .get(&(point.read_key(), pointer.clone(), kind))
+            .get(&(read, pointer.clone(), kind))
             .and_then(|&(recorded, bytes)| (recorded == epoch).then_some(bytes))
     })
 }

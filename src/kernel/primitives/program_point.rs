@@ -1999,6 +1999,12 @@ impl ProgramPoint {
         )
     }
 
+    /// The key of the read this point names, or none for a point that
+    /// selects no version.
+    pub(in crate::kernel) fn selected_read_key(&self) -> Option<ReadKey> {
+        self.read_version_id().map(|id| self.read_key_at(id))
+    }
+
     /// A retained read can be raised back into a proof with its producer's
     /// view, place and selection. Two such reads can still name the same value.
     pub(in crate::kernel) fn written_read_key(&self) -> impl Eq + std::hash::Hash + '_ {
