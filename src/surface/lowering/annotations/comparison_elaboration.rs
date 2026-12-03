@@ -3172,10 +3172,10 @@ impl Elaborator<'_> {
     }
 
     /// A pointer-valued base lowering reads as a pointer at the current
-    /// state, at the element type its pointer's declaration gives it. A
-    /// base lowering reads otherwise (a name, `old`, `at`, a step or a
-    /// call), one projecting a by-value aggregate, and one with no known
-    /// element type stay `Untyped`.
+    /// state, at the element type its pointer's declaration gives it, such
+    /// as a C++ reference's carrier. A base lowering reads otherwise (a
+    /// name, `old`, `at`, a step or a call), one that may project a by-value
+    /// aggregate, and one with no known element type stay `Untyped`.
     fn pointer_array(
         &self,
         base: &SyntaxTerm,
@@ -3196,7 +3196,7 @@ impl Elaborator<'_> {
             | SyntaxTerm::ProgramExpression(lowered) => super::aggregate_projection_root(lowered),
             _ => None,
         };
-        if projection_root.is_some() {
+        if projection_root.is_some_and(|root| self.declarations.may_project_aggregate(root)) {
             return None;
         }
         // A read through a region's result or parameter is lowered from

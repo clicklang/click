@@ -535,6 +535,38 @@ impl Declarations<'_> {
             })
     }
 
+    /// Whether an index through the projection root `root` may project an
+    /// aggregate's entry value, as lowering decides for `root[i]`: a by-value
+    /// aggregate parameter, or a binding the entry state lays out as an
+    /// aggregate. With no entry state, any root may, except the carrier of
+    /// a reference parameter to a scalar, which its declaration says holds
+    /// no aggregate.
+    pub(super) fn may_project_aggregate(&self, root: &crate::kernel::BindingName) -> bool {
+        if root
+            .named()
+            .is_some_and(|parameter| self.aggregate_parameters.contains(parameter))
+        {
+            return true;
+        }
+        match self.entry_state {
+            Some(entry_state) => entry_state.locals().aggregate_layout(root).is_some(),
+            None => !self.is_scalar_reference_parameter_carrier(root),
+        }
+    }
+
+    /// Whether `root` carries a reference parameter whose referent is a
+    /// scalar: the parameter is a typed pointer to no struct.
+    fn is_scalar_reference_parameter_carrier(&self, root: &crate::kernel::BindingName) -> bool {
+        let Some(referent) = root.reference_referent().and_then(|referent| referent.named())
+        else {
+            return false;
+        };
+        self.program_parameter_types
+            .get(referent)
+            .is_some_and(|ty| ty.pointee_type().is_some())
+            && !self.parameter_pointer_structs.contains_key(referent)
+    }
+
     /// Whether the resolved C declaration `name` is a struct object, local
     /// or static.
     fn is_struct_object(&self, name: &crate::kernel::BindingName) -> bool {
