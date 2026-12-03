@@ -4,7 +4,9 @@
 use crate::kernel::CompareRelation;
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::execution_value::storage_keys::OffsetKey;
+use crate::kernel::execution_value::storage_keys::{
+    AlgebraicStorageKey, OffsetKey, algebraic_for_root,
+};
 use crate::kernel::primitives::{ApplicationSlot, WrittenCompoundPart, WrittenWordSlot};
 
 use crate::kernel::*;
@@ -7935,10 +7937,8 @@ impl<'a> TermRewrite<'a> {
                     let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = native else {
                         return false;
                     };
-                    let mut export = KernelTermExport::default();
-                    if export.argument(&matched.arguments[0]).ok()
-                        != Some(PureFunctionArgument::Algebraic((**scrutinee).clone()))
-                        || arms.len() != matched.arms.len()
+                    if arms.len() != matched.arms.len()
+                        || !algebraic_for_root(&matched.arguments[0]).matches_native_term(scrutinee)
                     {
                         return false;
                     }
@@ -7946,8 +7946,13 @@ impl<'a> TermRewrite<'a> {
                         arms.iter().zip(&matched.arms).zip(&matched.arguments[1..])
                     {
                         if native.variant != arm.variant
-                            || arm.export_bindings(&mut export).ok().as_ref()
-                                != Some(&native.bindings)
+                            || native.bindings.len() != arm.bindings.len()
+                            || !arm.bindings.iter().zip(&native.bindings).all(
+                                |(retained, native)| {
+                                    AlgebraicStorageKey::field(retained)
+                                        .matches_native_field(native)
+                                },
+                            )
                         {
                             return false;
                         }
