@@ -423,7 +423,7 @@ fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls()
     let _session = VerificationSession::enter();
     let state = ExecutionState::new();
     let point = state.program_point().for_exact_read();
-    let address = Address::from("wide member");
+    let address = Address::symbolic(Variable(1_031_860));
     for format in [T::Int128, T::UInt128] {
         let ty = format.program_type();
         let read = KernelMemoryRead::at(point.clone(), &address)
@@ -520,7 +520,7 @@ fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusa
 #[test]
 fn float_sequence_membership_preserves_read_points_and_ieee_reductions() {
     let _session = VerificationSession::enter();
-    let address = Address::from("float member");
+    let address = Address::symbolic(Variable(1_031_861));
     for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
         let ty = format.program_type();
         let word = |n| match format {
