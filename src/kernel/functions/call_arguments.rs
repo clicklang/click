@@ -1184,6 +1184,15 @@ fn bind_program_function_arguments_impl(
     callee_state.borrow_participant = caller_state.borrow_participant;
     callee_state.borrow_bindings = caller_state.borrow_bindings.clone();
     callee_state = initialize_program_function_globals(&callee_state, function);
+    // The incoming aggregate fields stand for values the caller already
+    // supplied. Keep their reads at a recorded point before the synthetic
+    // input objects exist, so pointer provenance retains that ordering.
+    if aggregate_binding == AggregateArgumentBinding::IntroduceProofInputs
+        && callee_state.program_point().id().is_none()
+    {
+        let start = ProgramPoint::starting_at(callee_state.memory());
+        *callee_state.path_link_mut() = start.path_link().clone();
+    }
     for (index, (parameter, value)) in function.parameters().iter().zip(values).enumerate() {
         if let Some(layout) = parameter.aggregate_layout() {
             let pointer = value.pointer()?;
