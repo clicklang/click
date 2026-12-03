@@ -4389,7 +4389,7 @@ impl Elaborator<'_> {
         match lambdas::reduce_head(&term) {
             Ok(Some(reduced)) => return self.algebraic_surface_term(reduced, typing),
             Ok(None) => {}
-            Err(_) => return SurfaceTerm::Untyped(term),
+            Err(message) => return SurfaceTerm::Refused { message },
         }
         // A program value of an enum type is read as the algebraic value it
         // holds, as lowering decides before reading any other form.
@@ -4448,7 +4448,7 @@ impl Elaborator<'_> {
         }
         // A Click binder, or a C-variable spelling of one, whose algebraic
         // type is known here: lowering reads it among the algebraic
-        // bindings or refuses it.
+        // bindings.
         if let SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
@@ -4459,6 +4459,18 @@ impl Elaborator<'_> {
             return SurfaceTerm::AlgebraicName {
                 name: name.clone(),
                 algebraic_type,
+            };
+        }
+        // A name with no algebraic binding here, other than a generated
+        // binder lowering looks up among its values, is refused.
+        if let SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) = &term
+            && term.generated_binder().is_none()
+        {
+            return SurfaceTerm::Refused {
+                message: format!("`{name}` is not an algebraic binding in this scope"),
             };
         }
         // A `let` lowering does not reduce first binds an Integer, an
