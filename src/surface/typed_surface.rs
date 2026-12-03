@@ -146,6 +146,13 @@ pub(crate) enum SurfaceTerm {
     /// A resource's field whose declared type is a C scalar: the access the
     /// parser resolved, which carries that type, read as a native value.
     ResourceField { access: super::ResourceFieldAccess },
+    /// `&operand`, as the front end resolved it: the operand, and the
+    /// address expression with the contract's `result` already named as the
+    /// contract result where it is in scope.
+    AddressOf {
+        operand: Box<SurfaceTerm>,
+        expression: super::ProgramExpression,
+    },
     /// `fold(start..end, initial, |accumulator, item| body)`: an Integer
     /// fold over a range whose index is `index`, its endpoints Integer
     /// terms for an Integer index and native terms otherwise, its body an
