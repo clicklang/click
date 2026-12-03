@@ -775,6 +775,70 @@ mod tests {
     }
 
     #[test]
+    fn narrow_operator_normalization_keeps_selected_reads_and_matches_written_folds() {
+        use crate::kernel::{KernelTermExport, MachineBinaryOp as Op, MachineIntegerType as T};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let first = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+        let second = first.clone().begin_function_entry_memory();
+        let cell = Address::symbolic(Variable(985_694));
+        for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
+            let literal = |bits| KernelTerm::written_machine_literal(format, bits);
+            let binary = |operator, left, right| {
+                KernelTerm::machine_binary_shared(format, operator, [left, right])
+            };
+            let field = |root| StoredMachineTerm::from_root(root).expect("narrow machine root");
+            let [first_read, second_read] = [&first, &second].map(|state| {
+                StoredMachineTerm::read_at(state, &cell, format)
+                    .root()
+                    .expect("retained read")
+                    .clone()
+            });
+            assert_ne!(first_read, second_read);
+            let exports = KernelTermExport::machine_export_count();
+            for preserved in [&first_read, &second_read] {
+                let term = field(binary(Op::Add, preserved.clone(), literal(1)));
+                assert_eq!(normalize_stored_bitvector(&term).root(), term.root());
+                assert!(!term.has_written_output());
+                assert!(!preserved.has_cached_native_argument());
+                assert!(!preserved.has_cached_machine_leaf());
+            }
+            let refused = field(binary(
+                Op::ShiftLeft,
+                literal(1),
+                KernelTerm::int32_literal(format.format().bits()),
+            ));
+            assert_eq!(normalize_stored_bitvector(&refused).root(), refused.root());
+            assert!(!refused.has_written_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+            for (op, left, right, written_right) in [
+                (
+                    Op::Add,
+                    literal(format.format().mask()),
+                    literal(3),
+                    OldMachineTerm::literal_word(format, 3),
+                ),
+                (
+                    Op::ShiftLeft,
+                    literal(format.format().mask()),
+                    KernelTerm::int32_literal(2),
+                    OldMachineTerm::constant(2),
+                ),
+            ] {
+                let normalized = normalize_stored_bitvector(&field(binary(op, left, right)));
+                let word = OldMachineTerm::written_binary(
+                    format,
+                    op,
+                    OldMachineTerm::literal_word(format, format.format().mask()),
+                    written_right,
+                );
+                assert_eq!(normalized.old_form(), &normalize_bitvector(&word));
+            }
+        }
+    }
+
+    #[test]
     fn typed_operator_normalization_preserves_selected_reads_and_matches_written_reductions() {
         use crate::kernel::{KernelTermExport, MachineBinaryOp as Op, MachineIntegerType as T};
         let _session = crate::kernel::VerificationSession::enter();
