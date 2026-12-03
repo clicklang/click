@@ -5932,16 +5932,25 @@ impl<'a> TermRewrite<'a> {
         declarations: &[AlgebraicValue],
         body: impl FnOnce(&mut Self) -> Option<T>,
     ) -> Option<(Vec<AlgebraicValue>, T)> {
+        self.in_match_scope(|rewrite, changes| {
+            let mut bindings = declarations.to_vec();
+            if !rewrite.rewrite_match_bindings(&mut bindings, changes) {
+                return None;
+            }
+            Some((bindings, body(rewrite)?))
+        })
+    }
+
+    fn in_match_scope<T>(
+        &mut self,
+        body: impl FnOnce(&mut Self, &mut Vec<ScopeChange>) -> Option<T>,
+    ) -> Option<T> {
         let saved_scope_id = self.scope_id;
         let saved_shadowed = self.integer_shadowed;
         let mut changes = Vec::new();
-        let mut bindings = declarations.to_vec();
-        let result = self
-            .rewrite_match_bindings(&mut bindings, &mut changes)
-            .then(|| body(self))
-            .flatten();
+        let result = body(self, &mut changes);
         self.restore_scope(&changes, saved_scope_id, saved_shadowed);
-        result.map(|body| (bindings, body))
+        result
     }
 
     /// Compatibility traversal for untyped bitvector outputs. Both kinds of
@@ -6033,47 +6042,65 @@ impl<'a> TermRewrite<'a> {
         bindings: &mut [AlgebraicValue],
         changes: &mut Vec<ScopeChange>,
     ) -> bool {
-        if (self.integer_exact.is_some()
-            || self.pointer_exact.is_some()
-            || self.pointer_offset_exact.is_some())
-            && !bindings.is_empty()
+        if !self.prepare_match_bindings(bindings.len()) {
+            return false;
+        }
+        for binding in bindings {
+            let Some((carrier, variable)) = binding_variable(binding) else {
+                continue;
+            };
+            let Some(mapped) = self.rewrite_match_binding(carrier, variable, changes) else {
+                return false;
+            };
+            if mapped != variable {
+                replace_binding_variable(binding, carrier, mapped);
+            }
+        }
+        true
+    }
+
+    fn prepare_match_bindings(&mut self, arity: usize) -> bool {
+        if arity != 0
+            && (self.integer_exact.is_some()
+                || self.pointer_exact.is_some()
+                || self.pointer_offset_exact.is_some())
         {
             self.unsupported_integer_scope = true;
             return false;
         }
         self.ensure_replacement_carriers();
-        for binding in bindings {
-            let Some((carrier, variable)) = binding_variable(binding) else {
-                continue;
-            };
-            if matches!(carrier, BindingCarrier::Program) && self.has_composite_bitvector_source() {
-                self.unsupported_integer_scope = true;
-                return false;
-            }
-            let replacement_capture = self
-                .replacement_carriers
-                .as_ref()
-                .is_some_and(|replacement| replacement.contains(carrier, variable));
-            if replacement_capture {
-                let Some(fresh) = self.fresh_variable() else {
-                    return false;
-                };
-                self.push_binding_mapping(carrier, variable, fresh, changes);
-                replace_binding_variable(binding, carrier, fresh);
-            } else if self.comparison_reads.is_some()
-                || self.binding_shadows_source(carrier, variable)
-            {
+        true
+    }
+
+    fn rewrite_match_binding(
+        &mut self,
+        carrier: BindingCarrier,
+        variable: Variable,
+        changes: &mut Vec<ScopeChange>,
+    ) -> Option<Variable> {
+        if matches!(carrier, BindingCarrier::Program) && self.has_composite_bitvector_source() {
+            self.unsupported_integer_scope = true;
+            return None;
+        }
+        let replacement_capture = self
+            .replacement_carriers
+            .as_ref()
+            .is_some_and(|replacement| replacement.contains(carrier, variable));
+        let mapped = if replacement_capture {
+            let fresh = self.fresh_variable()?;
+            self.push_binding_mapping(carrier, variable, fresh, changes);
+            fresh
+        } else {
+            if self.comparison_reads.is_some() || self.binding_shadows_source(carrier, variable) {
                 self.push_binding_mapping(carrier, variable, variable, changes);
                 if matches!(carrier, BindingCarrier::Integer) && !self.integer_shadowed {
                     self.integer_shadowed = true;
                     self.bump_scope_id();
                 }
             }
-            if self.integer_work_exhausted {
-                return false;
-            }
-        }
-        true
+            variable
+        };
+        (!self.integer_work_exhausted).then_some(mapped)
     }
 
     fn rewrite_program_binder(
