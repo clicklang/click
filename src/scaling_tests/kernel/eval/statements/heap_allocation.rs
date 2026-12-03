@@ -2,7 +2,7 @@ use super::*;
 use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
 
 #[test]
-fn heap_allocation_refuses_a_wide_match_without_exporting_its_arms() {
+fn heap_allocation_and_realloc_refuse_a_wide_match_without_exporting_its_arms() {
     for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         for depth in [1, 4, 16] {
             let _session = crate::kernel::VerificationSession::enter();
@@ -34,22 +34,40 @@ fn heap_allocation_refuses_a_wide_match_without_exporting_its_arms() {
             let expression = ProgramExpression::value(ExecutionValue::Shared(selector));
             let exports = KernelTermExport::machine_export_count();
             let outputs = KernelMatch::scalar_output_count();
-            let paths = execute_program_heap_allocate_to_paths(
-                &ExecutionState::new(),
-                AllocationDestination::Value(ProgramType::UInt8Pointer),
-                &expression,
-                false,
-                None,
-                false,
-                &PureFactContext::new(),
-                &mut ExecutionBudget::for_new_execution(),
-            )
-            .unwrap();
-            assert_eq!(paths.len(), 1);
-            assert!(matches!(
-                paths[0].outcome,
-                StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)
-            ));
+            let target = ProgramType::UInt8Pointer;
+            let base = Address::symbolic(Variable(996_019));
+            let memory = SymbolicMemory::new()
+                .with_heap_allocation_claim(base.clone(), AllocationSize::int32(4))
+                .unwrap();
+            let state = ExecutionState::new().with_memory(memory);
+            let old = ProgramExpression::value(ProgramValue::typed_pointer(base, target));
+            let facts = PureFactContext::new();
+            for paths in [
+                execute_program_heap_allocate_to_paths(
+                    &state,
+                    AllocationDestination::Value(target),
+                    &expression,
+                    false,
+                    None,
+                    false,
+                    &facts,
+                    &mut ExecutionBudget::for_new_execution(),
+                ),
+                execute_program_realloc_result_paths(
+                    &state,
+                    Some(target),
+                    &[old, expression],
+                    &facts,
+                    &mut ExecutionBudget::for_new_execution(),
+                ),
+            ] {
+                let paths = paths.unwrap();
+                assert_eq!(paths.len(), 1);
+                assert!(matches!(
+                    paths[0].outcome,
+                    StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)
+                ));
+            }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), outputs);
         }
