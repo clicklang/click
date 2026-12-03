@@ -796,6 +796,73 @@ mod tests {
     }
 
     #[test]
+    fn machine_identity_normalization_keeps_a_retained_read_in_its_call() {
+        use crate::kernel::{
+            ExecutionState, KernelMemoryRead, KernelTermExport, LoadKind, MachineBinaryOp as Op,
+            ProgramType, ProgramValue, SymbolicMemory, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let cell = Address::new("local:normalized-read".into(), AddressOffset::constant(0));
+        let start = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(cell.base.clone(), 4));
+        let written = start.clone().with_memory(start.memory().clone().store(
+            cell.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(7)),
+        ));
+        let point = written
+            .program_point()
+            .indexed_typed_version(&cell, ProgramType::Int32)
+            .expect("the selected read version");
+        let read =
+            KernelMemoryRead::at(point.clone(), &cell).scalar_operand(format, LoadKind::Int32);
+        let term = |arguments| KernelTerm::machine_word_call(format, "held_read".into(), arguments);
+        let wanted = term(vec![read.clone()]);
+        let mut operations = Vec::new();
+        for (operator, bits, reversed) in [
+            (Op::Add, 0, false),
+            (Op::Add, 0, true),
+            (Op::Subtract, 0, false),
+            (Op::Multiply, 1, false),
+            (Op::Multiply, 1, true),
+        ] {
+            let literal = KernelTerm::int32_literal(bits);
+            let [left, right] = if reversed {
+                [literal, read.clone()]
+            } else {
+                [read.clone(), literal]
+            };
+            let operation = KernelTerm::machine_binary_shared(format, operator, [left, right]);
+            let stored = StoredMachineTerm::from_root(term(vec![operation.clone()])).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let normalized = normalize_stored_bitvector(&stored);
+            assert_eq!(normalized.root(), Some(&wanted));
+            let KernelTermNode::MachineWordCall { arguments, .. } =
+                normalized.root().unwrap().node()
+            else {
+                panic!("the normalized call");
+            };
+            let (selected, address, kind) = MachineOperandView::Shared(&arguments[0])
+                .written_read_point()
+                .expect("the retained read");
+            assert_eq!(selected.read_version_id(), point.read_version_id());
+            assert_eq!(address, cell);
+            assert_eq!(kind, LoadKind::Int32);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!operation.has_cached_native_argument());
+            assert!(!operation.has_cached_machine_leaf());
+            assert!(!read.has_cached_native_argument());
+            operations.push(operation);
+        }
+        let operand = OldMachineTerm::read_named(point, cell, LoadKind::Int32);
+        for operation in operations {
+            let stored = StoredMachineTerm::from_root(operation).unwrap();
+            assert_eq!(normalize_bitvector(stored.old_form()), operand);
+        }
+    }
+
+    #[test]
     fn comparisons_normalize_selected_machine_arms_without_exporting_the_predicate() {
         use crate::kernel::{KernelTermExport, KernelType, VerificationSession};
         let _session = VerificationSession::enter();
