@@ -146,6 +146,20 @@ pub(crate) enum SurfaceTerm {
     /// A resource's field whose declared type is a C scalar: the access the
     /// parser resolved, which carries that type, read as a native value.
     ResourceField { access: super::ResourceFieldAccess },
+    /// `fold(start..end, initial, |accumulator, item| body)`: an Integer
+    /// fold over a range whose index is `index`, its endpoints Integer
+    /// terms for an Integer index and native terms otherwise, its body an
+    /// Integer term with the accumulator an Integer and the item at the
+    /// index's type.
+    RangeFold {
+        index: RangeFoldIndex,
+        start: Box<SurfaceTerm>,
+        end: Box<SurfaceTerm>,
+        initial: Box<SurfaceTerm>,
+        accumulator: super::binders::SurfaceBinder,
+        item: super::binders::SurfaceBinder,
+        body: Box<SurfaceTerm>,
+    },
     /// A generated Integer binder the clause declares, read where it is
     /// bound.
     GeneratedInteger {
@@ -544,6 +558,14 @@ pub(crate) enum SurfaceArgument {
 }
 
 /// The array an element is read from: a C name, read here or at a state.
+/// The values a range fold's index ranges over.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RangeFoldIndex {
+    Integer,
+    Int32,
+    UInt64,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum SurfaceArray {
     Name(String),
@@ -1920,6 +1942,34 @@ where
                 operand: context_operand,
             },
         ) if selector == context_selector => pair(operand, context_operand),
+        (
+            T::RangeFold {
+                index,
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            },
+            T::RangeFold {
+                index: context_index,
+                start: context_start,
+                end: context_end,
+                initial: context_initial,
+                accumulator: context_accumulator,
+                item: context_item,
+                body: context_body,
+            },
+        ) if index == context_index
+            && accumulator == context_accumulator
+            && item == context_item =>
+        {
+            terms.push((start, context_start));
+            terms.push((end, context_end));
+            terms.push((initial, context_initial));
+            terms.push((body, context_body));
+        }
         (
             T::ResourceCount { name, arguments },
             T::ResourceCount {
