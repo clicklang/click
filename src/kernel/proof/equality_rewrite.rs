@@ -840,7 +840,6 @@ fn rewrite_through_load_variable(
     // Without a live origin, keep the variable's defining state.
     let (point, pointer) = crate::kernel::eval::registered_load_origin_point_for_variable(variable)
         .or_else(|| crate::kernel::eval::registered_load_point_for_variable(variable))?;
-    let memory = point.shared_memory().clone();
     let kind = crate::kernel::registered_load_kind_for_variable(variable)?;
     let rewritten = rewrite_pointer(&pointer);
     if rewritten == pointer {
@@ -851,12 +850,11 @@ fn rewrite_through_load_variable(
     // int32 read defaults to the eight-byte legacy pointer footprint. That
     // makes rewrite/replay depend on which reads smart search tried first.
     let bytes = crate::kernel::registered_load_bytes_for_variable(variable)?;
-    crate::kernel::eval::record_load_access_width(memory.memory(), &rewritten, bytes);
+    crate::kernel::eval::record_load_access_width(&rewritten, bytes);
     // The read at the rewritten address is named as lowering names it: by
     // its version, never by a value its cell holds, so the rewritten goal
     // is the one writing the new address gives (`a[j]` to `a[i]`, not to
     // what `a[i]` stores).
-    // `memory` is `point`'s own state, so the read is named at `point`.
     Some(crate::kernel::canonical_form_of_load_at(
         &point, rewritten, kind,
     ))
@@ -2935,7 +2933,7 @@ mod tests {
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(73_002)), 4),
             );
             let address = base.offset_by_int32_elements(index.clone());
-            crate::kernel::eval::record_load_access_width(memory.memory(), &address, bytes);
+            crate::kernel::eval::record_load_access_width(&address, bytes);
             let read = canonical_form_of_load(memory.clone(), address, LoadKind::Int32);
             let goal = Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(read, 7u32.into()),

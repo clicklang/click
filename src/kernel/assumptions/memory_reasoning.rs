@@ -104,7 +104,7 @@ fn authorized_access_element_length(byte_width: u32, element_width: u32) -> Opti
 /// width can only shrink the set an exclusion rule calls separate, so the
 /// fallback is the safe direction.
 fn access_byte_width_for_separation(pointer: &Address) -> u32 {
-    crate::kernel::load_access_width_at_address_or_widest(pointer)
+    crate::kernel::load_access_width_or_widest(pointer)
 }
 
 /// Arms [`FRAME_COMPOSITE_DEFINITIONS`] for the guard's lifetime. Definitions

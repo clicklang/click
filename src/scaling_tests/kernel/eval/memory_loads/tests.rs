@@ -1107,7 +1107,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
         );
         let projected = memory;
         let read = Address::symbolic(Variable(98_000 + u64::from(count)));
-        record_load_access_width(&projected, &address, 8);
+        record_load_access_width(&address, 8);
         let at = |memory: SymbolicMemory| {
             crate::kernel::ExecutionState::new()
                 .with_memory(memory)
@@ -1135,7 +1135,7 @@ fn stored_pointer_read_preserves_blocks_and_ignores_unrelated_cells() {
                 ProgramValue::Int32(OldMachineTerm::constant(0)),
             );
         let changed_read = Address::symbolic(Variable(99_000 + u64::from(count)));
-        record_load_access_width(&changed, &address, 8);
+        record_load_access_width(&address, 8);
         context.register_pointer_read_at(&changed_read, &at(changed), &address);
         assert!(
             !crate::kernel::memory_history::pointer_read_has_stored_value(
@@ -1173,7 +1173,7 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
             );
         }
         let read = Address::symbolic(Variable(99_200 + u64::from(count)));
-        record_load_access_width(&memory, &address, 8);
+        record_load_access_width(&address, 8);
         let at = |memory: SymbolicMemory| {
             crate::kernel::ExecutionState::new()
                 .with_memory(memory)
@@ -1197,7 +1197,7 @@ fn recorded_pointer_normalization_has_bounded_history_work() {
             ProgramValue::typed_pointer(stored.clone(), ProgramType::Int32Pointer),
         );
         let read = Address::symbolic(Variable(101_000 + u64::from(count)));
-        record_load_access_width(&memory, &address, 8);
+        record_load_access_width(&address, 8);
         let point = at(memory);
         assumptions.register_pointer_read_at(&read, &point, &address);
         for index in 0..count {
@@ -1899,13 +1899,9 @@ fn narrow_read_selection_ignores_unrelated_wide_observations() {
         let _session = crate::kernel::VerificationSession::enter();
         let memory = intern_memory_ref(&SymbolicMemory::new());
         let pointer = Address::symbolic(Variable(995_000));
-        record_load_access_width(memory.memory(), &pointer, 8);
+        record_load_access_width(&pointer, 8);
         for i in 0..size {
-            record_load_access_width(
-                memory.memory(),
-                &Address::symbolic(Variable(996_000 + i)),
-                8,
-            );
+            record_load_access_width(&Address::symbolic(Variable(996_000 + i)), 8);
         }
         let raw =
             scalar_read_for_exact_cell_at(&ProgramPoint::at(&memory), &pointer, LoadKind::UInt8, 1);

@@ -524,7 +524,7 @@ mod tests {
                 .bytes,
             8
         );
-        record_load_access_width(memory.memory(), &pointer, 4);
+        record_load_access_width(&pointer, 4);
         let typed = canonical_scalar_read(&crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
             pointer.clone(),
