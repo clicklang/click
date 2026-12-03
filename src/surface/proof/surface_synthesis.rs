@@ -423,8 +423,8 @@ fn synthesize_struct_loadable_segment(
     let bytes = bytes.word32_constant()?;
     for owner in range_struct_owners(parameter_binding, state) {
         let Some(start) = base
-            .element_index_from_base_with_width(&owner.pointer, 1)
-            .and_then(|index| index.as_const())
+            .shared_element_index_from_base_with_width(&owner.pointer, 1)
+            .and_then(|index| index.operand_view().word32_constant())
         else {
             continue;
         };
@@ -2309,13 +2309,10 @@ fn synthesize_named_range_loadable_segment(
         .find(|named| {
             named.width == scale
                 && base
-                    .element_index_from_base_with_width(&named.pointer, named.width)
+                    .shared_element_index_from_base_with_width(&named.pointer, named.width)
                     .is_some_and(|index| {
-                        crate::kernel::machine_operand_syntax_cmp(
-                            MachineOperandView::Old(&index),
-                            start,
-                        )
-                        .is_eq()
+                        crate::kernel::machine_operand_syntax_cmp(index.operand_view(), start)
+                            .is_eq()
                     })
         })?;
     let start = contract_expression_to_program_expression(&raise_written_word(

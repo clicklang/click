@@ -511,6 +511,28 @@ fn condition_value(condition: &StoredConditionTerm) -> Option<bool> {
     if let Some(answer) = known_int32_match_comparison_value(condition.producer_view()) {
         return Some(answer);
     }
+    // Literal Integer conversions already retain their checked destination
+    // and Integer operand. Only handle literal peers here so the native
+    // arithmetic, selected-arm, and exact read rules keep their own cases.
+    if let Some((format, relation, operands)) = view.comparison()
+        && operands.iter().any(|operand| {
+            matches!(
+                operand,
+                MachineOperandView::Shared(root)
+                    if matches!(root.node(), KernelTermNode::IntegerToMachine { .. })
+            )
+        })
+        && operands.iter().all(|operand| {
+            operand.written_literal().is_some()
+                || operand.integer_conversion_destination().is_some()
+        })
+        && let Some(value) =
+            crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
+                format, relation, operands,
+            )
+    {
+        return Some(value);
+    }
     if let Some((format, relation, [left, right])) = condition.written_comparison_operands() {
         let a = MachineOperandView::Old(left);
         let b = MachineOperandView::Old(right);
@@ -1875,6 +1897,59 @@ fn integer_affine_difference(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn computes_written_integer_conversions_without_exporting_them() {
+        let _session = VerificationSession::enter();
+        for (format, relation, value, comparison, expected) in [
+            (
+                MachineIntegerType::Int8,
+                CompareRelation::LessThan,
+                -128,
+                -127,
+                true,
+            ),
+            (
+                MachineIntegerType::UInt8,
+                CompareRelation::Equal,
+                255,
+                254,
+                false,
+            ),
+            (
+                MachineIntegerType::UInt64,
+                CompareRelation::GreaterEqual,
+                i128::from(u64::MAX),
+                i128::from(u64::MAX),
+                true,
+            ),
+        ] {
+            let conversion =
+                KernelTerm::integer_to_machine(format, KernelTerm::integer_literal(value.into()))
+                    .unwrap();
+            let literal = OldMachineTerm::machine_constant(
+                MachineIntegerConstant::from_integer(format.format(), &comparison.into()).unwrap(),
+            );
+            let field = StoredConditionTerm::written_machine_comparison(
+                format,
+                relation,
+                [
+                    MachineOperandView::Shared(&conversion),
+                    MachineOperandView::Old(&literal),
+                ],
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(condition_value(&field), Some(expected));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            let native = KernelTermExport::machine(&conversion).unwrap();
+            let native_field = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format,
+                relation,
+                [&native, &literal].map(MachineOperandView::Old),
+            );
+            assert_eq!(condition_value(&native_field), Some(expected));
+        }
+    }
 
     #[test]
     fn exact_union_copy_checks_only_the_selected_typed_views() {

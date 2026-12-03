@@ -3531,32 +3531,50 @@ fn record_call_output_read(
     else {
         return;
     };
-    let value = value.native();
-    let value = value.numeric_value();
-    if !LoadKind::of_value(value).is_some_and(|value_kind| kind.reads_word_of(value_kind)) {
-        return;
-    }
-    let Some(bits) = crate::kernel::spec::program_value_bitvector_term(value) else {
-        return;
-    };
-    let read = scalar_read_for_exact_cell_at(&version, pointer, kind, kind.byte_width());
-    if bits == read {
-        return;
-    }
-    let comparison = if matches!(
-        format,
-        MachineIntegerType::Int128 | MachineIntegerType::UInt128
-    ) {
-        let Some(comparison) = wide_integer_comparison_condition(
-            ComparisonOperator::Equal,
-            &format.value_from_term(read),
-            value,
-        ) else {
+    let exact_read = || scalar_read_for_exact_cell_at(&version, pointer, kind, kind.byte_width());
+    let comparison = if let Some((carrier, operand @ MachineOperandView::Shared(_))) =
+        value.written_machine()
+        && format.format().bits() <= 64
+    {
+        if !LoadKind::of_type(carrier.program_type())
+            .is_some_and(|value_kind| kind.reads_word_of(value_kind))
+        {
+            return;
+        }
+        let read = exact_read();
+        if operand.read_kind().is_some() && value.matches_written_integer(&read) {
+            return;
+        }
+        StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::Equal,
+            [MachineOperandView::Old(&read), operand],
+        )
+    } else {
+        let value = value.native();
+        let value = value.numeric_value();
+        if !LoadKind::of_value(value).is_some_and(|value_kind| kind.reads_word_of(value_kind)) {
+            return;
+        }
+        let Some(bits) = crate::kernel::spec::program_value_bitvector_input(value) else {
             return;
         };
-        comparison
-    } else {
-        StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits)
+        let read = exact_read();
+        if *bits == read {
+            return;
+        }
+        if format.format().bits() == 128 {
+            let Some(comparison) = wide_integer_comparison_condition(
+                ComparisonOperator::Equal,
+                &format.value_from_term(read),
+                value,
+            ) else {
+                return;
+            };
+            comparison
+        } else {
+            StoredConditionTerm::machine_compare(format, CompareRelation::Equal, read, bits.clone())
+        }
     };
     facts.push(ExecutionPureFact {
         logical_read_equation: true,

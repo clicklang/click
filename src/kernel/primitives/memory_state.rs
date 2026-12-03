@@ -2273,6 +2273,7 @@ enum HeldMachineShape {
     IntegerToMachine,
     Call,
     Conditional,
+    WordCall,
 }
 
 fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
@@ -2294,6 +2295,7 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
         OldMachineTerm::Cast { spelling, .. } => HeldMachineShape::Cast(*spelling),
         OldMachineTerm::BoolCast { .. } => HeldMachineShape::BoolCast,
         OldMachineTerm::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
+        OldMachineTerm::PureFunctionApplication { .. } => HeldMachineShape::WordCall,
         OldMachineTerm::ClickFunctionApplication { .. } => HeldMachineShape::Call,
         OldMachineTerm::If { .. } => HeldMachineShape::Conditional,
         other => return std::mem::discriminant(other).hash(hasher),
@@ -2327,9 +2329,36 @@ pub(crate) fn held_term_fingerprint(term: &OldMachineTerm) -> u64 {
     hasher.finish()
 }
 
+fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
+    use KernelTermNode as N;
+    use std::hash::Hash;
+    if matches!(term.node(), N::MachineWordCall { .. })
+        || term.node().written_word_slots().is_some()
+        || matches!(term.node(), N::MachineObservationInput { observation, .. }
+            if observation.written_call_parts().is_some())
+    {
+        HeldMachineShape::WordCall.hash(hash);
+        return true;
+    }
+    if matches!(term.node(), N::Call { .. })
+        || term.captured_machine_application().is_some()
+        || matches!(
+            term.node().written_word_slot(),
+            Some(crate::kernel::WrittenWordSlot::MixedCall(_))
+        )
+    {
+        HeldMachineShape::Call.hash(hash);
+        return true;
+    }
+    false
+}
+
 fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
     use KernelTermNode as N;
     use std::hash::Hash;
+    if hash_held_call(term, hash) {
+        return Some(());
+    }
     if let Some(leaf) = MachineOperandView::Shared(term).written_leaf() {
         leaf.hash(hash);
         return Some(());
@@ -2344,7 +2373,6 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         N::MachineCast { encoding, .. } => HeldMachineShape::Cast(*encoding),
         N::BoolCast { .. } => HeldMachineShape::BoolCast,
         N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
-        N::Call { .. } => HeldMachineShape::Call,
         N::MachineIf { .. } => HeldMachineShape::Conditional,
         N::MemoryLoad { .. } => {
             held_term_atom(term.machine_read_leaf()?, hash);
@@ -2388,6 +2416,9 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
         return Some(hasher.finish());
     }
     let mut hash = std::collections::hash_map::DefaultHasher::new();
+    if hash_held_call(term, &mut hash) {
+        return Some(hash.finish());
+    }
     if let Some(application) = MachineOperandView::Shared(term).counted_application() {
         hash_held_count(application.payload_id(), &mut hash);
         return Some(hash.finish());
@@ -12857,6 +12888,78 @@ mod local_variable_spelling_tests {
             );
             assert_eq!(KernelTermExport::machine_export_count(), before);
         }
+    }
+
+    #[test]
+    fn held_machine_calls_use_the_native_index_bucket_without_building_output() {
+        use crate::kernel::{IntegerTerm, WrittenWordSlot};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = Variable(971_031);
+        let argument = OldMachineTerm::var(variable);
+        let pure = OldMachineTerm::PureFunctionApplication {
+            name: "held_pure".into(),
+            arguments: vec![argument.clone()],
+        };
+        let mixed = OldMachineTerm::ClickFunctionApplication {
+            name: "held_mixed".into(),
+            arguments: vec![PureFunctionArgument::Integer(
+                IntegerTerm::constant_i64(1).into(),
+            )],
+        };
+        let observe = |word: &OldMachineTerm| {
+            KernelTerm::machine_observation_leaf(
+                format,
+                SharedMachineIntegerTerm::intern(format, word.clone()),
+            )
+        };
+        let written = KernelTerm::written_word_call(
+            format,
+            "held_pure".into(),
+            [WrittenWordSlot::from(argument)],
+        );
+        let checked_pure = KernelTerm::machine_word_call(
+            format,
+            "held_pure".into(),
+            vec![KernelTerm::variable(
+                KernelType::Program(ProgramType::Int32),
+                variable,
+            )],
+        );
+        let checked = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::Int32),
+            "held_mixed".into(),
+            vec![KernelTerm::integer_literal(1.into())],
+        );
+        let name = BindingName::from("held");
+        let exports = KernelTermExport::machine_export_count();
+        for (native, retained) in [
+            (&pure, written),
+            (&pure, checked_pure),
+            (&pure, observe(&pure)),
+            (&mixed, checked),
+            (&mixed, observe(&mixed)),
+        ] {
+            let state = ExecutionState::new()
+                .with_retained_local(name.clone(), ExecutionValue::from(retained.clone()));
+            assert_eq!(
+                held_kernel_term_fingerprint(&retained),
+                Some(held_term_fingerprint(native))
+            );
+            assert_eq!(
+                state
+                    .locals()
+                    .names_holding_kernel_integer(&retained)
+                    .collect::<Vec<_>>(),
+                [&name]
+            );
+            assert!(!retained.node().written_call_has_native_output());
+            if let Some(application) = retained.captured_machine_application() {
+                assert!(!application.has_native_call_output());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

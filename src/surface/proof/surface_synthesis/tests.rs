@@ -3692,6 +3692,7 @@ fn wide_memory_selectors_preserve_width_and_signedness() {
 
 #[test]
 fn struct_loadable_spans_relower_without_widening_over_padding() {
+    let _session = crate::kernel::VerificationSession::enter();
     let function = syntax::parse_function(
         "struct item { int32 first; int32 last; }; int32 read(struct item *p) { return p->last; }",
     )
@@ -3702,8 +3703,39 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
         AddressOffset::constant(0),
     );
     let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
-    let state = ExecutionState::new().with_local("p", value.clone());
+    let state = ExecutionState::at_point(&crate::kernel::ProgramPoint::starting_at(
+        &SymbolicMemory::new(),
+    ))
+    .with_local("p", value.clone());
     let arguments = [ProgramExpression::value(value)];
+    let cell = Address::symbolic(Variable(982882));
+    let field = crate::kernel::StoredMachineTerm::read_at(&state, &cell, MachineIntegerType::Int32);
+    let read = field.root().unwrap();
+    let index = field.operand_view().retain(MachineIntegerType::Int32);
+    let displaced = pointer.with_offset(AddressOffset::int32_scaled(index, 1));
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    assert!(
+        synthesize_struct_loadable_segment(
+            &displaced,
+            (&OldMachineTerm::constant(4)).into(),
+            ParameterBinding::new(function.parameters(), &arguments),
+            &state,
+        )
+        .is_none()
+    );
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    let (point, address, kind) = field.operand_view().written_read_parts().unwrap();
+    assert_eq!(
+        point.read_version_id().unwrap(),
+        state.program_point().id().unwrap()
+    );
+    assert_eq!(address, &cell);
+    assert_eq!(kind, crate::kernel::LoadKind::Int32);
+    assert!(!read.has_cached_machine_leaf());
+    assert!(!read.has_cached_native_argument());
     let plain = synthesize_struct_loadable_segment(
         &pointer.offset_by_bytes(4),
         MachineOperandView::Old(&OldMachineTerm::constant(4)),

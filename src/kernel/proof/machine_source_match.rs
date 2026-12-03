@@ -169,6 +169,11 @@ impl<'a> MachineSourceMatcher<'a> {
                 {
                     Shape::Application(application.identity())
                 }
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if let Some((name, slots)) = observation.written_call_parts() =>
+                {
+                    Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
+                }
                 node @ KernelTermNode::WrittenMachine(_)
                     if let Some((name, slots)) = node.written_word_slots() =>
                 {
@@ -386,13 +391,20 @@ mod tests {
                 false,
             ),
         ] {
-            let root = KernelTerm::written_machine_operand(format, &candidate);
-            let operand = MachineOperandView::Shared(&root);
-            assert!(operand.boolean_conversion().is_none());
-            assert!(operand.integer_conversion().is_none());
-            assert!(!root.node().written_call_has_native_output());
-            assert_eq!(matcher.matches(format, &root), Some(candidate == native));
-            assert!(!root.node().written_call_has_native_output());
+            for root in [
+                KernelTerm::written_machine_operand(format, &candidate),
+                KernelTerm::machine_observation_leaf(
+                    format,
+                    SharedMachineIntegerTerm::intern(format, candidate.clone()),
+                ),
+            ] {
+                let operand = MachineOperandView::Shared(&root);
+                assert!(operand.boolean_conversion().is_none());
+                assert!(operand.integer_conversion().is_none());
+                assert!(!root.node().written_call_has_native_output());
+                assert_eq!(matcher.matches(format, &root), Some(candidate == native));
+                assert!(!root.node().written_call_has_native_output());
+            }
             assert!(
                 !matcher.sources[&format]
                     .node()

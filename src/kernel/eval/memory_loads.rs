@@ -3121,15 +3121,29 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
     // A slice's count is the count of the slice memory shows stored in the
     // whole cell, never a word of it.
     if kind == LoadKind::SliceCount {
-        let slice = stored_slice_of_load(pointer.load())?;
-        if slice.counted_application().is_some() {
-            return inspect(MachineOperandView::Shared(slice.len()?));
-        }
-        let written = slice.written_element_count()?;
-        if written == term {
+        let load = pointer.load();
+        let stored = stored_slice_at(load.point(), load.cell())?;
+        let pointer = stored.shared_pointer()?;
+        let count = pointer.len()?;
+        let operand = if matches!(
+            count.node(),
+            KernelTermNode::MachineCast { .. }
+                | KernelTermNode::IntegerToMachine { .. }
+                | KernelTermNode::BoolCast { .. }
+                | KernelTermNode::MachineIf { .. }
+        ) {
+            // An earlier written pointer view can fill the count's native
+            // cache. The proof still reads the selected producer.
+            MachineOperandView::Shared(count)
+        } else {
+            pointer.element_count_operand()?
+        };
+        // A read from the same cell cannot resolve to itself. Only reads
+        // can match that word, so a cast or conditional never needs export.
+        if operand.read_kind().is_some() && operand.read_source().as_deref() == Some(term) {
             return None;
         }
-        return inspect(MachineOperandView::Old(written));
+        return inspect(operand);
     }
     let stored = memory
         .shared_memory()
@@ -10502,6 +10516,69 @@ mod pointer_comparison_tests {
 #[cfg(test)]
 mod pointer_read_value_definition_tests {
     use super::*;
+
+    #[test]
+    fn proof_read_of_a_stored_slice_count_keeps_its_conditional_producer() {
+        use crate::kernel::{KernelTermExport, MachineCastSpelling as Cast};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt64;
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1_006_481));
+        let source = KernelTerm::variable(
+            KernelType::Program(ProgramType::UInt32),
+            Variable(1_006_482),
+        );
+        let yes = KernelTerm::machine_cast_shared(
+            Cast::UInt64From32,
+            MachineIntegerType::UInt32,
+            format,
+            source.clone(),
+        );
+        let no = KernelTerm::machine_cast_shared(
+            Cast::Generic,
+            MachineIntegerType::UInt32,
+            format,
+            source,
+        );
+        let count = KernelTerm::machine_if_shared(format, [guard.clone(), yes.clone(), no.clone()]);
+        let data = Pointer::new(
+            Address::symbolic(Variable(1_006_483)),
+            ProgramType::UInt8Pointer,
+        );
+        let stored =
+            KernelTerm::shared_pointer_value(data.shared().with_element_count(count.clone()));
+        let cell = Address::new("conditional_count_cell".into(), AddressOffset::constant(0));
+        let before = ExecutionState::new();
+        let after = before.clone().with_memory(
+            before
+                .memory()
+                .clone()
+                .with_block(
+                    "conditional_count_cell",
+                    crate::kernel::WIDE_POINTER_BYTE_WIDTH,
+                )
+                .store_retained(cell.clone(), stored.into()),
+        );
+        let read = |state: &ExecutionState| {
+            OldMachineTerm::read_named(state.program_point(), cell.clone(), LoadKind::SliceCount)
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert!(with_read_over_write_operand(&read(&before), |_| Some(())).is_none());
+        assert_eq!(
+            with_read_over_write_operand(&read(&after), |operand| {
+                let MachineOperandView::Shared(root) = operand else {
+                    panic!("shared count");
+                };
+                assert_eq!(root, &count);
+                let KernelTermNode::MachineIf { arguments } = root.node() else {
+                    panic!("stored conditional");
+                };
+                assert_eq!(arguments, &[guard, yes, no]);
+                Some(())
+            }),
+            Some(())
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn named_pointer_reads_retain_complete_stored_values_in_the_graph() {
