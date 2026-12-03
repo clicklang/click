@@ -72,7 +72,19 @@ impl Elaborator<'_> {
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Defined { expression },
                 )) => {
-                    if let Some(operand) = self.native_operand(expression, typing) {
+                    // `defined(e)` claims `e`'s root operation reaches a
+                    // value. An Integer operation always does, so the claim
+                    // says nothing.
+                    if self.contract_expression_is_integer(expression, typing) {
+                        *node = SurfaceProposition::Refused {
+                            message: format!(
+                                "`defined` of the Integer expression `{}` states nothing: an Integer operation is always defined; `defined` applies to a C operation",
+                                crate::surface::diagnostics::describe_contract_expression(
+                                    expression
+                                )
+                            ),
+                        };
+                    } else if let Some(operand) = self.native_operand(expression, typing) {
                         *node = SurfaceProposition::Defined { operand };
                     }
                 }
@@ -559,6 +571,8 @@ impl AnnotationLowerer<'_> {
                     lowered
                         .push(self.click_proposition_to_spec_proposition_one(syntax, environment)?);
                 }
+                // Elaboration refused the clause: report its reason.
+                SurfaceProposition::Refused { message } => return Err(message.clone()),
                 SurfaceProposition::Truth(value) => lowered.push(SpecProposition::Truth(*value)),
                 // As the Syntax lowering binds a `let` claimed as a
                 // proposition: the name holds the lowered value in the body.

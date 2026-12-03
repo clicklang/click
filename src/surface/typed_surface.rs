@@ -704,6 +704,11 @@ pub(crate) enum SurfaceProposition<'s> {
         segment: Box<super::ContractSegment>,
         element_width: u32,
     },
+    /// A clause elaboration refuses, with the reason it gives: lowering
+    /// reports it instead of lowering the clause.
+    Refused {
+        message: String,
+    },
     /// `held(mutex)` of a native mutex pointer.
     MutexHeld {
         mutex: SurfaceTerm,
@@ -944,6 +949,9 @@ impl<'s> SurfaceProposition<'s> {
                         element_width,
                     });
                 }
+                Frame::Visit(SurfaceProposition::Refused { message }) => {
+                    built.push(SurfaceProposition::Refused { message });
+                }
                 Frame::Visit(SurfaceProposition::LittleEndian) => {
                     built.push(SurfaceProposition::LittleEndian);
                 }
@@ -1042,6 +1050,13 @@ impl<'s> SurfaceProposition<'s> {
             };
             match (stored, context) {
                 (_, SurfaceProposition::Untyped(_)) => {}
+                // Both elaborations refuse the clause for the same reason.
+                (
+                    SurfaceProposition::Refused { message },
+                    SurfaceProposition::Refused {
+                        message: context_message,
+                    },
+                ) if message == context_message => {}
                 (SurfaceProposition::And(a, b), SurfaceProposition::And(c, d))
                 | (SurfaceProposition::Or(a, b), SurfaceProposition::Or(c, d))
                 | (SurfaceProposition::Implies(a, b), SurfaceProposition::Implies(c, d)) => {
