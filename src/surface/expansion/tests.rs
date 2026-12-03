@@ -4391,14 +4391,14 @@ fn branch_transfers_cannot_claim_an_unreachable_return() {
         returning_then_arms(&branch(program_return(
             crate::kernel::program_expression::int32_literal(0)
         )))
-        .contains(&0)
+        .contains_key(&0)
     );
     assert!(
         returning_then_arms(&branch(program_seq(
             program_skip(),
             program_return(crate::kernel::program_expression::int32_literal(0))
         )))
-        .contains(&0)
+        .contains_key(&0)
     );
     for transfer in [
         ProgramStatement::Break,
@@ -4436,7 +4436,7 @@ fn a_caught_call_can_bypass_its_branch_return() {
         ),
         program_skip(),
     );
-    assert!(returning_then_arms(&body).contains(&0));
+    assert!(returning_then_arms(&body).contains_key(&0));
     let caught = ProgramStatement::TryCatchInt32 {
         try_body: Box::new(body),
         binding: "error".into(),
