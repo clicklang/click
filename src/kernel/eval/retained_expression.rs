@@ -3007,6 +3007,140 @@ mod tests {
     }
 
     #[test]
+    fn local_call_output_equations_keep_call_and_match_producers() {
+        use crate::kernel::{
+            IntegerTerm, KernelMatch, KernelMatchArm, PureFunctionArgument,
+            SharedMachineIntegerTerm, WrittenWordSlot,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let ty = ProgramType::Int32;
+        let format = MachineIntegerType::Int32;
+        let cell = SymbolicMemory::local_pointer("output");
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let declared = state.memory().clone().with_declared_scalar_block(
+            cell.base.clone(),
+            ty.byte_width(),
+            ty,
+        );
+        let output =
+            state.with_memory(declared.with_initialized_call_output(&cell, ty.byte_width()));
+        let mut state = output.clone().with_memory(
+            output
+                .memory()
+                .clone()
+                .with_block(SymbolicMemory::local_pointer("other").base.clone(), 4),
+        );
+        assert_ne!(state.program_point_id(), output.program_point_id());
+
+        let pure = KernelTerm::written_word_call(
+            format,
+            "pure".into(),
+            [WrittenWordSlot::from(OldMachineTerm::var(Variable(
+                996_032,
+            )))],
+        );
+        let mixed = KernelTerm::checked_call(
+            KernelType::Program(ty),
+            "mixed".into(),
+            vec![KernelTerm::variable(KernelType::Integer, Variable(996_033))],
+        );
+        let observed_pure = KernelTerm::machine_observation_leaf(
+            format,
+            SharedMachineIntegerTerm::intern(
+                format,
+                OldMachineTerm::PureFunctionApplication {
+                    name: "observed_pure".into(),
+                    arguments: vec![OldMachineTerm::var(Variable(996_032))],
+                },
+            ),
+        );
+        let observed_mixed = KernelTerm::machine_observation_leaf(
+            format,
+            SharedMachineIntegerTerm::intern(
+                format,
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "observed_mixed".into(),
+                    arguments: vec![PureFunctionArgument::Integer(
+                        IntegerTerm::constant_i64(1).into(),
+                    )],
+                },
+            ),
+        );
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched = KernelMatch::new(
+            KernelType::Program(ty),
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                KernelTerm::variable(KernelType::Program(ty), Variable(996_034)),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        for root in [pure, mixed, observed_pure, observed_mixed, matched] {
+            state.locals.set_retained_typed_with_all_qualifiers(
+                "output",
+                ExecutionValue::from(root.clone()),
+                ty,
+                false,
+                false,
+                false,
+                false,
+            );
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &ProgramExpression::Variable("output".into()),
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            let [path] = paths.as_slice() else {
+                panic!("one local output read");
+            };
+            assert!(matches!(&path.outcome, ExpressionOutcome::Value(value)
+                if value.shared() == Some(&root)));
+            let observation = path
+                .facts
+                .iter()
+                .find_map(|fact| {
+                    let Proposition::ConditionIs(condition, true) = fact.proposition() else {
+                        return None;
+                    };
+                    let KernelTermNode::BoolCompare {
+                        format: MachineIntegerType::Int32,
+                        relation: CompareRelation::Equal,
+                        arguments: [read, producer],
+                    } = condition.root()?.node()
+                    else {
+                        return None;
+                    };
+                    assert_eq!(producer, &root);
+                    super::super::scalar_read_observation(MachineOperandView::Shared(read))
+                })
+                .expect("the read equation names the retained producer");
+            assert_eq!(
+                observation.point.read_version_id(),
+                output.program_point_id()
+            );
+            assert_eq!(observation.pointer, cell);
+            assert_eq!(observation.kind, LoadKind::Int32);
+            assert!(!root.node().written_call_has_native_output());
+            if let Some(application) = root.captured_machine_application() {
+                assert!(!application.has_native_call_output());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    }
+
+    #[test]
     fn execution_modulo_casts_keep_the_conversion_table_spelling_and_bool_guard() {
         use MachineIntegerType as T;
         let _session = crate::kernel::VerificationSession::enter();
