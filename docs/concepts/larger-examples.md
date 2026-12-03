@@ -406,6 +406,6 @@ example is under `examples/`, it should verify.
 
 Some larger sidecars retain exact explicit proofs produced by `click expand`
 so their verification cost stays predictable and the expansion boundary
-remains covered. Their READMEs identify those regions. Treat long `using`
+remains covered. Their READMEs identify those regions. Treat long `deduce`
 blocks as maintained expansion output; begin new proofs with the default prover
 or a clear smart tactic, then profile before expanding.

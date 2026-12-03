@@ -17,7 +17,7 @@ theorem bound_through_wrapper(a: Ctx, b: Ctx) {
     ensures 0 <= w2(a, b) by {
         unfold(w2(a, b));
         have 0 <= d(a) + d(b) by close();
-        close() using { 0 <= d(a) + d(b); };
+        deduce(0 <= d(a) + d(b));
     }
 }
 ```

@@ -29,7 +29,7 @@ theorem select_right(left: Tree, right: Tree, flag: int32) {
     ensures select(Tree::Node(left, right), flag) == right by {
         unfold(select(Tree::Node(left, right), flag));
         unfold(identity(right));
-        close() using { flag != 0; };
+        deduce(flag != 0);
     }
 }
 ```

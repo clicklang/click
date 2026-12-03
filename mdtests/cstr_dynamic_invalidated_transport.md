@@ -33,10 +33,10 @@ uint64 read_terminator(uint8 bytes[], uint64 known_len) {
         intro() {
             intro() {
                 have to_integer(k) < to_integer(known_len + 1u64) by {
-                    close() using {
-                        to_integer(k) < to_integer(known_len) + 1;
-                        known_len < 18446744073709551615u64;
-                    };
+                    deduce(
+                        to_integer(k) < to_integer(known_len) + 1,
+                        known_len < 18446744073709551615u64
+                    );
                 }
                 have 0u64 <= k by { close(); }
                 instantiate(forall (j: uint64) {

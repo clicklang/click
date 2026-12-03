@@ -55,7 +55,7 @@ void sweep(int32 visited[], int32 n) {
         maintain by {
             mark iter;
             have i < 2147483647 by {
-                close() using { i < n; n <= 1073741823; };
+                deduce(i < n, n <= 1073741823);
             }
             have viewable(visited[0..n]) by { observe(visited[0..n]); close(); }
             step();
@@ -65,13 +65,13 @@ void sweep(int32 visited[], int32 n) {
                 } by {
                     intro() {
                         intro() {
-                            have k < n by { close() using { k < i; i < n; }; }
-                            have i != k by { close() using { k < i; }; }
+                            have k < n by { deduce(k < i, i < n); }
+                            have i != k by { deduce(k < i); }
                             have separate(memory(visited[i]), memory(visited[k])) by {
                                 apply(click::separation::separate_elements(visited, i, k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(visited[k])) by {
-                                close() using { separate(memory(visited[i]), memory(visited[k])); };
+                                deduce(separate(memory(visited[i]), memory(visited[k])));
                             }
                             preserve(memory(visited[k]), loop(0).statement(0));
                         }

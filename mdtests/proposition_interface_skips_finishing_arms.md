@@ -13,7 +13,7 @@ theorem via_if(n: int32) {
         } else {
             close();
         }
-        close() using { n == 1; };
+        deduce(n == 1);
     }
 }
 
@@ -44,7 +44,7 @@ theorem via_match(item: Item) {
                 close();
             },
         }
-        close() using { continues(item); };
+        deduce(continues(item));
     }
 }
 ```

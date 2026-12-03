@@ -143,10 +143,10 @@ fn signed_term_constant_value(term: &crate::kernel::OldMachineTerm) -> Option<i6
     }
     values.pop().flatten()
 }
-/// What arithmetic over the empty list of `close() using {}` says in place of
+/// What arithmetic over the empty list of `deduce()` says in place of
 /// "the listed premises": it listed none, and it never reads the context for
 /// them.
-const BARE_ARITHMETIC_HINT: &str = "`close() using {}` reads no facts from the context, so list the facts the goal depends on in its `using { ... }`";
+const BARE_ARITHMETIC_HINT: &str = "`deduce()` reads no facts from the context, so pass the facts the goal depends on as arguments";
 
 /// How `arithmetic` read each listed premise while planning over the Integer
 /// linear fragment, written in the reader's own spelling.
@@ -745,13 +745,13 @@ impl<'a> Proof<'a> {
         };
         let premises = anchored_surface_premises
             .iter()
-            .map(|premise| self.lower_cited_surface_proposition(premise, "`close() using` premise"))
+            .map(|premise| self.lower_cited_surface_proposition(premise, "`deduce` premise"))
             .collect::<Result<Vec<_>, _>>()?;
         for (index, premise) in premises.iter().enumerate() {
             if !self.facts().listed_premise_available(premise, &[], false) {
-                return Err(self.step_error(format!(
-                    "`close() using` premise {index} is not exactly available"
-                )));
+                return Err(
+                    self.step_error(format!("`deduce` premise {index} is not exactly available"))
+                );
             }
         }
         // A checked rewrite can outlive its syntactic goal template. Recover

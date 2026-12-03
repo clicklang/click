@@ -89,7 +89,7 @@ void child_release(struct child* obj) {
     } else {
         unfold(child_ref(obj));
         have 1 < obj->refs by {
-            close() using { 1 <= obj->refs; obj->refs != 1; };
+            deduce(1 <= obj->refs, obj->refs != 1);
         }
         have to_integer(obj->refs - 1) >= 1;
         step();
@@ -180,7 +180,7 @@ void parent_detach(struct parent* p) {
                     mark before_clear;
                     step();
                     have separate(statement(2).footprint, memory(kid->payload)) by {
-                        close() using { at(before_clear, separate(memory(p->kid), memory(kid->payload))); };
+                        deduce(at(before_clear, separate(memory(p->kid), memory(kid->payload))));
                     }
                     have kid->payload == at(before_clear, kid->payload) by {
                         preserve(memory(kid->payload), statement(2));
@@ -248,13 +248,13 @@ int32 run_first_destroyed(int32 payload) {
     }
     have at(detaching, first->kid->payload) == payload by close();
     have at(detaching, first->kid)->payload == payload by {
-        close() using {
-            at(detaching, first->kid)->payload == at(detaching, first->kid->payload);
-            at(detaching, first->kid->payload) == payload;
-        };
+        deduce(
+            at(detaching, first->kid)->payload == at(detaching, first->kid->payload),
+            at(detaching, first->kid->payload) == payload
+        );
     }
     have kid->payload == payload by {
-        have kid == at(detaching, first->kid) by { close() using { at(detaching, first->kid) == kid; }; }
+        have kid == at(detaching, first->kid) by { deduce(at(detaching, first->kid) == kid); }
         rewrite(kid, at(detaching, first->kid));
         close();
     }
@@ -271,7 +271,7 @@ int32 run_first_destroyed(int32 payload) {
     have second->kid == kid by { close(); }
     have at(after_read, separate(memory(out), memory(kid->refs))) by { close(); }
     have separate(statement(11).assignment(out, 0).footprint, memory(kid->refs)) by {
-        close() using { at(after_read, separate(memory(out), memory(kid->refs))); };
+        deduce(at(after_read, separate(memory(out), memory(kid->refs))));
     }
     have separate(statement(11).assignment(out, 0).footprint, memory(second->kid->refs)) by {
         rewrite(second->kid, kid);
@@ -341,13 +341,13 @@ int32 run_second_destroyed(int32 payload) {
     }
     have at(detaching, second->kid->payload) == payload by close();
     have at(detaching, second->kid)->payload == payload by {
-        close() using {
-            at(detaching, second->kid)->payload == at(detaching, second->kid->payload);
-            at(detaching, second->kid->payload) == payload;
-        };
+        deduce(
+            at(detaching, second->kid)->payload == at(detaching, second->kid->payload),
+            at(detaching, second->kid->payload) == payload
+        );
     }
     have kid->payload == payload by {
-        have kid == at(detaching, second->kid) by { close() using { at(detaching, second->kid) == kid; }; }
+        have kid == at(detaching, second->kid) by { deduce(at(detaching, second->kid) == kid); }
         rewrite(kid, at(detaching, second->kid));
         close();
     }
@@ -364,7 +364,7 @@ int32 run_second_destroyed(int32 payload) {
     have first->kid == kid by { close(); }
     have at(after_read, separate(memory(out), memory(kid->refs))) by { close(); }
     have separate(statement(11).assignment(out, 0).footprint, memory(kid->refs)) by {
-        close() using { at(after_read, separate(memory(out), memory(kid->refs))); };
+        deduce(at(after_read, separate(memory(out), memory(kid->refs))));
     }
     have separate(statement(11).assignment(out, 0).footprint, memory(first->kid->refs)) by {
         rewrite(first->kid, kid);

@@ -83,10 +83,10 @@ theorem walk_frame(a: int32[], b: int32[], n: int32, from: int32, fuel: Nat) {
                 }
                 unfold(walk(a, from, Nat::Succ(previous)));
                 unfold(walk(b, from, Nat::Succ(previous)));
-                close() using {
-                    walk(a, from, previous) == walk(b, from, previous);
-                    a[walk(a, from, previous)] == b[walk(a, from, previous)];
-                };
+                deduce(
+                    walk(a, from, previous) == walk(b, from, previous),
+                    a[walk(a, from, previous)] == b[walk(a, from, previous)]
+                );
             }
         }
     }
@@ -104,7 +104,7 @@ void mark(int32 *next, int32 *visited) {
     have at(entry, next[0]) == 0;
     step();
     have separate(statement(0).footprint, memory(next[0])) by {
-        close() using { separate(memory(next[0..1]), memory(visited[0..1])); };
+        deduce(separate(memory(next[0..1]), memory(visited[0..1])));
     }
     have next[0] == at(entry, next[0]) by {
         preserve(memory(next[0]), statement(0));
@@ -115,8 +115,8 @@ void mark(int32 *next, int32 *visited) {
     } by {
         intro() {
             intro() {
-                have k == 0 by { close() using { 0 <= k; k < 1; }; }
-                close() using { k == 0; at(entry, next[0]) == next[0]; };
+                have k == 0 by { deduce(0 <= k, k < 1); }
+                deduce(k == 0, at(entry, next[0]) == next[0]);
             }
         }
     }
@@ -126,7 +126,7 @@ void mark(int32 *next, int32 *visited) {
     } by {
         intro() {
             intro() {
-                have k == 0 by { close() using { 0 <= k; k < 1; }; }
+                have k == 0 by { deduce(0 <= k, k < 1); }
                 have at(entry, next[k]) == 0 by {
                     rewrite(k, 0);
                     close();
@@ -153,11 +153,11 @@ void mark(int32 *next, int32 *visited) {
     apply(walk_frame(at(entry, next), next, 1, 0, Nat::Succ(Nat::Zero)));
     have at(entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0;
     have walk(next, 0, Nat::Succ(Nat::Zero)) == 0 by {
-        close() using {
-            at(entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0;
+        deduce(
+            at(entry, walk(next, 0, Nat::Succ(Nat::Zero))) == 0,
             walk(at(entry, next), 0, Nat::Succ(Nat::Zero))
-                == walk(next, 0, Nat::Succ(Nat::Zero));
-        };
+                == walk(next, 0, Nat::Succ(Nat::Zero))
+        );
     }
 }
 ```

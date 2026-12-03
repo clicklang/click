@@ -33,10 +33,9 @@ expansion retains that module with an explicit import when the certificate
 uses a bare declaration name, including resource names such as `cstr_at`.
 A theorem application with no declared prerequisites
 and value arguments is already a simple operation and is not an automation
-site for audit or profile. Produced application certificates retain their
-explicit `using` block, including an empty block: an empty list alone does not
-mean that the theorem declares no prerequisites. Computed arguments retain their definedness obligations
-and may still need premise search.
+site for audit or profile. When `deduce` discovers a theorem application, expansion writes the
+application and any proofs needed for its prerequisites, including the
+definedness of computed arguments.
 
 Expansion removes planning and search from that site, which improves
 reproducibility, makes the chosen operations reviewable, and should recover

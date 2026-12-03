@@ -49,7 +49,7 @@ uint32 ser_readdata32<SpanReader>(struct SpanReader& s) throws std::ios_base::fa
                 close();
             }
             have defined(load<uint8>((((&obj) as (uint8 *)) + 0u64))) by {
-                close() using { (((&obj) as (uint8 *)) + 0u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 0u64); defined(load<uint8>((at(call(2).entry, std_span_data(call(2).parameter(dst))) + 0u64))); };
+                deduce((((&obj) as (uint8 *)) + 0u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 0u64), defined(load<uint8>((at(call(2).entry, std_span_data(call(2).parameter(dst))) + 0u64))));
             }
             have (((&obj) as (uint8 *)) + 1u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 1u64) by {
                 rewrite(((&obj) as (uint8 *)), at(call(2).entry, std_span_data(call(2).parameter(dst))));
@@ -60,7 +60,7 @@ uint32 ser_readdata32<SpanReader>(struct SpanReader& s) throws std::ios_base::fa
                 close();
             }
             have defined(load<uint8>((((&obj) as (uint8 *)) + 1u64))) by {
-                close() using { (((&obj) as (uint8 *)) + 1u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 1u64); defined(load<uint8>((at(call(2).entry, std_span_data(call(2).parameter(dst))) + 1u64))); };
+                deduce((((&obj) as (uint8 *)) + 1u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 1u64), defined(load<uint8>((at(call(2).entry, std_span_data(call(2).parameter(dst))) + 1u64))));
             }
             have (((&obj) as (uint8 *)) + 2u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 2u64) by {
                 rewrite(((&obj) as (uint8 *)), at(call(2).entry, std_span_data(call(2).parameter(dst))));
@@ -71,7 +71,7 @@ uint32 ser_readdata32<SpanReader>(struct SpanReader& s) throws std::ios_base::fa
                 close();
             }
             have defined(load<uint8>((((&obj) as (uint8 *)) + 2u64))) by {
-                close() using { (((&obj) as (uint8 *)) + 2u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 2u64); defined(load<uint8>((at(call(2).entry, std_span_data(call(2).parameter(dst))) + 2u64))); };
+                deduce((((&obj) as (uint8 *)) + 2u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 2u64), defined(load<uint8>((at(call(2).entry, std_span_data(call(2).parameter(dst))) + 2u64))));
             }
             have (((&obj) as (uint8 *)) + 3u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 3u64) by {
                 rewrite(((&obj) as (uint8 *)), at(call(2).entry, std_span_data(call(2).parameter(dst))));
@@ -82,7 +82,7 @@ uint32 ser_readdata32<SpanReader>(struct SpanReader& s) throws std::ios_base::fa
                 close();
             }
             have defined(load<uint8>((((&obj) as (uint8 *)) + 3u64))) by {
-                close() using { (((&obj) as (uint8 *)) + 3u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 3u64); defined(load<uint8>((at(call(2).entry, std_span_data(call(2).parameter(dst))) + 3u64))); };
+                deduce((((&obj) as (uint8 *)) + 3u64) == (at(call(2).entry, std_span_data(call(2).parameter(dst))) + 3u64), defined(load<uint8>((at(call(2).entry, std_span_data(call(2).parameter(dst))) + 3u64))));
             }
             have viewable(memory((&obj)[0..1])) by { close(); }
             have defined(load<uint32>(&obj)) by { close(); }

@@ -1,7 +1,7 @@
 # A retained pointer-field fact needs its listed loop alias
 
 The companion of `a_retained_pointer_field_fact_transports_through_a_loop_alias.md`
-without `n == old(n)` in `using`. The transport needs no alias: the fact
+without `n == old(n)` among the premises. The transport needs no alias: the fact
 before the call and the target after it both read `n + 8`, as written. Lowering
 once renamed the target's read to the owned footprint's `old(n) + 8`, which only
 the listed alias connected; lowering is fact-stable now

@@ -7,11 +7,11 @@ function successor(z: Integer) -> Integer {
 
 theorem successor_requires_unfold(z: Integer) {
     ensures successor(z) == z + 1 by {
-        close() using {};
+        deduce();
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

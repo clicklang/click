@@ -5,7 +5,7 @@ so every tactic may cite a leaf directly: `close()` closes `x <= 5`,
 and an explicit arithmetic proof names `x <= 100` as a premise, with no
 `have`. A conjunct that is itself a conjunction is not a leaf, so it is
 not recorded as a fact; `close()` still closes it from its leaves, and
-`have` adds it when a `using` list must cite it whole. See
+`have` adds it when `deduce` needs it as a single premise. See
 `mdtests/sub_conjunction_closes_by_known.md`.
 
 ```c filename=leaf_conjuncts_are_available_facts.c
@@ -35,7 +35,7 @@ int32 inc(int32 x) {
     ensures result >= 1 by {
         step_until(function.exit);
         have result >= 1 by {
-            close() using { x <= 100; x >= 0; };
+            deduce(x <= 100, x >= 0);
         }
         close();
     }

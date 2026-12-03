@@ -49,7 +49,7 @@ theorem links_len_is_nonnegative(m: Links) {
             Links::Cons(rest) => {
                 apply(ih(rest));
                 unfold(links_len(Links::Cons(rest)));
-                close() using { 0 <= links_len(rest); };
+                deduce(0 <= links_len(rest));
             }
         }
     }
@@ -90,7 +90,7 @@ void release(struct node* p) {
                         close();
                     }
                     have links_len(rest_model) < links_len(x.model) by {
-                        close() using { links_len(x.model) == links_len(rest_model) + 1; };
+                        deduce(links_len(x.model) == links_len(rest_model) + 1);
                     }
                     let { rest: r } = unfold(x);
                     have 0 <= links_len(r.model) by {

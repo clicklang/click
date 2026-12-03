@@ -72,7 +72,7 @@ int32 buffer_push(struct buffer* owner, int32 value) {
     unfold(owned_buffer(owner));
     step_until(function.exit);
     have 0 != (old(owner->len) + 1) by {
-        close() using { 1 <= old(owner->len); };
+        deduce(1 <= old(owner->len));
     }
     have separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len) + 1])) by {
         apply(click::separation::separate_elements(old(owner->data), 0, old(owner->len) + 1));
@@ -89,9 +89,9 @@ int32 buffer_push(struct buffer* owner, int32 value) {
         close();
     }
     have owner->len < owner->cap by {
-        close() using {
-            to_integer(old(owner->len) + 1) < to_integer(old(owner->cap));
-        };
+        deduce(
+            to_integer(old(owner->len) + 1) < to_integer(old(owner->cap))
+        );
     }
     fold(owned_buffer(owner));
     close();

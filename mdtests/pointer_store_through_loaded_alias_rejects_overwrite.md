@@ -33,10 +33,10 @@ void link(struct node* p, struct node* q) {
     have sibling->left == p;
     mark stored;
     step();
-    have q->left == p by { close() using { sibling == q; at(stored, sibling->left) == p; }; }
+    have q->left == p by { deduce(sibling == q, at(stored, sibling->left) == p); }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

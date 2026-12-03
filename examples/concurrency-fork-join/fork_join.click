@@ -89,9 +89,9 @@ void *fill_range(void *argument) {
             step() by { close(); }
 
             have separate(loop(0).statement(0).footprint, at(before_write, memory(*job))) by {
-                close() using {
-                    separate(at(before_write, memory(job->output[index])), at(before_write, memory(*job)));
-                };
+                deduce(
+                    separate(at(before_write, memory(job->output[index])), at(before_write, memory(*job)))
+                );
             }
             apply(separation::contains_refl(loop(0).statement(0).footprint));
             have contains(at(before_write, memory(*job)), at(before_write, memory(job->begin))) by { close(); }
@@ -133,16 +133,16 @@ void *fill_range(void *argument) {
                             }
                             apply(at(before_write, job->begin) <= k and k < at(before_write, index) implies
                                 at(before_write, job->output[k]) == at(before_write, job->value));
-                            have k != at(before_write, index) by { close() using { k < index; }; }
+                            have k != at(before_write, index) by { deduce(k < index); }
                             have separate(at(before_write, memory(job->output[k])), at(before_write, memory(job->output[index]))) by {
                                 apply(separation::separate_elements(at(before_write, job->output), k, at(before_write, index)));
                             }
                             have separate(loop(0).statement(0).footprint, at(before_write, memory(job->output[k]))) by {
                                 apply(separation::separate_symm(at(before_write, memory(job->output[k])),
                                     at(before_write, memory(job->output[index]))));
-                                close() using {
-                                    separate(at(before_write, memory(job->output[index])), at(before_write, memory(job->output[k])));
-                                };
+                                deduce(
+                                    separate(at(before_write, memory(job->output[index])), at(before_write, memory(job->output[k])))
+                                );
                             }
                             have load<int32>(at(before_write, &job->output[k])) == at(before_write, job->output[k]) by {
                                 preserve(at(before_write, memory(job->output[k])), loop(0).statement(0));
@@ -213,7 +213,7 @@ void *fill_range(void *argument) {
                 apply(integer::int32_to_integer_less_equal_implies_less_equal(index, job->end));
             }
             have 0 <= to_integer(job->end) - to_integer(index) by {
-                close() using { index <= job->end; };
+                deduce(index <= job->end);
             }
             have to_integer(job->end) - to_integer(index) < at(before_write, to_integer(job->end) - to_integer(index)) by {
                 rewrite(to_integer(index), to_integer(at(before_write, index)) + 1);

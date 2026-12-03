@@ -21,7 +21,7 @@ void update(int* p, int* q) {
         have separate(memory(*p), memory(*q)) by { close(); }
         step();
         have separate(statement(0).footprint, memory(*q)) by {
-            close() using { separate(memory(*p), memory(*q)); };
+            deduce(separate(memory(*p), memory(*q)));
         }
         have *q == old(*q) by { preserve(memory(*q), statement(0)); }
         step_until(function.exit);

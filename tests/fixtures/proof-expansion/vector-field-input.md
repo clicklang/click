@@ -58,32 +58,32 @@ int32 composite_resource_vector_fill_loop_state(
             step();
             step();
             have i >= 0 by {
-                close() using {
-                    at(region(3).entry, i) >= 0;
-                    at(region(3).entry, i) < at(region(3).entry, owner->len);
-                };
+                deduce(
+                    at(region(3).entry, i) >= 0,
+                    at(region(3).entry, i) < at(region(3).entry, owner->len)
+                );
             }
             have i <= owner->len by {
-                close() using {
-                    at(region(3).entry, i) < at(region(3).entry, owner->len);
-                };
+                deduce(
+                    at(region(3).entry, i) < at(region(3).entry, owner->len)
+                );
             }
             have 0 <= 0 - at(region(3).entry, i) + owner->len - 1 by {
-                close() using {
-                    at(region(3).entry, i) >= 0;
-                    at(region(3).entry, i) < at(region(3).entry, owner->len);
-                    0 <= owner->len;
-                    i <= owner->len;
-                };
+                deduce(
+                    at(region(3).entry, i) >= 0,
+                    at(region(3).entry, i) < at(region(3).entry, owner->len),
+                    0 <= owner->len,
+                    i <= owner->len
+                );
             }
             have 0 - at(region(3).entry, i) + owner->len - 1
                 < 0 - at(region(3).entry, i) + owner->len by {
-                close() using {
-                    at(region(3).entry, i) >= 0;
-                    at(region(3).entry, i) < at(region(3).entry, owner->len);
-                    0 <= owner->len;
-                    i <= owner->len;
-                };
+                deduce(
+                    at(region(3).entry, i) >= 0,
+                    at(region(3).entry, i) < at(region(3).entry, owner->len),
+                    0 <= owner->len,
+                    i <= owner->len
+                );
             }
         }
     }

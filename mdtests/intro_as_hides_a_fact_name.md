@@ -10,7 +10,7 @@ theorem t(x: int32) {
         have five: x == 5;
         intro(five) {
             have five == five by close();
-            close() using { x == 5; };
+            deduce(x == 5);
         }
     }
 }

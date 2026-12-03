@@ -78,7 +78,7 @@ proof, use `by T(args);`, such as `by close();`, or `by close();` for a
 claim with no C left, such as a `have` or a pure theorem. Braces
 are optional around that single tactic. Use `by { ... }` for a sequence of
 tactics. Call-style tactics always take parentheses, including `close()`.
-Write `close()`, `close() using`, and `step_until`. The parser refuses
+Write `close()`, `deduce`, and `step_until`. The parser refuses
 `known`, `solve`, `assumption`, `auto`, `arithmetic`, `execute`, and
 `execute_until`. Structural forms such as `if`, `match`, and `have` retain their
 own grammar. Write `then` after a proof `if`'s `ensuring` interface. In a
@@ -86,7 +86,7 @@ own grammar. Write `then` after a proof `if`'s `ensuring` interface. In a
 Call modifiers follow the
 parenthesized head, as in `step() by { ... }`.
 
-End call statements with `;`, including calls with a `using { ... };` list.
+End call statements with `;`, including `deduce(P, Q);`.
 Do not add a trailing semicolon to proof-control blocks such as `by { ... }`,
 `if`, `all`, or `loop`. The parser still accepts redundant semicolons.
 Generated premise lists put each premise on its own line. Wrap long premises

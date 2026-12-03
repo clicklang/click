@@ -7,7 +7,7 @@ theorem refused(pointer: int32*, index: uint64) {
     requires 0 <= index as int32;
     requires index as int32 <= 1073741823;
     ensures pointer + index as int32 == pointer + index by {
-        close() using { 0 <= index as int32; index as int32 <= 1073741823; };
+        deduce(0 <= index as int32, index as int32 <= 1073741823);
     }
 }
 ```

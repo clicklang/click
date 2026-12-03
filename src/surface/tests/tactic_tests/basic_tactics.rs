@@ -542,14 +542,13 @@ fn rejects_redundant_exact_premise_forms_with_migrations() {
         theorem legacy(x: int32) {
             requires x == x;
             ensures x == x by {
-                close() using {
-                    fact x == x;
-                }
+                deduce(
+                    fact x == x
+                );
             }
         }
     "#;
-    let error = parse(old_fact_prefix).expect_err("using fact prefix should be rejected");
-    assert!(error.message().contains("redundant"), "{}", error.message());
+    parse(old_fact_prefix).expect_err("deduce takes proposition arguments without a fact prefix");
 }
 
 #[test]

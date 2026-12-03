@@ -10,11 +10,11 @@ theorem sized_valid_node(identity: struct rb_node*, parent: struct rb_node*, col
     requires to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right));
     ensures sized_counts_valid(SizedTree::Node(identity, parent, color, value, left, right)) == 1 by {
         unfold(sized_counts_valid(SizedTree::Node(identity, parent, color, value, left, right)));
-        close() using {
-            to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right));
-            sized_counts_valid(left) == 1;
-            sized_counts_valid(right) == 1;
-        };
+        deduce(
+            to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right)),
+            sized_counts_valid(left) == 1,
+            sized_counts_valid(right) == 1
+        );
     }
 }
 
@@ -36,11 +36,11 @@ theorem sized_valid_value_matches_size(tree: SizedTree) {
                 unfold(sized_value(SizedTree::Node(identity, parent, color, value, left, right)));
                 unfold(sized_shape(SizedTree::Node(identity, parent, color, value, left, right)));
                 unfold(rb_subtree_size(RbTree::Node(identity, parent, color, sized_shape(left), sized_shape(right))));
-                close() using {
-                    to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right));
-                    to_integer(sized_value(left)) == rb_subtree_size(sized_shape(left));
-                    to_integer(sized_value(right)) == rb_subtree_size(sized_shape(right));
-                };
+                deduce(
+                    to_integer(value) == 1 + to_integer(sized_value(left)) + to_integer(sized_value(right)),
+                    to_integer(sized_value(left)) == rb_subtree_size(sized_shape(left)),
+                    to_integer(sized_value(right)) == rb_subtree_size(sized_shape(right))
+                );
             },
         }
     }
@@ -51,9 +51,9 @@ theorem sized_valid_value_nonnegative(tree: SizedTree) {
     ensures 0 <= to_integer(sized_value(tree)) by {
         apply(sized_valid_value_matches_size(tree));
         apply(rb_subtree_size_nonnegative(sized_shape(tree)));
-        close() using {
-            to_integer(sized_value(tree)) == rb_subtree_size(sized_shape(tree));
-            rb_subtree_size(sized_shape(tree)) >= 0;
-        };
+        deduce(
+            to_integer(sized_value(tree)) == rb_subtree_size(sized_shape(tree)),
+            rb_subtree_size(sized_shape(tree)) >= 0
+        );
     }
 }

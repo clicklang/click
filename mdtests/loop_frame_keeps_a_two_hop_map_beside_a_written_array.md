@@ -117,13 +117,13 @@ void clear_data(struct region* region) {
             }
             step();
             have separate(loop(0).statement(0).footprint, at(opened, memory(arena->data))) by {
-                close() using { at(opened, separate(memory(arena->data[i]), memory(arena->data))); };
+                deduce(at(opened, separate(memory(arena->data[i]), memory(arena->data))));
             }
             have separate(loop(0).statement(0).footprint, at(opened, memory(region->arena))) by {
-                close() using { at(opened, separate(memory(arena->data[i]), memory(region->arena))); };
+                deduce(at(opened, separate(memory(arena->data[i]), memory(region->arena))));
             }
             have separate(loop(0).statement(0).footprint, at(opened, memory(region->arena->occupied))) by {
-                close() using { at(opened, separate(memory(arena->data[i]), memory(region->arena->occupied))); };
+                deduce(at(opened, separate(memory(arena->data[i]), memory(region->arena->occupied))));
             }
             have arena->data == at(opened, arena->data) by {
                 preserve(at(opened, memory(arena->data)), loop(0).statement(0));
@@ -141,7 +141,7 @@ void clear_data(struct region* region) {
             }
             // Select the complete int32 cell, excluding the struct's tail padding.
             have separate(loop(0).statement(0).footprint, at(opened, memory((&arena->capacity)[0..1]))) by {
-                close() using { at(opened, separate(memory(arena->data[i]), memory((&arena->capacity)[0..1]))); };
+                deduce(at(opened, separate(memory(arena->data[i]), memory((&arena->capacity)[0..1]))));
             }
             have arena->capacity == at(opened, arena->capacity) by {
                 preserve(at(opened, memory((&arena->capacity)[0..1])), loop(0).statement(0));
@@ -213,28 +213,28 @@ void clear_data(struct region* region) {
             have arena->capacity == at(opened, arena->capacity) by { close(); }
             have 0 <= at(opened, i) by { close(); }
             have at(opened, i) <= 2147483646 by {
-                close() using { at(opened, i) < at(opened, arena->capacity); };
+                deduce(at(opened, i) < at(opened, arena->capacity));
             }
             // Relate the machine increment to its exact Integer value.
             have -2147483648 <= to_integer(at(opened, i)) + 1 by {
-                close() using { 0 <= at(opened, i); };
+                deduce(0 <= at(opened, i));
             }
             have to_integer(at(opened, i)) + 1 <= 2147483647 by {
-                close() using { at(opened, i) <= 2147483646; };
+                deduce(at(opened, i) <= 2147483646);
             }
             have to_integer(i) == to_integer(at(opened, i)) + 1 by {
-                close() using {
-                    -2147483648 <= to_integer(at(opened, i)) + 1;
-                    to_integer(at(opened, i)) + 1 <= 2147483647;
-                };
+                deduce(
+                    -2147483648 <= to_integer(at(opened, i)) + 1,
+                    to_integer(at(opened, i)) + 1 <= 2147483647
+                );
             }
             have 0 <= i and i <= arena->capacity by {
-                close() using {
-                    0 <= at(opened, i);
-                    at(opened, i) < at(opened, arena->capacity);
-                    arena->capacity == at(opened, arena->capacity);
-                    to_integer(i) == to_integer(at(opened, i)) + 1;
-                };
+                deduce(
+                    0 <= at(opened, i),
+                    at(opened, i) < at(opened, arena->capacity),
+                    arena->capacity == at(opened, arena->capacity),
+                    to_integer(i) == to_integer(at(opened, i)) + 1
+                );
             }
             close();
         }

@@ -37,7 +37,7 @@ int classify(int x) {
             step();
             have result == classified(x) by {
                 unfold(classified(x));
-                close() using { x == 0; };
+                deduce(x == 0);
             }
             close();
         }
@@ -46,7 +46,7 @@ int classify(int x) {
     step();
     have result == classified(x) by {
         unfold(classified(x));
-        close() using { not(x == 0); };
+        deduce(not(x == 0));
     }
     close();
 }

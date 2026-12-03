@@ -37,14 +37,14 @@ int32 set_then_read_end(int32* data, int32 index, int32 len, int32 cap) {
     have index < cap;
     step();
     step();
-    have index != len by { close() using { index < len; }; }
+    have index != len by { deduce(index < len); }
     have separate(memory(data[index]), memory(data[len])) by {
         apply(click::separation::separate_elements(data, index, len));
     }
     have separate(statement(1).footprint, memory(data[len])) by {
-        close() using { separate(memory(data[index]), memory(data[len])); };
+        deduce(separate(memory(data[index]), memory(data[len])));
     }
-    have separate(statement(0).footprint, memory(data[len])) by { close() using {}; }
+    have separate(statement(0).footprint, memory(data[len])) by { deduce(); }
     have at(statement(0).exit, data[len]) == at(statement(0).entry, data[len]) by {
         preserve(memory(data[len]), statement(0));
     }

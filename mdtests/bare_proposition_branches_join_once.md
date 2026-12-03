@@ -15,7 +15,7 @@ theorem shared_if(n: int32) {
             unfold(identity(n));
             have identity(n) == n by { unfold(identity(n)); close(); }
         }
-        close() using { identity(n) == n; };
+        deduce(identity(n) == n);
     }
 }
 
@@ -33,7 +33,7 @@ theorem shared_cases(n: int32) {
                 have identity(n) == n by { unfold(identity(n)); close(); }
             },
         }
-        close() using { identity(n) == n; };
+        deduce(identity(n) == n);
     }
 }
 ```

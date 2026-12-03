@@ -17,10 +17,10 @@ fn sum(bytes: &[u8]) -> i32 {
         close();
     }
     have to_integer(total) == prefix(bytes.as_ptr(), ((i as uint32) as int32)) by {
-        close() using {
-            to_integer(total) == 0;
-            prefix(bytes.as_ptr(), ((i as uint32) as int32)) == 0;
-        }
+        deduce(
+            to_integer(total) == 0,
+            prefix(bytes.as_ptr(), ((i as uint32) as int32)) == 0
+        );
     }
     loop {
         decreases bytes.len() - i;
@@ -32,9 +32,9 @@ fn sum(bytes: &[u8]) -> i32 {
         invariant to_integer(total) == prefix(bytes.as_ptr(), ((i as uint32) as int32));
         maintain by {
             have bytes.len() <= 2147483647u64 by {
-                close() using {
-                    bytes.len() <= 1000u64;
-                }
+                deduce(
+                    bytes.len() <= 1000u64
+                );
             }
             have 0 <= to_integer(((i as uint32) as int32)) by {
                 apply(integer::int32_less_equal_to_integer(0, ((i as uint32) as int32)));
@@ -43,17 +43,17 @@ fn sum(bytes: &[u8]) -> i32 {
                 apply(integer::int32_less_equal_to_integer(((i as uint32) as int32), 1000));
             }
             have to_integer(total) <= 255000 by {
-                close() using {
-                    to_integer(total) <= 255 * to_integer(((i as uint32) as int32));
-                    to_integer(((i as uint32) as int32)) <= 1000;
-                }
+                deduce(
+                    to_integer(total) <= 255 * to_integer(((i as uint32) as int32)),
+                    to_integer(((i as uint32) as int32)) <= 1000
+                );
             }
             step_until(region(18).entry);
             have (((i as uint32) as int32)) < ((bytes.len() as uint32) as int32) by {
-                close() using {
-                    i < bytes.len();
-                    bytes.len() <= 2147483647u64;
-                }
+                deduce(
+                    i < bytes.len(),
+                    bytes.len() <= 2147483647u64
+                );
             }
             have 0 <= ((i as uint32) as int32) by {
                 close();
@@ -74,16 +74,16 @@ fn sum(bytes: &[u8]) -> i32 {
                 apply(integer::int32_less_equal_to_integer((bytes[((i as uint32) as int32)] as int32), 255));
             }
             have to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) >= -2147483648 by {
-                close() using {
-                    0 <= to_integer(total);
-                    0 <= to_integer((bytes[((i as uint32) as int32)] as int32));
-                }
+                deduce(
+                    0 <= to_integer(total),
+                    0 <= to_integer((bytes[((i as uint32) as int32)] as int32))
+                );
             }
             have to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) <= 2147483647 by {
-                close() using {
-                    to_integer(total) <= 255000;
-                    to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255;
-                }
+                deduce(
+                    to_integer(total) <= 255000,
+                    to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255
+                );
             }
             have defined(total + (bytes[((i as uint32) as int32)] as int32)) by {
                 apply(integer::int32_add_defined_by_integer_bounds(total, (bytes[((i as uint32) as int32)] as int32))); close();
@@ -99,11 +99,11 @@ fn sum(bytes: &[u8]) -> i32 {
                 close();
             }
             have to_integer(total + (bytes[((i as uint32) as int32)] as int32)) == prefix(bytes.as_ptr(), ((i as uint32) as int32) + 1) by {
-                close() using {
-                    to_integer(total + (bytes[((i as uint32) as int32)] as int32)) == to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32));
-                    to_integer(total) == prefix(bytes.as_ptr(), ((i as uint32) as int32));
-                    prefix(bytes.as_ptr(), ((i as uint32) as int32) + 1) == prefix(bytes.as_ptr(), ((i as uint32) as int32)) + to_integer((bytes[((i as uint32) as int32)] as int32));
-                }
+                deduce(
+                    to_integer(total + (bytes[((i as uint32) as int32)] as int32)) == to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)),
+                    to_integer(total) == prefix(bytes.as_ptr(), ((i as uint32) as int32)),
+                    prefix(bytes.as_ptr(), ((i as uint32) as int32) + 1) == prefix(bytes.as_ptr(), ((i as uint32) as int32)) + to_integer((bytes[((i as uint32) as int32)] as int32))
+                );
             }
             have defined(((i as uint32) as int32) + 1) by {
                 apply(integer::int32_increment_below_max_is_defined(((i as uint32) as int32)));
@@ -112,34 +112,34 @@ fn sum(bytes: &[u8]) -> i32 {
                 apply(integer::int32_add_to_integer(((i as uint32) as int32), 1));
             }
             have 0 <= to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) by {
-                close() using {
-                    0 <= to_integer(total);
-                    0 <= to_integer((bytes[((i as uint32) as int32)] as int32));
-                }
+                deduce(
+                    0 <= to_integer(total),
+                    0 <= to_integer((bytes[((i as uint32) as int32)] as int32))
+                );
             }
             have 0 <= to_integer(total + (bytes[((i as uint32) as int32)] as int32)) by {
-                close() using {
-                    0 <= to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32));
-                    to_integer(total + (bytes[((i as uint32) as int32)] as int32)) == to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32));
-                }
+                deduce(
+                    0 <= to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)),
+                    to_integer(total + (bytes[((i as uint32) as int32)] as int32)) == to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32))
+                );
             }
             have to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255 * (to_integer(((i as uint32) as int32)) + 1) by {
-                close() using {
-                    to_integer(total) <= 255 * to_integer(((i as uint32) as int32));
-                    to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255;
-                }
+                deduce(
+                    to_integer(total) <= 255 * to_integer(((i as uint32) as int32)),
+                    to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255
+                );
             }
             have to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255 * to_integer(((i as uint32) as int32) + 1) by {
-                close() using {
-                    to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255 * (to_integer(((i as uint32) as int32)) + 1);
-                    to_integer(((i as uint32) as int32) + 1) == to_integer(((i as uint32) as int32)) + 1;
-                }
+                deduce(
+                    to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255 * (to_integer(((i as uint32) as int32)) + 1),
+                    to_integer(((i as uint32) as int32) + 1) == to_integer(((i as uint32) as int32)) + 1
+                );
             }
             have to_integer(total + (bytes[((i as uint32) as int32)] as int32)) <= 255 * to_integer(((i as uint32) as int32) + 1) by {
-                close() using {
-                    to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255 * to_integer(((i as uint32) as int32) + 1);
-                    to_integer(total + (bytes[((i as uint32) as int32)] as int32)) == to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32));
-                }
+                deduce(
+                    to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32)) <= 255 * to_integer(((i as uint32) as int32) + 1),
+                    to_integer(total + (bytes[((i as uint32) as int32)] as int32)) == to_integer(total) + to_integer((bytes[((i as uint32) as int32)] as int32))
+                );
             }
             step_until(region(26).entry);
             step();
@@ -147,48 +147,48 @@ fn sum(bytes: &[u8]) -> i32 {
                 close();
             }
             have i <= 1000u64 by {
-                close() using {
-                    i <= bytes.len();
-                    bytes.len() <= 1000u64;
-                }
+                deduce(
+                    i <= bytes.len(),
+                    bytes.len() <= 1000u64
+                );
             }
             have i <= 2147483647u64 by {
-                close() using {
-                    i <= 1000u64;
-                }
+                deduce(
+                    i <= 1000u64
+                );
             }
             have 0 <= ((i as uint32) as int32) by {
-                close() using {
-                    i <= 2147483647u64;
-                }
+                deduce(
+                    i <= 2147483647u64
+                );
             }
             have 1000 >= ((i as uint32) as int32) by {
-                close() using {
-                    i <= 1000u64;
-                }
+                deduce(
+                    i <= 1000u64
+                );
             }
         }
     }
     have i == bytes.len() by {
-        close() using {
-            i <= bytes.len();
-            not i < bytes.len();
-        }
+        deduce(
+            i <= bytes.len(),
+            not i < bytes.len()
+        );
     }
     have (((i as uint32) as int32)) == ((bytes.len() as uint32) as int32) by {
-        close() using {
-            i == bytes.len();
-        }
+        deduce(
+            i == bytes.len()
+        );
     }
     have prefix(bytes.as_ptr(), ((i as uint32) as int32)) == prefix(bytes.as_ptr(), ((bytes.len() as uint32) as int32)) by {
         rewrite((((i as uint32) as int32)), ((bytes.len() as uint32) as int32));
         close();
     }
     have to_integer(total) == prefix(bytes.as_ptr(), ((bytes.len() as uint32) as int32)) by {
-        close() using {
-            to_integer(total) == prefix(bytes.as_ptr(), ((i as uint32) as int32));
-            prefix(bytes.as_ptr(), ((i as uint32) as int32)) == prefix(bytes.as_ptr(), ((bytes.len() as uint32) as int32));
-        }
+        deduce(
+            to_integer(total) == prefix(bytes.as_ptr(), ((i as uint32) as int32)),
+            prefix(bytes.as_ptr(), ((i as uint32) as int32)) == prefix(bytes.as_ptr(), ((bytes.len() as uint32) as int32))
+        );
     }
     step_until(function.exit);
     close();

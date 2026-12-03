@@ -18,10 +18,10 @@ theorem selected_array_cell(whole: Resource, kept: Resource, p: int32*, len: int
     requires 0 <= i;
     requires i < len;
     ensures separate(kept, memory(p[i])) by {
-        have i <= 2147483646 by { close() using { i < len; }; }
-        have defined(i + 1) by { close() using { 0 <= i; i <= 2147483646; }; }
-        have i <= ((i + 1) as int32) by { close() using { 0 <= i; i < len; }; }
-        have ((i + 1) as int32) <= len by { close() using { 0 <= i; i < len; }; }
+        have i <= 2147483646 by { deduce(i < len); }
+        have defined(i + 1) by { deduce(0 <= i, i <= 2147483646); }
+        have i <= ((i + 1) as int32) by { deduce(0 <= i, i < len); }
+        have ((i + 1) as int32) <= len by { deduce(0 <= i, i < len); }
         have contains(memory(p[0..len]), memory(p[i..i + 1])) by {
             apply(separation::contains_subrange(p, 0, len, i, i + 1));
             close();
@@ -32,7 +32,7 @@ theorem selected_array_cell(whole: Resource, kept: Resource, p: int32*, len: int
         }
         have contains(kept, kept) by { apply(click::separation::contains_refl(kept)); close(); }
         have contains(memory(p[i..i + 1]), memory(p[i])) by {
-            have i < ((i + 1) as int32) by close() using { i <= 2147483646; };
+            have i < ((i + 1) as int32) by deduce(i <= 2147483646);
             apply(separation::contains_element(p, i, i + 1, i));
             close();
         }
@@ -100,18 +100,18 @@ void fill(struct arena *arena, int32 start, int32 end) {
             }
             step();
             have separate(loop(0).statement(0).footprint, memory(arena->occupied)) by {
-                close() using {
-                    at(opened, separate(memory(arena->occupied), memory(arena->occupied[i])));
-                };
+                deduce(
+                    at(opened, separate(memory(arena->occupied), memory(arena->occupied[i])))
+                );
             }
             have arena->occupied == at(opened, arena->occupied) by {
                 preserve(memory(arena->occupied), loop(0).statement(0));
             }
             have arena->occupied == old(arena->occupied) by {
-                close() using {
-                    arena->occupied == at(opened, arena->occupied);
-                    at(opened, arena->occupied) == old(arena->occupied);
-                };
+                deduce(
+                    arena->occupied == at(opened, arena->occupied),
+                    at(opened, arena->occupied) == old(arena->occupied)
+                );
             }
             have forall (k: int32) {
                 at(opened, i) < k and k < end implies
@@ -135,7 +135,7 @@ void fill(struct arena *arena, int32 start, int32 end) {
                         }
                         have 0 <= k;
                         have k < at(opened, arena->capacity);
-                        have at(opened, i) != k by { close() using { at(opened, i) < k; }; }
+                        have at(opened, i) != k by { deduce(at(opened, i) < k); }
                         have at(opened, separate(memory(arena->occupied[i]), memory(arena->occupied[k]))) by {
                             apply(separation::separate_elements(at(opened, arena->occupied), at(opened, i), k));
                             close();

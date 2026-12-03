@@ -28,7 +28,7 @@ int32 drain_to_zero(int32 n) {
             have 0 <= to_integer(n - 1);
             have n <= at(drain.entry, n) by close();
             have to_integer(n - 1) <= to_integer(at(drain.entry, n)) by {
-                close() using { n >= 0; n <= at(drain.entry, n); };
+                deduce(n >= 0, n <= at(drain.entry, n));
             }
             step();
         }

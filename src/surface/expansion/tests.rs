@@ -57,7 +57,7 @@ int32 count(int32 n, uint64 y) {
                 apply(positive(y));
                 step_until(loop(0).back_edge);
             } else {
-                have 0u64 < y by close() using { 1u64 <= y; };
+                have 0u64 < y by deduce(1u64 <= y);
                 close();
             }
         }
@@ -111,10 +111,10 @@ void check_span(uint8 *p, uint64 len) {
                 invariant viewable(p[0u64..16u64 + len]);
                 initialize by {
                     have to_integer(16u64 + len) == to_integer(at(start, len)) by close();
-                    have to_integer(16u64 + len) <= to_integer(9223372036854775807u64) by close() using {
-                        to_integer(16u64 + len) == to_integer(at(start, len));
-                        at(start, len) <= 9223372036854775807u64;
-                    };
+                    have to_integer(16u64 + len) <= to_integer(9223372036854775807u64) by deduce(
+                        to_integer(16u64 + len) == to_integer(at(start, len)),
+                        at(start, len) <= 9223372036854775807u64
+                    );
                     have at(statement(0).statement(0).entry, viewable(memory(at(start, p)[0u64..at(start, len)]))) by close();
                     have separate(statement(0).statement(0).footprint, memory(at(start, p)[0u64..at(start, len)])) by close();
                     have viewable(memory(at(start, p)[0u64..at(start, len)])) by {
@@ -1155,7 +1155,7 @@ fn conditional_normalization_roundtrips_and_rejects_tampering() {
 theorem client(xs: List<int32>, ys: List<int32>) {
     requires not(xs == ys);
     ensures (if xs == ys { 1 } else { 0 }) == 0 by {
-        close() using { not(xs == ys); }
+        deduce(not(xs == ys));
     }
 }
 "#;
@@ -1182,7 +1182,7 @@ fn generic_template_expansion_checks_arbitrary_types() {
 theorem client<T>(xs: List<T>, ys: List<T>) {
     requires not(xs == ys);
     ensures (if xs == ys { 1 } else { 0 }) == 0 by {
-        close() using { not(xs == ys); }
+        deduce(not(xs == ys));
     }
 }
 "#;
@@ -2693,7 +2693,7 @@ fn expanded_branch_condition_names_a_field_through_a_loaded_pointer() {
         .expect("the expansion naming the field should verify");
 }
 
-/// `close() using` on a `uint64` goal expands to the bridge steps it took,
+/// `deduce` on a `uint64` goal expands to the bridge steps it took,
 /// and the expansion verifies with no `close()` left to plan. A
 /// comparison and its observed reading are one fact, so an order premise is
 /// carried by `close()`; type ranges and each sum's in-range identity use
@@ -2703,7 +2703,7 @@ fn expanded_branch_condition_names_a_field_through_a_loaded_pointer() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.2s in the parallel gate"]
 fn uint64_arithmetic_expands_to_its_integer_bridge_steps() {
-    let source = "theorem step_two(i: uint64, length: uint64) {\n    requires i <= length;\n    requires to_integer(i + 1u64) < to_integer(length);\n    requires length <= 2147483647u64;\n    ensures to_integer(i + 2u64) <= to_integer(length) by {\n        close() using { i <= length; to_integer(i + 1u64) < to_integer(length); length <= 2147483647u64; }\n    }\n}\n";
+    let source = "theorem step_two(i: uint64, length: uint64) {\n    requires i <= length;\n    requires to_integer(i + 1u64) < to_integer(length);\n    requires length <= 2147483647u64;\n    ensures to_integer(i + 2u64) <= to_integer(length) by {\n        deduce(i <= length, to_integer(i + 1u64) < to_integer(length), length <= 2147483647u64);\n    }\n}\n";
     let expanded = expand_c_claim_source_by_label(source, &[], "step_two.ensures_0")
         .expect("the uint64 arithmetic proof verifies and expands");
     for step in [
@@ -2713,7 +2713,7 @@ fn uint64_arithmetic_expands_to_its_integer_bridge_steps() {
     ] {
         assert!(expanded.contains(step), "{step}\n{expanded}");
     }
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     verify_c_sources(&expanded, &[]).expect("the expansion verifies");
     // Without the bound on `i`, `i + 1` may wrap, and the step says so.
     let unbounded = source.replace("i <= length; to_integer(i + 1u64)", "to_integer(i + 1u64)");
@@ -2741,16 +2741,16 @@ fn wide_arithmetic_reads_listed_bounds_at_their_named_state() {
         mark before;
         step_until(function.exit);
         have to_integer(result) == to_integer(at(before, n)) - 4 by {{
-            close() using {{
-                at(before, 4 <= n);
-                at(before, n <= 16);
-            }}
+            deduce(
+                at(before, 4 <= n),
+                at(before, n <= 16)
+            );
         }}
         have result <= 12 by {{
-            close() using {{
-                to_integer(at(before, n)) <= 16;
-                to_integer(result) == to_integer(at(before, n)) - 4;
-            }}
+            deduce(
+                to_integer(at(before, n)) <= 16,
+                to_integer(result) == to_integer(at(before, n)) - 4
+            );
         }}
         close();
     }}
@@ -2760,7 +2760,7 @@ fn wide_arithmetic_reads_listed_bounds_at_their_named_state() {
         verify_c_sources(&source, &sources).expect("state bounds must verify");
         let expanded = expand_c_claim_source_by_label(&source, &sources, "advance.ensures_0")
             .expect("state bridges must expand");
-        assert!(!expanded.contains("close() using"), "{expanded}");
+        assert!(!expanded.contains("deduce"), "{expanded}");
         verify_c_sources(&expanded, &sources).expect("state bridges must independently verify");
         let missing_bound = source.replace("to_integer(at(before, n)) <= 16;", "");
         verify_c_sources(&missing_bound, &sources)
@@ -2778,7 +2778,7 @@ fn wide_arithmetic_reads_listed_bounds_at_their_named_state() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.7s in the parallel gate"]
 fn int64_arithmetic_expands_to_its_integer_bridge_steps() {
-    let source = "theorem step_two(i: int64, length: int64) {\n    requires 0i64 <= i;\n    requires length <= 2147483647i64;\n    requires i <= length;\n    requires to_integer(i + 1i64) < to_integer(length);\n    ensures to_integer(i + 2i64) <= to_integer(length) by {\n        close() using { 0i64 <= i; i <= length; to_integer(i + 1i64) < to_integer(length); length <= 2147483647i64; }\n    }\n}\n";
+    let source = "theorem step_two(i: int64, length: int64) {\n    requires 0i64 <= i;\n    requires length <= 2147483647i64;\n    requires i <= length;\n    requires to_integer(i + 1i64) < to_integer(length);\n    ensures to_integer(i + 2i64) <= to_integer(length) by {\n        deduce(0i64 <= i, i <= length, to_integer(i + 1i64) < to_integer(length), length <= 2147483647i64);\n    }\n}\n";
     let expanded = expand_c_claim_source_by_label(source, &[], "step_two.ensures_0")
         .expect("the int64 arithmetic proof verifies and expands");
     for step in [
@@ -2788,7 +2788,7 @@ fn int64_arithmetic_expands_to_its_integer_bridge_steps() {
     ] {
         assert!(expanded.contains(step), "{step}\n{expanded}");
     }
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     verify_c_sources(&expanded, &[]).expect("the expansion verifies");
     // Without an upper bound on `i`, `i + 1` may overflow above. (A lower
     // bound is not needed: `i`'s own `int64` range keeps `i + 1` above
@@ -3653,7 +3653,7 @@ fn nat_addition_agrees_with_integer_addition_and_rechecks_expansion() {
 fn signed_to_unsigned_interval_comparisons_expand_and_recheck_both_sides() {
     for goal in ["1u32 <= (x as uint32)", "(x as uint32) <= 4u32"] {
         let source = format!(
-            "theorem cast_bound(x: int32) {{ requires 0 < x; requires x <= 4; ensures {goal} by {{ close() using {{ 0 < x; x <= 4; }} }} }}"
+            "theorem cast_bound(x: int32) {{ requires 0 < x; requires x <= 4; ensures {goal} by {{ deduce(0 < x, x <= 4); }} }}"
         );
         verify_c_sources(&source, &[]).unwrap();
         let expanded =
@@ -3805,13 +3805,13 @@ fn selected_bounds_and_cross_width_viewability_expand_and_replay() {
         theorem cited_cast(x: uint64) {
             requires x <= 1024u64;
             ensures (x as float) <= float32_from_bits(0x44800000) by {
-                close() using { x <= 1024u64; };
+                deduce(x <= 1024u64);
             }
         }
         theorem cross_width(p: int32[]) {
             requires viewable(p[0..1]);
             ensures viewable((p as (uint8 *))[0..4]) by {
-                close() using { viewable(p[0..1]); };
+                deduce(viewable(p[0..1]));
             }
         }
     "#;
@@ -3897,7 +3897,7 @@ fn nested_machine_arms_replay_with_only_the_cited_guards() {
             requires x < y;
             requires y == 5;
             ensures (if x < y { if y == 5 { 8 } else { 3 } } else { 0 }) == 8 by {
-                close() using { x < y; };
+                deduce(x < y);
             }
         }
     "#;
@@ -4022,13 +4022,13 @@ fn a_parsed_source_index_holds_only_proof_blocks() {
 
 #[test]
 fn trace_source_index_preserves_nested_locations_and_containment() {
-    let source = "// αβ UTF-8\nresource cell(p: int32*) { owns *p; }\nvoid f(int32* p) {\n    owns r: cell(p);\n} by {\n  have true by { with(cell(p)) { close(); } }\n  if true { close(); } else { close(); }\n  cases { true => { step(); } false => { close(); } }\n  all { true => { close(); } true => { close(); } }\n  outcomes { threw => { step(); } returned => { close(); } }\n  branch ensuring { fact true; } { true => { step(); } false => { close(); } }\n  close() using {};\n}\n";
+    let source = "// αβ UTF-8\nresource cell(p: int32*) { owns *p; }\nvoid f(int32* p) {\n    owns r: cell(p);\n} by {\n  have true by { with(cell(p)) { close(); } }\n  if true { close(); } else { close(); }\n  cases { true => { step(); } false => { close(); } }\n  all { true => { close(); } true => { close(); } }\n  outcomes { threw => { step(); } returned => { close(); } }\n  branch ensuring { fact true; } { true => { step(); } false => { close(); } }\n  deduce();\n}\n";
     let index = ProofSourceIndex::new(source).unwrap();
     // A `branch` shares its line only with its own arms' tactics, which are
     // inside it, so the line names it alone.
     let branch = position_at_offset(source, source.find("branch").unwrap());
     let branch_else = position_at_offset(source, source.rfind("close();").unwrap());
-    let last = position_at_offset(source, source.rfind("close() using").unwrap());
+    let last = position_at_offset(source, source.rfind("deduce").unwrap());
     assert!(!index.line_has_multiple_starts(&branch).unwrap());
     assert!(!index.line_has_multiple_starts(&last).unwrap());
     assert_eq!(
@@ -4523,7 +4523,7 @@ int32 f(int32 x) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.0s in the parallel gate"]
 fn common_machine_call_expansion_rechecks_selected_call_premises() {
-    let source = "function f(x: int32) -> int32 { x } theorem client(x: int32) { requires f(x) == 7; requires defined(f(x) + 1); ensures f(x) + 1 == 8 by { close() using { f(x) == 7; defined(f(x) + 1); } } }";
+    let source = "function f(x: int32) -> int32 { x } theorem client(x: int32) { requires f(x) == 7; requires defined(f(x) + 1); ensures f(x) + 1 == 8 by { deduce(f(x) == 7, defined(f(x) + 1)); } }";
     verify_c_sources(source, &[]).unwrap();
     let expanded = expand_c_claim_source_by_label(source, &[], "client.ensures_0").unwrap();
     verify_c_sources(&expanded, &[]).unwrap();

@@ -38,7 +38,7 @@ int32 outer(const char* src) {
     let n = obtain(entry_string);
     have at(function.entry, viewable((src as (uint8 *))[0..n + 1u64])) by { close(); }
     have separate(region(0).footprint, memory((src as (uint8 *))[0..n + 1u64])) by {
-        close() using {};
+        deduce();
     }
     have viewable((src as (uint8 *))[0..n + 1u64]) by {
         preserve(memory((src as (uint8 *))[0..n + 1u64]), region(0));
@@ -51,7 +51,7 @@ int32 outer(const char* src) {
                 have at(region(0).entry, defined((src as (uint8 *))[j])) by { close(); }
                 have separate(region(0).footprint, memory((src as (uint8 *))[j])) by {
                     have separate(memory(result), memory((src as (uint8 *))[j])) by { close(); }
-                    close() using { separate(memory(result), memory((src as (uint8 *))[j])); };
+                    deduce(separate(memory(result), memory((src as (uint8 *))[j])));
                 }
                 preserve(memory((src as (uint8 *))[j]), region(0));
             }

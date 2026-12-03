@@ -57,10 +57,10 @@ theorem increment_is_positive_step() {
         unfold(PositiveStep(&increment));
         intro() {
             have -100 <= to_integer(input) by {
-                close() using { 0 <= input; };
+                deduce(0 <= input);
             }
             have input <= 1000 by {
-                close() using { input <= 100; };
+                deduce(input <= 100);
             }
             all {
                 -100 <= to_integer(input) => { close(); }
@@ -76,7 +76,7 @@ theorem increment_is_positive_step() {
                 ) => {
                     intro() {
                         have 0 < result by {
-                            close() using { 0 <= input; input < result; };
+                            deduce(0 <= input, input < result);
                         }
                         close();
                     }

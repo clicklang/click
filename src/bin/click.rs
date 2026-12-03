@@ -2322,7 +2322,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         let source = r#"theorem arithmetic_tool_parity(n: int32) {
     requires n <= 10;
     ensures n <= 10 by {
-        close() using { n <= 10; }
+        deduce(n <= 10);
     }
 }
 "#;
@@ -2341,7 +2341,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         .expect("click expand should emit the ordinary arithmetic proof");
         let expanded = fs::read_to_string(&expanded_path).unwrap();
         assert!(expanded.contains("close();"), "{expanded}");
-        assert!(!expanded.contains("close() using"), "{expanded}");
+        assert!(!expanded.contains("deduce"), "{expanded}");
 
         entry(["verify".to_string(), expanded_path.display().to_string()])
             .expect("click verify should recheck the expanded certificate");

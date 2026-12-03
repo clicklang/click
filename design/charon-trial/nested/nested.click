@@ -23,10 +23,10 @@ fn nested(bytes: &[u8]) -> usize {
                 have to_integer(8u64 - iter.v.len()) + 4 <= 8;
                 have to_integer(8u64 - iter.v.len()) + 4 <= 18446744073709551615;
                 apply(integer::uint64_add_to_integer(8u64 - iter.v.len(), 4u64));
-                have to_integer((8u64 - iter.v.len()) + 4u64) <= 8 by close() using {
-                    to_integer((8u64 - iter.v.len()) + 4u64) == to_integer(8u64 - iter.v.len()) + 4;
-                    to_integer(8u64 - iter.v.len()) + 4 <= 8;
-                };
+                have to_integer((8u64 - iter.v.len()) + 4u64) <= 8 by deduce(
+                    to_integer((8u64 - iter.v.len()) + 4u64) == to_integer(8u64 - iter.v.len()) + 4,
+                    to_integer(8u64 - iter.v.len()) + 4 <= 8
+                );
                 have to_integer(8u64 - iter.v.len()) < 8;
                 have (bytes.as_ptr() + (8u64 - iter.v.len())) + 4u64 == bytes.as_ptr() + ((8u64 - iter.v.len()) + 4u64);
                 mark taken;
@@ -65,14 +65,14 @@ fn nested(bytes: &[u8]) -> usize {
                             have 2u64 <= at(took, iter.v.len());
                             have to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2;
                             have to_integer(at(took, iter.v.len())) <= 4;
-                            have to_integer(iter.v.len()) <= 4 by close() using {
-                                to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2;
-                                to_integer(at(took, iter.v.len())) <= 4;
-                            };
-                            have iter.v.len() <= 4u64 by close() using { to_integer(iter.v.len()) <= 4; };
-                            have iter.v.len() < at(took, iter.v.len()) by close() using {
-                                to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2;
-                            };
+                            have to_integer(iter.v.len()) <= 4 by deduce(
+                                to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2,
+                                to_integer(at(took, iter.v.len())) <= 4
+                            );
+                            have iter.v.len() <= 4u64 by deduce(to_integer(iter.v.len()) <= 4);
+                            have iter.v.len() < at(took, iter.v.len()) by deduce(
+                                to_integer(iter.v.len()) == to_integer(at(took, iter.v.len())) - 2
+                            );
                             have ((4u64 - loop(0).iter.v.len()) + (4u64 - at(took, iter.v.len()))) + 2u64 == (4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len());
                             have iter.v.as_ptr() == bytes.as_ptr() + ((4u64 - loop(0).iter.v.len()) + (4u64 - iter.v.len()));
                         } else {
@@ -83,14 +83,14 @@ fn nested(bytes: &[u8]) -> usize {
                 step_until(loop(0).back_edge);
                 have to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4;
                 have to_integer(at(taken, iter.v.len())) <= 8;
-                have to_integer(iter.v.len()) <= 8 by close() using {
-                    to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4;
-                    to_integer(at(taken, iter.v.len())) <= 8;
-                };
-                have iter.v.len() <= 8u64 by close() using { to_integer(iter.v.len()) <= 8; };
-                have iter.v.len() < at(taken, iter.v.len()) by close() using {
-                    to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4;
-                };
+                have to_integer(iter.v.len()) <= 8 by deduce(
+                    to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4,
+                    to_integer(at(taken, iter.v.len())) <= 8
+                );
+                have iter.v.len() <= 8u64 by deduce(to_integer(iter.v.len()) <= 8);
+                have iter.v.len() < at(taken, iter.v.len()) by deduce(
+                    to_integer(iter.v.len()) == to_integer(at(taken, iter.v.len())) - 4
+                );
                 have (8u64 - at(taken, iter.v.len())) + 4u64 == 8u64 - iter.v.len();
                 have iter.v.as_ptr() == bytes.as_ptr() + (8u64 - iter.v.len());
             } else {

@@ -7,11 +7,11 @@
 theorem over_rounded(x: Integer) {
     requires 2 * x <= 5;
     ensures x <= 1 by {
-        close() using { 2 * x <= 5; };
+        deduce(2 * x <= 5);
     }
 }
 ```
 
 ```expect
-fail: `close() using`
+fail: `deduce`
 ```

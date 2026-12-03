@@ -16,11 +16,11 @@ float* identity(float* p) {
 } by {
     step();
     have result == (p as (uint8 *) as (float *)) by {
-        close() using {};
+        deduce();
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

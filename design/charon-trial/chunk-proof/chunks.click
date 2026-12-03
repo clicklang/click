@@ -38,10 +38,10 @@ fn cover(bytes: &[u8]) -> usize {
                     apply(click::integer::uint64_subtract_to_integer(at(head, iter.v.len()), 4u64));
                     have to_integer(iter.v.len()) == to_integer(at(head, iter.v.len()) - 4u64);
                     have to_integer(iter.v.len()) < to_integer(at(head, iter.v.len())) by {
-                        close() using {
-                            to_integer(iter.v.len()) == to_integer(at(head, iter.v.len()) - 4u64);
-                            to_integer(at(head, iter.v.len()) - 4u64) == to_integer(at(head, iter.v.len())) - to_integer(4u64);
-                        };
+                        deduce(
+                            to_integer(iter.v.len()) == to_integer(at(head, iter.v.len()) - 4u64),
+                            to_integer(at(head, iter.v.len()) - 4u64) == to_integer(at(head, iter.v.len())) - to_integer(4u64)
+                        );
                     }
                     close();
                 }

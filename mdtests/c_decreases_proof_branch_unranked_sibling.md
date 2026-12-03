@@ -27,7 +27,7 @@ int32 f(int32 n) {
         close();
     } else {
         have n > 0 by close();
-        have n >= 0 by { close() using { n > 0; }; }
+        have n >= 0 by { deduce(n > 0); }
         loop {
             invariant n >= 0;
         }

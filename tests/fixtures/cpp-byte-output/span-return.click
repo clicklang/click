@@ -20,14 +20,14 @@ std::span<std::byte> probe(std::span<int> span) {
     step_until(function.exit);
     // Carry each result field across the copied argument and parameter retirements.
     have separate(region(3).footprint, memory(at(call(0).exit, call(0).result)[0..8])) by {
-        close() using { separate(memory(at(call(0).exit, call(0).result)[0..8]), memory(at(region(0).exit, region(0).result)[0..16])); };
+        deduce(separate(memory(at(call(0).exit, call(0).result)[0..8]), memory(at(region(0).exit, region(0).result)[0..16])));
     }
     have at(region(3).exit, load<uint8*>(call(0).result)) ==
          at(region(3).entry, load<uint8*>(call(0).result)) by {
         preserve(memory(at(call(0).exit, call(0).result)[0..8]), region(3));
     }
     have separate(region(4).footprint, memory(at(call(0).exit, call(0).result)[0..8])) by {
-        close() using { separate(memory(at(call(0).exit, call(0).result)[0..8]), memory(at(before_return, span)[0])); };
+        deduce(separate(memory(at(call(0).exit, call(0).result)[0..8]), memory(at(before_return, span)[0])));
     }
     have std_span_data(result) == at(region(4).entry, load<uint8*>(call(0).result)) by {
         preserve(memory(at(call(0).exit, call(0).result)[0..8]), region(4));
@@ -37,14 +37,14 @@ std::span<std::byte> probe(std::span<int> span) {
         close();
     }
     have separate(region(3).footprint, memory(at(call(0).exit, call(0).result)[8..16])) by {
-        close() using { separate(memory(at(call(0).exit, call(0).result)[8..16]), memory(at(region(0).exit, region(0).result)[0..16])); };
+        deduce(separate(memory(at(call(0).exit, call(0).result)[8..16]), memory(at(region(0).exit, region(0).result)[0..16])));
     }
     have at(region(3).exit, load<uint64>(byte_offset(call(0).result, 8))) ==
          at(region(3).entry, load<uint64>(byte_offset(call(0).result, 8))) by {
         preserve(memory(at(call(0).exit, call(0).result)[8..16]), region(3));
     }
     have separate(region(4).footprint, memory(at(call(0).exit, call(0).result)[8..16])) by {
-        close() using { separate(memory(at(call(0).exit, call(0).result)[8..16]), memory(at(before_return, span)[0])); };
+        deduce(separate(memory(at(call(0).exit, call(0).result)[8..16]), memory(at(before_return, span)[0])));
     }
     have std_span_size(result) == at(region(4).entry, load<uint64>(byte_offset(call(0).result, 8))) by {
         preserve(memory(at(call(0).exit, call(0).result)[8..16]), region(4));
