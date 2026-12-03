@@ -137,7 +137,7 @@ If a documented rule already covers the link and refuses it, use
 ### One-step preservation must be fast
 
 Write `preserve(B, region);` under a read-equality goal.
-It establishes the after-to-before read equality. The execution-produced
+It proves equality between the entry and exit reads in either order. The execution-produced
 footprint includes writes, call effects and allocation release. Establish its
 separation with explicitly supplied evidence. When a checked call publishes
 `contains(R, region.footprint)`, select it with `close()` and apply the
