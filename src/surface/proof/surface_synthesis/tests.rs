@@ -12840,6 +12840,69 @@ fn a_string_slice_raises_with_its_own_operations() {
 /// left the pointer to a fallback that counts 4-byte words: an `i64`
 /// element raised as `xs.as_ptr() + 2`, and a `u8` or `i16` one not at all.
 #[test]
+fn store_index_disequality_raises_the_selected_read_with_its_word_cast() {
+    use crate::kernel::{KernelTerm, KernelTermExport, StoredMachineTerm, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    for (format, pointer_type) in [
+        (MachineIntegerType::Int32, ProgramType::Int32Pointer),
+        (MachineIntegerType::UInt64, ProgramType::UInt64Pointer),
+    ] {
+        let pointer = ProgramValue::typed_pointer(cell.clone(), pointer_type);
+        let entry = ExecutionState::new()
+            .with_local("p", pointer)
+            .begin_function_entry_memory();
+        let first = local_read_test_store(&entry, &cell, format.program_type(), 7);
+        let current = local_read_test_store(&first, &cell, format.program_type(), 9);
+        let mark = ProgramPointSelector::Mark("before_write".into());
+        let mut points = RecordedStates::new();
+        points.insert(mark, first.clone());
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let older = StoredMachineTerm::read_at(&first, &cell, format);
+        let newer = StoredMachineTerm::read_at(&current, &cell, format);
+        let one = KernelTerm::written_machine_literal(format, 1);
+        let left = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Subtract,
+            [older.root().unwrap().clone(), one],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let raised = synthesize_store_index_disequality(
+            MachineOperandView::Shared(&left),
+            newer.operand_view(),
+            format,
+            ParameterBinding::default(),
+            &current,
+            &BTreeMap::new(),
+        )
+        .expect("the selected indices have a Surface spelling");
+        let SyntaxProposition::Comparison {
+            left: SyntaxTerm::CUnary { .. },
+            operator: ComparisonOperator::NotEqual,
+            ..
+        } = &raised
+        else {
+            panic!("the arithmetic index needs its machine cast");
+        };
+        let text = crate::surface::diagnostics::describe_click_proposition(&raised);
+        assert!(text.contains("before_write"), "{text}");
+        assert!(
+            text.contains(if format == MachineIntegerType::Int32 {
+                "as int32"
+            } else {
+                "as uint64"
+            }),
+            "{text}"
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!left.has_cached_machine_leaf());
+        assert!(!older.root().unwrap().has_cached_machine_leaf());
+        assert!(!newer.root().unwrap().has_cached_machine_leaf());
+    }
+}
+
+#[test]
 fn a_pointer_into_a_slice_parameter_steps_by_its_element() {
     use crate::kernel::SliceElement;
     for (element, thin, width) in [

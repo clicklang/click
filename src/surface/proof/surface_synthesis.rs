@@ -1468,24 +1468,23 @@ fn synthesize_local_array_element_address(
 /// pointer disequality's two element addresses differ by), spelled as a
 /// comparison of the index words: `((m - 1) as int32) != 0` for `int32`
 /// indices, `((n - 1u64) as uint64) != 0u64` or `j != 0u64` for `uint64`
-/// ones. Each word is spelled as [`synthesize_surface_bitvector`] spells it;
+/// ones. Each word keeps its written producer;
 /// a word that spells as arithmetic is converted to its format with `as`,
 /// since Click arithmetic on C operands is Integer arithmetic and the store
 /// compares the wrapped word. The caller states it for the kernel comparison
 /// it built from the same two words; the requirement's round trip checks the
 /// lowering.
 pub(in crate::surface) fn synthesize_store_index_disequality(
-    store_index: &OldMachineTerm,
-    cell_index: &OldMachineTerm,
+    store_index: MachineOperandView<'_>,
+    cell_index: MachineOperandView<'_>,
     format: MachineIntegerType,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     let _scope = SurfaceSynthesisScope::enter();
-    let word = |term: &OldMachineTerm| {
-        let expression =
-            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?;
+    let word = |operand| {
+        let expression = raise_written_word(operand, parameter_binding, state, bound_variables)?;
         let ctype = match format {
             MachineIntegerType::Int32 => ProgramType::Int32,
             MachineIntegerType::Int64 => ProgramType::Int64,
