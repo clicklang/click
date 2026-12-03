@@ -10692,9 +10692,10 @@ mod tests {
     fn cached_typed_read_retains_exact_definition_without_admitting_facts() {
         let context = PureFactContext::new();
         let address = Address::symbolic(Variable(92_310));
-        let retained_state = intern_memory(SymbolicMemory::new());
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let site = state.program_point();
         let load = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&retained_state),
+            site.clone(),
             address.clone(),
             crate::kernel::LoadKind::Int32,
         );
@@ -10702,7 +10703,7 @@ mod tests {
         let mut facts = crate::kernel::ExecutionFacts::new();
         let source = test_load_source(0);
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-            &retained_state,
+            state.memory(),
             &address,
             &ProgramValue::Int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
@@ -10710,14 +10711,14 @@ mod tests {
             &context,
             Some(&source),
             LoadPurpose::Program,
-            &crate::kernel::ProgramPoint::starting_at(&retained_state),
+            &site,
         )
         .expect("cached typed pointer") else {
             panic!("expected pointer");
         };
         // The cached read is named by its exact definition, without any
         // producer fact being admitted first.
-        let application = Address::loaded_value(&retained_state, &address);
+        let application = Address::loaded_value_at(&site, &address);
         assert_eq!(value.address(), &application);
         assert!(
             facts.is_empty(),
@@ -10733,22 +10734,26 @@ mod tests {
         let sibling = PureFactContext::new();
         assert!(sibling.pointers_known_equal(value.address(), &application));
         assert!(sibling.pure_facts().is_empty());
-        let declared =
-            intern_memory(SymbolicMemory::new().with_block(AddressBase::from("global:other"), 8));
-        assert!(
-            context
-                .pointers_known_equal(value.address(), &Address::loaded_value(&declared, &address))
+        let declared = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .with_block(AddressBase::from("global:other"), 8),
         );
-        let later = intern_memory(
+        assert!(context.pointers_known_equal(
+            value.address(),
+            &Address::loaded_value_at(&declared.program_point(), &address)
+        ));
+        let later = declared.clone().with_memory(
             declared
                 .memory()
                 .clone()
                 .store(address.offset_by_bytes(4), crate::kernel::uint8(1u32)),
         );
-        assert!(
-            !context
-                .pointers_known_equal(value.address(), &Address::loaded_value(&later, &address))
-        );
+        assert!(!context.pointers_known_equal(
+            value.address(),
+            &Address::loaded_value_at(&later.program_point(), &address)
+        ));
     }
 
     #[test]
