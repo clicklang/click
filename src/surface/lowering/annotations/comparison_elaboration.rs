@@ -2808,8 +2808,8 @@ impl Elaborator<'_> {
                 }),
             };
         }
-        // A cast of a native operand; lowering refuses a byte view of an
-        // operand that is no scalar object pointer.
+        // A cast of a native operand, unless lowering refuses it as a byte
+        // view of an operand that is no scalar object pointer.
         if let SyntaxTerm::CUnary {
             operand,
             lowered:
@@ -2820,22 +2820,17 @@ impl Elaborator<'_> {
                     ..
                 },
         } = &term
-            && let Some(native) = self.native_operand(operand, typing)
-        {
-            if self.refuses_byte_view_cast(
+            && !self.refuses_byte_view_cast(
                 operand,
                 *target_type,
                 pointee_struct,
                 *integer_mode,
                 typing,
-            ) {
-                return SurfaceTerm::Refused {
-                    message: "native byte-view cast expects a scalar object pointer operand"
-                        .to_string(),
-                };
-            }
+            )
+            && let Some(operand) = self.native_operand(operand, typing)
+        {
             return SurfaceTerm::Cast {
-                operand: Box::new(native),
+                operand: Box::new(operand),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
             };
