@@ -101,7 +101,7 @@ mod tests {
         let report = error.concise_report();
         assert!(report.starts_with("internal error:"), "{report}");
         assert!(report.contains("this is a Click defect"), "{report}");
-        assert!(report.contains("planned step: known"), "{report}");
+        assert!(report.contains("planned step: close();"), "{report}");
     }
 
     #[test]

@@ -641,6 +641,7 @@ fn wide_arithmetic_unavailable_premise_returns_one_diagnostic() {
 /// tail's Integer algebra plans an `apply` whose operand raises a byte read
 /// as a raw load, which does not lower back with its definedness in scope.
 #[test]
+#[ignore = "nightly: 0.7s in the gate; planned_steps unit tests cover the classification"]
 fn a_refused_planned_step_is_an_internal_error_naming_the_step() {
     let source = r#"
 import click::integer;
