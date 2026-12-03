@@ -1,5 +1,6 @@
 // Scaling tests of `src/kernel/eval/statements/unsigned_switch_tests.rs`:
 // dispatch costs explicit cases, independently of unrelated and alias facts.
+// Preparing a case guard leaves the selector and its match arms unexported at every depth.
 
 #[test]
 fn unsigned_switch_dispatch_does_not_scan_unrelated_or_alias_facts() {
@@ -76,4 +77,100 @@ fn unsigned_switch_dispatch_work_tracks_explicit_cases() {
                 .all(|(count, work)| *work <= base * *count as usize / 4 * 2),
         "{costs:?}"
     );
+}
+
+#[test]
+fn switch_match_reaches_case_comparison_without_export() {
+    use crate::kernel::{
+        KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport, MachineUnaryOp,
+    };
+
+    for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+        for depth in [1, 4, 16] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let ty = KernelType::Program(format.program_type());
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let mut body = KernelTerm::variable(ty.clone(), Variable(996_015));
+            for _ in 0..depth {
+                body = KernelTerm::machine_unary_shared(format, MachineUnaryOp::BitwiseNot, body);
+            }
+            let selector = KernelMatch::new(
+                ty,
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![],
+                        binding_names: BindingNames::default(),
+                    },
+                    body,
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let expression = ProgramExpression::value(ExecutionValue::Shared(selector.clone()));
+            let state = ExecutionState::new();
+            let assumptions = PureFactContext::new();
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            let selected = SwitchSelector::evaluate_paths(
+                &state,
+                &expression,
+                &assumptions,
+                &mut ExecutionBudget::for_new_execution(),
+            )
+            .unwrap()
+            .next()
+            .unwrap();
+            let ExpressionOutcome::Value(Some(selected)) = selected.outcome else {
+                panic!("promoted selector")
+            };
+            let guard = selected.case_condition(u32::MAX);
+            let (actual_format, CompareRelation::Equal, operands) =
+                guard.producer_view().comparison().unwrap()
+            else {
+                panic!("case equality")
+            };
+            assert_eq!(actual_format, format);
+            assert!(matches!(operands[0], MachineOperandView::Shared(root) if root == &selector));
+            assert_eq!(operands[1].written_word32(), Some(u32::MAX));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+
+            let statement = crate::kernel::program_switch(
+                expression,
+                vec![returning_case(Some(u32::MAX), 1), returning_case(None, 0)],
+            );
+            let paths = execute_execution_statement_paths(
+                &state,
+                &statement,
+                &assumptions,
+                ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+                &mut ExecutionBudget::for_new_execution(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 2);
+            let mut outcomes = Vec::new();
+            for path in paths {
+                let truth = path
+                    .facts
+                    .iter()
+                    .find_map(|fact| {
+                        let Proposition::ConditionIs(condition, truth) = fact.proposition() else {
+                            return None;
+                        };
+                        (guard.root() == condition.root()).then_some(*truth)
+                    })
+                    .expect("the case guard on both paths");
+                assert!(
+                    matches!(path.outcome, StatementOutcome::Return { value, .. }
+                    if value.matches_native(&int32(u32::from(truth))))
+                );
+                outcomes.push(truth);
+            }
+            outcomes.sort_unstable();
+            assert_eq!(outcomes, [false, true]);
+        }
+    }
 }

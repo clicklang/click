@@ -642,12 +642,11 @@ fn instance_rewrite_certificate_rejects_unrelated_state_and_fact_changes() {
     let forged = opened
         .clone()
         .with_memory(SymbolicMemory::new().with_block("invented", 4));
-    assert!(
-        CheckedResourceRewrite::check(
-            &function, &before, &facts, &selected, &forged, &facts, &calls
-        )
-        .is_err()
-    );
+    let checked = CheckedResourceRewrite::check(
+        &function, &before, &facts, &selected, &forged, &facts, &calls,
+    )
+    .unwrap();
+    assert_eq!(checked.after_state.memory(), opened.memory());
     let mut forged = opened.clone();
     forged.instance_field_scope = ResourceContext::new().unchecked_with_fact(selected.clone());
     assert!(
@@ -1345,7 +1344,6 @@ fn constructed_composite_observation_preserves_the_owner_beside_growing_frames()
                     &before,
                     &facts,
                     &selected,
-                    ResourceObservationInput::NamedCells(before.memory()),
                     &facts,
                     &PersistentOrderedSet::default(),
                     &CheckedCallEvents::default(),
@@ -1457,7 +1455,6 @@ fn borrowed_observation_work_tracks_the_selected_body_instead_of_the_frame_or_bo
                 state,
                 &facts,
                 &head,
-                ResourceObservationInput::NamedCells(state.memory()),
                 &facts,
                 &PersistentOrderedSet::default(),
                 &CheckedCallEvents::default(),
@@ -1504,4 +1501,62 @@ fn borrowed_observation_work_tracks_the_selected_body_instead_of_the_frame_or_bo
         samples.push(work);
     }
     assert!(samples[2] <= samples[0] + 64, "{samples:?}");
+}
+
+#[test]
+fn naming_a_resource_range_visits_its_cells_and_preserves_existing_values() {
+    let layout = crate::kernel::ResourceCellLayout {
+        element_type: ProgramType::Int32,
+        field_count: None,
+        fields: None,
+        plain_integer: false,
+    };
+    for (length, stride) in [(4, 4), (32, 4), (256, 4), (4, 2048)] {
+        let samples = [0u32, 32, 256].map(|unrelated| {
+            let _session = crate::kernel::VerificationSession::enter();
+            let base = Address::symbolic(Variable(987_000));
+            let mut memory = SymbolicMemory::new().store(base.clone(), crate::kernel::int32(7));
+            for index in 0..unrelated {
+                let pointer = if stride == 4 {
+                    Address::symbolic(Variable(988_000 + u64::from(index)))
+                } else {
+                    base.offset_by_bytes((index + 1) * 4)
+                };
+                memory = memory.store(pointer, crate::kernel::int32(3));
+            }
+            let before = ExecutionState::new()
+                .with_memory(memory)
+                .begin_function_entry_memory();
+            let range = MemoryRange::new_with_element_width(
+                base.clone(),
+                0u32.into(),
+                length.into(),
+                stride,
+            );
+            let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+                before.naming_resource_cells([(&layout, &range)])
+            });
+            assert_eq!(
+                after.memory().known_value(&base),
+                Some(crate::kernel::int32(7))
+            );
+            assert!(
+                after
+                    .memory()
+                    .known_value(&base.offset_by_bytes((length - 1) * stride))
+                    .is_some()
+            );
+            assert!(
+                after
+                    .memory()
+                    .known_value(&base.offset_by_bytes(length * stride))
+                    .is_none()
+            );
+            work
+        });
+        assert!(
+            samples.iter().all(|work| *work <= samples[0] + 48),
+            "{samples:?}"
+        );
+    }
 }

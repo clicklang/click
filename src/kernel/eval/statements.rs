@@ -5835,6 +5835,75 @@ fn execution_statement_outcome_state_mut(
     }
 }
 
+struct SwitchSelector {
+    format: MachineIntegerType,
+    root: KernelTerm,
+}
+
+impl SwitchSelector {
+    fn evaluate_paths(
+        state: &ExecutionState,
+        expression: &ProgramExpression,
+        assumptions: &PureFactContext,
+        budget: &mut ExecutionBudget,
+    ) -> ExecutionResult<impl Iterator<Item = ExpressionPath<Option<Self>>> + use<>> {
+        Ok(
+            evaluate_expression_value_paths(state, expression, assumptions, budget)?
+                .into_iter()
+                .map(|path| path.map_value(Self::promote)),
+        )
+    }
+
+    /// C promotes narrower integers and Bool to int, and keeps unsigned int unsigned.
+    fn promote(value: ExecutionValue) -> Option<Self> {
+        use MachineIntegerType as T;
+        let format = match value.program_type() {
+            ProgramType::UInt32 => T::UInt32,
+            ProgramType::Int32
+            | ProgramType::Int8
+            | ProgramType::UInt8
+            | ProgramType::Int16
+            | ProgramType::UInt16
+            | ProgramType::Bool => T::Int32,
+            _ => return None,
+        };
+        let root = if let Some((source, operand)) = value.written_machine() {
+            let root = KernelTerm::retained_machine_operand(source, operand);
+            if source == format {
+                root
+            } else {
+                root.promote_narrow_to_int32(source)
+            }
+        } else if let Some(guard) = value.boolean() {
+            KernelTerm::boolean_cast(format, guard)
+        } else {
+            // A raw Bool or a pointer-derived integer can be supplied as a descriptor.
+            let native = value.native_payload().or_else(|| {
+                let PureFunctionArgument::Value(value) = value.shared()?.written_argument()? else {
+                    return None;
+                };
+                Some(value)
+            })?;
+            let word = promote_program_path_value(native.clone(), format)?;
+            KernelTerm::retained_native_machine_operand(format, &word)
+        };
+        Some(Self { format, root })
+    }
+
+    fn case_condition(&self, label: u32) -> StoredConditionTerm {
+        // A negative label keeps its 32-bit pattern under unsigned promotion.
+        let label = KernelTerm::written_machine_literal(self.format, u128::from(label));
+        StoredConditionTerm::machine_compare_views(
+            self.format,
+            CompareRelation::Equal,
+            [
+                MachineOperandView::Shared(&self.root),
+                MachineOperandView::Shared(&label),
+            ],
+        )
+    }
+}
+
 fn execute_program_switch_paths(
     state: &ExecutionState,
     expression: &ProgramExpression,
@@ -5852,34 +5921,17 @@ fn execute_program_switch_paths(
         collect_scope_declared_names(&case.body, &mut declared);
     }
     let mut paths = Vec::new();
-    for selector_path in evaluate_program_expression_paths(state, expression, assumptions, budget)?
-    {
+    for selector_path in SwitchSelector::evaluate_paths(state, expression, assumptions, budget)? {
         let ExpressionPath {
             outcome,
             facts,
             obligations,
         } = selector_path;
         match outcome {
-            ExpressionOutcome::Value(value) => {
-                // Integer promotion keeps unsigned int unsigned. Narrower
-                // integers and bool still promote to int on the supported ABI.
-                let selector_type = if value.program_type() == ProgramType::UInt32 {
-                    MachineIntegerType::UInt32
-                } else {
-                    MachineIntegerType::Int32
-                };
-                let Some(selector) = promote_program_path_value(value, selector_type) else {
-                    paths.push(StatementExecutionPath::new(
-                        StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
-                        facts,
-                        obligations,
-                    ));
-                    continue;
-                };
+            ExpressionOutcome::Value(Some(selector)) => {
                 paths.extend(execute_program_switch_dispatch_paths(
                     state,
                     &selector,
-                    selector_type,
                     cases,
                     0,
                     facts,
@@ -5890,6 +5942,11 @@ fn execute_program_switch_paths(
                     judgment,
                 )?);
             }
+            ExpressionOutcome::Value(None) => paths.push(StatementExecutionPath::new(
+                StatementOutcome::RuntimeError(RuntimeError::TypeMismatch),
+                facts,
+                obligations,
+            )),
             ExpressionOutcome::UndefinedBehavior(error) => paths.push(StatementExecutionPath::new(
                 StatementOutcome::UndefinedBehavior(error),
                 facts,
@@ -5907,8 +5964,7 @@ fn execute_program_switch_paths(
 
 fn execute_program_switch_dispatch_paths(
     state: &ExecutionState,
-    selector: &OldMachineTerm,
-    selector_type: MachineIntegerType,
+    selector: &SwitchSelector,
     cases: &[SwitchCase],
     case_index: usize,
     facts: ExecutionFacts,
@@ -5945,7 +6001,6 @@ fn execute_program_switch_dispatch_paths(
         return execute_program_switch_dispatch_paths(
             state,
             selector,
-            selector_type,
             cases,
             case_index + 1,
             facts,
@@ -5956,13 +6011,7 @@ fn execute_program_switch_dispatch_paths(
             judgment,
         );
     };
-    // A case label holds its 32-bit pattern after conversion to the promoted
-    // selector type, including -1 becoming UINT_MAX for an unsigned selector.
-    let condition = if selector_type == MachineIntegerType::UInt32 {
-        StoredConditionTerm::uint32_equal(selector.clone(), OldMachineTerm::uint32_constant(value))
-    } else {
-        StoredConditionTerm::int32_equal(selector.clone(), OldMachineTerm::constant(value))
-    };
+    let condition = selector.case_condition(value);
     let mut paths = Vec::new();
     for condition_path in
         condition_as_program_int32_paths(condition, facts, obligations, assumptions)
@@ -5991,7 +6040,6 @@ fn execute_program_switch_dispatch_paths(
             paths.extend(execute_program_switch_dispatch_paths(
                 state,
                 selector,
-                selector_type,
                 cases,
                 case_index + 1,
                 facts,

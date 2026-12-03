@@ -59,36 +59,7 @@ const QUARANTINED: &[(&str, &str)] = &[
         "authority_ordinary_exit_aggregate_parameter_pointee.md",
         "point-named reads: folding data_cell at exit cannot match the owned range through input.data",
     ),
-    (
-        "borrowed_instance_argument_reads_old_field.md",
-        UNFOLD_POINTER_READ,
-    ),
-    ("cpp_while_loop_deletes_a_list.md", UNFOLD_POINTER_READ),
-    (
-        "cpp_while_loop_that_leaks_a_node_is_refused.md",
-        UNFOLD_POINTER_READ,
-    ),
     ("do_while_rebinds_exit_resources.md", UNFOLD_POINTER_READ),
-    (
-        "loop_frees_a_node_then_reads_it_is_refused.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
-        "loop_frees_one_list_node_per_iteration.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
-        "loop_reads_a_node_freed_in_an_earlier_iteration_is_refused.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
-        "unfolded_range_partition_after_call.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
-        "unfolded_separation_retains_physical_range_identity.md",
-        UNFOLD_POINTER_READ,
-    ),
 ];
 
 /// Mdtests the ten-minute gate leaves to the nightly run

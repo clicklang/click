@@ -587,6 +587,7 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
         ));
         let checked = super::super::resources::unfold_composite_resource_for_proof(
             &resources,
+            None,
             resource,
             resource,
             parameters,

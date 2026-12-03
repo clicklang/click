@@ -6666,7 +6666,12 @@ pub(in crate::surface) fn composite_resource_definitions(
             .contains()
             .iter()
             .map(|resource| {
-                resource_clause_to_resource_spec_for_body(resource, &definition_parameters, None)
+                compile_resource_body_clause(
+                    resource,
+                    &definition_parameters,
+                    body,
+                    resource_environment,
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
         let recursive = body.contains().iter().any(|resource| {
@@ -6805,7 +6810,12 @@ pub(in crate::surface) fn composite_resource_definitions(
                     .contains()
                     .iter()
                     .map(|resource| {
-                        resource_clause_to_resource_spec_for_body(resource, &parameters, None)
+                        compile_resource_body_clause(
+                            resource,
+                            &parameters,
+                            arm.composite_body().unwrap(),
+                            resource_environment,
+                        )
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 let LoweredResourceBody {
@@ -7014,6 +7024,30 @@ fn resource_clause_to_resource_spec_with_parameters(
         crate::kernel::ResourceStateSource::Entry,
         None,
     )
+}
+
+fn compile_resource_body_clause(
+    resource: &ResourceClause,
+    parameters: &[crate::languages::interface::ImportedParameter],
+    body: &CompositeResourceBody,
+    environment: &ResourceEnvironment,
+) -> Result<ResourceSpec, ClickError> {
+    let mut spec = resource_clause_to_resource_spec_for_body(resource, parameters, None)?;
+    if let ResourceClause::OwnMemory(segment) | ResourceClause::ViewMemory(segment) = resource {
+        let mut layout = crate::surface::lowering::resource_cell_layout(
+            parameters,
+            segment,
+            body.names_plain_scalar_body_at_entry(),
+        );
+        if let ContractSegmentSurface::Object(name) = &segment.surface
+            && let Some(record) = environment.struct_layouts().get(name)
+            && record.symbolic_layout().is_none()
+        {
+            crate::surface::lowering::set_resource_record_layout(&mut layout, record);
+        }
+        spec.cell_layout = Some(std::sync::Arc::new(layout));
+    }
+    Ok(spec)
 }
 
 fn resource_clause_to_resource_spec_for_body(
