@@ -2283,7 +2283,7 @@ impl ProgramPoint {
 
     /// The same view identified by its memory, as an unselected point is.
     /// Reads through it still use the recorded path's cell versions.
-    pub(in crate::kernel) fn for_legacy_read(mut self) -> Self {
+    pub(crate) fn for_legacy_read(mut self) -> Self {
         self.read = ReadSelection::Legacy(LegacyPlace::OwnPath);
         self
     }

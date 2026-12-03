@@ -8125,25 +8125,12 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(RewrittenScalarRead::Value(value));
         }
-        // Re-project the producer at the new address, retaining its
-        // effect markers. A version selection for the symbolic
-        // intermediate address can forget an effect before a later
-        // substitution finishes instantiating that address.
-        let memory = if use_origin
-            && self.pointer_variable.is_none()
-            && self.pointer_exact.is_none()
-            && self.pointer_offset_exact.is_none()
-        {
-            crate::kernel::memory_history::canonical_projected_load_memory(&memory, &rewritten)
-        } else {
-            memory
-        };
-        Some(exact(
-            &ProgramPoint::viewing(&memory, &source_point),
-            &rewritten,
-            kind,
-            bytes,
-        ))
+        // The new cell is read at the producer's point, named as lowering
+        // names a read there: by the version the point's indexes select.
+        let point = source_point
+            .point_for_read(&rewritten, kind)
+            .unwrap_or_else(|| source_point.clone().for_exact_read());
+        Some(exact(&point, &rewritten, kind, bytes))
     }
 
     fn bits_with_match_reduction(
