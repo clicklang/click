@@ -690,6 +690,34 @@ mod tests {
     }
 
     #[test]
+    fn complement_normalization_selects_the_read_under_a_double_complement() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as T, MachineUnaryOp};
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = crate::kernel::ExecutionState::new();
+        let cell = Address::symbolic(Variable(985_686));
+        let read = StoredMachineTerm::read_at(&state, &cell, T::Int32)
+            .root()
+            .unwrap()
+            .clone();
+        let complement =
+            |value| KernelTerm::machine_unary_shared(T::Int32, MachineUnaryOp::BitwiseNot, value);
+        let single = complement(read.clone());
+        let literal = KernelTerm::written_machine_literal(T::UInt32, 0x8000_0000);
+        let exports = KernelTermExport::machine_export_count();
+        for (written, expected) in [
+            (single.clone(), single.clone()),
+            (complement(single), read.clone()),
+            (complement(literal), KernelTerm::int32_literal(0x7fff_ffff)),
+        ] {
+            let field = StoredMachineTerm::from_root(written).unwrap();
+            assert_eq!(normalize_stored_bitvector(&field).root(), Some(&expected));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_native_argument());
+        assert!(!read.has_cached_machine_leaf());
+    }
+
+    #[test]
     fn signed_division_normalization_keeps_the_selected_child_and_invalid_divisors() {
         use crate::kernel::{KernelTermExport, MachineBinaryOp as Op};
         let _session = crate::kernel::VerificationSession::enter();

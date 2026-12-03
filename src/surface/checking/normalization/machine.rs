@@ -81,6 +81,10 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
             | N::BoolCast { .. }
             | N::Fold(_)
             | N::MachineWordCall { .. }
+            | N::MachineUnary {
+                format: MachineIntegerType::Int32,
+                ..
+            }
             | N::MachineBinary {
                 format: MachineIntegerType::Int32,
                 operator: MachineBinaryOp::Divide
@@ -99,6 +103,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     enum Work<'a> {
         Visit(&'a KernelTerm),
         Selected(&'a KernelTerm, &'a KernelTerm),
+        Complement(&'a KernelTerm, &'a KernelTerm),
         Word32(&'a KernelTerm, MachineBinaryOp, &'a [KernelTerm; 2]),
         WordCall(&'a KernelTerm, &'a str, &'a [KernelTerm]),
         Both(&'a KernelTerm, &'a [KernelTerm; 3]),
@@ -121,6 +126,14 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 }
                 crate::instrumentation::record_deterministic_work(1);
                 let value = match term.node() {
+                    N::MachineUnary {
+                        format: MachineIntegerType::Int32,
+                        operand,
+                        ..
+                    } => {
+                        pending.extend([Work::Complement(term, operand), Work::Visit(operand)]);
+                        continue;
+                    }
                     N::MachineBinary {
                         format: MachineIntegerType::Int32,
                         operator:
@@ -197,6 +210,29 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     }
                 };
                 (term, value)
+            }
+            Work::Complement(term, operand) => {
+                let operand = &values[&operand.id()];
+                let value = match MachineOperandView::Shared(operand).written_literal_bits() {
+                    Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits))
+                        if let Ok(bits) = u32::try_from(bits) =>
+                    {
+                        KernelTerm::int32_literal(!bits)
+                    }
+                    _ => match operand.node() {
+                        N::MachineUnary {
+                            format: MachineIntegerType::Int32,
+                            operand: child,
+                            ..
+                        } => child.clone(),
+                        _ => KernelTerm::machine_unary_shared(
+                            MachineIntegerType::Int32,
+                            crate::kernel::MachineUnaryOp::BitwiseNot,
+                            operand.clone(),
+                        ),
+                    },
+                };
+                (term, value.with_machine_observation_type(format(term)))
             }
             Work::Word32(term, operator, [left, right]) => {
                 let (left, right) = (&values[&left.id()], &values[&right.id()]);
