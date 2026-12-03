@@ -9738,12 +9738,25 @@ fn evaluate_spec_slice_from_raw_parts_paths_in(
             ) else {
                 continue;
             };
-            let outcome = slice_from_raw_parts_outcome(
-                data_path.value.clone().into_native(),
-                count_path.value.into_native(),
-            );
-            paths.extend(spec_value_paths_in(
-                vec![ExpressionPath {
+            let outcome = if !budget.machine_result_production_disabled
+                && let Some(count) = count_path.value.shared()
+                && count.ty() == &KernelType::Program(ProgramType::UInt64)
+                && let Some(data) = data_path.value.shared_pointer()
+                && data.element_count_operand().is_none()
+                && SliceElement::of_thin_pointer_type(data.node().program_type).is_some()
+            {
+                ExpressionOutcome::Value(
+                    KernelTerm::shared_pointer_value(data.with_element_count(count.clone())).into(),
+                )
+            } else {
+                slice_from_raw_parts_outcome(
+                    data_path.value.clone().into_native(),
+                    count_path.value.into_native(),
+                )
+                .map_value(SpecValue::Native)
+            };
+            paths.extend(spec_execution_value_paths_in(
+                [ExpressionPath {
                     outcome,
                     facts,
                     obligations,

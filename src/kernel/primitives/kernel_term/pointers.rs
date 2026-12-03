@@ -278,8 +278,7 @@ impl SharedPointer {
 
     /// The wide pointer with this thin part and element count
     /// (`slice::from_raw_parts(p, n)` as a value).
-    #[allow(dead_code)] // Built by step 2b's front ends (`design/rust-slice-values.md`). The thin part keeps its
-    /// address, provenance, array object, type and qualifiers.
+    /// The thin part keeps its address, provenance, array object, type and qualifiers.
     pub(crate) fn with_element_count(&self, count: KernelTerm) -> Self {
         assert!(
             self.node().metadata.is_none(),
