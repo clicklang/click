@@ -31,25 +31,26 @@ Open item (a): delete the legacy memory-history walk.
 Execution history supplies point identities and records the effects between
 them; a read is named at a version point
 ([memory model](../docs/concepts/memory-model.md),
-[point-named reads](../design/point-named-reads.md)). The legacy route instead
-walks back from a memory state: `resource_tracker::last_same_version_point`
-and the entries beside it (`last_same`, `last_same_named_cell`,
-`cell_last_same_version_point`, `block_last_same_version_point` in
-`src/kernel/resource_tracker/mod.rs`). Its production callers are
-`cell_version_point` (`src/kernel/memory_history.rs`),
-`array_ref_argument_point` (`src/kernel/spec.rs`),
-`load_variable_for_cell_with_origin` (`src/kernel/eval/memory_loads.rs`),
-`select_comparison_identity` (`src/kernel/eval/memory_loads/scalar_reads.rs`)
-and `describe_unnamed_cell_addition` (`src/kernel/proof/execution.rs`), plus
-the `last_same` callers.
+[point-named reads](../design/point-named-reads.md)). Naming reads now goes
+through the touch index (`last_same`, `last_same_named_cell` and
+`last_same_version_point` in `src/kernel/resource_tracker/mod.rs` ask
+`ProgramPoint::unchanged_since`). The remaining legacy route is the cell walk
+`memory_dag_cell_source` (`src/kernel/resource_tracker/cell_source.rs`), which
+crosses only steps separate from the cell without facts. Its production
+callers are pointer and load equality checks in `src/kernel/memory_history.rs`
+(`checked_call_load_equality_evidence`, `checked_stored_origin_operand_equality`,
+`pointer_read_addresses_equal`, `bounded_recorded_cell_resolution`,
+`pointer_load_offset_proven_equal`,
+`explicit_atomic_equality_from_memory_derivations`).
 
 The walk is deleted, not kept as a fallback. Two defects motivate it:
 
 - **Quadratic naming.** For a cell no store wrote, the walk costs the stores
   into its block since the block's last version, so naming a fresh cell
-  after each of `n` stores costs quadratic total work.
-  `known_legacy_fresh_reads_through_a_loaded_pointer_cost_the_same_at_every_position`
-  (`step_shape_scaling_tests.rs`) is a step shape that still reaches it.
+  after each of `n` stores costs quadratic total work. The fresh-read step
+  shapes, including reads through a loaded pointer, no longer reach it
+  (`fresh_reads_after_same_object_stores_cost_the_same_at_every_position`,
+  `step_shape_scaling_tests.rs`).
 - **Mixed read naming.** A slice must move every producer of a read kind
   together, or a cell gets a point-named term and a memory-named term (see
   the Soundness paragraph). `crate::kernel::mixed_read_names::capture`
@@ -58,11 +59,10 @@ The walk is deleted, not kept as a fallback. Two defects motivate it:
   `every_mdtest_reports_its_mixed_read_names`
   (`src/surface/tests/execution_tests.rs`) lists them over the mdtests.
 
-`click audit legacy-walk` (`src/bin/click-audit/lowering.rs`, counting
-through `kernel::resource_tracker::legacy_walk_audit`) counts the queries that
-still reach the walk by calling site, resource and storage class; migrate
-routes in order of that count, and run the mixed-read audit before and after
-each slice.
+The memory-keyed naming walk (`cell_last_same_version_point`,
+`block_last_same_version_point`) and its `click audit legacy-walk` counter
+are deleted: naming reads at points left them no callers. Run the mixed-read
+audit before and after each remaining slice.
 
 Remaining slices, in recorded order (drop a step when it lands):
 
@@ -101,17 +101,15 @@ diagnostic comparisons in tests; production selection stays indexed. Keep the
 and their expansion/replay controls passing, and keep negative fixtures
 reaching their intended refusals rather than prerequisite failures.
 
-**Intended regression.** The loaded-pointer step shape above flips: per-read
-work stays within `O(log n)` of the history, so `n` fresh reads stay near
-`n log n`, and the shape no longer reaches the walk.
+**Regression.** The loaded-pointer step shape is one of the fresh-read
+shapes that must not drift with the history before it.
 
 **Violated invariant.** A read is named by its version point alone; checking
 does not scan execution history, and every producer of a read kind names it
 the same way.
 
-**Acceptance.** `last_same_version_point` and its sibling entries are
-deleted; `click audit legacy-walk` has nothing to count and is removed with
-the walk; `every_mdtest_reports_its_mixed_read_names` reports no cells;
+**Acceptance.** The memory-keyed naming walk and `click audit legacy-walk`
+are deleted (done); `every_mdtest_reports_its_mixed_read_names` reports no cells;
 ordinary fixtures and expansion/replay with implicit solving disabled pass
 without changing C or weakening contracts.
 
