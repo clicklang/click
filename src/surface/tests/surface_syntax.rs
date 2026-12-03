@@ -1121,7 +1121,7 @@ fn parses_and_prints_pure_induction_tactics() {
                 apply(smaller(0));
                 if true {
                     let smaller = induct(xs);
-                    have true by apply(smaller(xs));
+                    have true by apply(((smaller(xs))));
                 } else {
                     apply(smaller(1));
                 }

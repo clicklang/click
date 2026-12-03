@@ -9529,7 +9529,7 @@ impl Parser {
         start
     }
 
-    fn parse_grouped_resource_argument<T>(
+    fn parse_grouped_argument<T>(
         &mut self,
         parse: impl FnOnce(&mut Self) -> Result<T, ClickError>,
     ) -> Result<T, ClickError> {
@@ -9557,6 +9557,32 @@ impl Parser {
         false
     }
 
+    fn parse_apply_target(&mut self) -> Result<ProofTactic, ClickError> {
+        // A whole call names a proof callable. A call inside a larger expression
+        // belongs to the proposition, as in `apply(p(x) implies q(x))`.
+        if let Some(name) = self.peek_ident()
+            && !matches!(name, "at" | "old" | "exact" | "forall" | "exists")
+            && self.peek_next() == Some(&Token::LParen)
+            && self.matching_parentheses[self.position + 1]
+                .is_some_and(|end| self.tokens.get(end + 1) == Some(&Token::RParen))
+        {
+            if self.names.contains(NameKind::InductionHypothesis, name) {
+                let hypothesis = self.expect_ident("induction hypothesis")?;
+                let arguments = self.parse_call_argument_list()?;
+                return Ok(ProofTactic::ApplyInduction {
+                    hypothesis,
+                    arguments,
+                });
+            }
+            let (name, arguments) = self.parse_call_arguments("theorem name")?;
+            return Ok(ProofTactic::ApplyTheorem(TheoremApplication {
+                name,
+                arguments,
+            }));
+        }
+        self.parse_proposition().map(ProofTactic::ApplyFact)
+    }
+
     fn parse_unfold_target(&mut self) -> Result<ProofTactic, ClickError> {
         // Ownership selectors and counted resource clauses have their own grammar.
         let start = self.position;
@@ -9582,12 +9608,11 @@ impl Parser {
         }
         self.position = start;
         if indexed {
-            let target = self.parse_grouped_resource_argument(Self::parse_iterated_target)?;
+            let target = self.parse_grouped_argument(Self::parse_iterated_target)?;
             return Ok(ProofTactic::Iterated(IteratedTactic::Unfold(target)));
         }
         if owned {
-            let resource =
-                self.parse_grouped_resource_argument(Self::parse_owned_resource_target)?;
+            let resource = self.parse_grouped_argument(Self::parse_owned_resource_target)?;
             return Ok(ProofTactic::UnfoldResource(resource));
         }
         Ok(match self.parse_proposition_or_call()? {
@@ -11488,7 +11513,7 @@ impl Parser {
             };
             self.position += 1;
             self.expect(Token::LParen)?;
-            let target = self.parse_grouped_resource_argument(Self::parse_owned_resource_target)?;
+            let target = self.parse_grouped_argument(Self::parse_owned_resource_target)?;
             self.expect(Token::RParen)?;
             let target = self.hidden_binder(&target).unwrap_or(target);
             self.expect(Token::Semicolon)?;
@@ -12469,56 +12494,23 @@ impl Parser {
             }
             "apply" => {
                 self.expect(Token::LParen)?;
-                // Resolve local callable bindings before global theorem names.
-                // Other propositions, including named facts, are implications.
-                let start = self.position;
-                let local = self.peek_ident().is_some_and(|name| {
-                    self.names.contains(NameKind::InductionHypothesis, name)
-                });
-                let application = if self.peek_ident().is_some()
-                    && self.peek_next() == Some(&Token::LParen)
-                    && !matches!(
-                        self.peek_ident(),
-                        Some("at" | "old" | "exact" | "forall" | "exists")
-                    )
-                {
-                    let call = if local {
-                        let hypothesis = self.expect_ident("induction hypothesis")?;
-                        (hypothesis, self.parse_call_argument_list()?)
-                    } else {
-                        self.parse_call_arguments("theorem name")?
-                    };
-                    if self.peek() == Some(&Token::RParen) {
-                        Some(call)
-                    } else {
-                        self.position = start;
-                        None
-                    }
-                } else {
-                    None
-                };
-                let Some((name, arguments)) = application else {
-                    let fact = self.parse_proposition()?;
-                    self.expect(Token::RParen)?;
+                let target = self.parse_grouped_argument(Self::parse_apply_target)?;
+                self.expect(Token::RParen)?;
+                if let ProofTactic::ApplyFact(_) = target {
                     if self.peek_ident() == Some("using") {
                         return Err(self.error(
                             "implication application takes no `using` list; write `apply(fact)`",
                         ));
                     }
                     self.skip_redundant_semicolon();
-                    return Ok(ProofTactic::ApplyFact(fact));
-                };
-                self.expect(Token::RParen)?;
+                    return Ok(target);
+                }
                 if self.peek_ident() == Some("using") {
                     return Err(self.error(
                         "application takes no `using` list; write `apply(name(args))`",
                     ));
                 }
-                if local {
-                    ProofTactic::ApplyInduction { hypothesis: name, arguments }
-                } else {
-                    ProofTactic::ApplyTheorem(TheoremApplication { name, arguments })
-                }
+                target
             }
             "observe" => {
                 self.expect(Token::LParen)?;
@@ -20526,6 +20518,29 @@ mod tactic_classification_tests {
             error.message().contains("unknown tactic `transport`"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn grouping_an_apply_target_preserves_its_role() {
+        for argument in [
+            "lemma(x)",
+            "separate(x, y)",
+            "h",
+            "p(x) implies q(x)",
+            "(p(x)) implies q(x)",
+        ] {
+            let parse = |target| {
+                Parser::new(&format!("apply({target});"))
+                    .unwrap()
+                    .parse_proof_tactic()
+                    .unwrap()
+            };
+            assert_eq!(
+                parse(format!("(({argument}))")),
+                parse(argument.to_owned()),
+                "{argument}"
+            );
+        }
     }
 
     #[test]
