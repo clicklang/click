@@ -1285,30 +1285,26 @@ mod tests {
     #[test]
     fn raw_comparison_normalization_keeps_both_selected_read_points_cold() {
         use crate::kernel::{
-            ExecutionState, KernelMemoryRead, KernelTermExport, LoadKind, ProgramValue,
+            ExecutionState, KernelTermExport, LoadKind, ProgramPoint, ProgramValue, SymbolicMemory,
             VerificationSession,
         };
         let _session = VerificationSession::enter();
         let format = MachineIntegerType::Int32;
         let cell = Address::symbolic(Variable(982831));
-        let state = ExecutionState::new();
+        let state = ExecutionState::at_point(&ProgramPoint::starting_at(&SymbolicMemory::new()));
         let next = state.clone().with_memory(state.memory().clone().store(
             cell.clone(),
             ProgramValue::Int32(OldMachineTerm::constant(3)),
         ));
-        let points = [
-            state.program_point().for_exact_read(),
-            next.program_point().for_exact_read(),
-        ];
-        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
-        let reads = points.each_ref().map(|point| {
-            KernelMemoryRead::at(point.clone(), &cell).scalar_operand(format, LoadKind::Int32)
-        });
+        let states = [&state, &next];
+        let points = states.map(|state| state.program_point().id().expect("recorded test point"));
+        assert_ne!(points[0], points[1]);
+        let reads = states.map(|state| StoredMachineTerm::read_at(state, &cell, format));
         for (right, expected) in [(0, Some(true)), (1, None)] {
             let condition = KernelTerm::boolean_comparison_raw(
                 format,
                 CompareRelation::Equal,
-                [reads[0].clone(), reads[right].clone()],
+                [0, right].map(|i| reads[i].root().unwrap().clone()),
             );
             let field = StoredConditionTerm::from_root(condition.clone()).unwrap();
             let exports = KernelTermExport::machine_export_count();
@@ -1318,10 +1314,10 @@ mod tests {
             let (_, _, operands) = field.producer_view().comparison().unwrap();
             for (operand, i) in operands.into_iter().zip([0, right]) {
                 let (point, address, kind) = operand.written_read_parts().unwrap();
-                assert_eq!(point.read_version_id(), points[i].read_version_id());
+                assert_eq!(point.read_version_id(), Some(points[i]));
                 assert_eq!(address, &cell);
                 assert_eq!(kind, LoadKind::Int32);
-                assert!(!reads[i].has_cached_machine_leaf());
+                assert!(!reads[i].root().unwrap().has_cached_machine_leaf());
             }
         }
     }
