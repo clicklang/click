@@ -65,6 +65,14 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             }]);
         }
         ProgramExpression::TypedLoad {
+            pointer,
+            value_type,
+            ..
+        } if let Some(element_type) = value_type.array_element_type() => {
+            budget.consume_expression_step()?;
+            return inline_array_address_paths(state, pointer, element_type, assumptions, budget);
+        }
+        ProgramExpression::TypedLoad {
             value_type:
                 ProgramType::Bool
                 | ProgramType::Int32
@@ -437,6 +445,43 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         assumptions,
         budget,
     )
+}
+
+/// Inline array fields decay to a pointer to their first element in an
+/// expression context. Retag the address without rebuilding its producer.
+pub(super) fn inline_array_address_paths(
+    state: &ExecutionState,
+    pointer: &ProgramExpression,
+    element_type: ProgramType,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
+    let pointer_type = ProgramType::pointer_to(element_type)
+        .expect("supported array field has an element pointer type");
+    let mut paths = evaluate_expression_value_paths(state, pointer, assumptions, budget)?;
+    for path in &mut paths {
+        if let ExpressionOutcome::Value(value) = &mut path.outcome
+            && value.program_type().is_pointer()
+        {
+            *value = if let Some(KernelTermNode::PointerRead {
+                value: pointer,
+                point,
+                address,
+            }) = value.shared().map(KernelTerm::node)
+            {
+                KernelTerm::shared_pointer_read(
+                    pointer.with_binding_type(pointer_type),
+                    point.clone(),
+                    address.clone(),
+                )
+                .into()
+            } else {
+                value.clone().with_pointer_binding(pointer_type)
+            };
+        }
+    }
+    budget.check_path_width(paths.len())?;
+    Ok(paths)
 }
 
 fn evaluate_binary_paths(
@@ -1185,6 +1230,63 @@ fn combine_int32_increments(operands: &[KernelTerm; 2]) -> Option<[KernelTerm; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_array_decay_keeps_the_pointer_read_and_its_metadata() {
+        use crate::kernel::effective_type::{CAccessClass, CScalarClass};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point().for_exact_read();
+        let cell = Address::symbolic(Variable(1_012_611));
+        let address = Address::symbolic(Variable(1_012_612));
+        let pointer = Pointer::new(address, ProgramType::UInt8Pointer)
+            .with_declared_object_class(Some(CAccessClass::Scalar(CScalarClass::Int)));
+        let root = KernelTerm::shared_pointer_read(
+            pointer.shared().clone(),
+            point.clone(),
+            cell.shared().clone(),
+        );
+        let expression = ProgramExpression::TypedLoad {
+            pointer: Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                root.clone(),
+            ))),
+            value_type: ProgramType::Int32Array(4),
+            volatile: false,
+            pointee_constant: false,
+            access_class: None,
+            source: Default::default(),
+        };
+        let paths = evaluate_expression_value_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        let [
+            ExecutionValuePath {
+                outcome: ExpressionOutcome::Value(value),
+                ..
+            },
+        ] = paths.as_slice()
+        else {
+            panic!("expected one array address");
+        };
+        let output = value.shared().expect("retained array address");
+        assert_eq!(value.program_type(), ProgramType::Int32Pointer);
+        let read = value.pointer_read_cell().expect("original pointer read");
+        let (read_point, read_cell) = read.parts();
+        assert!(read_point.is_exact_read());
+        assert_eq!(read_point.read_key(), point.read_key());
+        assert_eq!(read_cell, cell.shared());
+        assert!(!root.has_cached_native_argument());
+        assert!(!output.has_cached_native_argument());
+        assert_eq!(
+            value.native().as_ref(),
+            &ProgramValue::Pointer(pointer.with_type(ProgramType::Int32Pointer)),
+        );
+    }
 
     #[test]
     fn typed_load_returns_the_cells_retained_machine_match() {

@@ -1,8 +1,8 @@
-# A bare maintenance match checks its continuation
+# A maintenance match checks its shared continuation
 
-Both constructor arms reach the same program point and rejoin. The
-continuation still owes its `i >= 0` fact, which the checked facts at this
-join do not establish.
+Both constructor arms reach the same program point and rejoin through an
+explicit resource interface. The continuation still owes its `i >= 0` fact,
+which the checked facts at this join do not establish.
 
 ```c filename=loop_body_proof_match_shared_continuation.c
 struct cell { int32 value; };
@@ -54,7 +54,10 @@ void spin(struct cell* node, int32 n) {
 
         initialize by close();
         maintain by {
-            match c.model {
+            match c.model ensuring {
+                owns c: cell(node);
+                fact c.model == old(c.model);
+            } {
                 Sign::Neg(value) => {
                     have Sign::Neg(value) == old(c.model) by {
                         deduce(c.model == Sign::Neg(value), c.model == old(c.model));

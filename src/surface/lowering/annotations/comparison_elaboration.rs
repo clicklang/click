@@ -3230,7 +3230,10 @@ impl Elaborator<'_> {
             // with no known type stays `Untyped`.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => match self.program_name_type(name.as_str(), typing) {
+            )) => match self
+                .program_name_type(name.as_str(), typing)
+                .or_else(|| typing.point_local_type(&name))
+            {
                 Some(ty) => SurfaceTerm::Name {
                     name,
                     ty: LeafType::Program(ty),
@@ -3558,12 +3561,18 @@ impl Elaborator<'_> {
             return None;
         }
         let term = self.native_operand(value, typing)?;
+        // The body sees the name at its stated type, or else at its C
+        // value's, as an algebraic `let`'s body does.
+        let declared = click_type.cloned().or_else(|| {
+            self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                .filter(|click_type| click_type.interface_type().is_some())
+        });
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
                 click_type: click_type.cloned(),
             },
-            click_type.cloned(),
+            declared,
         ))
     }
 

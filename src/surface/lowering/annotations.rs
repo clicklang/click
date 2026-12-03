@@ -1013,6 +1013,23 @@ fn resource_parameter_types(definition: &ResourceDefinition) -> BTreeMap<String,
         .collect()
 }
 
+/// The C names a composite resource's body clauses are written over, at
+/// their declared types: the resource's C parameters and the body's
+/// witnesses (`let base: int32* where ...`), each in scope for the facts.
+fn resource_body_name_types(
+    definition: &ResourceDefinition,
+    body: &CompositeResourceBody,
+) -> BTreeMap<String, ProgramType> {
+    let mut types = resource_parameter_types(definition);
+    for witness in body.witnesses() {
+        types.insert(
+            witness.name().to_string(),
+            witness.interface_type().to_kernel_type(),
+        );
+    }
+    types
+}
+
 pub(in crate::surface) fn lower_composite_resource_condition(
     definition: &ResourceDefinition,
     spec_definitions: SpecDefinitions<'_>,
@@ -1136,7 +1153,7 @@ pub(in crate::surface) fn lower_composite_resource_body_with_bindings(
         result_type: ProgramType::Int32,
         entry_values: Default::default(),
         aggregate_parameters: Default::default(),
-        program_parameter_types: resource_parameter_types(definition).into(),
+        program_parameter_types: resource_body_name_types(definition, body).into(),
         parameter_pointer_structs: Default::default(),
         click_parameter_types: Default::default(),
         result_pointer_struct: None,
@@ -5173,7 +5190,11 @@ impl AnnotationLowerer<'_> {
         // The clause is elaborated from declarations and the Click names the
         // context binds, never from the values lowering bound to its names.
         let declarations = self.declarations();
-        let scope = declared_scope::DeclaredScope::of_context(&declarations, environment);
+        let scope = declared_scope::DeclaredScope::of_context(
+            &declarations,
+            environment,
+            self.retained_states,
+        );
         let surface = self.with_elaborator(|elaborator| {
             elaborator.elaborate_clause(proposition, &TypingEnvironment::in_scope(&scope))
         });
