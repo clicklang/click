@@ -289,11 +289,9 @@ impl Comparison {
                     Some(view)
                 }
                 Operand::Shared(root)
-                    if crate::kernel::FloatOperandView::from_shared(root).is_some() =>
+                    if let Some(float) = crate::kernel::FloatOperandView::from_shared(root) =>
                 {
-                    crate::kernel::FloatOperandView::from_shared(root)?
-                        .old_form()
-                        .map(Operand::Old)
+                    float.written_input().map(Operand::Old)
                 }
                 view => Some(view),
             };
