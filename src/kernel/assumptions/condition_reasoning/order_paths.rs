@@ -56,6 +56,48 @@ impl PureFactContext {
         })
     }
 
+    pub(super) fn decide_match_order_facts(
+        &self,
+        condition: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        [left, right]: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+        self.decide_from_order_facts_with(condition, || match (format, relation) {
+            (_, CompareRelation::Equal) => {
+                if crate::kernel::reasoning::int32_operand_values_equal_for_memory_resolution(
+                    left, right, self,
+                ) {
+                    return Some(true);
+                }
+                let held = |relation, truth| {
+                    self.has_written_operand_comparison(
+                        MachineIntegerType::Int32,
+                        relation,
+                        left,
+                        right,
+                        truth,
+                    )
+                };
+                if (held(CompareRelation::LessEqual, true)
+                    && held(CompareRelation::LessThan, false))
+                    || (held(CompareRelation::GreaterEqual, true)
+                        && held(CompareRelation::GreaterThan, false))
+                {
+                    return Some(true);
+                }
+                self.decide_word_equality_views(format, left, right)
+            }
+            (MachineIntegerType::UInt32, _) => {
+                let (relation, [lower, upper]) =
+                    directed_machine_comparison(relation, [left, right], true);
+                self.decide_unsigned32_order_views(lower, upper, relation == Relation::Less)
+            }
+            _ => self.decide_signed_order_views(relation, left, right),
+        })
+    }
+
     fn decide_from_order_facts_with(
         &self,
         condition: BooleanOperandView<'_>,

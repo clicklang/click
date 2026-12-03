@@ -261,3 +261,78 @@ fn switch_match_reaches_case_comparison_without_export() {
         }
     }
 }
+
+#[test]
+fn a_symbolic_switch_match_with_an_unrelated_premise_reaches_both_paths() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_028)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let statement = crate::kernel::program_switch(
+        ProgramExpression::value(ExecutionValue::Shared(matched.clone())),
+        vec![returning_case(Some(7), 1), returning_case(None, 0)],
+    );
+    let assumptions = PureFactContext::new().assume_condition_field(
+        StoredConditionTerm::int32_equal(
+            OldMachineTerm::var(Variable(996_029)),
+            OldMachineTerm::constant(17),
+        ),
+        true,
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let outputs = KernelMatch::scalar_output_count();
+    let paths = execute_execution_statement_paths(
+        &ExecutionState::new(),
+        &statement,
+        &assumptions,
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+        &mut ExecutionBudget::for_new_execution(),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 2);
+    for expected in [0, 1] {
+        assert!(paths.iter().any(|path| {
+            matches!(&path.outcome, StatementOutcome::Return { value, .. }
+                if value.matches_native(&int32(expected)))
+        }));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), outputs);
+
+    let upper = OldMachineTerm::constant(7);
+    let order = StoredConditionTerm::machine_compare_views(
+        MachineIntegerType::Int32,
+        CompareRelation::LessThan,
+        [
+            MachineOperandView::Shared(&matched),
+            MachineOperandView::Old(&upper),
+        ],
+    );
+    let limited = assumptions.assume_condition_field(order, true);
+    let paths = execute_execution_statement_paths(
+        &ExecutionState::new(),
+        &statement,
+        &limited,
+        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+        &mut ExecutionBudget::for_new_execution(),
+    )
+    .unwrap();
+    assert!(matches!(&paths[..], [path] if
+        matches!(&path.outcome, StatementOutcome::Return { value, .. }
+            if value.matches_native(&int32(0)))));
+}
