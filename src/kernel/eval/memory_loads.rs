@@ -4905,7 +4905,8 @@ pub(crate) fn canonical_cell_value(
     crate::kernel::cell_run_value(value_type, canonical_cell_load(source, pointer, value_type))
 }
 
-/// Name a complete pointer cell from its typed store or entry point.
+/// Name the whole pointer at its typed store or entry, or at the last
+/// change to any of its bytes when no complete typed store supplies it.
 pub(crate) fn point_named_pointer_cell_read(
     source: &ProgramPoint,
     pointer: &Address,
@@ -4914,7 +4915,9 @@ pub(crate) fn point_named_pointer_cell_read(
     if !value_type.is_pointer() {
         return None;
     }
-    let version = source.ordinary_typed_version(pointer, value_type)?;
+    let version = source
+        .ordinary_typed_version(pointer, value_type)
+        .or_else(|| source.id().map(|_| source.pointer_read_point(pointer)))?;
     Some(Pointer::from_point_read(version, value_type, pointer))
 }
 

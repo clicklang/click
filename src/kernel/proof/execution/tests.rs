@@ -3005,6 +3005,41 @@ fn retained_condition_theorem_preserves_the_standalone_premises() {
 }
 
 #[test]
+fn opening_a_pointer_cell_names_its_full_width_after_an_upper_word_store() {
+    use crate::kernel::{Pointer, ResourceCellLayout};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let slot = Address::symbolic(Variable(92_399));
+    let ty = ProgramType::Int32Pointer;
+    let entry = ExecutionState::new().begin_function_entry_memory();
+    let changed = entry
+        .memory()
+        .clone()
+        .store(slot.offset_by_bytes(4), ProgramValue::UInt32(0u32.into()));
+    let before = entry.with_memory(changed);
+    let point = before.program_point();
+    assert!(point.ordinary_typed_version(&slot, ty).is_none());
+    let range = MemoryRange::new_with_element_width(
+        slot.clone(),
+        0u32.into(),
+        1u32.into(),
+        ty.byte_width(),
+    );
+    let layout = ResourceCellLayout {
+        element_type: ty,
+        field_count: None,
+        fields: None,
+        plain_integer: false,
+    };
+    let after = before.naming_resource_cells([(&layout, &range)]);
+    let expected = Pointer::from_point_read(point.pointer_read_point(&slot), ty, &slot);
+    assert_eq!(
+        after.memory().known_value(&slot),
+        Some(ProgramValue::Pointer(expected))
+    );
+}
+
+#[test]
 fn observation_names_the_declared_fields_at_the_input_point() {
     use crate::kernel::{AlgebraicTermNode, ResourceCellLayout, TypeParameterName};
     let _session = crate::kernel::VerificationSession::enter();

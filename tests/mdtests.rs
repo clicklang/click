@@ -84,15 +84,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         UNFOLD_POINTER_READ,
     ),
     (
-        "borrowed_instance_argument_reads_old_field.md",
-        UNFOLD_POINTER_READ,
-    ),
-    ("cpp_while_loop_deletes_a_list.md", UNFOLD_POINTER_READ),
-    (
-        "cpp_while_loop_that_leaks_a_node_is_refused.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
         "do_while_break_restores_changed_resource_frame.md",
         UNFOLD_POINTER_READ,
     ),
@@ -103,18 +94,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         UNFOLD_POINTER_READ,
     ),
     ("loop_context_frame_refold_rejected.md", UNFOLD_POINTER_READ),
-    (
-        "loop_frees_a_node_then_reads_it_is_refused.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
-        "loop_frees_one_list_node_per_iteration.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
-        "loop_reads_a_node_freed_in_an_earlier_iteration_is_refused.md",
-        UNFOLD_POINTER_READ,
-    ),
     (
         "model_pointer_alias_nonzero_field_load.md",
         UNFOLD_POINTER_READ,
@@ -178,14 +157,6 @@ const QUARANTINED: &[(&str, &str)] = &[
     ),
     (
         "unfold_parent_alias_rejects_child_overwrite.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
-        "unfolded_range_partition_after_call.md",
-        UNFOLD_POINTER_READ,
-    ),
-    (
-        "unfolded_separation_retains_physical_range_identity.md",
         UNFOLD_POINTER_READ,
     ),
 ];
