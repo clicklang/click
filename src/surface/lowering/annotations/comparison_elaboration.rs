@@ -1100,6 +1100,17 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
             }
+            // As the Syntax lowering reads an address: the operand
+            // lowered, then the address with `result` already resolved.
+            SurfaceTerm::AddressOf {
+                operand,
+                expression,
+            } => {
+                self.lower_surface_native(operand, environment)?;
+                let mut address_environment = environment.clone();
+                address_environment.contract_result_in_scope = false;
+                self.lower_program_expression_to_spec(expression, &address_environment)
+            }
             // As the Syntax lowering reads a resolved C expression.
             SurfaceTerm::Program { expression } => {
                 self.lower_program_expression_to_spec(expression, environment)
@@ -1515,6 +1526,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::ResourceField { .. }
+            | SurfaceTerm::AddressOf { .. }
             | SurfaceTerm::ResourceCount { .. }
             | SurfaceTerm::ProgramBinding { .. }
             | SurfaceTerm::RegionResult { .. }
@@ -2693,6 +2705,36 @@ impl Elaborator<'_> {
                 operand: Box::new(operand),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
+            };
+        }
+        // `&operand` reads the address the front end resolved, with
+        // `result` naming the contract result where it is in scope.
+        if let SyntaxTerm::CUnary {
+            operand,
+            lowered:
+                lowered @ (ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)),
+        } = &term
+            && self.refuse_untyped_pointer_access(&term, typing).is_ok()
+            && let Ok(expression) = {
+                let values = if typing.contract_result_in_scope() {
+                    BTreeMap::from([(
+                        "result".to_string(),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            crate::kernel::CONTRACT_RESULT,
+                        )),
+                    )])
+                } else {
+                    BTreeMap::new()
+                };
+                super::substitute_program_expression_in(
+                    lowered,
+                    &super::ContractSubstitutions::for_contract_result(&values),
+                )
+            }
+        {
+            return SurfaceTerm::AddressOf {
+                operand: Box::new(self.native_surface_term((**operand).clone(), typing)),
+                expression,
             };
         }
         // A typed read the front end built reads its native pointer
