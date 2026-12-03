@@ -8,10 +8,11 @@
 # With no audit named, all three run. PATH defaults to the repository root,
 # which covers `examples/` and `mdtests/`. Records go to
 # `$CLICK_NIGHTLY_REPORT_DIR` when it is set, otherwise `target/click-audit`.
-# With `CLICK_NIGHTLY_REPORT_DIR`, each lowering audit also appends, for
+# With `CLICK_NIGHTLY_REPORT_DIR`, the audit also appends, for
 # `scripts/nightly-report.py`:
 #
-#   phases.tsv  `<audit><TAB>seconds<TAB>status`, `click audit`'s status
+#   phases.tsv  `<audit><TAB>seconds<TAB>status`, even if the CLI emits no
+#               counts. The all-audits invocation uses `audit` for its status.
 #   counts.tsv  `<audit><TAB>outcome<TAB>count`: `failing`, `checked`,
 #               `tracked`, `unexpected` and each outcome's count
 #
@@ -48,10 +49,11 @@ status=$?
 set -e
 
 if [[ -n "$report" ]]; then
+    printf '%s\t%s\t%s\n' "${kind:-audit}" $((SECONDS - started)) "$status" >> "$report/phases.tsv"
     for audit in raise-lower fact-stability; do
+        [[ -z "$kind" || "$kind" == "$audit" ]] || continue
         counts="$records/$audit.counts.tsv"
         [[ -f "$counts" ]] || continue
-        printf '%s\t%s\t%s\n' "$audit" $((SECONDS - started)) "$status" >> "$report/phases.tsv"
         awk -F'\t' -v audit="$audit" '{ printf "%s\t%s\t%s\n", audit, $1, $2 }' "$counts" \
             >> "$report/counts.tsv"
     done
