@@ -418,6 +418,61 @@ fn mixed_sequence_slots_keep_the_written_read_and_equality_reductions() {
 }
 
 #[test]
+fn wide_sequence_membership_uses_integer_equality_and_refuses_unadmitted_calls() {
+    use crate::kernel::{KernelMemoryRead, KernelTermExport, MachineIntegerType as T};
+    let _session = VerificationSession::enter();
+    let state = ExecutionState::new();
+    let point = state.program_point().for_exact_read();
+    let address = Address::from("wide member");
+    for format in [T::Int128, T::UInt128] {
+        let ty = format.program_type();
+        let read = KernelMemoryRead::at(point.clone(), &address)
+            .scalar_operand(format, LoadKind::of_type(ty).unwrap());
+        let member: StoredProgramValue = ExecutionValue::Shared(read.clone()).into();
+        let literal = crate::kernel::wrap_exact_machine_value(
+            format,
+            OldMachineTerm::narrow_constant(format, 27),
+        );
+        let sequence = |values| SequenceTerm {
+            element_type: Some(ty),
+            node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
+        };
+        let native_read = crate::kernel::wrap_exact_machine_value(
+            format,
+            OldMachineTerm::read_named(
+                point.clone(),
+                address.clone(),
+                LoadKind::of_type(ty).unwrap(),
+            ),
+        );
+        let expected =
+            program_value_comparison_proposition(&native_read, ComparisonOperator::Equal, &literal)
+                .unwrap();
+        let call =
+            KernelTerm::checked_call(KernelType::Program(ty), "wide_member".into(), Vec::new());
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            sequence_membership_disjunction(
+                &member,
+                &sequence(SequenceValues::from(vec![literal]))
+            ),
+            expected
+        );
+        let calls = sequence(SequenceValues::from_values([ExecutionValue::Shared(
+            call.clone(),
+        )]));
+        assert!(
+            sequence_member_comparisons(&member, &calls)
+                .next()
+                .is_none()
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_native_argument());
+        assert!(!call.has_cached_native_argument());
+    }
+}
+
+#[test]
 fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusal() {
     use crate::kernel::{Pointer, PointerIntegerKind, PointerIntegerValue};
     let _session = VerificationSession::enter();

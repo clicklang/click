@@ -4866,17 +4866,18 @@ fn sequence_member_comparisons<'a>(
 ) -> impl Iterator<Item = Proposition> + 'a {
     let mut members = sequence_elements(sequence);
     std::iter::from_fn(move || members.next_slot()).filter_map(move |(values, index)| {
-        sequence_machine_equality(
+        if let (Some(left), Some(right)) = (
             element.value().written_machine(),
             values.machine_operand(index),
+        ) && left.0 == right.0
+        {
+            return sequence_machine_equality(Some(left), Some(right));
+        }
+        program_value_comparison_proposition(
+            element.old_form(),
+            ComparisonOperator::Equal,
+            values.get(index)?,
         )
-        .or_else(|| {
-            program_value_comparison_proposition(
-                element.old_form(),
-                ComparisonOperator::Equal,
-                values.get(index)?,
-            )
-        })
     })
 }
 
@@ -5117,11 +5118,16 @@ fn sequence_machine_equality(
 ) -> Option<Proposition> {
     let (format, left) = left?;
     let (other_format, right) = right?;
-    if format != other_format || format.format().bits() > 64 {
+    if format != other_format {
         return None;
     }
-    let condition =
-        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [left, right]);
+    let condition = if format.format().bits() == 128 {
+        // Wide equality uses the bounded mathematical Integer observation.
+        crate::kernel::IntegerComparisonOperator::Equal
+            .condition(left.observe(format)?, right.observe(format)?)
+    } else {
+        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [left, right])
+    };
     Some(Proposition::condition_is(condition, true))
 }
 
