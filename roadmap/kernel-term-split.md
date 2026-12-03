@@ -1503,13 +1503,18 @@ value and body as typed operands, preserving both callback identities.
 Conditional and nested fold operands share the normalizer's DAG cache.
 The native `normalize_bitvector` result still requires a written word.
 
-After the Step 11 handoff, disabling only the machine exporter's fold arm
-still breaks `pure_short_int32_range_folds_keep_structure.md`.
-`retained_integer_comparison` calls `stored_machine_spelling`, which asks
-`NativeComparisonView::boxed_condition` for the canonical native comparison.
-Its `ComparisonOperand::boxed_value` exports the observed fold, including one
-beneath arithmetic. Replacing that comparison must preserve its written
-format, polarity and smart-constructor reductions.
+The Step 19 comparison probe disables only the machine exporter's fold arm.
+On `215aaa92ab`, the short fold fixture reaches it through
+`retained_integer_comparison`, `stored_machine_spelling`, and
+`NativeComparisonView::boxed_condition`. The spelling selector now builds the
+fold comparison from retained operands, preserving its format, polarity and
+constructor reductions.
+
+With that route migrated, the same probe reaches
+`StoredConditionTerm::cmp` during fact lookup. Its written predicate identity
+reads `written_predicate_operand`, which calls
+`KernelTermExport::condition_machine_operand` on the arithmetic containing
+the fold. This ordering fallback also handles stored count predicates.
 
 ### Step 23 frontend and certificate boundaries
 

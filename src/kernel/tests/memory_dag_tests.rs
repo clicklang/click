@@ -788,14 +788,12 @@ fn separated_range_store_hop_retains_symbolic_membership_bounds() {
     // An `Int32` read also encodes LP64 pointers. These terms represent int32 reads,
     // so use the typed producer to record their four-byte access width.
     crate::kernel::eval::symbolic_load_value(
-        &base,
         &crate::kernel::ProgramPoint::of_memory(&base),
         &load,
         ProgramType::Int32,
     )
     .unwrap();
     crate::kernel::eval::symbolic_load_value(
-        &after,
         &crate::kernel::ProgramPoint::of_memory(&after),
         &load,
         ProgramType::Int32,
@@ -3099,73 +3097,6 @@ fn read_identity_is_immutable_when_a_state_was_interned_before_its_edge() {
     );
 }
 
-/// A store the cell walk stops at answers for a read only when it starts at
-/// the read's address and is exactly as wide: a one-byte store inside a
-/// four-byte read, and a four-byte store around a one-byte read, write bytes
-/// the read returns without being its value. The exact store is the positive
-/// control.
-#[test]
-fn a_stored_value_resolves_only_a_read_of_its_own_address_and_width() {
-    let bare = PureFactContext::new();
-    let block = "resolved-width-memory";
-    let at = |offset: i64| Address::new(block.into(), AddressOffset::constant(offset));
-    let base = SymbolicMemory::new().with_block(block, 16);
-    let stored_at = |write: Address, value: ProgramValue| {
-        crate::kernel::intern_memory_ref(
-            &base
-                .clone()
-                .without_possible_aliasing_cells(&write, value.byte_width(), &bare)
-                .store(write, value),
-        )
-    };
-    let resolves_to_seven = |memory: &SharedMemory, read: &Address| {
-        let seven = OldMachineTerm::constant(7);
-        let load = OldMachineTerm::read_named(
-            ProgramPoint::at(memory),
-            Box::new(read.clone()),
-            crate::kernel::LoadKind::Int32,
-        );
-        let resolved = crate::kernel::memory_history::resolve_load_along_memory_derivations(
-            &ProgramPoint::at(memory),
-            read,
-            crate::kernel::LoadKind::Int32,
-            &bare,
-        );
-        let equal =
-            crate::kernel::explicit_atomic_equality_from_memory_derivations(&load, &seven, &bare);
-        assert_eq!(
-            resolved.as_ref() == Some(&seven),
-            equal,
-            "both explicit routes read one answer off one walk"
-        );
-        equal
-    };
-
-    let wide_read = at(0);
-    crate::kernel::eval::declare_load_access_width(&wide_read, 4);
-    let narrow_store = stored_at(at(1), crate::kernel::uint8(7));
-    assert!(
-        !resolves_to_seven(&narrow_store, &wide_read),
-        "a byte stored inside a four-byte read is one of its bytes, not its value"
-    );
-
-    let narrow_read = at(9);
-    crate::kernel::eval::declare_load_access_width(&narrow_read, 1);
-    let wide_store = stored_at(at(8), ProgramValue::Int32(OldMachineTerm::constant(7)));
-    assert!(
-        !resolves_to_seven(&wide_store, &narrow_read),
-        "a four-byte store around a one-byte read holds other bytes than that read returns"
-    );
-
-    let exact_read = at(4);
-    crate::kernel::eval::declare_load_access_width(&exact_read, 4);
-    let exact_store = stored_at(at(4), ProgramValue::Int32(OldMachineTerm::constant(7)));
-    assert!(
-        resolves_to_seven(&exact_store, &exact_read),
-        "a store of the read's own address and width is the read's value"
-    );
-}
-
 #[test]
 fn an_unknown_pointer_call_drops_a_local_cache_without_separation() {
     let _session = crate::kernel::VerificationSession::enter();
@@ -3556,7 +3487,6 @@ fn full_pointer_read_survives_a_join_of_stores_to_its_sibling() {
         ProgramType::Int32Pointer,
     );
     let Some(ProgramValue::Pointer(child)) = crate::kernel::eval::symbolic_load_value(
-        &before,
         &crate::kernel::ProgramPoint::of_memory(&before),
         &p,
         ProgramType::Int32Pointer,
@@ -4282,64 +4212,6 @@ fn abstract_reads_follow_address_equalities_in_the_shared_graph() {
             .restricted_to_facts(&[], &[])
             .equality_graph
             .are_algebraic_equal(&a, &b)
-    );
-}
-
-#[test]
-fn abstract_read_naming_retains_its_selected_width_origin() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let address = Address::symbolic(Variable(98_499));
-    let source = intern_memory(
-        SymbolicMemory::new()
-            .with_block_without_derivation("local:abstract-origin", 4)
-            .store(
-                Address::new("local:abstract-origin".into(), AddressOffset::constant(0)),
-                int32(7),
-            ),
-    );
-    let parameter = TypeParameterName::intern("ReadOriginT");
-    let ProgramValue::Parameter(named) =
-        AlgebraicTermNode::parameter_load_unsited(source.clone(), address.clone(), parameter)
-    else {
-        panic!("parameter read");
-    };
-    let observed = AlgebraicTerm {
-        algebraic_type: parameter.algebraic_type(),
-        node: AlgebraicTermNode::MemoryLoad {
-            point: crate::kernel::ProgramPoint::at(&source.clone()),
-            pointer: Box::new(address.clone()),
-        },
-    };
-    assert_ne!(*named, observed);
-    let context = PureFactContext::new();
-    assert!(
-        context
-            .equality_graph
-            .are_algebraic_equal(&named, &observed)
-    );
-    let AlgebraicTermNode::MemoryLoad { point: memory, .. } = &named.node else {
-        unreachable!()
-    };
-    assert!(
-        crate::kernel::prelude::value_load_origin(memory.shared_memory(), &address, 16).is_none()
-    );
-    let changed = intern_memory(
-        source
-            .memory()
-            .clone()
-            .store(address.offset_by_bytes(4), int32(9)),
-    );
-    let changed_read = AlgebraicTerm {
-        algebraic_type: parameter.algebraic_type(),
-        node: AlgebraicTermNode::MemoryLoad {
-            point: crate::kernel::ProgramPoint::at(&changed),
-            pointer: Box::new(address),
-        },
-    };
-    assert!(
-        !context
-            .equality_graph
-            .are_algebraic_equal(&named, &changed_read)
     );
 }
 

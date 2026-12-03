@@ -4053,86 +4053,6 @@ fn recorded_load_history_uncached(
     })
 }
 
-/// Resolves an equality from the execution-recorded memory DAG for explicit
-/// certificate validation. Unlike the planner-facing DAG arm, this may cross
-/// no-op block declarations and stores whose distinctness follows from the
-/// certificate's separation facts; every crossed edge remains justified by
-/// exact facts and the bounded DAG walk.
-/// The form this context decides for one load: the integer a store or
-/// state cell provides, or else the load of the oldest state the walk
-/// proves the cell unchanged from, named by the assumption-free naming walk
-/// so that facts spelled with that older name apply exactly.
-pub(crate) fn resolve_load_along_memory_derivations(
-    origin: &ProgramPoint,
-    pointer: &Address,
-    kind: LoadKind,
-    assumptions: &PureFactContext,
-) -> Option<OldMachineTerm> {
-    let memory = origin.shared_memory();
-    let _assumptions_id_scope = assumptions.enter_id_scope();
-    let previous = EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true));
-    let result = with_extended_dag_bridging(|| {
-        let bytes = crate::kernel::load_term_access_width(memory, pointer, kind);
-        let cell = memory_dag_cell_source(memory, pointer, bytes, assumptions, true)?;
-        if let Some(value) = cell.resolved_value(pointer, kind) {
-            return match value {
-                crate::kernel::integer32_c_value!(value) => Some(value),
-                _ => None,
-            };
-        }
-        match cell {
-            MemoryDagCell::Stored { .. } => None,
-            // The node is an earlier memory the history walk reached
-            // from the origin; it is placed only as walked from there.
-            MemoryDagCell::Unwritten { node, .. } => {
-                Some(crate::kernel::canonical_form_of_load_at(
-                    &ProgramPoint::walked(&node, origin),
-                    pointer.clone(),
-                    kind,
-                ))
-            }
-        }
-    });
-    EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
-    result
-}
-
-/// Rewrites `proposition` with each registered load variable replaced by the
-/// form [`resolve_load_along_memory_derivations`] decides for it from its
-/// origin state under `assumptions`. Returns `None` when nothing changes.
-/// Work is one bounded DAG query per load variable of the proposition;
-/// nothing else is visited.
-pub(crate) fn resolve_prerequisite_loads_along_memory_derivations(
-    proposition: &Proposition,
-    assumptions: &PureFactContext,
-) -> Option<Proposition> {
-    let mut resolved = proposition.clone();
-    let mut changed = false;
-    for variable in crate::kernel::proposition_variables(proposition) {
-        if !crate::kernel::is_load_variable(&variable) {
-            continue;
-        }
-        let Some(OldMachineTerm::MemoryLoad(origin, pointer, kind)) =
-            crate::kernel::registered_load_origin_term_for_variable(&variable)
-        else {
-            continue;
-        };
-        let Some(form) =
-            resolve_load_along_memory_derivations(&origin, &pointer, kind, assumptions)
-        else {
-            continue;
-        };
-        if form == OldMachineTerm::var(variable) {
-            continue;
-        }
-        resolved = crate::kernel::reasoning::substitute_bitvector_variable_in_proposition(
-            &resolved, variable, &form,
-        );
-        changed = true;
-    }
-    changed.then_some(resolved)
-}
-
 pub(crate) fn explicit_atomic_equality_from_memory_derivations(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
@@ -4420,34 +4340,6 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
     assumptions: &PureFactContext,
 ) -> bool {
     if memories_match_for_pointer_load(left, right, pointer) {
-        return true;
-    }
-    // Two states that name the cell by one version hold the same
-    // cell: every hop the naming walk crossed is a write proven (without
-    // assumptions) to miss the cell. This is how a fact carried unchanged
-    // through earlier steps, and so still named at its mint version, meets an
-    // effect summary whose `before` is the later live state.
-    if !pointer.base.is_local_block()
-        && let (Some(left_version), Some(right_version)) = (
-            cell_version_point(
-                &crate::kernel::intern_memory(left.clone()),
-                pointer,
-                crate::kernel::load_access_width_or_widest(
-                    &crate::kernel::intern_memory(left.clone()),
-                    pointer,
-                ),
-            ),
-            cell_version_point(
-                &crate::kernel::intern_memory(right.clone()),
-                pointer,
-                crate::kernel::load_access_width_or_widest(
-                    &crate::kernel::intern_memory(right.clone()),
-                    pointer,
-                ),
-            ),
-        )
-        && left_version == right_version
-    {
         return true;
     }
     if pointer.base.is_local_block()

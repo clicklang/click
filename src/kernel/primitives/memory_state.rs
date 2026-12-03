@@ -7031,7 +7031,6 @@ impl SymbolicMemory {
         program_type: ProgramType,
     ) -> Self {
         let value = crate::kernel::eval::symbolic_storage_cell_value(
-            &self,
             &crate::kernel::ProgramPoint::starting_at(&self),
             &pointer,
             program_type,
@@ -9062,7 +9061,6 @@ impl ExecutionState {
             ));
         }
         Some(AlgebraicTermNode::parameter_load(
-            crate::kernel::intern_memory_ref(self.memory()),
             &point,
             slot.clone(),
             value_type,

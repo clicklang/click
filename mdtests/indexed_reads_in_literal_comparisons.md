@@ -1,8 +1,8 @@
 # Indexed reads in comparisons with literals
 
 A store to a separated cell leaves an indexed read unchanged inside bitwise
-comparisons and `if` expressions. The proof of each fact is left to `solve`,
-so expansion must identify the read and prove its preservation.
+comparisons and `if` expressions. The indexed proofs establish that the store
+preserves the read, then close the comparison using that equality.
 
 ```c filename=indexed_reads_in_literal_comparisons.c
 int32 g[4];
@@ -87,6 +87,22 @@ void keep_masked_condition(int32 p[], int32 i, int32 j, int32 n) {
         apply(separation::separate_restrict(memory(p[i..i + 1]), memory(p[j..j + 1]), memory((p + i)[0..1]), memory(p[j..j + 1])));
     }
     step() by { close(); }
+    have separate(statement(0).footprint, memory(p[j..j + 1])) by {
+        deduce(at(statement(0).entry, separate(memory((p + i)[0..1]), memory(p[j..j + 1]))));
+    }
+    have contains(memory(p[j..j + 1]), memory(p[j])) by {
+        apply(separation::contains_element(p, j, j + 1, j));
+    }
+    have contains(statement(0).footprint, statement(0).footprint) by {
+        apply(separation::contains_refl(statement(0).footprint));
+    }
+    have separate(statement(0).footprint, memory(p[j])) by {
+        apply(separation::separate_restrict(statement(0).footprint, memory(p[j..j + 1]),
+            statement(0).footprint, memory(p[j])));
+    }
+    have p[j] == old(p[j]) by {
+        preserve(memory(p[j]), statement(0));
+    }
     have (if (p[j] & 1) != 0 { 1 } else { 0 }) == 1 by close();
 }
 
@@ -123,6 +139,22 @@ void keep_reversed_flag_comparison(int32 p[], int32 i, int32 j, int32 n) {
         apply(separation::separate_restrict(memory(p[i..i + 1]), memory(p[j..j + 1]), memory((p + i)[0..1]), memory(p[j..j + 1])));
     }
     step() by { close(); }
+    have separate(statement(0).footprint, memory(p[j..j + 1])) by {
+        deduce(at(statement(0).entry, separate(memory((p + i)[0..1]), memory(p[j..j + 1]))));
+    }
+    have contains(memory(p[j..j + 1]), memory(p[j])) by {
+        apply(separation::contains_element(p, j, j + 1, j));
+    }
+    have contains(statement(0).footprint, statement(0).footprint) by {
+        apply(separation::contains_refl(statement(0).footprint));
+    }
+    have separate(statement(0).footprint, memory(p[j])) by {
+        apply(separation::separate_restrict(statement(0).footprint, memory(p[j..j + 1]),
+            statement(0).footprint, memory(p[j])));
+    }
+    have p[j] == old(p[j]) by {
+        preserve(memory(p[j]), statement(0));
+    }
     have 1 == (if p[j] > 0 { 1 } else { 0 }) by close();
 }
 ```

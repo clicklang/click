@@ -1500,7 +1500,6 @@ pub(super) fn copy_aggregate_fields_from(
                             .or_else(|| {
                                 // The copy reads the source at its point.
                                 crate::kernel::eval::symbolic_storage_cell_value(
-                                    source_point.memory(),
                                     source_point,
                                     &source_field,
                                     element_type,
@@ -1619,7 +1618,6 @@ fn copy_retained_aggregate_union_member(
             .map(ProgramValue::Pointer)
             .or_else(|| {
                 crate::kernel::eval::symbolic_storage_cell_value(
-                    source_point.memory(),
                     source_point,
                     source_field,
                     element_type,
