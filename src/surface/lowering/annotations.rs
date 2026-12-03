@@ -7647,50 +7647,19 @@ impl AnnotationLowerer<'_> {
                     | SyntaxTerm::ProgramExpression(lowered) => aggregate_projection_root(lowered),
                     _ => None,
                 }
-                .filter(|parameter| {
-                    matches!(environment.current_point, SpecPoint::Current)
-                        && environment.current_loop_entry.is_none()
-                        && (parameter
-                            .named()
-                            .is_some_and(|parameter| self.aggregate_parameters.contains(parameter))
-                            || self
-                                .entry_state
-                                .locals()
-                                .aggregate_layout(parameter)
-                                .is_some())
-                });
-                let mut projection_environment = environment.clone();
-                if let Some(parameter) = projection
-                    && let Some(name) = parameter.named()
-                {
-                    projection_environment.values.insert(
-                        name.to_owned(),
-                        SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                            parameter.clone(),
-                        )),
-                    );
-                }
-                let array_ref = self.lower_array_ref_to_spec(base, &projection_environment)?;
+                .filter(|root| self.projects_aggregate(root, environment));
+                let array_ref = self.lower_array_ref_to_spec(
+                    base,
+                    &aggregate_projection_environment(projection, environment),
+                )?;
                 let index = self.lower_contract_expression_to_spec(index, environment)?;
-                let pointer = Box::new(SpecExpression::PointerOffset {
-                    pointer: Box::new(array_ref.pointer),
-                    elements: Box::new(index),
-                    byte_width: array_ref.element_type.byte_width(),
-                });
-                if let Some(parameter) = projection {
-                    Ok(SpecExpression::AggregateFieldValue {
-                        parameter: parameter.clone(),
-                        pointer,
-                        value_type: array_ref.element_type,
-                    })
-                } else {
-                    Ok(SpecExpression::MemoryLoad {
-                        point: array_ref.point,
-                        pointer,
-                        value_type: array_ref.element_type,
-                        exact: false,
-                    })
-                }
+                Ok(indexed_array_read(
+                    projection,
+                    array_ref.point,
+                    array_ref.pointer,
+                    index,
+                    array_ref.element_type,
+                ))
             }
             SyntaxTerm::If {
                 condition,
@@ -10336,6 +10305,22 @@ impl AnnotationLowerer<'_> {
         Ok(Some(lowered))
     }
 
+    /// Whether an index through the projection root `root` reads the
+    /// entry value of a by-value aggregate it names, as it does in the
+    /// current state outside a loop's entry.
+    pub(super) fn projects_aggregate(
+        &self,
+        root: &crate::kernel::BindingName,
+        environment: &SpecElaborationContext,
+    ) -> bool {
+        matches!(environment.current_point, SpecPoint::Current)
+            && environment.current_loop_entry.is_none()
+            && (root
+                .named()
+                .is_some_and(|parameter| self.aggregate_parameters.contains(parameter))
+                || self.entry_state.locals().aggregate_layout(root).is_some())
+    }
+
     fn lower_array_ref_to_spec(
         &mut self,
         expression: &SyntaxTerm,
@@ -10775,6 +10760,54 @@ impl AnnotationLowerer<'_> {
             ));
         }
         Ok(checks)
+    }
+}
+/// The context the array `root[...]` is read in: where `root` projects a
+/// by-value aggregate, one that reads `root` itself rather than a value
+/// the clause binds to its spelling.
+pub(super) fn aggregate_projection_environment(
+    projection: Option<&crate::kernel::BindingName>,
+    environment: &SpecElaborationContext,
+) -> SpecElaborationContext {
+    let mut projection_environment = environment.clone();
+    if let Some(parameter) = projection
+        && let Some(name) = parameter.named()
+    {
+        projection_environment.values.insert(
+            name.to_owned(),
+            SpecExpression::ProgramExpression(ProgramExpression::Variable(parameter.clone())),
+        );
+    }
+    projection_environment
+}
+
+/// The element `index` elements past `pointer`, of type `element`: the
+/// aggregate's entry value where `projection` projects one, and otherwise
+/// the memory of `point`.
+pub(super) fn indexed_array_read(
+    projection: Option<&crate::kernel::BindingName>,
+    point: SpecPoint,
+    pointer: SpecExpression,
+    index: SpecExpression,
+    element: ProgramType,
+) -> SpecExpression {
+    let pointer = Box::new(SpecExpression::PointerOffset {
+        pointer: Box::new(pointer),
+        elements: Box::new(index),
+        byte_width: element.byte_width(),
+    });
+    match projection {
+        Some(parameter) => SpecExpression::AggregateFieldValue {
+            parameter: parameter.clone(),
+            pointer,
+            value_type: element,
+        },
+        None => SpecExpression::MemoryLoad {
+            point,
+            pointer,
+            value_type: element,
+            exact: false,
+        },
     }
 }
 
