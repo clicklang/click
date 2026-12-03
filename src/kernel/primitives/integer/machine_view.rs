@@ -1009,6 +1009,12 @@ impl<'a> MachineOperandView<'a> {
         let Self::Shared(root) = self else {
             return None;
         };
+        if root.node().written_word_slots().is_some()
+            || matches!(root.node(), KernelTermNode::MachineObservationInput { observation, .. }
+                if observation.captured_machine_application().is_some())
+        {
+            return None;
+        }
         root.retained_machine_input()
     }
 
