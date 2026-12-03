@@ -3285,6 +3285,22 @@ impl Elaborator<'_> {
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
             )) => self.declared_name_array(name),
+            // A pointer-valued pure call steps by its result's pointee, as
+            // lowering reads it at the current state: `slice::as_ptr(s)[1]`
+            // reads the element at offset 1. A call whose result has no
+            // known pointee stays `Untyped`, so lowering decides it.
+            SyntaxTerm::Call { .. } => {
+                let element = self
+                    .infer_unconstrained_call_argument_type(base, typing)
+                    .ok()??
+                    .interface_type()?
+                    .pointee_type()?
+                    .to_kernel_type();
+                Some((
+                    SurfaceArray::Pointer(Box::new(self.native_surface_term(base.clone(), typing))),
+                    element,
+                ))
+            }
             SyntaxTerm::Old(array) => {
                 let entry = typing.at_entry(&self.point_inputs()).ok();
                 let (array, element) = match &entry {
