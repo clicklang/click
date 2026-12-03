@@ -8,6 +8,7 @@ use std::hash::{Hash, Hasher};
 pub(in crate::kernel) enum PredicateWord<'a> {
     Native(&'a OldMachineTerm),
     Arithmetic(&'a KernelTerm),
+    Match(&'a KernelTerm),
     Root(&'a KernelTerm),
 }
 
@@ -22,6 +23,15 @@ impl<'a> PredicateWord<'a> {
         ) && root.0.key.0.written_arithmetic
             == super::super::written_unary::WrittenArithmetic::Leaves)
             .then_some(Self::Arithmetic(root))
+    }
+
+    pub(in crate::kernel) fn from_predicate_view(view: MachineOperandView<'a>) -> Option<Self> {
+        if let MachineOperandView::Shared(root) = view
+            && matches!(root.node(), KernelTermNode::Match(_))
+        {
+            return Some(Self::Match(root));
+        }
+        Self::from_view(view)
     }
 
     pub(in crate::kernel) fn from_slot(slot: &'a WrittenWordSlot) -> Option<Self> {
@@ -61,6 +71,23 @@ impl<'a> PredicateWord<'a> {
             _ => Ordering::Less,
         }
     }
+
+    fn compare_match_native(root: &KernelTerm, other: &OldMachineTerm) -> Ordering {
+        match other {
+            OldMachineTerm::AlgebraicMatch { .. } => root
+                .scalar_storage_key()
+                .cmp(&ScalarStorageKey::native(other)),
+            OldMachineTerm::RetainedLiteral(_)
+            | OldMachineTerm::RetainedVariable(_)
+            | OldMachineTerm::RetainedBinary { .. }
+            | OldMachineTerm::RetainedUnary(_)
+            | OldMachineTerm::If { .. }
+            | OldMachineTerm::RangeFold { .. }
+            | OldMachineTerm::PureFunctionApplication { .. }
+            | OldMachineTerm::ClickFunctionApplication { .. } => Ordering::Greater,
+            _ => Ordering::Less,
+        }
+    }
 }
 
 impl Ord for PredicateWord<'_> {
@@ -76,6 +103,12 @@ impl Ord for PredicateWord<'_> {
                 let word = MachineOperandView::Shared(root).written_predicate_operand();
                 left.cmp(&PredicateWord::Native(&word))
             }
+            (Self::Match(a), Self::Match(b)) if a == b => Ordering::Equal,
+            (Self::Match(a), Self::Match(b)) => a.scalar_storage_key().cmp(&b.scalar_storage_key()),
+            (Self::Match(a), Self::Native(b)) => Self::compare_match_native(a, b),
+            (Self::Native(a), Self::Match(b)) => Self::compare_match_native(b, a).reverse(),
+            (Self::Match(_), Self::Arithmetic(_)) => Ordering::Greater,
+            (Self::Arithmetic(_), Self::Match(_)) => Ordering::Less,
             (Self::Arithmetic(a), Self::Arithmetic(b)) if a == b => Ordering::Equal,
             (Self::Arithmetic(a), Self::Arithmetic(b)) => {
                 a.scalar_storage_key().cmp(&b.scalar_storage_key())
@@ -100,13 +133,22 @@ impl PartialEq for PredicateWord<'_> {
 impl Hash for PredicateWord<'_> {
     fn hash<H: Hasher>(&self, state: &mut H) {
         match *self {
+            Self::Match(root) => {
+                8isize.hash(state);
+                root.scalar_storage_key().hash(state);
+            }
+            Self::Native(word @ OldMachineTerm::AlgebraicMatch { .. }) => {
+                8isize.hash(state);
+                ScalarStorageKey::native(word).hash(state);
+            }
             Self::Native(word) => word.hash(state),
             Self::Root(root) => {
                 let operand = MachineOperandView::Shared(root);
                 if let Some(leaf) = operand.written_leaf() {
                     ScalarAtom::written(leaf).hash(state);
                 } else if !root.hash_leaf_binary_as_word(state) {
-                    operand.written_predicate_operand().hash(state);
+                    let written = operand.written_predicate_operand();
+                    PredicateWord::Native(&written).hash(state);
                 }
             }
 
