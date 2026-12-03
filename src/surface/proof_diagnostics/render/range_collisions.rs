@@ -38,7 +38,7 @@ impl RangeCollisions {
                 other != index
                     && entry.0 == self.entries[index].0
                     && entry.1.base() == self.entries[index].1.base()
-                    && entry.1.bound_terms() == self.entries[index].1.bound_terms()
+                    && entry.1.retained_bounds() == self.entries[index].1.retained_bounds()
                     && entry.1.element_width() == self.entries[index].1.element_width()
                     && entry.1.kind() == self.entries[index].1.kind()
             }) {
@@ -142,6 +142,53 @@ mod tests {
         )
         .with_address(base);
         MemoryRange::from_pointer_value(&value, 0u32.into(), 1u32.into(), 4)
+    }
+
+    #[test]
+    fn range_collision_reports_keep_the_written_conditional_bound_cold() {
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let base = Address::symbolic(Variable(1_099_856));
+        let end = KernelTerm::machine_if_shared(
+            MachineIntegerType::Int32,
+            [
+                KernelTerm::boolean_literal(true),
+                KernelTerm::int32_literal(2),
+                KernelTerm::int32_literal(3),
+            ],
+        );
+        let facts = [1_099_857, 1_099_858].map(|origin| {
+            let pointer = Pointer::new(
+                Address::symbolic(Variable(origin)),
+                ProgramType::Int32Pointer,
+            )
+            .with_address(base.clone());
+            ResourceFact::view_memory(
+                MemoryRange::from_retained_bounds(
+                    &pointer,
+                    ExecutionValue::Shared(KernelTerm::int32_literal(0)),
+                    ExecutionValue::Shared(end.clone()),
+                    4,
+                )
+                .unwrap(),
+            )
+        });
+        let exports = KernelTermExport::machine_export_count();
+        let mut labels = MemoryStateLabels::default();
+        labels.begin_range_collision_detection();
+        let [first, second] = facts
+            .each_ref()
+            .map(|fact| render_resource_fact_labeled(fact, &mut labels));
+        assert_eq!(first, second);
+        assert!(first.contains("0..if(true, 2, 3)"), "{first}");
+        assert!(labels.finish_range_collision_detection());
+        for (fact, label) in facts.iter().zip(["[range A]", "[range B]"]) {
+            let text = render_resource_fact_labeled(fact, &mut labels);
+            assert!(text.contains(label), "{text}");
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!end.has_cached_native_argument());
     }
 
     #[test]

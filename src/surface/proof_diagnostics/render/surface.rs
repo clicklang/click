@@ -236,7 +236,7 @@ pub(super) fn hidden_record_fields(names: &[&str]) -> Option<()> {
 /// or `None` when the instance declares its own fields.
 pub(super) fn source_hidden_record(
     schema: &[(String, crate::kernel::ResourceFieldType)],
-    fields: &[AlgebraicValue],
+    fields: &ResourceFieldValues,
     labels: &mut MemoryStateLabels,
 ) -> Option<String> {
     printer(labels, Mode::Source)
@@ -279,7 +279,7 @@ pub(in crate::surface) fn source_stored_value(
 ) -> String {
     bounded(
         printer(labels, Mode::Source)
-            .stored_cvalue(value, 0)
+            .stored_cvalue(value.retained(), 0)
             .map_or_else(|| "…".into(), |value| value.text),
     )
 }
@@ -552,7 +552,7 @@ impl Printer<'_> {
                 )))
             }
             Proposition::SequenceMembership { element, sequence } => {
-                let element = self.stored_cvalue(element, depth)?;
+                let element = self.stored_cvalue(element.retained(), depth)?;
                 let sequence = self.sequence(sequence, depth)?;
                 Some(atom(format!(
                     "{} in {}",
@@ -1480,7 +1480,7 @@ impl Printer<'_> {
             {
                 Some(atom(value.to_string()))
             }
-            Term::ProgramValue(value) => self.stored_cvalue(value, depth + 1),
+            Term::ProgramValue(value) => self.stored_cvalue(value.retained(), depth + 1),
             Term::Algebraic(value) => self.algebraic(value.old_form(), depth + 1),
             Term::Sequence(value) => self.sequence(value, depth + 1),
             _ if !self.source_mode() => None,
@@ -1514,7 +1514,7 @@ impl Printer<'_> {
                         break;
                     }
                     let value = match values.retained_element(index) {
-                        Some(value) => self.stored_cvalue(&value.clone().into(), depth + 1),
+                        Some(value) => self.stored_cvalue(value, depth + 1),
                         None => self.cvalue(values.get(index)?, depth + 1),
                     }?;
                     elements.push(value.text);
@@ -1906,7 +1906,7 @@ impl Printer<'_> {
             crate::kernel::model_fields::registered_population_entry_count(*variable)
             && let Some(member) = &count.member
         {
-            let member = self.resource_arguments(&count.family, member);
+            let member = self.resource_arguments(&count.family, &member.clone().into());
             return Some(atom(format!("old(count({member}))")));
         }
         if let Some(count) =
@@ -2693,9 +2693,9 @@ impl Printer<'_> {
         }
     }
 
-    fn resource_arguments(&mut self, name: &str, arguments: &[AlgebraicValue]) -> String {
+    fn resource_arguments(&mut self, name: &str, arguments: &ResourceFieldValues) -> String {
         let mut spelled = Vec::new();
-        for (index, argument) in arguments.iter().enumerate() {
+        for index in 0..arguments.len() {
             if self.remaining == 0 {
                 spelled.push(format!(
                     "… {} more arguments omitted",
@@ -2703,16 +2703,22 @@ impl Printer<'_> {
                 ));
                 break;
             }
-            spelled.push(
-                match argument {
-                    AlgebraicValue::Program(value) => self.cvalue(value, 0),
-                    AlgebraicValue::Integer(value) => self.integer(value, 0),
-                    AlgebraicValue::Algebraic(value) => self.algebraic(value, 0),
-                }
-                .map_or_else(|| "…".into(), |v| v.text),
-            );
+            spelled.push(self.resource_field(arguments, index));
         }
         format!("{name}({})", spelled.join(", "))
+    }
+
+    fn resource_field(&mut self, fields: &ResourceFieldValues, index: usize) -> String {
+        let spelling = if let Some(value) = fields.retained_program_slot(index) {
+            self.stored_cvalue(value, 0)
+        } else {
+            match fields.get(index).expect("displayed resource field") {
+                ResourceFieldValue::Program(value) => self.cvalue(value, 0),
+                ResourceFieldValue::Integer(value) => self.integer(value, 0),
+                ResourceFieldValue::Algebraic(value) => self.algebraic(value, 0),
+            }
+        };
+        spelling.map_or_else(|| "…".into(), |v| v.text)
     }
 
     /// The hidden record of a resource that declares no fields: the fields
@@ -2722,7 +2728,7 @@ impl Printer<'_> {
     fn hidden_record(
         &mut self,
         schema: &[(String, crate::kernel::ResourceFieldType)],
-        fields: &[AlgebraicValue],
+        fields: &ResourceFieldValues,
     ) -> Option<String> {
         let names = schema
             .iter()
@@ -2730,17 +2736,12 @@ impl Printer<'_> {
             .collect::<Vec<_>>();
         hidden_record_fields(&names)?;
         let mut entries = Vec::new();
-        for (index, (name, value)) in names.iter().zip(fields).enumerate() {
+        for (index, name) in names.iter().take(fields.len()).enumerate() {
             if self.remaining == 0 {
                 entries.push(format!("… {} more fields omitted", names.len() - index));
                 break;
             }
-            let value = match value {
-                AlgebraicValue::Program(value) => self.cvalue(value, 0),
-                AlgebraicValue::Integer(value) => self.integer(value, 0),
-                AlgebraicValue::Algebraic(value) => self.algebraic(value, 0),
-            }
-            .map_or_else(|| "…".into(), |value| value.text);
+            let value = self.resource_field(fields, index);
             entries.push(format!("{name}: {value}"));
         }
         Some(format!("record {{ {} }}", entries.join(", ")))
@@ -2793,21 +2794,15 @@ impl Printer<'_> {
                 )
             }
             Resource::Instance(instance) => {
-                let application = self
-                    .resource_arguments(instance.name(), &(instance.arguments()).native_values());
-                match self.hidden_record(
-                    instance.schema().fields(),
-                    &instance.fields().native_values(),
-                ) {
+                let application = self.resource_arguments(instance.name(), instance.arguments());
+                match self.hidden_record(instance.schema().fields(), instance.fields()) {
                     Some(record) => format!("{application} {record}"),
                     None => application,
                 }
             }
-            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => self
-                .resource_arguments(
-                    &crate::languages::display_source_names(name),
-                    &(arguments).native_values(),
-                ),
+            Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
+                self.resource_arguments(&crate::languages::display_source_names(name), arguments)
+            }
             Resource::ConditionalMutexGuard(carrier) => {
                 let condition = self
                     .condition_operand(carrier.condition().operand_view(), true, 0)
@@ -2830,8 +2825,7 @@ impl Printer<'_> {
                     crate::surface::diagnostics::describe_mutex_pointer(identity.mutex(), binding);
                 match identity.protected_type() {
                     Some(ty) => {
-                        let protected =
-                            self.resource_arguments(ty.family(), &(ty.arguments()).native_values());
+                        let protected = self.resource_arguments(ty.family(), ty.arguments());
                         format!("mutex_use({mutex}, {protected})")
                     }
                     None => format!("mutex_use({mutex})"),
@@ -2840,10 +2834,8 @@ impl Printer<'_> {
             Resource::Publication(right) => {
                 let flag =
                     crate::surface::diagnostics::describe_mutex_pointer(right.flag(), binding);
-                let payload = self.resource_arguments(
-                    right.payload().family(),
-                    &(right.payload().arguments()).native_values(),
-                );
+                let payload =
+                    self.resource_arguments(right.payload().family(), right.payload().arguments());
                 let mut text = format!("{}({flag}, {payload})", right.side().keyword());
                 if right.observed().is_some() {
                     text.push_str(
@@ -2853,10 +2845,8 @@ impl Printer<'_> {
                 text
             }
             Resource::PopulationAuthority(description) => {
-                let mut text = self.resource_arguments(
-                    description.family(),
-                    &(description.arguments()).native_values(),
-                );
+                let mut text =
+                    self.resource_arguments(description.family(), description.arguments());
                 if let Some(arity) = description.population_arity() {
                     text.pop();
                     for _ in 1..arity {
@@ -2874,10 +2864,10 @@ impl Printer<'_> {
 
     fn stored_cvalue(
         &mut self,
-        value: &crate::kernel::StoredProgramValue,
+        value: &crate::kernel::RetainedProgramValue,
         depth: usize,
     ) -> Option<Spelled> {
-        if let Some(root) = value.retained().root()
+        if let Some(root) = value.root()
             && let Some(float) = crate::kernel::FloatOperandView::from_shared(root)
         {
             if let Some(spelling) = crate::surface::diagnostics::exact_float_operand_spelling(float)
@@ -2906,13 +2896,15 @@ impl Printer<'_> {
                 );
             }
         }
-        let Some((format, word)) = value.value().written_machine() else {
-            return self.cvalue(value.old_form(), depth);
-        };
-        if let Err(elided) = self.enter(depth) {
-            return elided;
+        if let Some(spelling) = with_stored_machine_operand(value, |format, word| {
+            if let Err(elided) = self.enter(depth) {
+                return elided;
+            }
+            self.machine_cvalue(format, word.written_input_view(), depth + 1)
+        }) {
+            return spelling;
         }
-        self.machine_cvalue(format, word.written_input_view(), depth + 1)
+        self.cvalue(value.old_form(), depth)
     }
 
     fn machine_cvalue(
@@ -4570,6 +4562,75 @@ mod resource_tests {
         AddressBase, AlgebraicType, ExecutionState, LoadKind, Pointer, ProgramType, ProgramValue,
         SharedMemory,
     };
+
+    #[test]
+    fn resource_diagnostics_keep_each_selected_read_and_its_written_literal() {
+        use crate::kernel::{KernelTermExport, RetainedProgramValue, StoredResourceField};
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
+        let points = [(); 2].map(|()| {
+            ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point()
+                .entry_integer_version(&cell, kind)
+                .unwrap()
+        });
+        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+        assert_eq!(points[0].shared_memory(), points[1].shared_memory());
+        let reads = points.each_ref().map(|point| {
+            ProgramValue::UInt64(OldMachineTerm::read_named(
+                point.clone(),
+                cell.clone(),
+                kind,
+            ))
+        });
+        let slots = reads.clone().map(RetainedProgramValue::from);
+        let literal =
+            ProgramValue::UInt8(OldMachineTerm::literal_word(MachineIntegerType::UInt8, 251));
+        let token = |arguments| {
+            ResourceFact::View(Resource::Token {
+                name: "pair".into(),
+                arguments,
+            })
+        };
+        let retained = token(ResourceFieldValues::from_stored([
+            StoredResourceField::Program(slots[0].clone()),
+            StoredResourceField::Input(AlgebraicValue::Program(literal.clone())),
+            StoredResourceField::Program(slots[1].clone()),
+        ]));
+        let [first, second] = reads;
+        let native = token([first, literal, second].map(AlgebraicValue::Program).into());
+        let labels = || {
+            let mut labels = MemoryStateLabels::default();
+            for (point, name) in points.iter().zip(["first", "second"]) {
+                labels.fallback_read_name(
+                    (KernelMemoryRead::at(point.clone(), &cell), kind),
+                    name.into(),
+                );
+            }
+            labels
+        };
+        assert_eq!(
+            source_resource_fact(&retained, &mut labels()),
+            "views pair(first, 251u8, second)"
+        );
+        let expected = render_resource_fact_labeled(&native, &mut labels());
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            render_resource_fact_labeled(&retained, &mut labels()),
+            expected
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(slots.iter().all(|slot| !slot.has_written_machine_output()));
+        slots[0].old_form();
+        assert!(slots[0].has_written_machine_output());
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!("../../../scaling_tests/surface/proof_diagnostics/render/resource_fields.rs");
+    }
 
     #[test]
     fn resource_model_arguments_remain_distinct_and_quantities_survive() {
