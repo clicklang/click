@@ -3350,13 +3350,19 @@ impl Elaborator<'_> {
             typing,
             &mut Vec::new(),
         ) {
+            // The body sees the name at its stated algebraic type, or else
+            // at the type of its value, as an algebraic body's `let` does.
+            let declared = match click_type {
+                Some(declared @ ClickType::Algebraic(_)) => Some(declared.clone()),
+                _ => self
+                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                    .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
+            };
             return Some((
                 crate::surface::SurfaceLetValue::Algebraic(
                     self.algebraic_surface_term(value.clone(), typing),
                 ),
-                click_type
-                    .filter(|declared| matches!(declared, ClickType::Algebraic(_)))
-                    .cloned(),
+                declared,
             ));
         }
         if matches!(click_type, Some(ClickType::Integer))
