@@ -201,3 +201,31 @@ fn normalizing_nested_machine_folds_visits_shared_seeds_and_bodies_once() {
         "{samples:?}"
     );
 }
+
+#[test]
+fn reading_a_closed_machine_word_visits_each_shared_sum_once() {
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineIntegerType};
+    for depth in [8, 32, 96] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut sum = KernelTerm::int32_literal(1);
+        for _ in 0..depth {
+            sum = KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                [sum.clone(), sum],
+            );
+        }
+        let field = StoredMachineTerm::from_root(sum.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
+            read_normalized_word_constant(&field)
+        });
+        assert_eq!(value, Some(1u32.checked_shl(depth).unwrap_or(0)));
+        assert!(
+            work <= 4 * depth as usize + 8,
+            "{depth} sums took {work} units"
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!sum.has_cached_native_argument());
+    }
+}
