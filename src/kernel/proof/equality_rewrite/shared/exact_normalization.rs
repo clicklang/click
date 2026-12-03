@@ -25,9 +25,13 @@ fn normalize_node_comparing(
             format: ty,
             operator,
             ..
-        } if matches!(ty, T::Int32 | T::UInt32) => {
+        } => {
             let [left, right] = children else { return None };
-            binary32(*ty, *operator, left.clone(), right.clone(), equal)
+            if matches!(ty, T::Int32 | T::UInt32) {
+                binary32(*ty, *operator, left.clone(), right.clone(), equal)
+            } else {
+                transport_binary_comparing(*ty, *operator, left.clone(), right.clone(), equal)
+            }
         }
         KernelTermNode::MachineUnary {
             format: ty,
