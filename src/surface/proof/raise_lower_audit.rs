@@ -540,6 +540,28 @@ int32 short_sum(int32 seed) {
         }
     }
 
+    #[test]
+    fn boolean_field_round_trips_its_entry_and_exit_reads() {
+        let lines = round_trips(
+            "caller_boolean_field_keeps_the_entry_read.md",
+            include_str!("../../../mdtests/caller_boolean_field_keeps_the_entry_read.md"),
+        );
+        for original in [
+            "(old(p->enabled) != 0) as int32 >= 0",
+            "(old(p->enabled) != 0) as int32 <= 1",
+            "old(p->enabled) != 0 == p->enabled != 0",
+        ] {
+            assert!(
+                lines.contains(&("same".to_owned(), original.to_owned())),
+                "{original}: {lines:#?}"
+            );
+        }
+        assert!(
+            lines.iter().all(|(status, _)| status == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// A quantifier raises with the name it was written with, `forall (k:
     /// int32)`, rather than a generated `binder(N)`, when nothing its body
     /// names is spelled `k`; the named form still lowers back to the fact.
