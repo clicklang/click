@@ -38,12 +38,10 @@ const UNFOLD_POINTER_READ: &str = "point-named reads: unfold exposes a pointer c
 /// green gate. Run one with `MDTEST_FILTER=<name>`, or all of them with
 /// `CLICK_RUN_QUARANTINED=1`. Each entry names the reason; remove entries as
 /// they are fixed (see docs/internals/testing.md).
-const QUARANTINED: &[(&str, &str)] = &[
-    (
-        "an_interface_resource_argument_reads_through_a_model_pointer.md",
-        UNFOLD_POINTER_READ,
-    ),
-];
+const QUARANTINED: &[(&str, &str)] = &[(
+    "an_interface_resource_argument_reads_through_a_model_pointer.md",
+    UNFOLD_POINTER_READ,
+)];
 
 /// Mdtests the ten-minute gate leaves to the nightly run
 /// (`scripts/check.sh --nightly`), with the time each took in the parallel
