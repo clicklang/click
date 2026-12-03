@@ -2032,7 +2032,7 @@ fn sequential_early_returns(
     sequential_early_return_tactics(tactics, &returning_then_arms(function.body()))
 }
 
-fn returning_then_arms(statement: &ProgramStatement) -> BTreeSet<usize> {
+fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<usize>> {
     // Use the same executable preorder as source statement anchors: sequences
     // add no node; if/while/try visit their bodies; other operations are atomic.
     // Some(false) may fall through; Some(true) returns on every path.
@@ -2040,7 +2040,7 @@ fn returning_then_arms(statement: &ProgramStatement) -> BTreeSet<usize> {
     fn visit(
         statement: &ProgramStatement,
         index: &mut usize,
-        returns: &mut BTreeSet<usize>,
+        returns: &mut BTreeMap<usize, Option<usize>>,
         catches_exceptions: bool,
     ) -> Option<bool> {
         crate::instrumentation::record_deterministic_work(1);
@@ -2065,7 +2065,13 @@ fn returning_then_arms(statement: &ProgramStatement) -> BTreeSet<usize> {
                 let then_returns = visit(then_branch, index, returns, catches_exceptions);
                 let else_returns = visit(else_branch, index, returns, catches_exceptions);
                 if then_returns == Some(true) {
-                    returns.insert(head);
+                    // An absent C else arm has two checked entry steps.
+                    // Later steps belong to the shared continuation, even
+                    // when the certificate prints them before its next `if`.
+                    returns.insert(
+                        head,
+                        matches!(else_branch.as_ref(), ProgramStatement::Skip).then_some(2),
+                    );
                 }
                 then_returns.zip(else_returns).map(|(a, b)| a && b)
             }
@@ -2119,14 +2125,14 @@ fn returning_then_arms(statement: &ProgramStatement) -> BTreeSet<usize> {
             _ => Some(false),
         }
     }
-    let mut returns = BTreeSet::new();
+    let mut returns = BTreeMap::new();
     visit(statement, &mut 0, &mut returns, false);
     returns
 }
 
 fn sequential_early_return_tactics(
     tactics: Vec<ProofTactic>,
-    returns: &BTreeSet<usize>,
+    returns: &BTreeMap<usize, Option<usize>>,
 ) -> Vec<ProofTactic> {
     fn steps_c(tactics: &[ProofTactic]) -> bool {
         tactics.iter().any(|tactic| {
@@ -2140,12 +2146,15 @@ fn sequential_early_return_tactics(
             )
         })
     }
-    fn continues_after_return(proof_if: &ProofIf, returns: &BTreeSet<usize>) -> bool {
+    fn continues_after_return(
+        proof_if: &ProofIf,
+        returns: &BTreeMap<usize, Option<usize>>,
+    ) -> bool {
         let early_return = matches!(
             super::proof::surface_program_point_selector(&proof_if.condition),
             Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
                 region: CodeRegionRef::Region(index), kind: ProgramPointKind::Entry,
-            })) if returns.contains(&index)
+            })) if returns.contains_key(&index)
         );
         early_return
             && proof_if.ensuring.is_none()
@@ -2176,11 +2185,22 @@ fn sequential_early_return_tactics(
         // Keep the C split's entry operations in its arm, and move the
         // remaining prefix together with the next split. Names bound by
         // that prefix must stay in scope throughout their continuation.
-        let entry_steps = proof_if
+        let leading_steps = proof_if
             .else_tactics
             .iter()
             .take_while(|tactic| matches!(tactic, ProofTactic::Step))
             .count();
+        let entry_steps = match super::proof::surface_program_point_selector(&proof_if.condition) {
+            Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: CodeRegionRef::Region(index),
+                kind: ProgramPointKind::Entry,
+            })) => returns
+                .get(&index)
+                .and_then(|steps| *steps)
+                .unwrap_or(leading_steps)
+                .min(leading_steps),
+            _ => leading_steps,
+        };
         let continuation = proof_if.else_tactics.split_off(entry_steps);
         // The `then` arm ends at function exit too, so its own returns
         // flatten the same way; its nesting is not the chain's length.
