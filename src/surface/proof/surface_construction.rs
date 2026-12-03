@@ -6,7 +6,7 @@ pub(in crate::surface::proof) fn have_proof_is_smart_solve(proof: &SourceProof) 
         | SourceProof::Tactic(SmartTactic::ImplicitTail | SmartTactic::Solve) => true,
         SourceProof::Script(tactics) => matches!(
             tactics.as_slice(),
-            [ProofTactic::Solve] | [ProofTactic::SolveUsing(_)]
+            [ProofTactic::Solve] | [ProofTactic::Deduce(_)]
         ),
     }
 }

@@ -538,7 +538,7 @@ int32 box_pipeline(struct box* owner, int32 data[], int32 value) {
     .expect("an explicit call-entry state should check with an owned resource");
 }
 
-/// Restricted solve proves the pointer equality through the selected call
+/// deduce proves the pointer equality through the selected call
 /// entry program points, retaining the equality rewrites in the certificate.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -639,13 +639,13 @@ int32 box_pipeline(struct box* owner, int32 data[]) {
     ];
 
     verify_c_sources(click_source, &sources)
-        .expect("the state-bridged restricted solve certificate should check");
+        .expect("the state-bridged deduce certificate should check");
 
     let selected = click_source.find("have owner->data == data by {").unwrap();
     let position = expansion::position_at_offset(click_source, selected);
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
-            .expect("expand restricted solve at the named program points");
+            .expect("expand deduce at the named program points");
     for rewrite in [
         "rewrite(owner->data, at(region(3).entry, owner->data));",
         "rewrite(at(region(3).entry, owner->data), at(region(2).entry, owner->data));",

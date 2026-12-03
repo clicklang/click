@@ -127,7 +127,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let proved = if others.is_empty() {
                 None
             } else {
-                (scope).driver().try_restricted_solve_closure(&others)
+                (scope).driver().try_deduce(&others)
             }
             .or_else(|| (scope).driver().try_solve_closure().ok().flatten());
             let Some(proved) = proved else {
@@ -148,10 +148,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             let mut remaining = others;
             remaining.push(surface_consequent);
-            return crate::kernel::search::ProofSearch::try_restricted_solve_closure(
-                &(extracted),
-                &remaining,
-            );
+            return crate::kernel::search::ProofSearch::try_deduce(&(extracted), &remaining);
         }
         None
     }

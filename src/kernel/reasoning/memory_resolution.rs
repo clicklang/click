@@ -168,11 +168,6 @@ thread_local! {
     static VALUE_LOAD_ORIGINS: std::cell::RefCell<
         std::collections::HashMap<(super::SharedMemory, Address, crate::kernel::AccessExtent), super::SharedMemory>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
-    /// Reverse definitions select a name from the exact observation. Keeping
-    /// this direction preserves earlier observations when a name is reused.
-    static VALUE_LOAD_NAMES: std::cell::RefCell<
-        std::collections::HashMap<(super::SharedMemory, Address, crate::kernel::AccessExtent), super::SharedMemory>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
     static LOAD_DEFINITION_GENERATION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Every exact producer-known projection triple. Evidence checks this
     /// durable set rather than requiring its selected source to remain the
@@ -193,7 +188,6 @@ pub(crate) fn clear_canonical_memory_cache() {
     CANONICAL_LOAD_PROJECTION_SOURCES.with(|sources| sources.borrow_mut().clear());
     CANONICAL_LOAD_PROJECTIONS.with(|projections| projections.borrow_mut().clear());
     VALUE_LOAD_ORIGINS.with(|origins| origins.borrow_mut().clear());
-    VALUE_LOAD_NAMES.with(|names| names.borrow_mut().clear());
     advance_load_definition_generation();
 }
 
@@ -262,14 +256,7 @@ pub(in crate::kernel) fn record_value_load_origin(
                 .as_ref()
                 != Some(origin)
         });
-        let changed_name = VALUE_LOAD_NAMES.with(|names| {
-            names
-                .borrow_mut()
-                .insert((origin.clone(), pointer.clone(), bytes), named.clone())
-                .as_ref()
-                != Some(named)
-        });
-        if changed_origin || changed_name {
+        if changed_origin {
             advance_load_definition_generation();
         }
     }
@@ -285,21 +272,6 @@ pub(in crate::kernel) fn value_load_origin(
         origins
             .borrow()
             .get(&(named.clone(), pointer.clone(), bytes))
-            .cloned()
-    })
-}
-
-/// The structurally chosen name for this exact observation and width.
-pub(in crate::kernel) fn value_load_name(
-    origin: &super::SharedMemory,
-    pointer: &Address,
-    bytes: impl Into<crate::kernel::AccessExtent>,
-) -> Option<super::SharedMemory> {
-    let bytes = bytes.into();
-    VALUE_LOAD_NAMES.with(|names| {
-        names
-            .borrow()
-            .get(&(origin.clone(), pointer.clone(), bytes))
             .cloned()
     })
 }

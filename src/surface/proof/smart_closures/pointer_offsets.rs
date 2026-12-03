@@ -277,7 +277,7 @@ fn is_pointer_equation(goal: &Proposition) -> bool {
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Ambient discovery selects bounded connected premises; replay keeps the
-    /// identical selected-source emitter used by restricted solve.
+    /// identical selected-source emitter used by deduce.
     pub(in crate::surface::proof) fn try_pointer_translation_closure(
         input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {

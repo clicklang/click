@@ -40,7 +40,6 @@ fn checked_pointer_word_cast_uses_only_the_selected_store_and_alias() {
         let cast = Pointer::from_read_at(
             Address::from_integer_address(word),
             ProgramType::UInt64Pointer,
-            point.shared_memory(),
             &point,
             &selected,
         );

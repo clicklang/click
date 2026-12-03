@@ -1657,7 +1657,7 @@ fn expand_declared_resource_tactic(
         | ProofTactic::ApplyFactUsing { .. }
         | ProofTactic::Preserve(_)
         | ProofTactic::Rewrite(_)
-        | ProofTactic::SolveUsing(_)) => {
+        | ProofTactic::Deduce(_)) => {
             expand_declared_resource_tactic_with_propositions(tactic, resource_definitions)
         }
         tactic @ (ProofTactic::UnfoldResource(_)
@@ -1981,8 +1981,8 @@ fn expand_declared_resource_tactic_with_propositions(
         ProofTactic::Rewrite(proposition) => Ok(ProofTactic::Rewrite(
             expand_declared_resource_proposition(proposition, resource_definitions)?,
         )),
-        ProofTactic::SolveUsing(solve) => Ok(ProofTactic::SolveUsing(ProofSolveUsing {
-            premises: solve
+        ProofTactic::Deduce(deduce) => Ok(ProofTactic::Deduce(ProofDeduce {
+            premises: deduce
                 .premises
                 .into_iter()
                 .map(|premise| expand_declared_resource_proposition(premise, resource_definitions))

@@ -483,25 +483,25 @@ impl PureFactContext {
             return None;
         }
         match kind {
-            LoadKind::Int8 => Some(memory.symbolic_int8_load(point, pointer)),
-            LoadKind::UInt8 => Some(memory.symbolic_uint8_load(point, pointer)),
-            LoadKind::Int16 => Some(memory.symbolic_int16_load(point, pointer)),
-            LoadKind::UInt16 => Some(memory.symbolic_uint16_load(point, pointer)),
-            LoadKind::Int32 => Some(memory.symbolic_int32_load(point, pointer)),
-            LoadKind::UInt32 => Some(memory.symbolic_uint32_load(point, pointer)),
-            LoadKind::Bits64 => Some(memory.symbolic_int64_load(point, pointer)),
+            LoadKind::Int8 => Some(point.symbolic_int8_load(pointer)),
+            LoadKind::UInt8 => Some(point.symbolic_uint8_load(pointer)),
+            LoadKind::Int16 => Some(point.symbolic_int16_load(pointer)),
+            LoadKind::UInt16 => Some(point.symbolic_uint16_load(pointer)),
+            LoadKind::Int32 => Some(point.symbolic_int32_load(pointer)),
+            LoadKind::UInt32 => Some(point.symbolic_uint32_load(pointer)),
+            LoadKind::Bits64 => Some(point.symbolic_int64_load(pointer)),
             // A slice's count is read only with its slice
             // (`Pointer::slice_read`), never as a scalar of its own.
             LoadKind::SliceCount => None,
             // A value of algebraic type is its own decoding of the cell.
             LoadKind::Algebraic(parameter) => {
-                Some(memory.symbolic_algebraic_load(point, pointer, parameter))
+                Some(point.symbolic_algebraic_load(pointer, parameter))
             }
             LoadKind::Int128 => {
-                memory.symbolic_wide_integer_load(point, pointer, MachineIntegerType::Int128)
+                point.symbolic_wide_integer_load(pointer, MachineIntegerType::Int128)
             }
             LoadKind::UInt128 => {
-                memory.symbolic_wide_integer_load(point, pointer, MachineIntegerType::UInt128)
+                point.symbolic_wide_integer_load(pointer, MachineIntegerType::UInt128)
             }
             LoadKind::Float32 | LoadKind::Float64 => None,
         }

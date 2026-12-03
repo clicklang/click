@@ -2997,7 +2997,7 @@ fn synthesize_surface_atomic_proposition(
     if let Proposition::ConditionIs(condition, polarity) = proposition
         && let Some((format, relation, operands)) = condition.producer_view().comparison()
         && let Some((observed, operator)) =
-            conditional_observation_format(format, relation, operands)
+            comparison_observation_format(format, relation, operands)
     {
         let [left, right] = operands;
         return integer_observation_comparison(
@@ -3707,10 +3707,9 @@ fn is_signed_variable_arithmetic32(term: &OldMachineTerm, expression: &SyntaxTer
     )
 }
 
-/// A comparison of converted conditional arms was written as an Integer
-/// observation. Unsigned wide equality is filed at Int64, so the arms carry
-/// the interpretation needed to reproduce it.
-fn conditional_observation_format(
+/// Surface Integer observations can lower to a raw machine comparison. The
+/// conditional arms or the packed address operands supply its unsigned width.
+fn comparison_observation_format(
     format: MachineIntegerType,
     relation: CompareRelation,
     operands: [MachineOperandView<'_>; 2],
@@ -3724,6 +3723,12 @@ fn conditional_observation_format(
         CompareRelation::Equal => ComparisonOperator::Equal,
         _ => return None,
     };
+    if format == MachineIntegerType::Int64
+        && relation == CompareRelation::Equal
+        && compares_unsigned_bits_to_address(operands)
+    {
+        return Some((MachineIntegerType::UInt64, operator));
+    }
     let conditional = |term: MachineOperandView<'_>, observed| {
         term.conditional_view().is_some_and(|(_, arms)| {
             arms.into_iter()
@@ -3849,8 +3854,23 @@ pub(super) fn spell_conjunct_observations(goal: &Proposition, surface: &mut Synt
     }
 }
 
-/// An Integer arithmetic term over machine observations, spelled with
-/// `to_integer` around each observation and named truncating operations.
+/// A packed unsigned word compared with the numeric address of a pointer.
+fn compares_unsigned_bits_to_address(operands: [MachineOperandView<'_>; 2]) -> bool {
+    operands.iter().any(|word| word.integer_address().is_some())
+        && operands.iter().any(|word| {
+            matches!(
+                word.binary(),
+                Some((
+                    MachineIntegerType::UInt64,
+                    MachineBinaryOp::BitwiseAnd
+                        | MachineBinaryOp::BitwiseOr
+                        | MachineBinaryOp::BitwiseXor,
+                    _
+                ))
+            )
+        })
+}
+
 /// Opaque specification applications retain their source boundary.
 /// Whether a comparison written over these machine operands lowers to the
 /// Integer comparison of their observations rather than the native
@@ -3867,6 +3887,12 @@ fn machine_spelling_lowers_to_integer(
     let operands = operands
         .each_ref()
         .map(crate::kernel::MachineOperandView::Shared);
+    if operands
+        .iter()
+        .all(|operand| operand.integer_address().is_some())
+    {
+        return false;
+    }
     if comparison::retains_int32_match(format, operands) {
         return false;
     }
@@ -3925,9 +3951,16 @@ fn raise_integer_comparison(
                 view.format,
                 operand.operand_view(),
             );
-            raise_kernel_term(&root, parameter_binding, state, bound_variables).and_then(
-                |expression| synthesize_observation_operand(expression, view.format.program_type()),
-            )
+            let expression = raise_kernel_term(&root, parameter_binding, state, bound_variables)?;
+            if view.format == MachineIntegerType::UInt64
+                && operand.operand_view().integer_address().is_some()
+            {
+                // address(p) already supplies a UInt64. Recasting the complete
+                // pointer-sized word would change the comparison's lowering.
+                Some(expression)
+            } else {
+                synthesize_observation_operand(expression, view.format.program_type())
+            }
         };
         let comparison = SyntaxProposition::Comparison {
             left: raise(&view.operands[0])?,
@@ -6283,22 +6316,11 @@ fn synthesize_spelled_point_read(
 }
 
 fn scalar_read_in_state(read: &OldMachineTerm, state: &ExecutionState) -> Option<OldMachineTerm> {
-    let (point, pointer, kind) =
-        crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
-    let site = state.program_point();
-    if point.read_version_id().is_some()
-        && site.unchanged_since(pointer, kind.byte_width()).as_ref() == Some(point)
-    {
-        return Some(read.clone());
-    }
-    let selected = crate::kernel::canonical_form_of_load_at(&site, pointer.clone(), kind);
-    (selected == *read).then(|| {
-        crate::kernel::KernelMemoryRead::at(
-            crate::kernel::ProgramPoint::read_at(site.shared_memory(), &site),
-            pointer,
-        )
-        .written_scalar(kind)
-    })
+    let (_, pointer, kind) = crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
+    // The place at this state must lower back to the retained read.
+    let selected =
+        crate::kernel::canonical_form_of_load_at(&state.program_point(), pointer.clone(), kind);
+    (selected == *read).then(|| read.clone())
 }
 
 // Unsigned division and remainder use the usual C conversion of both

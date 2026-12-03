@@ -333,7 +333,7 @@ pub(super) fn instantiation_guard_tactics(
             };
             tactics.push(ProofTactic::Have(ProofHave {
                 proposition,
-                proof: SourceProof::Script(vec![ProofTactic::SolveUsing(ProofSolveUsing {
+                proof: SourceProof::Script(vec![ProofTactic::Deduce(ProofDeduce {
                     premises: evidence.clone(),
                 })]),
             }));

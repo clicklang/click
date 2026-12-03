@@ -230,7 +230,7 @@ impl Boundary<'_> {
                 "try_solve_closure_with_surfaces"
                     | "try_direct_caller_requirement_closure"
                     | "Witness"
-                    | "try_restricted_solve_closure"
+                    | "try_deduce"
             )
         {
             self.errors.push(format!(

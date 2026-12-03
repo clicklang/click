@@ -1,4 +1,4 @@
-# Restricted solve discovers a single theorem application
+# `deduce` discovers a single theorem application
 
 The listed facts restrict hypotheses, while available verified theorems are
 reasoning rules. All arguments below are determined by the conclusion.
