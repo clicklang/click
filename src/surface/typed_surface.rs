@@ -167,6 +167,18 @@ pub(crate) enum SurfaceTerm {
         item: super::binders::SurfaceBinder,
         body: Box<SurfaceTerm>,
     },
+    /// `(start..end).fold(initial, |accumulator, item| body)` of a C-valued
+    /// accumulator: its endpoints, seed and body native terms, the body
+    /// elaborated with both binders at `int32`, the one carrier the
+    /// kernel's C-valued fold has.
+    NativeRangeFold {
+        start: Box<SurfaceTerm>,
+        end: Box<SurfaceTerm>,
+        initial: Box<SurfaceTerm>,
+        accumulator: super::binders::SurfaceBinder,
+        item: super::binders::SurfaceBinder,
+        body: Box<SurfaceTerm>,
+    },
     /// A generated Integer binder the clause declares, read where it is
     /// bound.
     GeneratedInteger {
@@ -1999,6 +2011,29 @@ where
             && accumulator == context_accumulator
             && item == context_item =>
         {
+            terms.push((start, context_start));
+            terms.push((end, context_end));
+            terms.push((initial, context_initial));
+            terms.push((body, context_body));
+        }
+        (
+            T::NativeRangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            },
+            T::NativeRangeFold {
+                start: context_start,
+                end: context_end,
+                initial: context_initial,
+                accumulator: context_accumulator,
+                item: context_item,
+                body: context_body,
+            },
+        ) if accumulator == context_accumulator && item == context_item => {
             terms.push((start, context_start));
             terms.push((end, context_end));
             terms.push((initial, context_initial));

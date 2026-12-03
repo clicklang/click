@@ -1011,6 +1011,31 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::BitwiseNot { operand } => Ok(SpecExpression::BitwiseNot(Box::new(
                 self.lower_surface_native(operand, environment)?,
             ))),
+            // As the Syntax lowering reaches a C-valued fold: its endpoints,
+            // then its seed, then its body with both binders bound.
+            SurfaceTerm::NativeRangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                let start = self.lower_surface_native(start, environment)?;
+                let end = self.lower_surface_native(end, environment)?;
+                let initial = self.lower_surface_native(initial, environment)?;
+                self.native_range_fold(
+                    start,
+                    end,
+                    initial,
+                    accumulator,
+                    item,
+                    environment,
+                    |lowerer, body_environment| {
+                        lowerer.lower_surface_native(body, body_environment)
+                    },
+                )
+            }
             // As the Syntax lowering applies a C-valued function: its
             // arguments at their parameters' types.
             SurfaceTerm::NativeApply {
@@ -1586,6 +1611,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::SliceFromRawParts { .. }
             | SurfaceTerm::Requires { .. }
             | SurfaceTerm::NativeMatch { .. }
+            | SurfaceTerm::NativeRangeFold { .. }
             | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
             | SurfaceTerm::NativeIf { .. }
@@ -2973,6 +2999,30 @@ impl Elaborator<'_> {
                         scrutinee: Box::new(self.algebraic_surface_term(*scrutinee, typing)),
                     },
                     None => SurfaceTerm::Untyped(SyntaxTerm::AlgebraicMatch { scrutinee, arms }),
+                }
+            }
+            // A C-valued fold: its endpoints, seed and body native terms,
+            // the body seeing both binders at `int32`, as lowering binds
+            // them.
+            SyntaxTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => {
+                let int32 = ClickType::Program(InterfaceType::Int32);
+                let body_typing = typing
+                    .with_declared(accumulator.clone(), int32.clone())
+                    .with_declared(item.clone(), int32);
+                SurfaceTerm::NativeRangeFold {
+                    start: Box::new(self.native_surface_term(*start, typing)),
+                    end: Box::new(self.native_surface_term(*end, typing)),
+                    initial: Box::new(self.native_surface_term(*initial, typing)),
+                    body: Box::new(self.native_surface_term(*body, &body_typing)),
+                    accumulator,
+                    item,
                 }
             }
             // A native conditional: its condition a clause, its branches

@@ -7728,47 +7728,17 @@ impl AnnotationLowerer<'_> {
                 let start = self.lower_contract_expression_to_spec(start, environment)?;
                 let end = self.lower_contract_expression_to_spec(end, environment)?;
                 let initial = self.lower_contract_expression_to_spec(initial, environment)?;
-                // C-valued subfolds can occur inside Integer expressions, so
-                // guard the kernel's carrier here as well as in validation.
-                let interface_type = |expression: &SpecExpression| match expression {
-                    SpecExpression::Cast(_, ty) | SpecExpression::PointerCoercion(_, ty) => Some(
-                        ClickType::Program(generics::interface_type_from_program_type(*ty)),
-                    ),
-                    _ => spec_expression_click_type(expression),
-                };
-                let unsupported = |expression: &SpecExpression| {
-                    interface_type(expression)
-                        .is_some_and(|ty| ty != ClickType::Program(InterfaceType::Int32))
-                };
-                if unsupported(&start) || unsupported(&end) {
-                    return Err("C-valued range fold requires int32 bounds; uint64 bounds require an Integer accumulator".to_string());
-                }
-                if unsupported(&initial) {
-                    return Err("C-valued range fold requires an int32 accumulator; other C accumulator types are not supported".to_string());
-                }
-                let mut body_environment = environment.clone();
-                body_environment.values.insert(
-                    accumulator.clone(),
-                    SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                        (accumulator.clone()).into(),
-                    )),
-                );
-                body_environment.values.insert(
-                    item.clone(),
-                    SpecExpression::ProgramExpression(ProgramExpression::Variable(
-                        (item.clone()).into(),
-                    )),
-                );
-                Ok(SpecExpression::RangeFold {
-                    start: Box::new(start),
-                    end: Box::new(end),
-                    initial: Box::new(initial),
-                    accumulator: accumulator.kernel_name(),
-                    item: item.kernel_name(),
-                    body: Box::new(
-                        self.lower_contract_expression_to_spec(body, &body_environment)?,
-                    ),
-                })
+                self.native_range_fold(
+                    start,
+                    end,
+                    initial,
+                    accumulator,
+                    item,
+                    environment,
+                    |lowerer, body_environment| {
+                        lowerer.lower_contract_expression_to_spec(body, body_environment)
+                    },
+                )
             }
             SyntaxTerm::Let {
                 name,
@@ -8850,6 +8820,59 @@ impl AnnotationLowerer<'_> {
                 argument,
                 &TypingEnvironment::of(environment),
             )
+        })
+    }
+
+    /// A C-valued range fold of lowered endpoints and seed, as the kernel
+    /// carries it: `int32` endpoints and accumulator, the body lowered by
+    /// `lower_body` with both binders bound as C variables.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn native_range_fold(
+        &mut self,
+        start: SpecExpression,
+        end: SpecExpression,
+        initial: SpecExpression,
+        accumulator: &SurfaceBinder,
+        item: &SurfaceBinder,
+        environment: &SpecElaborationContext,
+        lower_body: impl FnOnce(&mut Self, &SpecElaborationContext) -> Result<SpecExpression, String>,
+    ) -> Result<SpecExpression, String> {
+        // C-valued subfolds can occur inside Integer expressions, so
+        // guard the kernel's carrier here as well as in validation.
+        let interface_type = |expression: &SpecExpression| match expression {
+            SpecExpression::Cast(_, ty) | SpecExpression::PointerCoercion(_, ty) => Some(
+                ClickType::Program(generics::interface_type_from_program_type(*ty)),
+            ),
+            _ => spec_expression_click_type(expression),
+        };
+        let unsupported = |expression: &SpecExpression| {
+            interface_type(expression)
+                .is_some_and(|ty| ty != ClickType::Program(InterfaceType::Int32))
+        };
+        if unsupported(&start) || unsupported(&end) {
+            return Err("C-valued range fold requires int32 bounds; uint64 bounds require an Integer accumulator".to_string());
+        }
+        if unsupported(&initial) {
+            return Err("C-valued range fold requires an int32 accumulator; other C accumulator types are not supported".to_string());
+        }
+        let mut body_environment = environment.clone();
+        body_environment.values.insert(
+            accumulator.clone(),
+            SpecExpression::ProgramExpression(ProgramExpression::Variable(
+                (accumulator.clone()).into(),
+            )),
+        );
+        body_environment.values.insert(
+            item.clone(),
+            SpecExpression::ProgramExpression(ProgramExpression::Variable((item.clone()).into())),
+        );
+        Ok(SpecExpression::RangeFold {
+            start: Box::new(start),
+            end: Box::new(end),
+            initial: Box::new(initial),
+            accumulator: accumulator.kernel_name(),
+            item: item.kernel_name(),
+            body: Box::new(lower_body(self, &body_environment)?),
         })
     }
 
