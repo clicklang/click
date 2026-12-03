@@ -1076,8 +1076,12 @@ fn cached_pointer_value_keeps_its_defining_coordinates_and_scales() {
     let address = owner.offset_by_bytes(16);
     let cursor_address = cursor.offset_by_bytes(16);
     let memory = SymbolicMemory::new();
-    let retained_state = intern_memory_ref(&memory);
-    let bits = canonical_form_of_load(retained_state, address.clone(), LoadKind::Int32);
+    let site = crate::kernel::ProgramPoint::starting_at(&memory);
+    let bits = crate::kernel::KernelMemoryRead::at(
+        site.point_for_read(&address, LoadKind::Int32).unwrap(),
+        &address,
+    )
+    .written_scalar(LoadKind::Int32);
     let cached = ProgramValue::Int32(bits);
     let mut samples = Vec::new();
     for count in [4u64, 16, 64, 256] {
@@ -1104,7 +1108,7 @@ fn cached_pointer_value_keeps_its_defining_coordinates_and_scales() {
                 &context,
                 None,
                 LoadPurpose::Program,
-                &crate::kernel::ProgramPoint::starting_at(&memory),
+                &site,
             )
             .expect("selected pointer cache")
         };
@@ -1129,7 +1133,7 @@ fn cached_pointer_value_keeps_its_defining_coordinates_and_scales() {
                 &context,
                 None,
                 LoadPurpose::Program,
-                &crate::kernel::ProgramPoint::starting_at(&memory),
+                &site,
             )
             .is_none(),
             "an arbitrary scalar must not gain pointer identity"

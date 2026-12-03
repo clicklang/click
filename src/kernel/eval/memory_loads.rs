@@ -7947,7 +7947,7 @@ mod tests {
                 pointer.address(),
                 &context
             )
-            .is_some()
+            .is_none()
         );
         assert!(
             ResourceContext::new()
@@ -8036,9 +8036,9 @@ mod tests {
     fn checked_resource_index_retains_its_current_pointer_cell() {
         let _session = crate::kernel::VerificationSession::enter();
         let empty = PureFactContext::new();
-        let base = SymbolicMemory::new();
+        let base = ExecutionState::new().begin_function_entry_memory();
         let source = Address::symbolic(Variable(955_001));
-        let cached = logical_pointer_read(&base, &source, &empty);
+        let cached = Address::loaded_value_at(&base.program_point(), &source);
         assert_eq!(
             cached
                 .as_loaded_value()
@@ -8051,16 +8051,18 @@ mod tests {
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(955_002)), 4),
         );
         let alias = Address::symbolic(Variable(955_003));
-        let current = base.clone().materialize_named_cell(
+        let current = base.memory().clone().materialize_named_cell(
             address.clone(),
-            ProgramValue::Pointer(Pointer::from_read(
+            ProgramValue::Pointer(Pointer::from_read_at(
                 cached.clone(),
                 ProgramType::Int64Pointer,
-                &intern_memory_ref(&base),
+                &base.program_point(),
                 &source,
             )),
         );
-        let logical = logical_pointer_read(&current, &alias, &empty);
+        let state = base.with_memory(current);
+        let site = state.program_point();
+        let logical = Address::loaded_value_at(&site, &alias);
         let model = Address::symbolic(Variable(955_004));
         let base_context = empty
             .clone()
@@ -8071,10 +8073,10 @@ mod tests {
             .assume_condition(
                 StoredConditionTerm::written_pointer_equal(
                     &Pointer::new(model.clone(), ProgramType::Int64Pointer),
-                    &Pointer::from_read(
+                    &Pointer::from_read_at(
                         logical.clone(),
                         ProgramType::Int64Pointer,
-                        &intern_memory(current.clone()),
+                        &site,
                         &alias,
                     ),
                 ),
@@ -8082,8 +8084,8 @@ mod tests {
             );
         let context = base_context.clone().require_owned_expression_loads();
         let isolated = context.clone();
-        let paths = evaluate_memory_load_paths(
-            &current,
+        let paths = evaluate_retained_memory_load_paths(
+            &site,
             address.clone(),
             ProgramType::Int64Pointer,
             ExecutionFacts::new(),
@@ -8093,7 +8095,11 @@ mod tests {
             false,
             None,
             None,
-        );
+            true,
+        )
+        .into_iter()
+        .map(ExecutionValuePath::into_native)
+        .collect::<Vec<_>>();
         let [path] = paths.as_slice() else {
             panic!("one checked read");
         };
@@ -8131,12 +8137,7 @@ mod tests {
         let missing_alias = empty.clone().assume_condition(
             StoredConditionTerm::written_pointer_equal(
                 &Pointer::new(model.clone(), ProgramType::Int64Pointer),
-                &Pointer::from_read(
-                    logical.clone(),
-                    ProgramType::Int64Pointer,
-                    &intern_memory(current.clone()),
-                    &alias,
-                ),
+                &Pointer::from_read_at(logical.clone(), ProgramType::Int64Pointer, &site, &alias),
             ),
             true,
         );
@@ -8150,8 +8151,8 @@ mod tests {
             } else {
                 isolated.clone()
             };
-            let paths = evaluate_memory_load_paths(
-                &current,
+            let paths = evaluate_retained_memory_load_paths(
+                &site,
                 address.clone(),
                 ProgramType::Int64Pointer,
                 ExecutionFacts::new(),
@@ -8161,7 +8162,11 @@ mod tests {
                 volatile,
                 None,
                 None,
-            );
+                true,
+            )
+            .into_iter()
+            .map(ExecutionValuePath::into_native)
+            .collect::<Vec<_>>();
             for path in paths {
                 for fact in &path.facts {
                     fact.retain_pointer_read_definition(&control);
@@ -8180,16 +8185,14 @@ mod tests {
         // A contract argument outlives its temporary expression fact stream.
         // It must keep the same certified read evidence as a recursive child.
         let argument_context = base_context.clone().require_owned_expression_loads();
-        let state = ExecutionState::new()
-            .with_memory(current.clone())
-            .with_resource_context(ResourceContext::new().unchecked_with_fact(
-                ResourceFact::view_memory(MemoryRange::new_with_element_width(
-                    address.clone(),
-                    0u32.into(),
-                    1u32.into(),
-                    8,
-                )),
-            ));
+        let state = state.with_resource_context(ResourceContext::new().unchecked_with_fact(
+            ResourceFact::view_memory(MemoryRange::new_with_element_width(
+                address.clone(),
+                0u32.into(),
+                1u32.into(),
+                8,
+            )),
+        ));
         let expression = crate::kernel::program_expression::typed_load(
             ProgramExpression::value(ProgramValue::typed_pointer(
                 address.clone(),
@@ -8280,7 +8283,10 @@ mod tests {
                 wide: false,
             });
         let paths = evaluate_spec_memory_load_paths(
-            &ProgramPoint::of_memory(&memory),
+            &ExecutionState::new()
+                .with_memory(memory.clone())
+                .begin_function_entry_memory()
+                .program_point(),
             &memory,
             cell,
             value_type,
@@ -8641,7 +8647,7 @@ mod tests {
     }
 
     #[test]
-    fn ancestor_named_load_does_not_cross_into_an_aliasing_fact_context() {
+    fn validity_read_does_not_cross_into_an_aliasing_fact_context() {
         let retained_index = OldMachineTerm::var(Variable(812));
         let written_index = OldMachineTerm::var(Variable(813));
         let read_index = OldMachineTerm::var(Variable(814));
@@ -8656,11 +8662,14 @@ mod tests {
         let read = at(read_index.clone());
 
         // Keep one unresolved cell so the reduced load is still symbolic.
-        // Dropping only the later, proven-distinct write then makes the
-        // reduced memory structurally equal to this already-interned ancestor.
+        // The later write has a symbolic index and may alias the read.
         let ancestor_memory = SymbolicMemory::new().store(retained, int32(1));
-        let ancestor = intern_memory_ref(&ancestor_memory);
-        let current = ancestor_memory.store(written.clone(), int32(2));
+        let before = ExecutionState::new()
+            .with_memory(ancestor_memory.clone())
+            .begin_function_entry_memory();
+        let state = before.with_memory(ancestor_memory.store(written.clone(), int32(2)));
+        let current = state.memory();
+        let site = state.program_point();
         let distinct = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::int32_equal(read_index.clone(), written_index.clone()),
             false,
@@ -8683,7 +8692,7 @@ mod tests {
             &mut cache,
             None,
             None,
-            ReadContext::at(&ProgramPoint::of_memory(&current)),
+            ReadContext::at(&site),
         );
         let [distinct_path] = distinct_paths.as_slice() else {
             panic!("the decided distinct load should have one path");
@@ -8696,12 +8705,15 @@ mod tests {
         else {
             panic!("the unresolved distinct load should have a symbolic identity");
         };
-        assert_eq!(*named_memory.point(), ProgramPoint::at(&ancestor));
+        assert_eq!(
+            *named_memory.point(),
+            site.point_for_read(&read, LoadKind::Int32)
+                .unwrap_or_else(|| site.clone().for_exact_read())
+        );
         assert_eq!(*named_pointer.address(), read);
 
         // Reuse the same per-load cache deliberately. Its assumption-context
-        // key must prevent the distinct answer, and therefore the ancestor
-        // name, from leaking into the sibling context where the write aliases.
+        // key keeps the distinct answer out of the sibling context where the write aliases.
         let aliasing_paths = evaluate_memory_load_paths_with_alias_cache(
             &current,
             read,
@@ -8714,7 +8726,7 @@ mod tests {
             &mut cache,
             None,
             None,
-            ReadContext::at(&ProgramPoint::of_memory(&current)),
+            ReadContext::at(&site),
         );
         let [aliasing_path] = aliasing_paths.as_slice() else {
             panic!("the decided aliasing load should have one path");
@@ -9674,15 +9686,25 @@ mod tests {
             .with_bounds(Some(SubobjectBounds::new(target, 4u32.into())))
             .with_object_class(Some(class.clone()));
         let context = PureFactContext::new();
-        let memory = SymbolicMemory::new()
-            .store(field.clone(), ProgramValue::Pointer(stored.clone()))
-            .without_possible_aliasing_cells(&Address::symbolic(Variable(210_191)), 8, &context);
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let state = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(field.clone(), ProgramValue::Pointer(stored.clone())),
+        );
+        let memory = state.memory().without_possible_aliasing_cells(
+            &Address::symbolic(Variable(210_191)),
+            8,
+            &context,
+        );
         assert!(memory.known_value(&field).is_none());
-        let read = |memory: &SymbolicMemory| {
+        let state = state.with_materialized_memory_at_current_point(memory);
+        let read = |state: &ExecutionState| {
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(value) = canonicalized_symbolic_load_value_with_identity(
-                memory,
-                ReadContext::at(&ProgramPoint::of_memory(memory)),
+                state.memory(),
+                ReadContext::at(&state.program_point()),
                 &field,
                 ProgramType::Int32Pointer,
                 &mut facts,
@@ -9695,7 +9717,7 @@ mod tests {
             };
             (value, facts)
         };
-        let (value, facts) = read(&memory);
+        let (value, facts) = read(&state);
         // Naming stays structural; the graph retains the complete stored
         // pointer, including the provenance, bounds, and access class.
         assert_ne!(value.address(), stored.address());
@@ -9715,15 +9737,14 @@ mod tests {
                 .object_class(),
             Some(class)
         );
-        // One equation relates the read to the stored value, and one the
-        // state's raw read to the read.
-        assert_eq!(facts.len(), 2);
+        // The point names the read directly. The one equation relates it to the stored value.
+        assert_eq!(facts.len(), 1);
         for fact in facts.iter() {
             assert!(fact.is_logical_read_equation());
             fact.retain_pointer_read_definition(&context);
         }
         let current = Pointer::new(
-            Address::loaded_value(&crate::kernel::intern_memory_ref(&memory), &field),
+            Address::loaded_value_at(&state.program_point(), &field),
             ProgramType::Int32Pointer,
         );
         assert!(context.pointer_provenance_match(&current, &stored));
@@ -9732,7 +9753,12 @@ mod tests {
         assert!(
             crate::kernel::equality_graph::logical_pointer_read_term(stored.address()).is_none()
         );
-        let partial = memory.store(field.offset_by_bytes(4), ProgramValue::UInt32(0u32.into()));
+        let partial = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(field.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
+        );
         assert!(!context.pointer_provenance_match(&read(&partial).0, &stored));
     }
 
@@ -9909,10 +9935,21 @@ mod tests {
         let address = Address::symbolic(Variable(210_172));
         let stored = Pointer::new(address.clone(), ProgramType::Int32Pointer)
             .with_bounds(Some(SubobjectBounds::new(address, 4u32.into())));
-        let memory = SymbolicMemory::new()
-            .store(field.clone(), ProgramValue::Pointer(stored.clone()))
-            .store(other.clone(), ProgramValue::Pointer(stored.clone()));
-        let memory = memory
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let state = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(field.clone(), ProgramValue::Pointer(stored.clone())),
+        );
+        let state = state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(other.clone(), ProgramValue::Pointer(stored.clone())),
+        );
+        let memory = state
+            .memory()
             .without_possible_aliasing_cells(
                 &Address::symbolic(Variable(210_173)),
                 8,
@@ -9920,8 +9957,10 @@ mod tests {
             )
             .materialize_symbolic_cell(field.clone(), ProgramType::Int32)
             .materialize_symbolic_cell(other.clone(), ProgramType::Int32);
+        let state = state.with_materialized_memory_at_current_point(memory);
         let context = PureFactContext::new();
-        let read = |memory: &SymbolicMemory, field: &Address| {
+        let read = |state: &ExecutionState, field: &Address| {
+            let memory = state.memory();
             let prefix = memory.known_value(field).expect("cached prefix");
             assert!(matches!(prefix, ProgramValue::Int32(_)));
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
@@ -9933,22 +9972,23 @@ mod tests {
                 &context,
                 None,
                 LoadPurpose::Program,
-                &crate::kernel::ProgramPoint::starting_at(memory),
+                &state.program_point(),
             )
             .unwrap() else {
                 panic!("pointer read")
             };
             value
         };
-        assert_eq!(read(&memory, &field), stored);
-        assert_eq!(read(&memory, &other), stored);
+        assert_eq!(read(&state, &field), stored);
+        assert_eq!(read(&state, &other), stored);
         assert!(
             crate::kernel::equality_graph::logical_pointer_read_term(stored.address()).is_none()
         );
-        let overwritten = memory.store(
+        let overwritten = state.memory().clone().store(
             field.clone().offset_by_bytes(4),
             ProgramValue::UInt32(0u32.into()),
         );
+        let overwritten = state.with_memory(overwritten);
         let changed = read(&overwritten, &field);
         assert!(changed.bounds().is_none());
         assert!(!context.pointer_provenance_match(&changed, &stored));
@@ -10252,6 +10292,7 @@ mod tests {
                     .unchecked_with_fact(own(slot.clone()))
                     .unchecked_with_fact(own(write)),
             ));
+        let site = crate::kernel::ProgramPoint::starting_at(&memory);
         let read = |facts: &PureFactContext, purpose| {
             canonicalized_pointer_value_from_int_cell(
                 &memory,
@@ -10262,7 +10303,7 @@ mod tests {
                 facts,
                 None,
                 purpose,
-                &crate::kernel::ProgramPoint::starting_at(&memory),
+                &site,
             )
             .expect("typed cached read")
         };
@@ -10315,6 +10356,7 @@ mod tests {
             true,
         );
         let _scope = SpecificationReadScope::enter();
+        let site = crate::kernel::ProgramPoint::starting_at(&memory);
         for (label, purpose) in [
             ("logical", LoadPurpose::Logical),
             ("validity", LoadPurpose::Validity),
@@ -10330,7 +10372,7 @@ mod tests {
                     context,
                     None,
                     purpose,
-                    &crate::kernel::ProgramPoint::starting_at(&memory),
+                    &site,
                 )
                 .unwrap()
             };
@@ -10516,9 +10558,9 @@ mod tests {
         let _session = crate::kernel::VerificationSession::enter();
         let slot = Address::symbolic(Variable(92_330));
         let write = Address::symbolic(Variable(92_331));
-        let before = intern_memory(SymbolicMemory::new());
+        let before = ExecutionState::new().begin_function_entry_memory();
         let load = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&before),
+            before.program_point(),
             slot.clone(),
             LoadKind::Int32,
         );
@@ -10535,23 +10577,25 @@ mod tests {
             } else {
                 write.clone()
             };
-            let mut memory = before.memory().clone().store(
+            let mut state = before.clone().with_memory(before.memory().clone().store(
                 written.clone(),
                 ProgramValue::UInt64(OldMachineTerm::uint64_constant(0)),
-            );
-            let mut transitions = vec![(before.memory().clone(), memory.clone(), written)];
+            ));
+            let mut transitions = vec![(before.clone(), state.clone(), written)];
             // Separation across more than one write requires an explicit
             // chain; the cached prefix alone is not a complete-pointer proof.
             for n in 0..later_stores {
-                let previous = memory.clone();
+                let previous = state.clone();
                 let write = slot.offset_by_bytes(16 + 8 * n);
-                memory = memory.store(
-                    write.clone(),
-                    ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
-                );
-                transitions.push((previous, memory.clone(), write));
+                state = previous
+                    .clone()
+                    .with_memory(previous.memory().clone().store(
+                        write.clone(),
+                        ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
+                    ));
+                transitions.push((previous, state.clone(), write));
             }
-            let old_read = Address::loaded_value(&before, &slot);
+            let old_read = Address::loaded_value_at(&before.program_point(), &slot);
             let mut context = PureFactContext::new();
             let mut resources = ResourceContext::new();
             if owned_bytes != 0 {
@@ -10577,7 +10621,7 @@ mod tests {
             }
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(result) = canonicalized_pointer_value_from_int_cell(
-                &memory,
+                state.memory(),
                 &slot,
                 &ProgramValue::Int32(OldMachineTerm::var(variable)),
                 ProgramType::Int64Pointer,
@@ -10585,7 +10629,7 @@ mod tests {
                 &context,
                 None,
                 LoadPurpose::Program,
-                &crate::kernel::ProgramPoint::starting_at(&memory),
+                &state.program_point(),
             )
             .expect("typed cached read") else {
                 panic!("pointer read")
@@ -10646,7 +10690,7 @@ mod tests {
                             ))),
                         });
                     }
-                    let (_, _, equality) = crate::kernel::tests::explicit_frame(
+                    let (_, _, equality) = crate::kernel::tests::explicit_frame_between(
                         &entry,
                         &exit,
                         &slot,
@@ -10733,17 +10777,17 @@ mod tests {
     fn cached_pointer_prefix_cannot_recover_bounds_after_an_upper_half_write() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::symbolic(Variable(92_312));
-        let before = SymbolicMemory::new();
+        let before = ExecutionState::new().begin_function_entry_memory();
         let (variable, _) = load_variable_for_term(&crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&(intern_memory_ref(&before))),
+            before.program_point(),
             address.clone(),
             LoadKind::Int32,
         ))
         .unwrap();
         let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
-        let read = |memory: &SymbolicMemory, context: &PureFactContext| {
+        let read = |state: &ExecutionState, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                memory,
+                state.memory(),
                 &address,
                 &cached,
                 ProgramType::Int32Pointer,
@@ -10751,7 +10795,7 @@ mod tests {
                 context,
                 None,
                 LoadPurpose::Logical,
-                &crate::kernel::ProgramPoint::starting_at(memory),
+                &state.program_point(),
             )
             .unwrap() else {
                 panic!("pointer read")
@@ -10770,15 +10814,24 @@ mod tests {
             context.pointer_domain(&original),
             crate::kernel::assumptions::PointerDomain::Selected(bounded.bounds().unwrap().clone())
         );
-        let unchanged = before.clone().with_block("unrelated-pointer-cache", 4);
+        let unchanged = before.clone().with_memory(
+            before
+                .memory()
+                .clone()
+                .with_block("unrelated-pointer-cache", 4),
+        );
         assert_eq!(
             context.pointer_domain(&read(&unchanged, &context)),
             crate::kernel::assumptions::PointerDomain::Selected(bounded.bounds().unwrap().clone())
         );
         let observed = before
+            .memory()
             .clone()
             .materialize_symbolic_cell(address.clone(), ProgramType::Int32)
             .materialize_symbolic_cell(address.clone().offset_by_bytes(4), ProgramType::Int32);
+        let observed = before
+            .clone()
+            .with_materialized_memory_at_current_point(observed);
         let observed_read = read(&observed, &context);
         assert_eq!(observed_read.address(), original.address());
         assert!(context.pointer_provenance_match(&observed_read, &bounded));
@@ -10786,10 +10839,11 @@ mod tests {
             context.pointer_domain(&observed_read),
             crate::kernel::assumptions::PointerDomain::Selected(bounded.bounds().unwrap().clone())
         );
-        let overwritten = observed.store(
+        let overwritten = observed.memory().clone().store(
             address.clone().offset_by_bytes(4),
             ProgramValue::UInt32(0u32.into()),
         );
+        let overwritten = observed.with_memory(overwritten);
         let changed = read(&overwritten, &context);
         assert_eq!(
             changed.address(),

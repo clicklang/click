@@ -4913,11 +4913,7 @@ impl PureFactContext {
         memory: &SharedMemory,
         address: &Address,
     ) {
-        self.register_pointer_read_at(
-            value,
-            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
-            address,
-        );
+        self.register_pointer_read_at(value, &crate::kernel::ProgramPoint::at(memory), address);
     }
 
     /// [`Self::register_pointer_read`] of a read made at `site`, when the

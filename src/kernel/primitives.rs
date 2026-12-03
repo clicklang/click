@@ -2510,7 +2510,7 @@ impl Pointer {
         Self::from_read_at(
             pointer,
             program_type,
-            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            &crate::kernel::ProgramPoint::at(memory),
             cell,
         )
     }

@@ -724,7 +724,7 @@ impl EqualityGraph {
     ) {
         self.register_pointer_read_definition_at(
             value,
-            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            &crate::kernel::ProgramPoint::at(memory),
             address,
         );
     }
