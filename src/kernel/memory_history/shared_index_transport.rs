@@ -225,7 +225,14 @@ pub(in crate::kernel) fn transported_scaled_index(
         .map(std::borrow::Cow::Owned)
         .or_else(|| match view {
             MachineOperandView::Shared(root)
-                if matches!(root.node(), KernelTermNode::Call { .. }) =>
+                if match root.node() {
+                    KernelTermNode::Call { .. } | KernelTermNode::MachineWordCall { .. } => true,
+                    KernelTermNode::MachineObservationInput { observation, .. } => {
+                        observation.written_call_parts().is_some()
+                            || observation.captured_machine_application().is_some()
+                    }
+                    node => node.written_word_slots().is_some(),
+                } =>
             {
                 None
             }
@@ -304,6 +311,53 @@ pub(in crate::kernel) fn transported_scaled_index(
 mod tests {
     use super::*;
     use crate::kernel::{KernelTermExport, VerificationSession};
+
+    #[test]
+    fn scaled_unsized_pure_call_keeps_its_written_read_cold() {
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let cell = Address::symbolic(Variable(996_815));
+        let variable = Variable(996_816);
+        let word = OldMachineTerm::PureFunctionApplication {
+            name: "index_from_read".into(),
+            arguments: vec![
+                OldMachineTerm::var(variable),
+                OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::Int32),
+            ],
+        };
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let producer = SharedMachineIntegerTerm::intern(format, word.clone());
+            let root = KernelTerm::machine_observation_leaf(format, producer);
+            let value = SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            let wide = (format != MachineIntegerType::Int32)
+                .then_some(format == MachineIntegerType::UInt64);
+            let offset = transported_scaled_index(value, 4, wide);
+            let (OffsetView::Int32Scaled { index, byte_width }
+            | OffsetView::Int64Scaled {
+                index, byte_width, ..
+            }) = offset.view()
+            else {
+                panic!("retained scaled call");
+            };
+            assert_eq!(byte_width, 4);
+            assert!(index.operand_view().read_kind().is_none());
+            let (name, slots) = index.operand_view().word_call().unwrap();
+            assert_eq!(name, "index_from_read");
+            assert_eq!(slots.get(0).unwrap().variable(), Some(&variable));
+            let (selected, address, kind) = slots.get(1).unwrap().written_read_point().unwrap();
+            assert_eq!(selected, &point);
+            assert!(selected.is_exact_read());
+            assert_eq!(address, cell);
+            assert_eq!(kind, LoadKind::Int32);
+            assert!(!root.node().written_call_has_native_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
 
     #[test]
     fn common_call_indices_keep_roots_and_original_read_states() {

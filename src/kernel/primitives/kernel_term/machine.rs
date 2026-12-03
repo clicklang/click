@@ -298,7 +298,8 @@ impl KernelTerm {
     pub(crate) fn retained_non_call_input(&self) -> Option<&OldMachineTerm> {
         if self.node().written_word_slots().is_some()
             || matches!(self.node(), KernelTermNode::MachineObservationInput { observation, .. }
-                if observation.captured_machine_application().is_some())
+                if observation.captured_machine_application().is_some()
+                    || observation.written_call_parts().is_some())
         {
             return None;
         }
