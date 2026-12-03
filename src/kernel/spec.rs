@@ -3036,6 +3036,20 @@ fn proposition_mentions_integer_variable(proposition: &Proposition, variable: Va
             }
             if let Some((_, operands)) = leaf.machine_arguments() {
                 return operands.into_iter().any(|operand| {
+                    if let MachineOperandView::Shared(root) = operand
+                        && matches!(
+                            root.node(),
+                            KernelTermNode::MachineCast { .. }
+                                | KernelTermNode::IntegerToMachine { .. }
+                                | KernelTermNode::BoolCast { .. }
+                                | KernelTermNode::MachineIf { .. }
+                        )
+                    {
+                        // The written carrier check keeps every composite in
+                        // scope even if its Integer-variable scan finds no
+                        // match. These roots need no scan or native output.
+                        return true;
+                    }
                     integer_carrier_in_bitvector(&operand.written_predicate_operand(), variable)
                 });
             }
