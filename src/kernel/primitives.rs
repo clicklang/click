@@ -10720,7 +10720,7 @@ struct MemoryArena {
     local_definedness_versions: Vec<LocalDefinednessVersions>,
     /// Block versions follow the same first-recorded edges as derivations.
     static_block_versions: Vec<Option<StaticBlockVersions>>,
-    /// Fixed-offset stores and checked call ranges on the cell walk's byte sources.
+    /// Fixed-offset stores and checked call ranges on each read's byte sources.
     static_cell_versions: Vec<Option<StaticCellVersions>>,
 }
 
@@ -10737,8 +10737,8 @@ impl MemoryArena {
     }
 
     fn record_static_cell_versions(&mut self, step: &MemoryDerivation, id: u32) {
-        // The cell walk normalizes the base to the retained bytes source
-        // after each hop. Index exactly that chain.
+        // Index the chain of retained bytes sources each step's base
+        // normalizes to.
         let before = self.read_identities[step.base().id as usize];
         let previous = &self.static_cell_versions[before as usize];
         let mut index = previous.clone().unwrap_or_else(|| StaticCellVersions {

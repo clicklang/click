@@ -2363,8 +2363,7 @@ int32 read_first(int32 m) {
     }
 
     /// The trace shows which index comparison would keep a cached cell
-    /// beside a store. The later read's load equality uses the touch index,
-    /// which walks no history, so the trace prints no history stop for it.
+    /// beside a store.
     #[test]
     fn trace_shows_a_dropped_cell_beside_a_store() {
         let (root, path) = temporary_project(
@@ -2406,7 +2405,7 @@ int32 read_first(int32 m) {
         let (_, trace) = report
             .split_once("proof trace (checked tactics and branch facts):")
             .unwrap_or_else(|| panic!("missing proof trace: {report}"));
-        let (store, read) = trace
+        let (store, _) = trace
             .split_once("steps through: r = q[0]")
             .unwrap_or_else(|| panic!("the read is traced: {trace}"));
         let (_, store) = store
@@ -2418,7 +2417,6 @@ int32 read_first(int32 m) {
             ),
             "{trace}"
         );
-        assert!(!read.contains("read history stopped"), "{trace}");
         assert!(store.contains("(m-1)"), "{store}");
         fs::remove_dir_all(root).unwrap();
     }

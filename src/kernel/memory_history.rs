@@ -15,7 +15,8 @@ use std::hash::Hash;
 pub(crate) struct ReadResolutionDiagnostic {
     pub read: OldMachineTerm,
     pub producer: SharedMemory,
-    pub stopped_at: Option<SharedMemory>,
+    /// The state the touch index names as the read's version, if any.
+    pub version: Option<SharedMemory>,
     pub reason: &'static str,
     pub recovered: Option<ProgramValue>,
     pub expected: OldMachineTerm,
@@ -42,140 +43,6 @@ pub(crate) fn capture_read_resolutions<T>(
     let diagnostics =
         READ_RESOLUTION_DIAGNOSTICS.with(|slot| slot.borrow_mut().take().unwrap_or_default());
     (result, diagnostics)
-}
-
-/// A walk actually performed during an explicit transport check. These records
-/// describe queries, not additional premises or a guess at a missing fact.
-#[derive(Clone, Eq, PartialEq, Hash)]
-pub(crate) struct TransportCellWalkDiagnostic {
-    pub start: SharedMemory,
-    pub pointer: Address,
-    pub bytes: u32,
-    pub stopped_at: SharedMemory,
-    pub reason: &'static str,
-    pub crossed: usize,
-    pub extended: bool,
-    pub explicit: bool,
-}
-
-#[derive(Default)]
-struct TransportCellWalkDiagnostics {
-    seen: std::collections::HashSet<TransportCellWalkDiagnostic>,
-    walks: Vec<TransportCellWalkDiagnostic>,
-    limit: Option<usize>,
-}
-
-thread_local! {
-    static TRANSPORT_CELL_WALKS: std::cell::RefCell<Option<TransportCellWalkDiagnostics>> = const { std::cell::RefCell::new(None) };
-}
-
-pub(crate) fn with_transport_cell_walk_diagnostics<T>(run: impl FnOnce() -> T) -> T {
-    struct Restore(Option<TransportCellWalkDiagnostics>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            TRANSPORT_CELL_WALKS.with(|slot| *slot.borrow_mut() = self.0.take());
-        }
-    }
-    let _restore =
-        Restore(TRANSPORT_CELL_WALKS.with(|slot| slot.replace(Some(Default::default()))));
-    run()
-}
-
-/// Written smart checks retain a bounded sample without changing query behavior.
-pub(crate) fn with_bounded_cell_walk_diagnostics<T>(run: impl FnOnce() -> T) -> T {
-    with_transport_cell_walk_diagnostics(|| {
-        TRANSPORT_CELL_WALKS.with(|slot| slot.borrow_mut().as_mut().unwrap().limit = Some(16));
-        run()
-    })
-}
-
-/// The cell walks `run` performs, up to `limit`, for a trace of one checked
-/// step. An enclosing capture still receives them, within its own limit, as
-/// if it had recorded them itself, so a written check's observations do not
-/// change because a trace is on. Diagnostic only: no query changes.
-pub(crate) fn capture_step_cell_walks<T>(
-    limit: usize,
-    run: impl FnOnce() -> T,
-) -> (T, Vec<TransportCellWalkDiagnostic>) {
-    let (result, walks) = with_transport_cell_walk_diagnostics(|| {
-        TRANSPORT_CELL_WALKS.with(|slot| slot.borrow_mut().as_mut().unwrap().limit = Some(limit));
-        let result = run();
-        (result, take_transport_cell_walk_diagnostics())
-    });
-    TRANSPORT_CELL_WALKS.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let Some(outer) = slot.as_mut() else {
-            return;
-        };
-        for walk in &walks {
-            if outer.limit.is_some_and(|limit| outer.walks.len() >= limit) {
-                break;
-            }
-            if outer.seen.insert(walk.clone()) {
-                outer.walks.push(walk.clone());
-            }
-        }
-    });
-    (result, walks)
-}
-
-pub(crate) fn take_transport_cell_walk_diagnostics() -> Vec<TransportCellWalkDiagnostic> {
-    TRANSPORT_CELL_WALKS.with(|slot| {
-        slot.borrow_mut()
-            .take()
-            .map(|capture| capture.walks)
-            .unwrap_or_default()
-    })
-}
-
-pub(in crate::kernel) fn record_transport_cell_walk(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    cell: &MemoryDagCell,
-    stop: CellWalkStop,
-    max_hops: Option<usize>,
-) {
-    TRANSPORT_CELL_WALKS.with(|slot| {
-        let mut slot = slot.borrow_mut();
-        let Some(capture) = slot.as_mut() else {
-            return;
-        };
-        if capture
-            .limit
-            .is_some_and(|limit| capture.walks.len() >= limit)
-        {
-            return;
-        }
-        let crossed = match cell {
-            MemoryDagCell::Stored { path, .. } | MemoryDagCell::Unwritten { path, .. } => {
-                path.len()
-            }
-        };
-        let reason = if max_hops.is_some_and(|limit| crossed >= limit) {
-            "hop limit reached"
-        } else {
-            match stop {
-                CellWalkStop::RetainedValue => "retained typed value before cache forgetting",
-                CellWalkStop::OldestRecorded => "oldest recorded state reached",
-                CellWalkStop::Affected => "step affects the queried bytes",
-                CellWalkStop::NotShownSeparate => "step not proved separate from the queried bytes",
-            }
-        };
-        let diagnostic = TransportCellWalkDiagnostic {
-            start: memory.clone(),
-            pointer: pointer.clone(),
-            bytes,
-            stopped_at: cell.node().clone(),
-            reason,
-            crossed,
-            extended: extended_dag_bridging_active(),
-            explicit: explicit_dag_check_active(),
-        };
-        if capture.seen.insert(diagnostic.clone()) {
-            capture.walks.push(diagnostic);
-        }
-    });
 }
 
 /// Resource indices are logical values. ADT indices can only be exchanged
@@ -2832,38 +2699,6 @@ pub(in crate::kernel) fn checked_pointer_read_stored_value(
     }
 }
 
-/// Resolve a selected recorded read from its producer's exact source, not
-/// the cell cache its canonical projection happens to retain. Bookkeeping
-/// edges write no program bytes; every actual write still uses the existing
-/// typed access classifier. The hop bound applies to the selected source path.
-fn bounded_recorded_cell_source(
-    memory: &SharedMemory,
-    address: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    limit: usize,
-) -> Option<MemoryDagCell> {
-    bounded_recorded_cell_resolution(memory, address, bytes, assumptions, limit)
-        .1
-        .map(|(cell, _)| cell)
-}
-
-fn bounded_recorded_cell_resolution(
-    memory: &SharedMemory,
-    address: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    limit: usize,
-) -> (SharedMemory, Option<(MemoryDagCell, CellWalkStop)>) {
-    crate::instrumentation::record_deterministic_work(1);
-    let source =
-        canonical_load_projection_source(memory, address).unwrap_or_else(|| memory.clone());
-    let result = with_extended_dag_bridging(|| {
-        memory_dag_cell_source_with_hop_limit_and_stop(&source, address, bytes, assumptions, limit)
-    });
-    (source, result)
-}
-
 pub(in crate::kernel) fn pointer_read_stored_value(
     read: &Address,
     assumptions: &PureFactContext,
@@ -4110,25 +3945,13 @@ fn wide_read_observations_have_value(
             assumptions,
         )
     {
-        if left_memory.point() == right_memory.point() {
-            return true;
-        }
-        if let (Some(left_cell), Some(right_cell)) = (
-            bounded_recorded_cell_source(
-                left_memory.shared_memory(),
+        if left_memory.point() == right_memory.point()
+            || wide_reads_share_a_version(
+                left_memory.point(),
                 left_pointer,
-                8,
-                assumptions,
-                64,
-            ),
-            bounded_recorded_cell_source(
-                right_memory.shared_memory(),
+                right_memory.point(),
                 right_pointer,
-                8,
-                assumptions,
-                64,
-            ),
-        ) && left_cell.node() == right_cell.node()
+            )
         {
             return true;
         }
@@ -4137,34 +3960,12 @@ fn wide_read_observations_have_value(
         let Some(OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Bits64)) = read else {
             return false;
         };
-        // A simple read-value normalization must not scan the whole path.
-        // Longer frames need an explicit intervening proof step.
-        let (producer, resolution) =
-            bounded_recorded_cell_resolution(memory.shared_memory(), pointer, 8, assumptions, 64);
-        let value = resolution.as_ref().and_then(|(cell, _)| {
-            cell.resolved_value(pointer, LoadKind::Bits64).or_else(|| {
-                // The cheap history classifier may stop at a store whose address
-                // uses a recorded pointer-load identity. Check that one endpoint
-                // with the full pointer matcher; never search earlier writes or
-                // accept an overlapping store of a different width.
-                let step = cell.node().derivation()?;
-                let MemoryDerivation::Store {
-                    pointer: write,
-                    value,
-                    ..
-                } = step.as_ref()
-                else {
-                    return None;
-                };
-                (LoadKind::Bits64.reads_value(value.native())
-                    && crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
-                        write,
-                        pointer,
-                        assumptions,
-                    ))
-                .then(|| value.native().clone())
-            })
-        });
+        // The touch index names the step that last changed the read's eight
+        // bytes; only that step's complete store, or the shown cell, gives
+        // the value. No older step is consulted.
+        let point = memory.point();
+        let version = point.unchanged_since(pointer, 8);
+        let value = version_read_value(point, pointer, LoadKind::Bits64, 8, assumptions);
         // Compare only a complete typed word in the current native-width graph.
         let equal = match value.as_ref().map(ProgramValue::numeric_value) {
             Some(ProgramValue::Int64(word) | ProgramValue::UInt64(word)) => {
@@ -4177,34 +3978,11 @@ fn wide_read_observations_have_value(
                 if diagnostics.len() >= 16 {
                     return;
                 }
-                let (stopped_at, reason) = match &resolution {
-                    None => (None, "recursive read query already active"),
-                    Some((cell, stop)) => {
-                        let path = match cell {
-                            MemoryDagCell::Stored { path, .. }
-                            | MemoryDagCell::Unwritten { path, .. } => path,
-                        };
-                        let reason = if path.len() >= 64 {
-                            "64-hop query limit reached"
-                        } else {
-                            match stop {
-                                CellWalkStop::RetainedValue => {
-                                    "retained typed value before cache forgetting"
-                                }
-                                CellWalkStop::OldestRecorded => "oldest recorded state reached",
-                                CellWalkStop::Affected => "step affects the read's bytes",
-                                CellWalkStop::NotShownSeparate => {
-                                    "step not proved separate from the read"
-                                }
-                            }
-                        };
-                        (Some(cell.node().clone()), reason)
-                    }
-                };
+                let reason = touch_version_reason(version.as_ref(), 8);
                 diagnostics.push(ReadResolutionDiagnostic {
                     read: read.unwrap().clone(),
-                    producer,
-                    stopped_at,
+                    producer: memory.shared_memory().clone(),
+                    version: version.map(|version| version.shared_memory().clone()),
                     reason,
                     recovered: value,
                     expected: other.clone(),
@@ -4217,9 +3995,64 @@ fn wide_read_observations_have_value(
     stored_value_matches(left_origin, right) || stored_value_matches(right_origin, left)
 }
 
-/// A read of at most four bytes whose recorded stored value is `other`, by
-/// the same bounded walk the 64-bit rule above takes, read against the cited
-/// conditions only. The store a frame ends at must write the read's whole
+/// Whether two reads of one cell's `bytes`, made at `left` and `right`
+/// through equal pointers, see one version of it in the touch index: one
+/// recorded change, or one read's version is the state the other read is
+/// made of.
+fn wide_reads_share_a_version(
+    left: &ProgramPoint,
+    left_pointer: &Address,
+    right: &ProgramPoint,
+    right_pointer: &Address,
+) -> bool {
+    let left_version = left.unchanged_since(left_pointer, 8);
+    let right_version = right.unchanged_since(right_pointer, 8);
+    if let (Some(a), Some(b)) = (&left_version, &right_version)
+        && same_version(a, b)
+    {
+        return true;
+    }
+    left_version.is_some_and(|version| version.shared_memory() == right.shared_memory())
+        || right_version.is_some_and(|version| version.shared_memory() == left.shared_memory())
+}
+
+/// What the step the touch index names as a read's version did to the read's
+/// `bytes`, for the read-resolution diagnostic.
+fn touch_version_reason(version: Option<&ProgramPoint>, bytes: u32) -> &'static str {
+    let Some(version) = version else {
+        return "the read has no path point";
+    };
+    let Some(step) = version.shared_memory().derivation() else {
+        return "no step changed these bytes";
+    };
+    match step.as_ref() {
+        MemoryDerivation::Store { value, .. } if value.byte_width() >= bytes => {
+            "a store of the whole cell"
+        }
+        MemoryDerivation::CellsSeeded { run, .. } if run.value_width() >= bytes => {
+            "a store of the whole cell"
+        }
+        MemoryDerivation::Store { .. }
+        | MemoryDerivation::CellsSeeded { .. }
+        | MemoryDerivation::RepresentationWrite { .. }
+        | MemoryDerivation::ObjectInitializationRecorded { .. } => "a narrower store to the cell",
+        MemoryDerivation::CallHavoc { .. } | MemoryDerivation::LoopHavoc { .. } => {
+            "a call or loop havoc"
+        }
+        MemoryDerivation::BranchJoin { .. } => "a branch join where the arms differ",
+        MemoryDerivation::HeapAllocated { .. }
+        | MemoryDerivation::HeapFreed { .. }
+        | MemoryDerivation::ContractAllocationRetired { .. }
+        | MemoryDerivation::LocalLifetimeEnded { .. } => {
+            "an allocation or lifetime change of the object"
+        }
+        _ => "no step changed these bytes",
+    }
+}
+
+/// A read of at most four bytes whose recorded stored value is `other`, read
+/// from its touch-index version as the 64-bit rule above reads it, against the
+/// cited conditions only. The store a frame ends at must write the read's whole
 /// width: `t[j + 1] = 0` under a cited `j == 2` is the value `t[3]` reads.
 pub(crate) fn narrow_read_has_recorded_value(
     left: &OldMachineTerm,
@@ -6438,6 +6271,18 @@ pub(super) fn condition_with_canonicalized_loads(
 mod opaque_pointer_frame_tests {
     use super::*;
 
+    /// `state` after storing `value` at `address`: one recorded step on its
+    /// path, where the touch index names that store as the cell's version.
+    fn after_store(
+        state: &crate::kernel::ExecutionState,
+        address: Address,
+        value: ProgramValue,
+    ) -> crate::kernel::ExecutionState {
+        state
+            .clone()
+            .with_memory(state.memory().clone().store(address, value))
+    }
+
     // Exercise the same explicit primitive as a Surface preserve tactic: observe
     // both endpoints, narrow the supplied separation, and apply one effect.
     fn explicit_pointer_store_frame(
@@ -6879,7 +6724,7 @@ mod opaque_pointer_frame_tests {
     }
 
     #[test]
-    fn wide_alias_reads_reconnect_each_endpoints_own_projection() {
+    fn wide_alias_reads_share_one_version_on_a_path() {
         let _session = crate::kernel::VerificationSession::enter();
         let left_pointer = Address::symbolic(Variable(9_880_610));
         let right_pointer = Address::symbolic(Variable(9_880_611));
@@ -6888,28 +6733,20 @@ mod opaque_pointer_frame_tests {
             true,
         );
         let context = PureFactContext::new().assume_proposition(alias);
-        let source = intern_memory(
-            SymbolicMemory::new()
-                .with_block_without_derivation("local:projection-left", 4)
-                .with_block_without_derivation("local:projection-right", 4),
+        // Both reads see the store through the left pointer as their cell's
+        // version: one recorded change, read through two equal pointers.
+        let written = after_store(
+            &crate::kernel::ExecutionState::new(),
+            left_pointer.clone(),
+            ProgramValue::UInt64(OldMachineTerm::uint64_constant(5)),
         );
-        // These projections retain different irrelevant local declarations.
-        // Neither changes the bytes observable through either symbolic pointer.
-        let left_memory = intern_memory(
-            SymbolicMemory::new().with_block_without_derivation("local:projection-left", 4),
-        );
-        let right_memory = intern_memory(
-            SymbolicMemory::new().with_block_without_derivation("local:projection-right", 4),
-        );
-        record_canonical_load_projection(&source, &left_memory, &left_pointer);
-        record_canonical_load_projection(&source, &right_memory, &right_pointer);
         let left = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&left_memory),
+            written.program_point(),
             left_pointer.clone(),
             LoadKind::Bits64,
         );
         let right = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&right_memory),
+            written.program_point(),
             right_pointer.clone(),
             LoadKind::Bits64,
         );
@@ -6921,19 +6758,18 @@ mod opaque_pointer_frame_tests {
             &PureFactContext::new(),
         ));
         let narrow = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&right_memory),
+            written.program_point(),
             right_pointer.clone(),
             LoadKind::Int32,
         );
         assert!(!wide_read_has_recorded_value(&left, &narrow, &context));
-        let overwritten_source = intern_memory(source.memory().clone().store(
+        let overwritten = after_store(
+            &written,
             right_pointer.clone(),
             ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
-        ));
+        );
         let overwritten = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(
-                &(canonical_projected_load_memory(&overwritten_source, &right_pointer)),
-            ),
+            overwritten.program_point(),
             right_pointer,
             LoadKind::Bits64,
         );
@@ -6941,7 +6777,7 @@ mod opaque_pointer_frame_tests {
     }
 
     #[test]
-    fn wide_value_uses_retained_projection_source_and_rejects_overwrites() {
+    fn wide_value_uses_the_versions_store_and_rejects_overwrites() {
         let _session = crate::kernel::VerificationSession::enter();
         let address = Address::new(
             AddressBase::ExternalArgument,
@@ -6957,52 +6793,41 @@ mod opaque_pointer_frame_tests {
         );
         let context = PureFactContext::new().assume_proposition(alias);
         let value = OldMachineTerm::uint64_constant(42);
-        let source = intern_memory(
-            SymbolicMemory::new()
-                .with_block("local:wide-unrelated", 4)
-                .store(
-                    Address::new(
-                        AddressBase::Concrete("local:wide-unrelated".into()),
-                        AddressOffset::constant(0),
-                    ),
-                    ProgramValue::Int32(OldMachineTerm::constant(1)),
-                )
-                .store(write.clone(), ProgramValue::UInt64(value.clone())),
+        let entry = crate::kernel::ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("local:wide-unrelated", 4));
+        let unrelated = after_store(
+            &entry,
+            Address::new(
+                AddressBase::Concrete("local:wide-unrelated".into()),
+                AddressOffset::constant(0),
+            ),
+            ProgramValue::Int32(OldMachineTerm::constant(1)),
         );
-        let projected = canonical_projected_load_memory(&source, &address);
-        assert_ne!(projected, source);
-        let direct = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&source),
-            address.clone(),
-            LoadKind::Bits64,
+        let source = after_store(
+            &unrelated,
+            write.clone(),
+            ProgramValue::UInt64(value.clone()),
         );
-        let read = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&projected),
-            address.clone(),
-            LoadKind::Bits64,
-        );
-        assert!(wide_read_has_recorded_value(&direct, &value, &context));
-        assert!(wide_read_has_recorded_value(&read, &value, &context));
-        assert!(!wide_read_has_recorded_value(
-            &read,
-            &value,
-            &PureFactContext::new()
-        ));
-        let projected_read = |memory| {
-            let source = intern_memory(memory);
+        let read_at = |state: &crate::kernel::ExecutionState| {
             crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&(canonical_projected_load_memory(&source, &address))),
+                state.program_point(),
                 address.clone(),
                 LoadKind::Bits64,
             )
         };
+        let direct = read_at(&source);
+        assert!(wide_read_has_recorded_value(&direct, &value, &context));
+        assert!(!wide_read_has_recorded_value(
+            &direct,
+            &value,
+            &PureFactContext::new()
+        ));
         let replacement = OldMachineTerm::uint64_constant(7);
-        let changed = projected_read(
-            source
-                .memory()
-                .clone()
-                .store(write.clone(), ProgramValue::UInt64(replacement.clone())),
-        );
+        let changed = read_at(&after_store(
+            &source,
+            write.clone(),
+            ProgramValue::UInt64(replacement.clone()),
+        ));
         assert!(!wide_read_has_recorded_value(&changed, &value, &context));
         assert!(wide_read_has_recorded_value(
             &changed,
@@ -7010,38 +6835,40 @@ mod opaque_pointer_frame_tests {
             &context
         ));
         for at in [write.clone(), write.offset_by_bytes(4)] {
-            let changed = projected_read(
-                source
-                    .memory()
-                    .clone()
-                    .store(at, ProgramValue::Int32(OldMachineTerm::constant(7))),
-            );
+            let changed = read_at(&after_store(
+                &source,
+                at,
+                ProgramValue::Int32(OldMachineTerm::constant(7)),
+            ));
             assert!(!wide_read_has_recorded_value(&changed, &value, &context));
         }
         let unknown = Address::new(
             AddressBase::ExternalArgument,
             AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_880_403)), 4),
         );
-        let forgotten = projected_read(source.memory().without_possible_aliasing_cells(
-            &unknown,
-            4,
-            &PureFactContext::new(),
-        ));
-        assert!(wide_read_has_recorded_value(&forgotten, &value, &context));
-        let changed = projected_read(
+        let forgotten =
             source
-                .memory()
                 .clone()
-                .store(unknown, ProgramValue::Int32(OldMachineTerm::constant(7))),
-        );
+                .with_memory(source.memory().without_possible_aliasing_cells(
+                    &unknown,
+                    4,
+                    &PureFactContext::new(),
+                ));
+        assert!(wide_read_has_recorded_value(
+            &read_at(&forgotten),
+            &value,
+            &context
+        ));
+        let changed = read_at(&after_store(
+            &source,
+            unknown,
+            ProgramValue::Int32(OldMachineTerm::constant(7)),
+        ));
         let (proved, diagnostics) =
             capture_read_resolutions(|| wide_read_has_recorded_value(&changed, &value, &context));
         assert!(!proved);
         assert_eq!(diagnostics.len(), 1);
-        assert_eq!(
-            diagnostics[0].reason,
-            "step not proved separate from the read"
-        );
+        assert_eq!(diagnostics[0].reason, "a narrower store to the cell");
         assert!(diagnostics[0].recovered.is_none());
         // Nested capture consumes only its own query; the outer written check
         // is restored and never inherits a speculative inner query.
@@ -7070,9 +6897,13 @@ mod opaque_pointer_frame_tests {
             )
         };
         assert!(!same_value());
-        let memory = intern_memory(SymbolicMemory::new().store(field.clone(), word.clone()));
+        let state = after_store(
+            &crate::kernel::ExecutionState::new(),
+            field.clone(),
+            word.clone(),
+        );
         let read = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
+            state.program_point(),
             field,
             LoadKind::Bits64,
         );
@@ -7132,10 +6963,13 @@ mod opaque_pointer_frame_tests {
         );
         assert_ne!(stored, wanted);
         assert!(context.uint64_values_known_equal(&stored, &wanted));
-        let memory =
-            intern_memory(SymbolicMemory::new().store(field.clone(), ProgramValue::UInt64(stored)));
+        let state = after_store(
+            &crate::kernel::ExecutionState::new(),
+            field.clone(),
+            ProgramValue::UInt64(stored),
+        );
         let read = crate::kernel::OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
+            state.program_point(),
             field,
             LoadKind::Bits64,
         );
@@ -7147,11 +6981,11 @@ mod opaque_pointer_frame_tests {
         assert!(!proved);
         assert_eq!(diagnostics.len(), 1);
         let diagnostic = &diagnostics[0];
-        assert_eq!(diagnostic.reason, "step affects the read's bytes");
+        assert_eq!(diagnostic.reason, "a store of the whole cell");
         assert!(diagnostic.recovered.is_some());
         assert!(!diagnostic.equal);
         assert_eq!(diagnostic.expected, wanted);
-        assert_eq!(diagnostic.stopped_at.as_ref(), Some(&diagnostic.producer));
+        assert_eq!(diagnostic.version.as_ref(), Some(&diagnostic.producer));
         let mut labels = crate::surface::proof_diagnostics::render::MemoryStateLabels::ambient();
         let rendered = crate::surface::proof_diagnostics::render::render_read_resolution(
             diagnostic,

@@ -359,9 +359,10 @@ corridor itself — a block's answer is shared across paths — so the refusal f
 a whole-array fact says what is missing instead of naming a repair the walk
 would never consult.
 
-Memory-load reasoning does not ask the cell walk whether two loads are equal:
-it compares the reads' versions in the touch index (see "And the touch index
-has to agree"). The walk lives in `src/kernel/resource_tracker/cell_source.rs`.
+Memory-load reasoning does not walk a cell's history to decide whether two
+loads are equal: it compares the reads' versions in the touch index (see "And
+the touch index has to agree"). `src/kernel/resource_tracker/cell_source.rs`
+keeps the per-edge hop evidence and the join-arm agreement, not a cell walk.
 
 ## What the user sees
 
@@ -587,24 +588,21 @@ arm, `SymbolicMemory::without_possible_aliasing_cells` and the state comparisons
 all conjoin it, which is what keeps one store from being separate at one site
 and overlapping at the next.
 
-Overlapping is also not *supplying*. A walk that stops at a store because the
-store writes bytes the read returns has learned that the cell changed, not what
-it now holds: a one-byte store of `7` inside a four-byte read is one of that
-read's bytes, and a four-byte store around a one-byte read holds three bytes
-the read does not return. The routes that read a value off the history —
-`resolve_load_along_memory_derivations`, the stored-value arms of
-`explicit_atomic_equality_from_memory_derivations` and of the load-equality
-walks, the pointer-offset resolution, and the stored-origin load equality —
-take a store's value only through `write_supplies_read`
-(`src/kernel/resource_tracker/cell_source.rs`): the store starts at the read's
-address and is exactly as wide. Click has no rule that extracts a narrower read
-from a wider store or assembles a wider read from narrower ones, so any other
-overlapping store stops the walk at the state it produced, which is what the
-read is then known to read (`mdtests/a_byte_store_is_not_the_value_of_the_wide_read_it_lands_in.md`).
-The walk itself is asked about the access width recorded at the read's address,
-and a width nobody recorded is the widest scalar, which no narrower store
-supplies. Whether the store or a cell the stopping state materialized is the
-read's *value* is the read's kind's question, below.
+Overlapping is also not *supplying*. A store that writes bytes the read
+returns shows that the cell changed, not what it now holds: a one-byte store of
+`7` inside a four-byte read is one of that read's bytes, and a four-byte store
+around a one-byte read holds three bytes the read does not return. A read takes
+a store's value off the history only through `version_read_value`
+(`src/kernel/memory_history.rs`): the store is the step the touch index names
+as the read's version, its address is proved the read's, and it is exactly as
+wide. Click has no rule that extracts a narrower read from a wider store or
+assembles a wider read from narrower ones, so any other overlapping store
+leaves the read reading the state that store produced
+(`mdtests/a_byte_store_is_not_the_value_of_the_wide_read_it_lands_in.md`).
+The index is asked about the access width recorded at the read's address, and
+a width nobody recorded is the widest scalar, which no narrower store supplies.
+Whether the store or a cell a state materialized is the read's *value* is the
+read's kind's question, below.
 
 #### A load term carries its read's kind
 
@@ -706,9 +704,9 @@ The kind is checked in three kinds of place:
   congruence (`load_address_congruence_evidence`), the pointer-load
   signature in the equality graph, and the state comparisons that transport
   a load between states;
-- every route that answers a load term from a value — a store the walk stopped
-  at, a cell a state holds (`MemoryDagCell::resolved_value`,
-  `resolve_memory_load_value`, the deep canonical form, exact-load
+- every route that answers a load term from a value — the store at a read's
+  touch-index version (`version_read_value`), a cell a state holds
+  (`resolve_memory_load_value`, the deep canonical form, exact-load
   normalization, `memory_materializes_atomic_load`) — asks
   `LoadKind::reads_value`, or `LoadKind::read_cell` where a read of a cell
   of the same width and the other signedness answers with the same bits

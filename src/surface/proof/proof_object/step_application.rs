@@ -466,21 +466,7 @@ impl<'a> Proof<'a> {
         chosen: Option<String>,
         fact_limit: usize,
         read_checkpoint: Option<&crate::kernel::ReadEqualityCheckpoint>,
-        cell_walks: Vec<crate::kernel::TransportCellWalkDiagnostic>,
     ) {
-        // A read follows at most one recorded transition; show the walks this
-        // step made that stopped without reaching the value, at that limit or
-        // at a transition not shown separate, not every query.
-        let history_stops = cell_walks
-            .into_iter()
-            .filter(|walk| {
-                matches!(
-                    walk.reason,
-                    "hop limit reached" | "step not proved separate from the queried bytes"
-                )
-            })
-            .take(TRACE_HISTORY_STOP_LIMIT)
-            .collect();
         let location = self
             .site()
             .path()
@@ -506,7 +492,6 @@ impl<'a> Proof<'a> {
             origin: crate::surface::proof_trace::smart_origin(),
             chosen,
             forgotten_cells: Vec::new(),
-            history_stops,
         };
         if tactic == "transport"
             && let [source, target] = next.state().checked_facts()
@@ -1861,6 +1846,3 @@ mod driver;
 
 /// How many dropped cached cells one traced step lists.
 const TRACE_FORGOTTEN_CELL_LIMIT: usize = 4;
-
-/// How many stopped read-history walks one traced step lists.
-const TRACE_HISTORY_STOP_LIMIT: usize = 4;

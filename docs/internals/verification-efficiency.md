@@ -1014,10 +1014,10 @@ callers move to point-named reads.
   memory walk. The link crosses cache-only observations, never actual
   writes. `LoadedPointer`, its registry, and initialization and lifetime
   checks are separate.
-- Bounded cell-source checking (`resource_tracker/cell_source.rs`) does not
-  consult the path cell-version memo. `MemoryDagHopJustification` has no
-  same-version hop: every retained hop is one actual transition, counted
-  against `max_hops`. A derivation edge named `CellsForgotten` is not by
+- `resource_tracker/cell_source.rs` keeps per-edge hop evidence and join-arm
+  agreement, not a bounded cell walk, and does not consult the path
+  cell-version memo. `MemoryDagHopJustification` has no same-version hop:
+  every retained hop is one actual transition. A derivation edge named `CellsForgotten` is not by
   itself an unbounded history search.
 - Complete-pointer equality and provenance comparison ask the touch index for
   each endpoint's version of the cell and use no proof-context facts. A write

@@ -43,8 +43,8 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
             4,
             &PureFactContext::new(),
         );
-        let point = written.with_memory(memory.clone()).program_point();
-        let retained_state = intern_memory(memory);
+        let forgotten = written.with_memory(memory);
+        let point = forgotten.program_point();
         let read = Address::loaded_value_at(&point, &field);
         let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
             pointer_read_has_recorded_value(&read, &stored, &context)
@@ -75,15 +75,14 @@ fn bounded_pointer_value_skips_unrelated_facts_cells_and_history() {
             Box::new(parent_alias),
             crate::kernel::AddressObjectClass::NONE,
         );
-        let source = intern_memory(
-            retained_state
+        let source = forgotten.clone().with_memory(
+            forgotten
                 .memory()
                 .clone()
                 .store(write_alias, ProgramValue::UInt64(value.clone())),
         );
-        let projected = canonical_projected_load_memory(&source, &wide_address);
         let wide_read = OldMachineTerm::read_named(
-            ProgramPoint::at(&projected),
+            source.program_point(),
             Box::new(wide_address),
             LoadKind::Bits64,
         );

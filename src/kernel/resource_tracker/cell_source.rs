@@ -1,74 +1,31 @@
-//! How the tracker reads one memory cell's recorded history: the cell walk
-//! and the retained hop evidence it produces.
-//!
-//! The walk answers two different questions with one traversal. The tracker
-//! asks "is this cell the same at these two program points", and takes only
-//! the node the walk stopped at. SymbolicMemory-load reasoning asks "are these two
-//! loads equal", and takes the whole path as retained evidence. Both live
-//! here because they read the same recorded edges under the same rules; see
+//! The retained hop evidence for one memory cell's recorded edges: why an
+//! edge is known not to affect a cell, and the join-arm agreement that
+//! compares two paths back to their common state. See
 //! `docs/internals/resource-tracker.md` and `docs/internals/memory-dag.md`.
 
 #[cfg(test)]
 use crate::kernel::binary_node;
-use crate::kernel::memory_history::*;
+#[cfg(test)]
+use crate::kernel::memory_history::typed_range_disjoint_from_pointer_evidence;
 use crate::kernel::primitives::*;
 use crate::kernel::reasoning::*;
-use crate::kernel::{CompareRelation, MachineIntegerType, StoredMemoryValue};
+use crate::kernel::{CompareRelation, MachineIntegerType};
 
-/// Where the memory DAG says the cell at a pointer came from: the
-/// select-over-store answer to "what does this cell hold after these
-/// stores", read off the write history execution recorded rather than
-/// reconstructed by canonicalizing and deep-comparing state values.
+/// Where the memory DAG says the cell at a pointer came from, read off the
+/// write history execution recorded rather than reconstructed by
+/// canonicalizing and deep-comparing state values.
 ///
-/// Both variants name the node the walk stopped at, and both denote the same
-/// thing — the value of loading the pointer *in that node*. That is what
-/// makes two lookups comparable by node identity alone.
+/// It names a node and denotes the value of loading the pointer *in that
+/// node*, which makes two lookups comparable by node identity alone.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum MemoryDagCell {
-    /// `node`'s derivation is a `Store` whose pointer is provably the loaded
-    /// one and whose value is exactly as wide as the read, so the load reads
-    /// `value` ([`write_supplies_read`]). A store that only *reaches* the
-    /// read's bytes — part of them, or more than them — stops the walk as
-    /// [`Self::Unwritten`] at the node it produced: no extraction rule turns
-    /// its value into the bytes the read returns.
-    Stored {
-        node: SharedMemory,
-        value: StoredMemoryValue,
-        path: Vec<MemoryDagHop>,
-    },
-    /// The walk reached `node` without crossing any edge that could have
-    /// written the cell, and stopped: `node` carries no derivation, its
-    /// derivation is undecidable against this pointer, or the hop cap ran
-    /// out. The load therefore reads whatever `node` holds at the pointer.
+    /// `node` is reached from the queried state along `path` without
+    /// crossing any edge that could have written the cell, so the load reads
+    /// whatever `node` holds at the pointer.
     Unwritten {
         node: SharedMemory,
         path: Vec<MemoryDagHop>,
     },
-}
-
-/// Why a cell walk stopped where it did.
-///
-/// The node a walk stops at answers "what does this load read"; this answers
-/// the separate question of why the walk stopped, and the reasons are not
-/// interchangeable. A walk that ran out
-/// of history proved nothing either way. A walk that could not show a step
-/// separate proved nothing either way, and some other route may still
-/// separate that step. A walk stopped by a step that provably writes, creates
-/// or retires bytes this access reads has established a positive fact: the
-/// cell one step older is a *different version* of this cell, and two loads
-/// either side of that step are not one value by any structural route.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::kernel) enum CellWalkStop {
-    /// A cache-only forgetting edge retains the queried typed value in its input.
-    RetainedValue,
-    /// The walk reached a state with no recorded derivation: the oldest
-    /// point the recorded history reaches.
-    OldestRecorded,
-    /// The step the walk stopped at provably acts on this access's bytes.
-    Affected,
-    /// The step the walk stopped at could not be shown separate from the
-    /// access, and was not shown to act on it either.
-    NotShownSeparate,
 }
 
 /// One exact edge traversed while resolving a cell through the named memory
@@ -504,37 +461,9 @@ impl PositiveTermEvidence {
 impl RangeDisjointFromPointerEvidence {}
 
 impl MemoryDagCell {
-    pub(in crate::kernel) fn node(&self) -> &SharedMemory {
-        match self {
-            Self::Stored { node, .. } | Self::Unwritten { node, .. } => node,
-        }
-    }
-
-    /// The concrete value the lookup pins down for a `kind` read at
-    /// `pointer`, when it pins one down.
-    ///
-    /// A stored value starts at the read's address by construction
-    /// ([`write_supplies_read`]); it, and a cell the stopping state
-    /// materialized at this exact address, answer only when the read of
-    /// `kind` returns exactly that value ([`LoadKind::reads_value`]). A value
-    /// of another width holds other bytes than the read returns, and one of
-    /// the read's width but the other signedness is another number.
-    pub(in crate::kernel) fn resolved_value(
-        &self,
-        pointer: &Address,
-        kind: LoadKind,
-    ) -> Option<ProgramValue> {
-        match self {
-            Self::Stored { value, .. } => kind.read_cell(value.native()),
-            Self::Unwritten { node, .. } => kind.read_cell(&node.known_value(pointer)?),
-        }
-    }
-
     pub(in crate::kernel) fn has_only_typed_hops(&self) -> bool {
         match self {
-            Self::Stored { path, .. } | Self::Unwritten { path, .. } => {
-                path.iter().all(|hop| hop.justification.is_typed())
-            }
+            Self::Unwritten { path, .. } => path.iter().all(|hop| hop.justification.is_typed()),
         }
     }
 }
@@ -952,277 +881,6 @@ fn range_structurally_covers_allocation(
     ) {
         (Some(covered), Some(bytes)) => bytes >= 0 && covered >= bytes,
         _ => false,
-    }
-}
-
-/// Whether a write of `value` at `write` supplies exactly the value a
-/// `bytes`-byte read at `pointer` returns: it starts at the read's address
-/// and is exactly as wide.
-///
-/// This is the one check every route that reads a value off the recorded
-/// history spends. A write the walk stops at only *reaches* the read when the
-/// two share a byte, and that is how a two-byte store's value was once read
-/// back as a four-byte load inside which it landed. The kernel has no rule
-/// that extracts a narrower read from a wider write or assembles a wider read
-/// from a narrower one, so anything other than an exact match pins nothing;
-/// the read is then whatever the produced state holds there.
-///
-/// The walk is asked about an access width, the recorded one at the read's
-/// address, and this check decides on that width alone. The read's own kind,
-/// which a load term carries, is the second half and is
-/// [`MemoryDagCell::resolved_value`]'s: a write of the read's width but the
-/// other signedness stops the walk here and supplies nothing, because an
-/// `int8` value's term is sign-extended where a `uint8` read's is not.
-pub(in crate::kernel) fn write_supplies_read(
-    write: &Address,
-    value: &ProgramValue,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-) -> bool {
-    value.byte_width() == bytes
-        && (super::step_effect::write_is_at_read_address(write, pointer, assumptions)
-            || write.base == pointer.base
-                && crate::kernel::reasoning::memory_resolution::constant_byte_shift(write, pointer)
-                    == Some(0))
-}
-
-/// A locally bounded read-value query. Reaching the limit preserves only the
-/// stopping state's own cell; it never assumes that an unchecked hop frames
-/// the read. This prevents a simple normalization from scanning a whole path.
-#[cfg(test)]
-pub(in crate::kernel) fn memory_dag_cell_source_with_hop_limit(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    max_hops: usize,
-) -> Option<MemoryDagCell> {
-    memory_dag_cell_source_with_hop_limit_and_stop(memory, pointer, bytes, assumptions, max_hops)
-        .map(|(cell, _)| cell)
-}
-
-pub(in crate::kernel) fn memory_dag_cell_source_with_hop_limit_and_stop(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    max_hops: usize,
-) -> Option<(MemoryDagCell, CellWalkStop)> {
-    let _lookup = CellLookupGuard::enter(memory, pointer)?;
-    Some(memory_dag_cell_source_walk(
-        memory,
-        pointer,
-        bytes,
-        assumptions,
-        true,
-        max_hops,
-    ))
-}
-
-fn memory_dag_cell_source_walk(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    cross_loop_havoc: bool,
-    max_hops: usize,
-) -> (MemoryDagCell, CellWalkStop) {
-    let result = memory_dag_cell_source_walk_inner(
-        memory,
-        pointer,
-        bytes,
-        assumptions,
-        cross_loop_havoc,
-        max_hops,
-    );
-    record_transport_cell_walk(memory, pointer, bytes, &result.0, result.1, Some(max_hops));
-    result
-}
-
-fn memory_dag_cell_source_walk_inner(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    cross_loop_havoc: bool,
-    max_hops: usize,
-) -> (MemoryDagCell, CellWalkStop) {
-    let evidence = super::step_effect::Evidence {
-        assumptions,
-        cross_loop_havoc,
-    };
-    // A step is crossed only when it is separate from the cell without the
-    // proof's facts. A separation that needs them is the proof's to state:
-    // it carries the read across that step with an explicit `preserve`
-    // (`docs/concepts/tracing.md`).
-    let no_facts = PureFactContext::new();
-    let fact_free = super::step_effect::Evidence {
-        assumptions: &no_facts,
-        cross_loop_havoc,
-    };
-    let mut current = memory.clone();
-    let mut path = Vec::new();
-    // The walk ends at a state with no derivation: ids strictly
-    // decrease along `base`, so every chain is finite.
-    loop {
-        // Forgetting cached cells changes knowledge, not bytes. An exact
-        // value in that edge's input is already a checked observation; do
-        // not jump past it and demand a frame across an older loop havoc.
-        // This reads one named predecessor and one exact address, never a
-        // cache bucket or an alternate pointer spelling.
-        if crate::kernel::memory_history::extended_dag_bridging_active()
-            && path.len() < max_hops
-            && let Some(derivation) = current.derivation()
-            && let MemoryDerivation::CellsForgotten { base } = derivation.as_ref()
-            && base.cells.concrete().get(pointer).is_some_and(|value| {
-                matches!(value.native(), crate::kernel::integer32_c_value!(_))
-                    && value.byte_width() == bytes
-            })
-        {
-            crate::instrumentation::record_deterministic_work(1);
-            let node = base.clone();
-            path.push(MemoryDagHop {
-                derived: current,
-                derivation,
-                justification: MemoryDagHopJustification::IntrinsicNoWrite,
-            });
-            return (
-                MemoryDagCell::Unwritten { node, path },
-                CellWalkStop::RetainedValue,
-            );
-        }
-        // The bound counts actual transitions, independently of whether a
-        // search previously cached a longer preservation result.
-        if path.len() >= max_hops {
-            return (
-                MemoryDagCell::Unwritten {
-                    node: current,
-                    path,
-                },
-                CellWalkStop::NotShownSeparate,
-            );
-        }
-        // Each hop is one unit of deterministic work, so a scaling
-        // regression sees a walk that grows with the proof.
-        crate::instrumentation::record_deterministic_work(1);
-        let Some(derivation) = current.derivation() else {
-            return (
-                MemoryDagCell::Unwritten {
-                    node: current,
-                    path,
-                },
-                CellWalkStop::OldestRecorded,
-            );
-        };
-        // One rule decides every step for every resource; this walk's part is
-        // to keep the hop it justified, and to read the written value off the
-        // edge when the step turns out to be the write itself.
-        let cell = super::TrackedResource::Cell {
-            pointer,
-            bytes: bytes.into(),
-        };
-        let effect =
-            match super::step_effect::affects(derivation.as_ref(), &current, cell, &fact_free) {
-                separate @ super::step_effect::StepEffect::Separate(_) => separate,
-                // The facts may still show that the step writes this cell.
-                _ => match super::step_effect::affects(
-                    derivation.as_ref(),
-                    &current,
-                    cell,
-                    &evidence,
-                ) {
-                    super::step_effect::StepEffect::Separate(_) => {
-                        return (
-                            MemoryDagCell::Unwritten {
-                                node: current,
-                                path,
-                            },
-                            CellWalkStop::NotShownSeparate,
-                        );
-                    }
-                    other => other,
-                },
-            };
-        let justification = match effect {
-            super::step_effect::StepEffect::Affected => {
-                let seeded = matches!(derivation.as_ref(), MemoryDerivation::CellsSeeded { .. })
-                    .then(|| {
-                        super::step_effect::seeded_cell_effect(
-                            derivation.as_ref(),
-                            pointer,
-                            bytes,
-                            &evidence,
-                        )
-                    });
-                let written = match (seeded, derivation.as_ref()) {
-                    (Some(super::step_effect::SeededCellEffect::Written(write, value)), _) => {
-                        Some((write, StoredMemoryValue::from(value)))
-                    }
-                    (
-                        None,
-                        MemoryDerivation::Store {
-                            pointer: write,
-                            value,
-                            ..
-                        },
-                    ) => Some((write.clone(), value.clone())),
-                    _ => None,
-                };
-                if let Some((write, value)) = written
-                    && write_supplies_read(&write, value.native(), pointer, bytes, assumptions)
-                {
-                    return (
-                        MemoryDagCell::Stored {
-                            node: current,
-                            value,
-                            path,
-                        },
-                        CellWalkStop::Affected,
-                    );
-                }
-                return (
-                    MemoryDagCell::Unwritten {
-                        node: current,
-                        path,
-                    },
-                    CellWalkStop::Affected,
-                );
-            }
-            super::step_effect::StepEffect::NotShownSeparate(_) => {
-                return (
-                    MemoryDagCell::Unwritten {
-                        node: current,
-                        path,
-                    },
-                    CellWalkStop::NotShownSeparate,
-                );
-            }
-            super::step_effect::StepEffect::Separate(super::step_effect::Separation::Cell(
-                justification,
-            )) => justification,
-            // Another resource's separation cannot be the answer to a cell
-            // question, and if one ever were, stopping is the fail-closed
-            // reading.
-            super::step_effect::StepEffect::Separate(
-                super::step_effect::Separation::Block(_)
-                | super::step_effect::Separation::Footprint(_),
-            ) => {
-                return (
-                    MemoryDagCell::Unwritten {
-                        node: current,
-                        path,
-                    },
-                    CellWalkStop::NotShownSeparate,
-                );
-            }
-        };
-        path.push(MemoryDagHop {
-            derived: current.clone(),
-            derivation: derivation.clone(),
-            justification,
-        });
-        current = derivation.base().clone();
     }
 }
 

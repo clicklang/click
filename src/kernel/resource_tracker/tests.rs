@@ -511,72 +511,7 @@ mod scaling_tests {
 }
 
 #[test]
-fn transport_diagnostic_retains_the_actual_cell_walk_and_scope() {
-    use crate::kernel::{
-        take_transport_cell_walk_diagnostics, with_transport_cell_walk_diagnostics,
-    };
-    let entry = intern_memory(entry_memory());
-    let pointer = at(block("global:g"), 0);
-    let changed = intern_memory(entry.memory().clone().store(pointer.clone(), one()));
-    let after = intern_memory(
-        changed
-            .memory()
-            .clone()
-            .store(at(block("local:f:i"), 0), one()),
-    );
-    let assumptions = PureFactContext::default();
-    with_transport_cell_walk_diagnostics(|| {
-        for _ in 0..2 {
-            super::cell_source::memory_dag_cell_source_with_hop_limit_and_stop(
-                &after,
-                &pointer,
-                4,
-                &assumptions,
-                1,
-            )
-            .unwrap();
-        }
-        // An inner check owns its observations, including after an unwind.
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            with_transport_cell_walk_diagnostics(|| {
-                super::cell_source::memory_dag_cell_source_with_hop_limit_and_stop(
-                    &entry,
-                    &pointer,
-                    4,
-                    &assumptions,
-                    1,
-                )
-                .unwrap();
-                let inner = take_transport_cell_walk_diagnostics();
-                assert_eq!(inner.len(), 1);
-                assert_eq!(inner[0].stopped_at, entry);
-                assert_eq!(
-                    inner[0].reason,
-                    "step not proved separate from the queried bytes"
-                );
-                panic!("restore outer collector");
-            });
-        }));
-        let observations = take_transport_cell_walk_diagnostics();
-        assert_eq!(
-            observations.len(),
-            1,
-            "identical observations share one record"
-        );
-        let walk = &observations[0];
-        assert_eq!(walk.start, after);
-        assert_eq!(walk.stopped_at, changed);
-        assert_eq!(walk.pointer, pointer);
-        assert_eq!(walk.bytes, 4);
-        assert_eq!(walk.crossed, 1);
-        assert_eq!(walk.reason, "hop limit reached");
-    });
-    assert!(take_transport_cell_walk_diagnostics().is_empty());
-}
-
-#[test]
-fn a_forgotten_observation_retains_only_its_complete_typed_value() {
-    use super::cell_source::{CellWalkStop, memory_dag_cell_source_with_hop_limit_and_stop};
+fn a_store_after_a_forgotten_observation_refuses_load_equality() {
     use crate::kernel::{LoadKind, ProgramType};
     crate::kernel::memory_history::with_extended_dag_bridging(|| {
         let pointer = at(block("global:g"), 0);
@@ -586,40 +521,13 @@ fn a_forgotten_observation_retains_only_its_complete_typed_value() {
             ProgramType::Int32,
             source.clone(),
         );
-        let value = observed.known_value(&pointer).unwrap();
         let assumptions = PureFactContext::new();
         let forgotten = intern_memory(observed.without_possible_aliasing_cells(
             &pointer.offset_by_bytes(1),
             1,
             &assumptions,
         ));
-        let (cell, stop) = memory_dag_cell_source_with_hop_limit_and_stop(
-            &forgotten,
-            &pointer,
-            4,
-            &assumptions,
-            1,
-        )
-        .unwrap();
-        assert_eq!(stop, CellWalkStop::RetainedValue);
-        assert_eq!(cell.resolved_value(&pointer, LoadKind::Int32), Some(value));
-        assert!(cell.resolved_value(&pointer, LoadKind::Bits64).is_none());
-        let (wide, stop) = memory_dag_cell_source_with_hop_limit_and_stop(
-            &forgotten,
-            &pointer,
-            8,
-            &assumptions,
-            1,
-        )
-        .unwrap();
-        assert_ne!(stop, CellWalkStop::RetainedValue);
-        assert!(wide.resolved_value(&pointer, LoadKind::Bits64).is_none());
         let changed = intern_memory(forgotten.memory().clone().store(pointer.clone(), one()));
-        let (cell, stop) =
-            memory_dag_cell_source_with_hop_limit_and_stop(&changed, &pointer, 4, &assumptions, 1)
-                .unwrap();
-        assert_eq!(stop, CellWalkStop::Affected);
-        assert_eq!(cell.resolved_value(&pointer, LoadKind::Int32), Some(one()));
         let load =
             |memory| OldMachineTerm::read_named(memory, Box::new(pointer.clone()), LoadKind::Int32);
         assert!(
