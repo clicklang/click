@@ -1221,30 +1221,54 @@ impl PureFactContext {
         let key = ConditionDecisionKey::from_comparison(format, relation, operands);
         self.memoized_condition_decision(key, Some(format), || {
             let field = view.stored_field();
-            let words = match operands {
-                [
-                    MachineOperandView::Old(left),
-                    MachineOperandView::Old(right),
-                ] => [left, right],
-                [left, right] => {
-                    if left.same_predicate_operand(right) {
-                        return Some(relation.holds(0, 0));
+            let written = || {
+                let words = match operands {
+                    [
+                        MachineOperandView::Old(left),
+                        MachineOperandView::Old(right),
+                    ] => [left, right],
+                    [left, right] => {
+                        if left.same_predicate_operand(right) {
+                            return Some(relation.holds(0, 0));
+                        }
+                        if let Some(value) = self.condition_facts.stored_value(&field) {
+                            return Some(value);
+                        }
+                        if self.is_intrinsic_symbolic_match_equality(format, relation, operands) {
+                            // A symbolic match has no intrinsic numeric bound beyond
+                            // its format. The class can still know its value after
+                            // registering a logical read or another producer.
+                            return self
+                                .shared_word_checking_form(view)
+                                .and_then(|read| read.producer_view().constant());
+                        }
+                        field.written_machine_predicate_operands()?.1
                     }
-                    if let Some(value) = self.condition_facts.stored_value(&field) {
-                        return Some(value);
-                    }
-                    field.written_machine_predicate_operands()?.1
-                }
+                };
+                self.decide_machine_as_written(view, format, relation, words)
             };
-            self.decide_machine_as_written(view, format, relation, words)
-                .or_else(|| {
-                    let resolved = condition_after_read(&field)?;
-                    if resolved.matches_written_field(&field) {
-                        return None;
-                    }
-                    self.decide_after_read(&resolved)
-                })
+            written().or_else(|| {
+                let resolved = condition_after_read(&field)?;
+                if resolved.matches_written_field(&field) {
+                    return None;
+                }
+                self.decide_after_read(&resolved)
+            })
         })
+    }
+
+    fn is_intrinsic_symbolic_match_equality(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> bool {
+        self.execution_fact_projection.is_empty()
+            && self.condition_facts.is_empty()
+            && self.resource_compositions.is_empty()
+            && literal_machine_match_operand(format, relation, operands).is_some_and(|matched| {
+                matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
+            })
     }
 
     pub(in crate::kernel) fn decide_intrinsically(condition: &StoredConditionTerm) -> Option<bool> {

@@ -2964,16 +2964,16 @@ impl Elaborator<'_> {
                 }
             }
             // A region's result, at the type of the value its call
-            // recorded; one with no recorded value here stays `Untyped`.
-            SyntaxTerm::RegionResult(region)
-                if let Some(ty) = self.retained_states.and_then(|states| {
-                    states
-                        .region_result_value_at(&region, typing.call_result_point())
-                        .ok()
-                        .map(|value| value.value().program_type())
-                }) =>
-            {
-                SurfaceTerm::RegionResult { region, ty }
+            // recorded; one the execution has no value for is refused with
+            // the reason. With no execution here it stays `Untyped`.
+            SyntaxTerm::RegionResult(region) if let Some(states) = self.retained_states => {
+                match states.region_result_value_at(&region, typing.call_result_point()) {
+                    Ok(value) => SurfaceTerm::RegionResult {
+                        region,
+                        ty: value.value().program_type(),
+                    },
+                    Err(message) => SurfaceTerm::Refused { message },
+                }
             }
             // A C name the program binds, at the type its declaration
             // gives it; one with no known type stays `Untyped`.
@@ -3761,7 +3761,36 @@ impl Elaborator<'_> {
                 left: self.native_operand(left, typing)?,
                 right: self.native_operand(right, typing)?,
             }),
-            _ => self.user_predicate(name, arguments, typing),
+            // A call lowering refuses for its name or its number of
+            // arguments is refused with lowering's reason.
+            ("held", _) => Some(SurfaceProposition::Refused {
+                message: format!("held expects one mutex pointer, got {}", arguments.len()),
+            }),
+            ("little_endian", _) => Some(SurfaceProposition::Refused {
+                message: "little_endian expects no arguments".to_string(),
+            }),
+            ("same_allocation", _) => Some(SurfaceProposition::Refused {
+                message: format!(
+                    "same_allocation expects two pointer arguments, got {}",
+                    arguments.len()
+                ),
+            }),
+            _ => match self.definitions.predicates.get(name) {
+                None => Some(SurfaceProposition::Refused {
+                    message: format!("unknown predicate `{name}`"),
+                }),
+                Some(definition) if definition.parameters().len() != arguments.len() => {
+                    Some(SurfaceProposition::Refused {
+                        message: format!(
+                            "predicate `{}` expects {} argument(s), got {}",
+                            definition.name(),
+                            definition.parameters().len(),
+                            arguments.len()
+                        ),
+                    })
+                }
+                Some(_) => self.user_predicate(name, arguments, typing),
+            },
         }
     }
 
@@ -3770,7 +3799,7 @@ impl Elaborator<'_> {
     /// the parameter's own elements when its elements are of the other
     /// signedness, or a native value. A predicate with any other parameter
     /// is inlined by lowering, and stays `Untyped`, as does a call lowering
-    /// refuses: the wrong number of arguments, or incompatible elements.
+    /// refuses for incompatible elements.
     fn user_predicate(
         &self,
         name: &str,
@@ -4389,7 +4418,7 @@ impl Elaborator<'_> {
         match lambdas::reduce_head(&term) {
             Ok(Some(reduced)) => return self.algebraic_surface_term(reduced, typing),
             Ok(None) => {}
-            Err(_) => return SurfaceTerm::Untyped(term),
+            Err(message) => return SurfaceTerm::Refused { message },
         }
         // A program value of an enum type is read as the algebraic value it
         // holds, as lowering decides before reading any other form.
@@ -4448,7 +4477,7 @@ impl Elaborator<'_> {
         }
         // A Click binder, or a C-variable spelling of one, whose algebraic
         // type is known here: lowering reads it among the algebraic
-        // bindings or refuses it.
+        // bindings.
         if let SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
@@ -4459,6 +4488,18 @@ impl Elaborator<'_> {
             return SurfaceTerm::AlgebraicName {
                 name: name.clone(),
                 algebraic_type,
+            };
+        }
+        // A name with no algebraic binding here, other than a generated
+        // binder lowering looks up among its values, is refused.
+        if let SyntaxTerm::Binding(name)
+        | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+            crate::kernel::BindingName::Named(name),
+        )) = &term
+            && term.generated_binder().is_none()
+        {
+            return SurfaceTerm::Refused {
+                message: format!("`{name}` is not an algebraic binding in this scope"),
             };
         }
         // A `let` lowering does not reduce first binds an Integer, an

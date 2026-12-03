@@ -20,6 +20,30 @@ impl From<u32> for StoredMachineTerm {
     }
 }
 impl StoredMachineTerm {
+    /// The machine read of `address` at this exact execution state, including
+    /// when a disjoint store preserved the cell's earlier value.
+    pub fn read_at(state: &ExecutionState, address: &Address, format: MachineIntegerType) -> Self {
+        let kind = LoadKind::of_type(format.program_type()).expect("machine integer load kind");
+        let point = state.program_point().for_exact_read();
+        let root = KernelMemoryRead::at(point, address).scalar_operand(format, kind);
+        Self(ExecutionValue::Shared(root).into())
+    }
+
+    /// Form a comparison of two operands written at the same machine type.
+    pub fn compare(&self, relation: CompareRelation, other: &Self) -> Option<StoredConditionTerm> {
+        let format = self.format();
+        (format == other.format()).then(|| {
+            let arguments = [self, other].map(|term| {
+                term.producer_root().unwrap_or_else(|| {
+                    StoredConditionTerm::machine_predicate_operand(format, term.operand_view())
+                })
+            });
+            StoredConditionTerm(KernelTerm::boolean_comparison_raw(
+                format, relation, arguments,
+            ))
+        })
+    }
+
     /// Own an exact machine producer for a result or descriptor. Its type and
     /// children remain those of the producer, including match and fold binders.
     pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
@@ -1705,12 +1729,13 @@ impl StoredConditionTerm {
             KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
                 if let Some((operator, operands)) = root.machine_predicate_roots()
                     && operands.iter().any(|root| {
-                        PredicateWord::from_view(MachineOperandView::Shared(root)).is_some()
+                        PredicateWord::from_predicate_view(MachineOperandView::Shared(root))
+                            .is_some()
                     })
                 {
                     let written = operands.map(|root| {
                         let view = MachineOperandView::Shared(root);
-                        PredicateWord::from_view(view)
+                        PredicateWord::from_predicate_view(view)
                             .is_none()
                             .then(|| view.written_predicate_operand())
                     });

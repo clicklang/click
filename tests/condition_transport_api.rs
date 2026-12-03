@@ -54,34 +54,21 @@ fn consistent_context_retains_its_symbolic_premise() {
 
 #[test]
 fn context_free_disjoint_store_transport_stays_closed() {
-    let before = SymbolicMemory::new();
+    let before = ExecutionState::new();
     let written = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let preserved = Address::new("arg-memory".into(), AddressOffset::constant(4));
-    let after = before.clone().store(written, int32(7));
-    let old_load = OldMachineTerm::memory_read(
-        click::kernel::intern_memory(before),
-        preserved.clone(),
-        LoadKind::Int32,
-    );
-    let new_load = OldMachineTerm::memory_read(
-        click::kernel::intern_memory(after),
-        preserved,
-        LoadKind::Int32,
-    );
+    let after = before
+        .clone()
+        .with_memory(before.memory().clone().store(written, int32(7)));
+    let old_load = StoredMachineTerm::read_at(&before, &preserved, MachineIntegerType::Int32);
+    let new_load = StoredMachineTerm::read_at(&after, &preserved, MachineIntegerType::Int32);
+    assert_ne!(old_load, new_load);
     let source = Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [&old_load, &old_load],
-        ),
+        old_load.compare(CompareRelation::Equal, &old_load).unwrap(),
         true,
     );
     let target = Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [&new_load, &old_load],
-        ),
+        new_load.compare(CompareRelation::Equal, &old_load).unwrap(),
         true,
     );
 

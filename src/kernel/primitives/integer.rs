@@ -554,6 +554,11 @@ impl SharedPureApplication {
             }),
         }
     }
+    #[cfg(test)]
+    pub(in crate::kernel) fn has_native_call_output(&self) -> bool {
+        self.0.native_output.get().is_some()
+    }
+
     /// Compatibility output for callers that still borrow a complete machine
     /// word. Reading the name, slots, or identity does not construct this output.
     pub(crate) fn native_call(&self) -> &OldMachineTerm {
@@ -3289,7 +3294,7 @@ mod tests {
                     producer.root().expect("retained float read").node(),
                     KernelTermNode::FloatRead(_)
                 ));
-                assert!(application.0.native_output.get().is_none());
+                assert!(!application.has_native_call_output());
             }
             for (application, exact) in [(second, !exact_first), (first, exact_first)] {
                 let PureFunctionArgument::Value(ProgramValue::Float32(OldMachineTerm::MemoryLoad(
@@ -3367,7 +3372,7 @@ mod tests {
         let (read, cell, kind) = word.operand_view().written_read_point().unwrap();
         assert!(read.written_read_key() == point.written_read_key());
         assert_eq!((cell, kind), (address, LoadKind::UInt16));
-        assert!(call.0.native_output.get().is_none());
+        assert!(!call.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
 
         let written = root.machine_conversion_leaf().unwrap();
@@ -3383,7 +3388,7 @@ mod tests {
         let observed_call = observation.captured_machine_application().unwrap();
         assert_eq!(observed_call.name(), call.name());
         assert_eq!(observed_call.argument(1), argument);
-        assert!(observed_call.0.native_output.get().is_none());
+        assert!(!observed_call.has_native_call_output());
     }
 
     #[test]

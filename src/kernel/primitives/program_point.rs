@@ -1844,6 +1844,7 @@ impl ProgramPoint {
     /// A memory-named read of `memory` made at `site`: [`Self::viewing`]
     /// when `memory` is `site`'s own state, else [`Self::walked`], which
     /// claims nothing about where `memory` is true.
+    #[cfg(test)]
     pub(crate) fn read_at(memory: &SharedMemory, site: &ProgramPoint) -> Self {
         if memory == site.shared_memory() {
             Self::viewing(memory, site)
@@ -1877,6 +1878,7 @@ impl ProgramPoint {
     /// The legacy walk's memory for a read made at `read_at`. The memory
     /// belongs to an earlier point the walk does not name, so it is placed
     /// as walked from `read_at`, not as true there. Named by `memory`.
+    #[cfg(test)]
     pub(crate) fn walked(memory: &SharedMemory, read_at: &ProgramPoint) -> Self {
         // A memory some point held is true there, whoever walked to it.
         let place = match memory.occurrence() {
@@ -2281,7 +2283,7 @@ impl ProgramPoint {
 
     /// The same view identified by its memory, as an unselected point is.
     /// Reads through it still use the recorded path's cell versions.
-    pub(in crate::kernel) fn for_legacy_read(mut self) -> Self {
+    pub(crate) fn for_legacy_read(mut self) -> Self {
         self.read = ReadSelection::Legacy(LegacyPlace::OwnPath);
         self
     }

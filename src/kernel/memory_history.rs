@@ -261,6 +261,7 @@ pub(crate) fn instance_field_values_proven_equal(
     resource_field_values_proven_equal(left, right, assumptions)
 }
 
+#[cfg(test)]
 pub(crate) fn canonical_program_memory_for_pointer_load(
     memory: &SymbolicMemory,
     pointer: &Address,
@@ -277,6 +278,7 @@ pub(crate) fn canonical_program_memory_for_pointer_load(
 /// point the cell was last written, projected to the cell, as an integer
 /// load's canonical form names its cell. Two loads of one unwritten cell at
 /// different points are then one term.
+#[cfg(test)]
 pub(crate) fn canonical_value_load_memory(
     memory: &SharedMemory,
     pointer: &Address,
@@ -289,6 +291,8 @@ pub(crate) fn canonical_value_load_memory(
     named
 }
 
+/// Only tests still project a state to one read's cell this way.
+#[cfg(test)]
 pub(crate) fn canonical_projected_load_memory(
     source: &SharedMemory,
     pointer: &Address,
@@ -765,6 +769,7 @@ fn canonical_memory_deep_uncached(memory: &SymbolicMemory) -> SymbolicMemory {
 /// The program point a cell's load variable is named by, asked of the
 /// resource tracker: the one place that decides which resources are the same
 /// at which points (`crate::kernel::resource_tracker`).
+#[cfg(test)]
 #[track_caller]
 fn cell_version_point(
     memory: &SharedMemory,
@@ -934,8 +939,8 @@ enum CheckedLoadEqualityEvidence {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct OriginLoadEndpoint {
-    /// The read's origin memory, placed where the origin is; named, and
-    /// compared, by its memory.
+    /// The point the read's origin state stands at. A read made from this
+    /// endpoint is named there by the touch index.
     point: ProgramPoint,
     pointer: Address,
     kind: LoadKind,
@@ -955,7 +960,7 @@ impl OriginLoadEndpoint {
     fn for_term(term: &OldMachineTerm) -> Option<Self> {
         if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
             return Some(Self {
-                point: ProgramPoint::viewing(memory.shared_memory(), memory),
+                point: memory.clone().into(),
                 pointer: pointer.as_ref().clone(),
                 kind: *kind,
             });
@@ -968,9 +973,7 @@ impl OriginLoadEndpoint {
             crate::kernel::MachineOperandView::Old(term),
         )?;
         Some(Self {
-            point: read
-                .origin
-                .map(|origin| ProgramPoint::viewing(origin.shared_memory(), &origin))?,
+            point: read.origin?,
             pointer: read.pointer,
             kind: read.kind,
         })
@@ -982,7 +985,7 @@ impl OriginLoadEndpoint {
             crate::kernel::MachineOperandView::Old(term),
         )?;
         Some(Self {
-            point: ProgramPoint::viewing(read.point.shared_memory(), &read.point),
+            point: read.point,
             pointer: read.pointer,
             kind: read.kind,
         })
@@ -1005,7 +1008,7 @@ impl OriginLoadEndpoint {
     }
 
     fn read_at(&self, pointer: &Address) -> OldMachineTerm {
-        crate::kernel::KernelMemoryRead::at(self.point.clone(), pointer).written_scalar(self.kind)
+        self.point.symbolic_scalar_read(pointer, self.kind)
     }
 
     fn as_term(&self) -> OldMachineTerm {
@@ -6632,7 +6635,9 @@ fn transport_framed_atomic_bitvector(
             assumptions,
         )?);
         let cell = crate::kernel::KernelMemoryRead::at(
-            ProgramPoint::viewing(after.shared_memory(), after),
+            after
+                .point_for_read(&target, kind)
+                .unwrap_or_else(|| after.clone().for_exact_read()),
             &target,
         );
         let unchanged = memories_match_for_pointer_load(memory.memory(), after.memory(), pointer)

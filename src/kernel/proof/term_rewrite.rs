@@ -928,12 +928,29 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                     },
                 ));
             }
+            KernelTermNode::MachineWordCall { arguments, .. } => {
+                pending.push((arguments.iter(), Children::Numeric));
+            }
+            KernelTermNode::Call { arguments, .. } if term.is_shared_machine_operand() => {
+                if let Some(application) = term.captured_machine_application() {
+                    collect_captured_machine_call_carriers(application, variables);
+                } else {
+                    collect_algebraic_operand_carriers(arguments, variables);
+                }
+            }
             _ => {
                 if let Some(float) = FloatOperandView::from_shared(term) {
                     collect_bitvector_carriers(
                         float.written_operand().expect("written float operand"),
                         variables,
                     );
+                } else if let Some((_, arguments)) = term.node().written_word_slots() {
+                    for argument in arguments {
+                        collect_written_word_carriers(argument, variables);
+                        if variables.exhausted() {
+                            return;
+                        }
+                    }
                 } else if let Some(slot) = term.node().written_word_slot() {
                     collect_written_word_carriers(slot, variables);
                 } else if let Some(written) = term.retained_machine_input() {
@@ -945,6 +962,30 @@ fn collect_numeric_carriers(operands: &[KernelTerm], variables: &mut CarrierVari
                     );
                 }
             }
+        }
+    }
+}
+
+fn collect_captured_machine_call_carriers(
+    application: &crate::kernel::SharedPureApplication,
+    variables: &mut CarrierVariables,
+) {
+    let mut seen_integers = BTreeSet::new();
+    for index in 0..application.arity() {
+        if !variables.visit() {
+            return;
+        }
+        if let Some(root) = application
+            .written_scalar_argument(index)
+            .and_then(|producer| producer.root())
+            .filter(|root| is_numeric_carrier_root(root))
+        {
+            collect_numeric_program_carriers(root, variables);
+        } else {
+            collect_argument_carriers(application.argument(index), variables, &mut seen_integers);
+        }
+        if variables.exhausted() {
+            return;
         }
     }
 }
@@ -8125,25 +8166,12 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(RewrittenScalarRead::Value(value));
         }
-        // Re-project the producer at the new address, retaining its
-        // effect markers. A version selection for the symbolic
-        // intermediate address can forget an effect before a later
-        // substitution finishes instantiating that address.
-        let memory = if use_origin
-            && self.pointer_variable.is_none()
-            && self.pointer_exact.is_none()
-            && self.pointer_offset_exact.is_none()
-        {
-            crate::kernel::memory_history::canonical_projected_load_memory(&memory, &rewritten)
-        } else {
-            memory
-        };
-        Some(exact(
-            &ProgramPoint::viewing(&memory, &source_point),
-            &rewritten,
-            kind,
-            bytes,
-        ))
+        // The new cell is read at the producer's point, named as lowering
+        // names a read there: by the version the point's indexes select.
+        let point = source_point
+            .point_for_read(&rewritten, kind)
+            .unwrap_or_else(|| source_point.clone().for_exact_read());
+        Some(exact(&point, &rewritten, kind, bytes))
     }
 
     fn bits_with_match_reduction(
@@ -10172,6 +10200,79 @@ mod tests {
             BTreeSet::from([9920, 9921, 9922, 9923, 9924].map(Variable))
         );
         assert_eq!(collector.take_read_terms().collect::<Vec<_>>(), vec![read]);
+    }
+
+    #[test]
+    fn numeric_predicates_collect_pure_and_mixed_machine_call_arguments_in_written_order() {
+        for exact_first in [false, true] {
+            let _session = VerificationSession::enter();
+            let format = MachineIntegerType::Int32;
+            let address = Address::symbolic(Variable(997_029));
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let words = [exact_first, !exact_first].map(|exact| {
+                let point = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                OldMachineTerm::read_named(point, address.clone(), LoadKind::Int32)
+            });
+            let pure = KernelTerm::written_word_call(
+                format,
+                "pure_scalar_reads".into(),
+                words.clone().map(WrittenWordSlot::from),
+            );
+            let mixed = [false, true].map(|descriptor_only| {
+                let mut arguments: Vec<_> = words
+                    .iter()
+                    .map(|word| {
+                        if descriptor_only {
+                            PureFunctionArgument::SharedMachine(SharedMachineIntegerTerm::intern(
+                                format,
+                                word.clone(),
+                            ))
+                        } else {
+                            PureFunctionArgument::Value(ProgramValue::Int32(word.clone()))
+                        }
+                    })
+                    .collect();
+                arguments.insert(
+                    1,
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(9).into()),
+                );
+                let application = crate::kernel::SharedPureApplication::intern(
+                    "mixed_scalar_reads".into(),
+                    arguments,
+                );
+                KernelTermImport::default().machine_call(format, &application)
+            });
+            for call in std::iter::once(pure).chain(mixed) {
+                let guard = KernelTerm::boolean_comparison_raw(
+                    format,
+                    CompareRelation::Equal,
+                    [call.clone(), KernelTerm::written_machine_literal(format, 3)],
+                );
+                let fact =
+                    Proposition::condition_is(StoredConditionTerm::from_root(guard).unwrap(), true);
+                let exports = KernelTermExport::machine_export_count();
+                let mut collector = IntegerSubstitutionVariableCollector::checked();
+                collector.collect_read_terms();
+                collector.collect(&fact);
+                let mut reads = collector.take_read_inputs();
+                let (read, kind) = reads.next().unwrap();
+                assert!(reads.next().is_none());
+                assert_eq!(kind, LoadKind::Int32);
+                assert_eq!(read.parts().0.is_exact_read(), exact_first);
+                assert_eq!(read.parts().1, address.shared());
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert!(!call.node().written_call_has_native_output());
+                if let Some(application) = call.captured_machine_application() {
+                    assert!(!application.has_native_call_output());
+                }
+            }
+        }
     }
 
     #[test]
