@@ -10899,7 +10899,7 @@ fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> 
     let program_type = match expression {
         SpecExpression::ResourceField { program_type, .. } => *program_type,
         SpecExpression::Value(value) => {
-            return Some(generics::click_type_from_retained_value(value.value()));
+            return Some(generics::click_type_from_stored_value(value.retained()));
         }
         SpecExpression::PureFunctionApplication {
             result_type,
