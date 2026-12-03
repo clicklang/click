@@ -1001,6 +1001,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::NatToInteger { .. }
             | SurfaceTerm::AlgebraicResourceField { .. }
             | SurfaceTerm::EnumValue { .. } => {
                 unreachable!(
@@ -1466,6 +1467,21 @@ impl AnnotationLowerer<'_> {
                     self.lower_surface_integer(operand, environment)
                 }
             }
+            // As the Syntax lowering converts a natural number: its
+            // algebraic value, when that is the conversion `Nat`.
+            SurfaceTerm::NatToInteger { operand } => {
+                check_integer_lowering_work(1)?;
+                let nat = self.lower_surface_algebraic(operand, environment)?;
+                if !crate::kernel::is_conversion_nat_type(&nat.algebraic_type) {
+                    return Err(
+                        "`to_integer` of an algebraic value needs a natural number".to_string()
+                    );
+                }
+                Ok(SpecIntegerExpression::PureFunctionApplication {
+                    name: "to_integer".to_string(),
+                    arguments: vec![crate::kernel::SpecPureFunctionArgument::Algebraic(nat)],
+                })
+            }
             SurfaceTerm::Old { operand } => {
                 check_integer_lowering_work(1)?;
                 let entry = self.entry_scope(environment)?;
@@ -1557,6 +1573,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
+            | SurfaceTerm::NatToInteger { .. }
             | SurfaceTerm::AlgebraicResourceField { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
@@ -2388,13 +2405,14 @@ impl Elaborator<'_> {
                     right: Box::new(self.integer_surface_term(right, typing)),
                 }
             }
-            // `to_integer` of an Integer is that Integer, and of a native
-            // operand the machine integer it reads, as lowering decides; an
-            // algebraic operand stays `Untyped`, so lowering converts it.
+            // `to_integer` of an Integer is that Integer, of a natural number
+            // its Integer, and of a native operand the machine integer it
+            // reads, in the order lowering tries them.
             SyntaxTerm::Call { name, arguments }
                 if name == "to_integer"
                     && arguments.len() == 1
                     && (self.contract_expression_is_integer(&arguments[0], typing)
+                        || self.is_nat_operand(&arguments[0], typing)
                         || self.native_operand(&arguments[0], typing).is_some()) =>
             {
                 let [argument] = <[SyntaxTerm; 1]>::try_from(arguments).expect("one argument");
@@ -2402,6 +2420,10 @@ impl Elaborator<'_> {
                     SurfaceTerm::ToInteger {
                         operand: Box::new(self.integer_surface_term(argument, typing)),
                         native: false,
+                    }
+                } else if self.is_nat_operand(&argument, typing) {
+                    SurfaceTerm::NatToInteger {
+                        operand: Box::new(self.algebraic_surface_term(argument, typing)),
                     }
                 } else {
                     SurfaceTerm::ToInteger {
@@ -2551,6 +2573,16 @@ impl Elaborator<'_> {
                     .is_some()
                     || generics::explicit_cast_click_type(endpoint).is_some()
             })
+    }
+
+    /// Whether `operand` is a natural number: an algebraic value of the
+    /// built-in `Nat`, which `to_integer` converts.
+    fn is_nat_operand(&self, operand: &SyntaxTerm, typing: &TypingEnvironment<'_>) -> bool {
+        matches!(
+            self.contract_expression_click_type(operand, typing),
+            Some(ClickType::Algebraic(application))
+                if application == crate::surface::AlgebraicTypeApplication::concrete("Nat")
+        )
     }
 
     /// Whether a range fold's endpoint makes its index an Integer, as
