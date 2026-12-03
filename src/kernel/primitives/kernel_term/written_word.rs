@@ -419,6 +419,19 @@ mod tests {
                     panic!("retained mixed call");
                 };
                 assert!(call.native.get().is_none());
+                let selected = call.argument(1, &mut KernelTermImport::default());
+                let KernelTermNode::ArrayReference {
+                    point: Some(selected_point),
+                    pointer: selected_pointer,
+                    element_type,
+                } = selected.node()
+                else {
+                    panic!("selected array reference slot");
+                };
+                assert_eq!(*element_type, ProgramType::Int32);
+                assert_eq!(selected_point.is_exact_read(), exact);
+                assert_eq!(selected_pointer.old_pointer_value(), Some(&pointer));
+                assert!(!call.has_native_output());
                 let OldMachineTerm::ClickFunctionApplication { arguments, .. } = slots[0].word()
                 else {
                     panic!("written mixed call");
