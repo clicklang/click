@@ -195,9 +195,13 @@ impl ResourceFieldValues {
         Self::from_stored(values.into_iter().map(StoredResourceField::from_minted))
     }
     pub(crate) fn retained_program(&self, index: usize) -> Option<&ExecutionValue> {
+        self.retained_program_slot(index)
+            .map(RetainedProgramValue::value)
+    }
+    pub(crate) fn retained_program_slot(&self, index: usize) -> Option<&RetainedProgramValue> {
         match &self.0.values {
             FieldStorage::Retained(values) => match values.get(index)? {
-                StoredResourceField::Program(value) => Some(value.value()),
+                StoredResourceField::Program(value) => Some(value),
                 _ => None,
             },
             _ => None,

@@ -395,13 +395,7 @@ pub(crate) fn render_failed_requirement(
         // The body fact of a resource without fields reads its hidden
         // record; show the record the fold proposed, in the same labels.
         if let Some(instance) = state.proposed_hidden_record()
-            && let Some(record) = render::render_hidden_record_instance_labeled(
-                instance.name(),
-                &(instance.arguments()).native_values(),
-                instance.schema().fields(),
-                &instance.fields().native_values(),
-                labels,
-            )
+            && let Some(record) = render::render_hidden_record_instance_labeled(instance, labels)
         {
             result.push_str("\nproposed fold: ");
             result.push_str(&record);

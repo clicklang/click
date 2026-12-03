@@ -5,7 +5,6 @@
 //! shared DAG, include whole memory states, and grow without relation to
 //! the useful part of a diagnostic.
 
-use crate::kernel::ResourceFact;
 #[cfg(test)]
 use crate::kernel::binary_node;
 use crate::kernel::{
@@ -20,6 +19,7 @@ use crate::kernel::{
 };
 use crate::kernel::{CompareRelation, KernelMemoryRead, LoadKind, MachineIntegerType};
 use crate::kernel::{OffsetTree as _, OffsetView};
+use crate::kernel::{ResourceFact, ResourceFieldValue, ResourceFieldValues};
 use crate::surface::ParameterBinding;
 use std::collections::{BTreeMap, HashMap};
 use std::fmt::Write;
@@ -153,6 +153,22 @@ fn float_label_operand(value: crate::kernel::FloatOperandView<'_>) -> MachineOpe
             .written_input()
             .map_or(MachineOperandView::Shared(root), MachineOperandView::Old),
     }
+}
+
+/// A compact read can supply its selected producer without constructing its word.
+fn with_stored_machine_operand<T>(
+    value: &crate::kernel::RetainedProgramValue,
+    render: impl FnOnce(MachineIntegerType, MachineOperandView<'_>) -> T,
+) -> Option<T> {
+    MachineIntegerType::from_program_type(value.program_type())?;
+    let producer = value
+        .producer_root()
+        .map(crate::kernel::ExecutionValue::Shared);
+    let (format, word) = producer
+        .as_ref()
+        .unwrap_or_else(|| value.value())
+        .written_machine()?;
+    Some(render(format, word))
 }
 
 impl MemoryStateLabels {
@@ -1582,17 +1598,15 @@ pub(in crate::surface) fn render_resource_facts_labeled(
 /// resource list uses, `pair(p) record { first.v: <unnamed A> }`; `None` when
 /// the schema is a resource's own declared fields.
 pub(in crate::surface) fn render_hidden_record_instance_labeled(
-    name: &str,
-    arguments: &[crate::kernel::AlgebraicValue],
-    schema: &[(String, crate::kernel::ResourceFieldType)],
-    fields: &[crate::kernel::AlgebraicValue],
+    instance: &crate::kernel::ResourceInstance,
     labels: &mut MemoryStateLabels,
 ) -> Option<String> {
-    let record = surface::source_hidden_record(schema, fields, labels)?;
+    let record =
+        surface::source_hidden_record(instance.schema().fields(), instance.fields(), labels)?;
     let application = surface::source_resource(
         &crate::kernel::Resource::Composite {
-            name: name.to_owned(),
-            arguments: arguments.into(),
+            name: instance.name().to_owned(),
+            arguments: instance.arguments().clone(),
         },
         labels,
     );
@@ -1832,12 +1846,12 @@ impl Renderer<'_> {
                 self.fmt(format_args!("volatile-{operation}-event#{}(", event.id.0));
                 self.pointer(&event.pointer);
                 self.push(", ");
-                self.stored_cvalue(&event.value);
+                self.stored_cvalue(event.value.retained());
                 self.push(")");
             }
             Proposition::Equal(left, right) => self.binary_term(left, " = ", right),
             Proposition::SequenceMembership { element, .. } => {
-                self.stored_cvalue(element);
+                self.stored_cvalue(element.retained());
                 self.push(" in sequence(<bounded opaque value>)");
             }
             Proposition::ConditionIs(condition, value) => {
@@ -2156,7 +2170,7 @@ impl Renderer<'_> {
                 }
             }
             Term::PointerOffset(o) => self.offset(o.old_form(), 0),
-            Term::ProgramValue(v) => self.stored_cvalue(v),
+            Term::ProgramValue(v) => self.stored_cvalue(v.retained()),
             Term::ArrayReadPoint(point) => self.memory(point.memory()),
             Term::ExecutionState(s) => self.state(s),
             Term::Sequence(_) => self.push("sequence(<bounded opaque value>)"),
@@ -3065,7 +3079,7 @@ impl Renderer<'_> {
                 if let Some(ty) = identity.protected_type() {
                     self.push(", ");
                     self.push(ty.family());
-                    self.resource_arguments(&(ty.arguments()).native_values());
+                    self.resource_arguments(ty.arguments());
                 }
                 self.push(")");
             }
@@ -3075,7 +3089,7 @@ impl Renderer<'_> {
                 self.pointer(right.flag());
                 self.push(", ");
                 self.push(right.payload().family());
-                self.resource_arguments(&(right.payload().arguments()).native_values());
+                self.resource_arguments(right.payload().arguments());
                 if let Some(observed) = right.observed() {
                     self.push(", observed=");
                     self.cvalue(observed);
@@ -3086,11 +3100,15 @@ impl Renderer<'_> {
                 self.push("authority(");
                 self.push(description.family());
                 self.push("(");
-                for (index, argument) in description.arguments().iter().enumerate() {
+                let arguments = description.arguments();
+                for index in 0..arguments.len() {
+                    if self.truncated {
+                        break;
+                    }
                     if index > 0 {
                         self.push(", ");
                     }
-                    self.algebraic_value(&argument.into_native());
+                    self.resource_field(arguments, index);
                 }
                 if let Some(arity) = description.population_arity() {
                     for _ in 1..arity {
@@ -3104,9 +3122,10 @@ impl Renderer<'_> {
                 self.push("memory(");
                 self.pointer(range.base());
                 self.fmt(format_args!("[{:?}:", range.kind()));
-                self.bitvector(range.bound_terms().0);
+                let (lower, upper) = range.retained_bounds();
+                self.bitvector_operand(lower.operand_view());
                 self.push("..");
-                self.bitvector(range.bound_terms().1);
+                self.bitvector_operand(upper.operand_view());
                 self.fmt(format_args!("], stride={})", range.element_width()));
                 if !self.truncated {
                     let suffix = self
@@ -3121,7 +3140,7 @@ impl Renderer<'_> {
             }
             Resource::Composite { name, arguments } | Resource::Token { name, arguments } => {
                 self.push(&crate::languages::display_source_names(name));
-                self.resource_arguments(&(arguments).native_values());
+                self.resource_arguments(arguments);
             }
             Resource::Instance(instance) => {
                 self.push("{");
@@ -3129,9 +3148,9 @@ impl Renderer<'_> {
                 self.push(&identity);
                 self.push(": ");
                 self.push(instance.name());
-                self.resource_arguments(&(instance.arguments()).native_values());
+                self.resource_arguments(instance.arguments());
                 self.push(", fields=");
-                self.resource_arguments(&instance.fields().native_values());
+                self.resource_arguments(instance.fields());
                 if !instance.resource_arguments().is_empty() {
                     self.fmt(format_args!(
                         ", {} resource references omitted",
@@ -3197,13 +3216,15 @@ impl Renderer<'_> {
         self.memory(state.memory());
         self.push(")");
     }
-    fn stored_cvalue(&mut self, value: &crate::kernel::StoredProgramValue) {
-        if let Some((format, word)) = value.value().written_machine() {
+    fn stored_cvalue(&mut self, value: &crate::kernel::RetainedProgramValue) {
+        if with_stored_machine_operand(value, |format, word| {
             self.push(format.name());
             self.push("(");
             self.bitvector_operand(word);
             self.push(")");
-        } else {
+        })
+        .is_none()
+        {
             self.cvalue(value.old_form());
         }
     }
@@ -3293,7 +3314,7 @@ impl Renderer<'_> {
     }
     fn outcome(&mut self, outcome: &ExpressionOutcome<crate::kernel::StoredProgramValue>) {
         match outcome {
-            ExpressionOutcome::Value(value) => self.stored_cvalue(value),
+            ExpressionOutcome::Value(value) => self.stored_cvalue(value.retained()),
             ExpressionOutcome::UndefinedBehavior(_) => self.push("undefined-behavior"),
             ExpressionOutcome::RuntimeError(_) => self.push("runtime-error"),
         }

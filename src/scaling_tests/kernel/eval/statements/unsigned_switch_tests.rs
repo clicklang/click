@@ -166,6 +166,14 @@ fn switch_match_reaches_case_comparison_without_export() {
             ))
             .unwrap();
             assert_ne!(query.root(), written.root());
+            use std::hash::BuildHasher;
+            let hashes = std::hash::RandomState::new();
+            let written_hash = hashes.hash_one(&written);
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(hashes.hash_one(&query), written_hash);
+            assert!(query.matches_written_field(&written));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(query.root().unwrap().cached_predicate_operands().is_none());
             let written_key = crate::kernel::assumptions::condition_match_key(&written).unwrap();
             let before = KernelMatch::scalar_output_count();
             assert!(crate::kernel::assumptions::condition_match_key(&query) == Some(written_key));
@@ -195,10 +203,29 @@ fn switch_match_reaches_case_comparison_without_export() {
             assert_eq!(KernelMatch::scalar_output_count(), before);
             assert!(query.root().unwrap().cached_predicate_operands().is_none());
 
+            let cold_guard = selected.case_condition(8);
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            assert_eq!(
+                assumptions.decide_boolean_operand(cold_guard.producer_view()),
+                None
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+            assert!(
+                cold_guard
+                    .root()
+                    .unwrap()
+                    .cached_predicate_operands()
+                    .is_none()
+            );
+
             let statement = crate::kernel::program_switch(
                 expression,
                 vec![returning_case(Some(u32::MAX), 1), returning_case(None, 0)],
             );
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
             let paths = execute_execution_statement_paths(
                 &state,
                 &statement,
@@ -207,6 +234,9 @@ fn switch_match_reaches_case_comparison_without_export() {
                 &mut ExecutionBudget::for_new_execution(),
             )
             .unwrap();
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+            assert!(guard.root().unwrap().cached_predicate_operands().is_none());
             assert_eq!(paths.len(), 2);
             let mut outcomes = Vec::new();
             for path in paths {

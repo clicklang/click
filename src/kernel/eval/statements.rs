@@ -1960,7 +1960,7 @@ fn execute_program_heap_allocate_to_paths(
     let evaluated_size_expression = element_count_expression.unwrap_or(bytes_expression);
     let mut paths = Vec::new();
     for size_path in
-        evaluate_program_expression_paths(state, evaluated_size_expression, assumptions, budget)?
+        evaluate_expression_value_paths(state, evaluated_size_expression, assumptions, budget)?
     {
         let ExpressionPath {
             outcome,
@@ -1982,14 +1982,16 @@ fn execute_program_heap_allocate_to_paths(
         };
         let effective_assumptions =
             assumptions_with_path_context(assumptions, &facts, &obligations);
-        let refusal = allocation_size_refusal(&value);
-        let Some(size) = allocation_size_value(value, &effective_assumptions) else {
-            paths.push(StatementExecutionPath::new(
-                StatementOutcome::RuntimeError(refusal),
-                facts,
-                obligations,
-            ));
-            continue;
+        let size = match requested_allocation_input(value, &effective_assumptions) {
+            Ok(size) => size,
+            Err(refusal) => {
+                paths.push(StatementExecutionPath::new(
+                    StatementOutcome::RuntimeError(refusal),
+                    facts,
+                    obligations,
+                ));
+                continue;
+            }
         };
         // calloc's `n * w` is not a `size_t` product (it returns null when
         // the product is not representable), so it is never evaluated as
@@ -2356,6 +2358,37 @@ fn realloc_zeroed_prefix(
     u32::try_from(prefix).ok()
 }
 
+/// Borrow a wide size at the evaluator boundary. A size already fixed to a
+/// number only needs that number in the allocation token.
+fn requested_allocation_input(
+    value: ExecutionValue,
+    assumptions: &PureFactContext,
+) -> Result<RequestedAllocationSize, RuntimeError> {
+    if value.shared().is_some()
+        && let Some((format, operand)) = value.written_machine()
+    {
+        match format {
+            MachineIntegerType::Int64 => {
+                if let Some(size) = exact_signed_size_value(operand, assumptions) {
+                    return Ok(fixed_allocation_size(size as u64, false));
+                }
+            }
+            MachineIntegerType::UInt64 => {
+                if let Some(size) = exact_unsigned_size_value(operand, assumptions) {
+                    return Ok(fixed_allocation_size(size, true));
+                }
+            }
+            MachineIntegerType::Int128 | MachineIntegerType::UInt128 => {
+                return Err(RuntimeError::TypeMismatch);
+            }
+            _ => {}
+        }
+    }
+    let value = value.into_native();
+    let refusal = allocation_size_refusal(&value);
+    allocation_size_value(value, assumptions).ok_or(refusal)
+}
+
 /// The refusal for a size [`allocation_size_value`] does not accept, or
 /// `realloc` does not resize to: a 64-bit size is named as such, not as a
 /// type error.
@@ -2388,17 +2421,7 @@ fn allocation_size_value(
         ProgramValue::UInt32(term) => Some(RequestedAllocationSize::int32(term, true, true)),
         ProgramValue::Int64(term) => {
             Some(match exact_signed_size_value((&term).into(), assumptions) {
-                Some(value) => match u32::try_from(value) {
-                    Ok(value) => RequestedAllocationSize::int32(
-                        OldMachineTerm::constant(value),
-                        false,
-                        false,
-                    ),
-                    Err(_) => RequestedAllocationSize::uint64(
-                        OldMachineTerm::uint64_constant(value as u64),
-                        false,
-                    ),
-                },
+                Some(value) => fixed_allocation_size(value as u64, false),
                 None => {
                     RequestedAllocationSize::uint64(OldMachineTerm::uint64_from_int64(term), false)
                 }
@@ -2423,15 +2446,15 @@ fn uint64_size_value(
     assumptions: &PureFactContext,
 ) -> RequestedAllocationSize {
     match exact_unsigned_size_value((&term).into(), assumptions) {
-        Some(value) => match u32::try_from(value) {
-            Ok(value) => {
-                RequestedAllocationSize::int32(OldMachineTerm::constant(value), false, false)
-            }
-            Err(_) => {
-                RequestedAllocationSize::uint64(OldMachineTerm::uint64_constant(value), wraps)
-            }
-        },
+        Some(value) => fixed_allocation_size(value, wraps),
         None => RequestedAllocationSize::uint64(term, wraps),
+    }
+}
+
+fn fixed_allocation_size(value: u64, wraps: bool) -> RequestedAllocationSize {
+    match u32::try_from(value) {
+        Ok(value) => RequestedAllocationSize::int32(OldMachineTerm::constant(value), false, false),
+        Err(_) => RequestedAllocationSize::uint64(OldMachineTerm::uint64_constant(value), wraps),
     }
 }
 
@@ -7245,3 +7268,7 @@ pub(in crate::kernel) fn rebase_resolved_allocation(
         resolved_value
     }
 }
+
+#[cfg(test)]
+#[path = "../../scaling_tests/kernel/eval/statements/heap_allocation.rs"]
+mod heap_allocation_scaling_tests;

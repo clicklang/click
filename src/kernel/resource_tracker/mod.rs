@@ -1634,7 +1634,7 @@ fn collect_address_base_reads(block: &AddressBase, reads: &mut Vec<ResourceRead>
                 pointer: load.cell().clone(),
                 bytes: crate::kernel::AccessExtent::from(crate::kernel::C_POINTER_BYTE_WIDTH),
             },
-            ProgramPoint::viewing(load.point().shared_memory(), load.point()),
+            load.point().clone(),
         );
     }
     // A slice read's data pointer reads the slice's whole cell.
@@ -1645,7 +1645,7 @@ fn collect_address_base_reads(block: &AddressBase, reads: &mut Vec<ResourceRead>
                 pointer: load.cell().clone(),
                 bytes: crate::kernel::AccessExtent::from(crate::kernel::WIDE_POINTER_BYTE_WIDTH),
             },
-            ProgramPoint::viewing(load.point().shared_memory(), load.point()),
+            load.point().clone(),
         );
     }
 }

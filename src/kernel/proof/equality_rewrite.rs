@@ -858,10 +858,9 @@ fn rewrite_through_load_variable(
     // its version, never by a value its cell holds, so the rewritten goal
     // is the one writing the new address gives (`a[j]` to `a[i]`, not to
     // what `a[i]` stores).
+    // `memory` is `point`'s own state, so the read is named at `point`.
     Some(crate::kernel::canonical_form_of_load_at(
-        &crate::kernel::ProgramPoint::viewing(&memory, &point),
-        rewritten,
-        kind,
+        &point, rewritten, kind,
     ))
 }
 

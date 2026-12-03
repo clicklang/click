@@ -6828,23 +6828,23 @@ fn substitute_through_load_variable(
     // a direct lowering does. Sound: two states with one projection agree
     // on every cell the address may observe for every value of its
     // variables, and an instance observes no more of them than that.
-    // A renaming is a view of the registered read's state; a projection's
-    // source is an earlier state the walk does not name.
-    let (substituted_memory, place) = if substituted_pointer == pointer {
-        (substituted_memory, ProgramPoint::viewing as fn(&_, &_) -> _)
-    } else {
-        match super::memory_resolution::canonical_load_projection_source(&memory, &pointer) {
-            Some(source) => (
-                substitute_bitvector_variable_in_shared_memory(&source, from, to),
-                ProgramPoint::walked as fn(&_, &_) -> _,
-            ),
-            None => (substituted_memory, ProgramPoint::viewing as fn(&_, &_) -> _),
-        }
-    };
+    // A renaming is a view of the registered read's state. A moved address
+    // is read where the registered read was made, at the version the touch
+    // index names there.
+    let bytes = crate::kernel::registered_load_bytes_for_variable(&variable);
+    if substituted_pointer != pointer
+        && super::memory_resolution::canonical_load_projection_source(&memory, &pointer).is_some()
+    {
+        let point =
+            registered.reread_at_site(&substituted_pointer, bytes.or(Some(kind.byte_width())));
+        return Some(crate::kernel::eval::canonical_term(
+            &crate::kernel::KernelMemoryRead::at(point, &substituted_pointer).written_scalar(kind),
+        ));
+    }
     // Instantiation preserves the original read's byte dependency. Without
     // it, a four-byte scalar at the rewritten address falls back to the
     // eight-byte footprint also used by 32-bit (`Int32`) pointer coordinates.
-    if let Some(bytes) = crate::kernel::registered_load_bytes_for_variable(&variable) {
+    if let Some(bytes) = bytes {
         crate::kernel::eval::record_load_access_width(
             substituted_memory.memory(),
             &substituted_pointer,
@@ -6853,7 +6853,7 @@ fn substitute_through_load_variable(
     }
     Some(crate::kernel::eval::canonical_term(
         &crate::kernel::KernelMemoryRead::at(
-            place(&substituted_memory, &registered),
+            ProgramPoint::viewing(&substituted_memory, &registered),
             &substituted_pointer,
         )
         .written_scalar(kind),

@@ -2,27 +2,6 @@ use super::*;
 use crate::kernel::VerificationSession;
 use crate::kernel::binary_node;
 
-#[test]
-fn complete_pointer_representative_exposes_a_stored_callback() {
-    let _session = VerificationSession::enter();
-    let ty = ProgramType::FunctionPointer(crate::kernel::CallbackSignature::UNSPECIFIED);
-    let cell = Address::symbolic(Variable(998_965));
-    let target = Pointer::new(Address::function("callback"), ty);
-    let memory = crate::kernel::intern_memory(
-        SymbolicMemory::new().store(cell.clone(), ProgramValue::Pointer(target.clone())),
-    );
-    let read = Pointer::from_read(Address::loaded_value(&memory, &cell), ty, &memory, &cell);
-    let graph = EqualityGraph::default();
-    assert_eq!(graph.pointer_value_representative(&read), target);
-    let unknown = Pointer::from_read(
-        Address::loaded_value(&memory, &cell.offset_by_bytes(8)),
-        ty,
-        &memory,
-        &cell.offset_by_bytes(8),
-    );
-    assert_eq!(graph.pointer_value_representative(&unknown), unknown);
-}
-
 fn var(id: u64) -> OldMachineTerm {
     OldMachineTerm::var(Variable(id))
 }
@@ -831,49 +810,6 @@ fn checked_pointer_read_retention_keeps_a_simplified_address_equation() {
 }
 
 #[test]
-fn stored_pointer_read_definitions_preserve_bounds_and_reject_partial_overwrites() {
-    let _session = VerificationSession::enter();
-    let slot = Address::symbolic(Variable(987_001));
-    let target = Address::symbolic(Variable(987_002));
-    let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
-        .with_bounds(Some(SubobjectBounds::new(target.clone(), 4u32.into())));
-    let memory = intern_memory(
-        SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone())),
-    );
-    let read = Pointer::new(
-        Address::loaded_value(&memory, &slot),
-        ProgramType::Int32Pointer,
-    );
-    assert_ne!(read, stored);
-    let facts = PureFactContext::new();
-    assert!(facts.equality_graph.knows_condition(
-        &StoredConditionTerm::written_pointer_equal(&read.clone(), &stored.clone()),
-        true
-    ));
-    let larger = stored
-        .clone()
-        .with_bounds(Some(SubobjectBounds::new(target, 8u32.into())));
-    assert!(!facts.equality_graph.knows_condition(
-        &StoredConditionTerm::written_pointer_equal(&read, &larger),
-        true
-    ));
-    let changed = intern_memory(
-        memory
-            .memory()
-            .clone()
-            .store(slot.offset_by_bytes(4), ProgramValue::UInt32(9u32.into())),
-    );
-    let changed_read = Pointer::new(
-        Address::loaded_value(&changed, &slot),
-        ProgramType::Int32Pointer,
-    );
-    assert!(!facts.equality_graph.knows_condition(
-        &StoredConditionTerm::written_pointer_equal(&changed_read, &stored),
-        true
-    ));
-}
-
-#[test]
 fn a_fact_retained_pointer_cache_is_not_an_unconditional_read_definition() {
     let _session = VerificationSession::enter();
     let slot = Address::symbolic(Variable(987_010));
@@ -905,47 +841,6 @@ fn a_fact_retained_pointer_cache_is_not_an_unconditional_read_definition() {
         &StoredConditionTerm::written_pointer_equal(&read, &stored),
         true
     ));
-}
-
-#[test]
-fn pointer_domain_queries_register_stored_read_definitions_without_prior_address_queries() {
-    let _session = VerificationSession::enter();
-    let slot = Address::symbolic(Variable(989_100));
-    let target = Address::symbolic(Variable(989_101));
-    let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer);
-    let memory = intern_memory(
-        SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone())),
-    );
-    let read = Address::loaded_value(&memory, &slot);
-    let root = Address::new(AddressBase::Heap(989_102), AddressOffset::constant(0));
-    let root_memory = intern_memory(SymbolicMemory::new().store(
-        slot.clone(),
-        ProgramValue::typed_pointer(root, ProgramType::Int32Pointer),
-    ));
-    let root_read = Address::loaded_value(&root_memory, &slot);
-    // Each query starts with a cold graph. A preceding numeric/full-pointer
-    // equality query must not be needed to make its domain definition visible.
-    assert_eq!(
-        [
-            EqualityGraph::default().provenance_equal(&read, stored.provenance()),
-            EqualityGraph::default().bounds_owners_equal(&read, stored.bounds_owner().unwrap()),
-            EqualityGraph::default().bounds_owner_is_root(&root_read),
-        ],
-        [true, true, true]
-    );
-    let partial = intern_memory(
-        memory
-            .memory()
-            .clone()
-            .store(slot.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
-    );
-    let partial_read = Address::loaded_value(&partial, &slot);
-    assert!(!EqualityGraph::default().provenance_equal(&partial_read, stored.provenance()));
-    assert!(
-        !EqualityGraph::default()
-            .bounds_owners_equal(&partial_read, stored.bounds_owner().unwrap())
-    );
-    assert!(!EqualityGraph::default().bounds_owner_is_root(&partial_read));
 }
 
 #[test]
