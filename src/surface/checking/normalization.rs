@@ -593,6 +593,57 @@ mod tests {
     }
 
     #[test]
+    fn signed_division_normalization_keeps_the_selected_child_and_invalid_divisors() {
+        use crate::kernel::{KernelTermExport, MachineBinaryOp as Op};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let left = KernelTerm::variable(
+            crate::kernel::KernelType::Program(ProgramType::Int32),
+            Variable(985_679),
+        );
+        let one = KernelTerm::int32_literal(1);
+        let choice = KernelTerm::machine_if_shared(
+            format,
+            [
+                KernelTerm::boolean_literal(false),
+                KernelTerm::int32_literal(9),
+                left.clone(),
+            ],
+        );
+        let calculate = |op, a, b| {
+            let root = KernelTerm::machine_binary_shared(format, op, [a, b]);
+            let captured = StoredMachineTerm::from_root(root).unwrap();
+            normalize_stored_bitvector(&captured)
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(calculate(Op::Divide, choice.clone(), one.clone()), left);
+        assert_eq!(
+            calculate(Op::Remainder, choice.clone(), one),
+            KernelTerm::int32_literal(0)
+        );
+        for op in [Op::Divide, Op::Remainder] {
+            for (a, b) in [
+                (choice.clone(), KernelTerm::int32_literal(0)),
+                (
+                    KernelTerm::int32_literal(i32::MIN as u32),
+                    KernelTerm::int32_literal(u32::MAX),
+                ),
+            ] {
+                let expected_left = if a == choice { left.clone() } else { a.clone() };
+                assert_eq!(
+                    calculate(op, a, b.clone()),
+                    KernelTerm::machine_binary_shared(format, op, [expected_left, b])
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!left.has_cached_native_argument());
+    }
+
+    #[test]
     fn normalizing_a_word_call_keeps_selected_and_repeated_arguments() {
         use crate::kernel::{KernelTermExport, KernelType};
         let _session = crate::kernel::VerificationSession::enter();

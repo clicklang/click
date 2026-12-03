@@ -1,6 +1,6 @@
 //! Normalize selected machine operands while keeping shared conditionals and folds.
 use super::*;
-use crate::kernel::{KernelTermImport, KernelType, MachineCastSpelling as Cast};
+use crate::kernel::{KernelTermImport, KernelType, MachineBinaryOp, MachineCastSpelling as Cast};
 
 fn format(root: &KernelTerm) -> MachineIntegerType {
     let KernelType::Program(carrier) = root.ty() else {
@@ -81,12 +81,18 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
             | N::BoolCast { .. }
             | N::Fold(_)
             | N::MachineWordCall { .. }
+            | N::MachineBinary {
+                format: MachineIntegerType::Int32,
+                operator: MachineBinaryOp::Divide | MachineBinaryOp::Remainder,
+                ..
+            }
     ) {
         return None;
     }
     enum Work<'a> {
         Visit(&'a KernelTerm),
         Selected(&'a KernelTerm, &'a KernelTerm),
+        Division(&'a KernelTerm, MachineBinaryOp, &'a [KernelTerm; 2]),
         WordCall(&'a KernelTerm, &'a str, &'a [KernelTerm]),
         Both(&'a KernelTerm, &'a [KernelTerm; 3]),
         Fold(&'a KernelTerm, &'a crate::kernel::KernelFold),
@@ -108,6 +114,15 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 }
                 crate::instrumentation::record_deterministic_work(1);
                 let value = match term.node() {
+                    N::MachineBinary {
+                        format: MachineIntegerType::Int32,
+                        operator: operator @ (MachineBinaryOp::Divide | MachineBinaryOp::Remainder),
+                        arguments,
+                    } => {
+                        pending.push(Work::Division(term, *operator, arguments));
+                        pending.extend(arguments.iter().rev().map(Work::Visit));
+                        continue;
+                    }
                     N::MachineWordCall { name, arguments } => {
                         pending.push(Work::WordCall(term, name, arguments));
                         pending.extend(arguments.iter().rev().map(Work::Visit));
@@ -167,6 +182,41 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     }
                 };
                 (term, value)
+            }
+            Work::Division(term, operator, [left, right]) => {
+                let (left, right) = (&values[&left.id()], &values[&right.id()]);
+                let literal = |root| match MachineOperandView::Shared(root).written_leaf() {
+                    Some(crate::kernel::WrittenMachineLeaf::Literal(
+                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                        bits,
+                    )) => u32::try_from(bits).ok().map(|v| v as i32),
+                    _ => None,
+                };
+                let divisor = literal(right);
+                let quotient = operator == MachineBinaryOp::Divide;
+                let folded = literal(left).zip(divisor).and_then(|(a, b)| {
+                    if quotient {
+                        a.checked_div(b)
+                    } else {
+                        a.checked_rem(b)
+                    }
+                });
+                let value = if let Some(bits) = folded {
+                    KernelTerm::int32_literal(bits as u32)
+                } else if divisor == Some(1) {
+                    if quotient {
+                        left.clone()
+                    } else {
+                        KernelTerm::int32_literal(0)
+                    }
+                } else {
+                    KernelTerm::machine_binary_shared(
+                        MachineIntegerType::Int32,
+                        operator,
+                        [left.clone(), right.clone()],
+                    )
+                };
+                (term, value.with_machine_observation_type(format(term)))
             }
             Work::WordCall(term, name, arguments) => {
                 let normalized = if arguments.iter().all(|arg| &values[&arg.id()] == arg) {
