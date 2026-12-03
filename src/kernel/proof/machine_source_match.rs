@@ -3,6 +3,7 @@
 //! Opaque native leaves use the existing native equality rule, but their
 //! enclosing shared DAG is never exported. These keys are matching evidence,
 //! not new term identities: the original typed operands and states survive.
+use crate::kernel::program_point::ReadKey;
 use crate::kernel::*;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -10,6 +11,7 @@ use std::hash::{Hash, Hasher};
 #[derive(Eq, PartialEq, Hash)]
 enum Shape {
     Atom(KernelTerm),
+    Read(ReadKey, SharedAddress, LoadKind),
     Fold(Variable, Variable, [usize; 4]),
     Match(AlgebraicTerm, Vec<(String, Vec<AlgebraicValue>, usize)>),
     If(StoredConditionTerm, [usize; 2]),
@@ -206,6 +208,14 @@ impl<'a> MachineSourceMatcher<'a> {
                         Shape::Native(value.clone())
                     }
                 }
+                // A numeric observation retains the cell and decoding, while
+                // its node omits the producer's written-point annotation.
+                KernelTermNode::MemoryLoad {
+                    point,
+                    address,
+                    kind,
+                    ..
+                } => Shape::Read(point.read_key(), address.clone(), *kind),
                 _ => Shape::Atom(term.clone()),
             };
             let next = self.keys.len();
@@ -225,6 +235,41 @@ impl<'a> MachineSourceMatcher<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn selected_read_source_matches_its_integer_observation_only_at_the_same_cell_and_kind() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let slot = Address::symbolic(Variable(1_006_611));
+        let neighbor = Address::symbolic(Variable(1_006_612));
+        let before = intern_memory(SymbolicMemory::new());
+        let after = intern_memory(SymbolicMemory::new().store(
+            slot.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(1)),
+        ));
+        let read = |state: &SharedMemory, address: &Address, kind| {
+            KernelTerm::scalar_read_descriptor(format, &ProgramPoint::at(state), address, kind)
+                .expect("selected scalar read")
+        };
+        let written = read(&before, &slot, LoadKind::Int32);
+        let observation =
+            SharedMachineIntegerTerm::observe_shared(format, written.clone()).unwrap();
+        let observed = observation.shared_operand().unwrap();
+        assert_ne!(&written, observed);
+        let exports = KernelTermExport::machine_export_count();
+        for (source, equivalent) in [(&written, observed), (observed, &written)] {
+            let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(source));
+            assert_eq!(matcher.matches(format, equivalent), Some(true));
+            for different in [
+                read(&after, &slot, LoadKind::Int32),
+                read(&before, &neighbor, LoadKind::Int32),
+                read(&before, &slot, LoadKind::UInt32),
+            ] {
+                assert_eq!(matcher.matches(format, &different), Some(false));
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn machine_call_source_matches_typed_arguments_without_caching_a_native_call() {
