@@ -653,3 +653,58 @@ fn algebraic_membership_borrows_the_selected_calls_and_refuses_an_integer_slot()
             .syntax_equal(expected.operand_view())
     );
 }
+
+#[test]
+fn wide_pointer_membership_keeps_both_counts_cold() {
+    let _session = VerificationSession::enter();
+    let base = Address::symbolic(Variable(10_993_438));
+    let thin = ProgramValue::typed_pointer(base, ProgramType::UInt8Pointer);
+    let ProgramValue::Pointer(thin) = thin else {
+        panic!("thin pointer");
+    };
+    let format = MachineIntegerType::UInt64;
+    let guard = KernelTerm::variable(KernelType::Bool, Variable(10_993_439));
+    let count = |bits| {
+        KernelTerm::machine_if_shared(
+            format,
+            [
+                guard.clone(),
+                KernelTerm::written_machine_literal(format, bits),
+                KernelTerm::written_machine_literal(format, 0),
+            ],
+        )
+    };
+    let counts = [count(1), count(2)];
+    let pointers = counts
+        .each_ref()
+        .map(|count| thin.shared().with_element_count(count.clone()));
+    let [left, right] = pointers
+        .clone()
+        .map(|pointer| ExecutionValue::Shared(KernelTerm::pointer(pointer)));
+    let element = StoredProgramValue::from(left);
+    let sequence = SequenceTerm {
+        element_type: Some(element.program_type()),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+            right,
+        ]))),
+    };
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let mut comparisons = sequence_member_comparisons(&element, &sequence);
+    let Some(Proposition::ConditionIs(condition, true)) = comparisons.next() else {
+        panic!("complete pointer equality");
+    };
+    let Some(crate::kernel::PointerEquality::Pointer([left, right])) = condition.pointer_equality()
+    else {
+        panic!("complete pointer operands");
+    };
+    for ((pointer, expected), count) in [left, right].into_iter().zip(&pointers).zip(&counts) {
+        assert!(pointer.same_source_payload(expected));
+        assert_eq!(pointer.len(), Some(count));
+        assert!(!count.has_cached_machine_leaf());
+    }
+    assert!(comparisons.next().is_none());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+}
