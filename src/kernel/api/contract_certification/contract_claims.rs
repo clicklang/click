@@ -521,35 +521,86 @@ pub fn program_function_outcomes_definitionally_equal(
     }
 }
 
+/// The equality graph compares the bit pattern of a floating return value.
+fn float_bits_for_resolution(
+    view: crate::kernel::FloatOperandView<'_>,
+) -> std::borrow::Cow<'_, OldMachineTerm> {
+    use std::borrow::Cow;
+    if let Some(word) = view.written_input() {
+        return Cow::Borrowed(word);
+    }
+    if let Some((format, bits)) = view.literal() {
+        return Cow::Owned(OldMachineTerm::literal_word(format, bits));
+    }
+    if let Some(variable) = view.variable() {
+        return Cow::Owned(OldMachineTerm::var(variable));
+    }
+    if let crate::kernel::FloatOperandView::Shared(root) = view
+        && let KernelTermNode::FloatRead(read) = root.node()
+    {
+        return Cow::Owned(read.written_scalar(view.format().load_kind()));
+    }
+    Cow::Borrowed(
+        view.written_operand()
+            .expect("floating producer has a written bit pattern"),
+    )
+}
+
 fn retained_values_equal_for_memory_resolution(
     left: &crate::kernel::ExecutionValue,
     right: &crate::kernel::ExecutionValue,
     assumptions: &PureFactContext,
 ) -> bool {
-    use crate::kernel::FloatOperandView;
-    if left.float().map(FloatOperandView::format) != right.float().map(FloatOperandView::format) {
+    use crate::kernel::{ExecutionValue, FloatOperandView};
+    let floats = (left.float(), right.float());
+    if floats.0.map(FloatOperandView::format) != floats.1.map(FloatOperandView::format) {
         return false;
+    }
+    if let (Some(a), Some(b)) = floats {
+        if matches!((a, b), (FloatOperandView::Shared(a), FloatOperandView::Shared(b)) if a == b) {
+            return true;
+        }
+        return crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
+            &float_bits_for_resolution(a),
+            &float_bits_for_resolution(b),
+            assumptions,
+        );
     }
     if left.same_written_value(right) {
         return true;
     }
-    match (left.written_machine(), right.written_machine()) {
-        (Some((af, a)), Some((bf, b))) => {
-            af == bf
-                && crate::kernel::reasoning::machine_values_equal_for_memory_resolution(
-                    af,
-                    a,
-                    b,
-                    assumptions,
-                )
-        }
-        (None, None) => program_values_proven_equal_for_memory_resolution(
-            &left.native(),
-            &right.native(),
-            assumptions,
-        ),
-        _ => false,
+    if let (Some((af, a)), Some((bf, b))) = (left.written_machine(), right.written_machine()) {
+        return af == bf
+            && crate::kernel::reasoning::machine_values_equal_for_memory_resolution(
+                af,
+                a,
+                b,
+                assumptions,
+            );
     }
+    // Only pointers have a further equality rule after exact program-value
+    // and scalar equality. Its premises include the whole pointer metadata.
+    let pointer = |value: &ExecutionValue| match value {
+        ExecutionValue::Native(ProgramValue::Pointer(pointer)) => Some(pointer.clone()),
+        ExecutionValue::Shared(root) => root
+            .pointer_payload()
+            .map(|pointer| pointer.export().expect("retained pointer result"))
+            .or_else(|| match root.written_argument()? {
+                PureFunctionArgument::Value(ProgramValue::Pointer(pointer)) => {
+                    Some(pointer.clone())
+                }
+                _ => None,
+            }),
+        _ => None,
+    };
+    pointer(left).zip(pointer(right)).is_some_and(|(a, b)| {
+        assumptions.pointer_provenance_match(&a, &b)
+            && crate::kernel::reasoning::pointers_proven_equal_for_memory_resolution(
+                a.address(),
+                b.address(),
+                assumptions,
+            )
+    })
 }
 
 /// Compares the observable program portion of two outcomes, leaving ghost
@@ -3237,6 +3288,38 @@ mod materialized_function_load_tests {
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert!(!first.has_cached_machine_leaf());
             assert!(!other.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
+    fn float_outcome_resolution_checks_aliased_read_bits_without_caching_the_result() {
+        use crate::kernel::{
+            ExecutionValue, KernelFloatType, KernelTermExport, VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let first = Address::symbolic(Variable(999_185));
+        let second = Address::symbolic(Variable(999_186));
+        let empty = PureFactContext::new();
+        let aliases = empty.clone().assume_condition_field(
+            StoredConditionTerm::written_address_equal(&first, &second),
+            true,
+        );
+        let at = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+            let reads = [&first, &second]
+                .map(|cell| KernelTerm::float_read(format, at.clone(), cell.shared().clone()));
+            let [a, b] = reads.clone().map(ExecutionValue::Shared);
+            let exports = KernelTermExport::float_export_count();
+            assert!(reads.iter().all(|read| !read.has_cached_native_argument()));
+            assert!(!retained_values_equal_for_memory_resolution(&a, &b, &empty));
+            assert!(retained_values_equal_for_memory_resolution(
+                &a, &b, &aliases
+            ));
+            for read in &reads {
+                assert!(!read.has_cached_native_argument());
+                assert!(!read.has_cached_machine_leaf());
+            }
+            assert_eq!(KernelTermExport::float_export_count(), exports);
         }
     }
 
