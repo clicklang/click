@@ -732,6 +732,7 @@ pub(super) fn pure_theorem_context(
         theorem.parameters(),
         &theorem.generic_pointer_parameters,
     );
+    let native_parameter_types = std::sync::Arc::new(theorem_native_parameter_types(theorem));
     let integer_values = pure_theorem_parameter_integer_values(theorem.parameters());
     let array_refs = pure_theorem_array_refs(theorem.parameters(), &values, &point);
     // A theorem's premises are its `requires` clauses in source order, each
@@ -747,7 +748,8 @@ pub(super) fn pure_theorem_context(
         let (lowered, _, _) = lower_stated_proposition(
             proposition,
             &PureFactContext::new(),
-            ContractEnvironment::new(&values, &array_refs),
+            ContractEnvironment::new(&values, &array_refs)
+                .with_click_parameter_types(&native_parameter_types),
             FixedStateFrame::new(&state, &state, None, &RecordedStates::new()),
             spec_definitions,
             FixedStateLoweringOptions {
@@ -838,7 +840,7 @@ pub(super) fn pure_theorem_context(
         array_refs,
         requires,
         surface_requirements,
-        native_parameter_types: std::sync::Arc::new(theorem_native_parameter_types(theorem)),
+        native_parameter_types,
     })
 }
 
