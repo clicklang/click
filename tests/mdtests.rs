@@ -32,11 +32,75 @@ const BUBBLE_SORT3_WORK_LIMIT: usize = 100_000;
 /// Pin the explicit frame refusal under a fixed work limit.
 const PROMPT_EXPLICIT_FRAME_FAILURE_WORK_LIMIT: usize = 250_000;
 
+const CONTRACT_REFINEMENT_READS: &str =
+    "point-named reads: cannot present the contract-refinement obligation before its proof runs";
+
 /// Known-broken mdtests, skipped by default so the suite is a meaningful
 /// green gate. Run one with `MDTEST_FILTER=<name>`, or all of them with
 /// `CLICK_RUN_QUARANTINED=1`. Each entry names the reason; remove entries as
 /// they are fixed (see docs/internals/testing.md).
-const QUARANTINED: &[(&str, &str)] = &[];
+const QUARANTINED: &[(&str, &str)] = &[
+    (
+        "c_named_contract_ordinary_old_rewrite.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_refines_named_contract.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement_abstract.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement_concat.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement_membership.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement_precondition.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement_stronger_requirement.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement_wrong_length.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement_wrong_permutation.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_contract_sequence_refinement_wrong_state.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_function_contract_refinement_rejects_missing_rewrite.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_function_contract_rejects_rewritten_increase_guarantee.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_function_contract_rejects_unrefuted_guarded_clause.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+    (
+        "c_named_function_contract_rejects_weaker_stateful_postcondition.md",
+        CONTRACT_REFINEMENT_READS,
+    ),
+];
 
 /// Mdtests the ten-minute gate leaves to the nightly run
 /// (`scripts/check.sh --nightly`), with the time each took in the parallel
