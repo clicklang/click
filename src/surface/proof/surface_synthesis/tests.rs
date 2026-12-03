@@ -6798,10 +6798,9 @@ fn retained_pure_call_observations_raise_the_written_slots() {
         }],
     };
     let format = MachineIntegerType::Int32;
-    let root = crate::kernel::KernelTerm::machine_observation_leaf(
-        format,
-        SharedMachineIntegerTerm::intern(format, written.clone()),
-    );
+    let observation = SharedMachineIntegerTerm::intern(format, written.clone());
+    assert!(observation.value_reading().is_none());
+    let root = crate::kernel::KernelTerm::machine_observation_leaf(format, observation);
     let exports = KernelTermExport::machine_export_count();
     let (name, words) = MachineOperandView::Shared(&root).word_call().unwrap();
     assert_eq!(name, "f");

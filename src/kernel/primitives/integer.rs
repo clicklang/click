@@ -1635,7 +1635,10 @@ impl SharedMachineIntegerTerm {
     }
 
     pub(crate) fn literal_conversion_value(&self) -> Option<MachineIntegerConstant> {
-        if self.has_written_address() || self.captured_machine_application().is_some() {
+        if self.has_written_address()
+            || self.captured_machine_application().is_some()
+            || self.written_call_slot().is_some()
+        {
             return None;
         }
         // This check only needs the written destination and the literal
