@@ -35,6 +35,79 @@ fn conservative_carrier_queries_do_not_rewalk_growing_prefixes() {
 }
 
 #[test]
+fn fold_scope_keeps_retained_machine_predicate_carriers_without_export() {
+    use crate::kernel::{MachineCastSpelling, StoredConditionTerm};
+
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let accumulator = Variable(998210);
+    let unrelated = Variable(998211);
+    let guard = KernelTerm::variable(KernelType::Bool, Variable(998212));
+    let start = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(998213));
+    let fallback = KernelTerm::written_machine_literal(format, 0);
+    let cast = KernelTerm::machine_cast_shared(
+        MachineCastSpelling::Generic,
+        MachineIntegerType::Int32,
+        format,
+        start,
+    );
+    let integer = KernelTerm::integer_to_machine(
+        format,
+        KernelTerm::variable(KernelType::Integer, accumulator),
+    )
+    .unwrap();
+    let boolean = KernelTerm::bool_cast(format, guard.clone()).unwrap();
+    let comparison = |a: &KernelTerm, b: &KernelTerm| {
+        Proposition::condition_is(
+            StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::LessThan,
+                [a, b].map(MachineOperandView::Shared),
+            ),
+            true,
+        )
+    };
+    for root in [&cast, &integer, &boolean] {
+        let written = KernelTermExport::machine(root).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        for variable in [accumulator, unrelated] {
+            assert_eq!(
+                proposition_mentions_integer_variable(&comparison(&fallback, root), variable),
+                integer_carrier_in_bitvector(&written, variable)
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+    let mut conditional = integer;
+    let mut constructed = 0;
+    let mut first_work = None;
+    for depth in [16, 64, 256] {
+        for _ in constructed..depth {
+            conditional = KernelTerm::machine_if_shared(
+                format,
+                [guard.clone(), conditional, fallback.clone()],
+            );
+        }
+        constructed = depth;
+        let goal = comparison(&conditional, &fallback);
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(proposition_mentions_integer_variable(&goal, accumulator));
+            assert!(proposition_mentions_integer_variable(&goal, unrelated));
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(
+            work <= *first_work.get_or_insert(work) + 8,
+            "{depth}: {work}"
+        );
+    }
+    assert!(!proposition_mentions_integer_variable(
+        &comparison(&fallback, &fallback),
+        accumulator
+    ));
+}
+
+#[test]
 fn fold_item_domains_retain_growing_endpoints_at_each_width() {
     use crate::kernel::machine_integer::{Relation, comparison::structural_native_comparison_view};
     for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
