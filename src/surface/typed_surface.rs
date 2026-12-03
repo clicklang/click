@@ -336,6 +336,16 @@ pub(crate) enum SurfaceTerm {
         pointer: Box<SurfaceTerm>,
         width: u32,
     },
+    /// `base[index]` of the array field `base` reads, at `element`, where
+    /// the field's access path is rooted at `root`, a name that may hold a
+    /// by-value aggregate. Lowering reads the aggregate's entry value where
+    /// `root` projects one, and the current memory otherwise.
+    FieldElement {
+        base: Box<SurfaceTerm>,
+        root: crate::kernel::BindingName,
+        index: Box<SurfaceTerm>,
+        element: super::ProgramType,
+    },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
     Program {
@@ -1936,6 +1946,23 @@ where
                 width: context_width,
             },
         ) if width == context_width => pair(pointer, context_pointer),
+        (
+            T::FieldElement {
+                base,
+                root,
+                index,
+                element,
+            },
+            T::FieldElement {
+                base: context_base,
+                root: context_root,
+                index: context_index,
+                element: context_element,
+            },
+        ) if root == context_root && element == context_element => {
+            pair(base, context_base);
+            pair(index, context_index);
+        }
         (
             T::SliceLength { slice },
             T::SliceLength {
