@@ -7266,7 +7266,12 @@ impl SymbolicMemory {
     ) -> Self {
         crate::kernel::debug_assert_widths(
             "a stored value",
-            || crate::kernel::value_mismatch(value.native()),
+            || match value.value().shared().map(KernelTerm::node) {
+                // The written width check treats a machine match as a word
+                // with no implied width. Its typed arms were checked at construction.
+                Some(KernelTermNode::Match(_)) => None,
+                _ => crate::kernel::value_mismatch(value.native()),
+            },
             value.value(),
         );
         let base = intern_derivation_base(&mut self);

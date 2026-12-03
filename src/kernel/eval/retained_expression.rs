@@ -63,6 +63,25 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 obligations: vec![],
             }]);
         }
+        ProgramExpression::TypedLoad {
+            value_type:
+                ProgramType::Bool
+                | ProgramType::Int32
+                | ProgramType::UInt32
+                | ProgramType::Int64
+                | ProgramType::UInt64
+                | ProgramType::Float32
+                | ProgramType::Float64,
+            ..
+        } => {
+            budget.consume_expression_step()?;
+            return super::expression::read_retained_lvalue_expression_paths(
+                state,
+                expression,
+                assumptions,
+                budget,
+            );
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -1099,6 +1118,88 @@ fn combine_int32_increments(operands: &[KernelTerm; 2]) -> Option<[KernelTerm; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn typed_load_returns_the_cells_retained_machine_match() {
+        use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
+            let value_type = format.program_type();
+            let ty = KernelType::Program(value_type);
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let root = KernelMatch::new(
+                ty.clone(),
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![],
+                        binding_names: Default::default(),
+                    },
+                    KernelTerm::variable(ty, Variable(998_541)),
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let exports = KernelTermExport::machine_export_count();
+            let arms = KernelMatch::scalar_output_count();
+            let address = SymbolicMemory::local_pointer("typed_match");
+            let memory = SymbolicMemory::new()
+                .with_block(address.base.clone(), value_type.byte_width())
+                .store_retained(address.clone(), root.clone().into());
+            let state = ExecutionState::new().with_memory(memory);
+            let operand = ProgramExpression::value(ProgramValue::typed_pointer(
+                address,
+                ProgramType::pointer_to(value_type).unwrap(),
+            ));
+            let expression = ProgramExpression::TypedLoad {
+                pointer: Box::new(operand),
+                value_type,
+                volatile: false,
+                pointee_constant: false,
+                access_class: None,
+                source: Default::default(),
+            };
+            let read = || {
+                evaluate_expression_value_paths(
+                    &state,
+                    &expression,
+                    &PureFactContext::new(),
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap()
+            };
+            let paths = {
+                let _numeric = super::super::WordRepresentationScope::enter(false);
+                read()
+            };
+            let [path] = paths.as_slice() else {
+                panic!("expected one cell read");
+            };
+            let ExpressionOutcome::Value(value) = &path.outcome else {
+                panic!("expected a value from the owned cell");
+            };
+            assert_eq!(value.shared(), Some(&root));
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arms);
+            if format == MachineIntegerType::UInt64 {
+                let _representation = super::super::WordRepresentationScope::enter(true);
+                let paths = read();
+                assert!(matches!(
+                    paths.as_slice(),
+                    [ExecutionValuePath {
+                        outcome: ExpressionOutcome::Value(ExecutionValue::Native(
+                            ProgramValue::PointerInteger(record)
+                        )), ..
+                    }] if matches!(record.kind, PointerIntegerKind::Word { changed_bits: 0 })
+                        && matches!(record.numeric.as_ref(), ProgramValue::UInt64(OldMachineTerm::AlgebraicMatch { .. }))
+                ));
+            }
+        }
+    }
 
     #[test]
     fn enum_constructor_keeps_written_match_fields_retained() {
