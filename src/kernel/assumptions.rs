@@ -793,6 +793,27 @@ fn condition_match_key_for_view(
     })
 }
 
+/// Shallow word equality with one opaque match operand and one written
+/// literal. The result gives the match root in either written orientation.
+fn literal_machine_match_operand<'a>(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    [left, right]: [MachineOperandView<'a>; 2],
+) -> Option<&'a crate::kernel::KernelMatch> {
+    if format.format().bits() != 32 || relation != CompareRelation::Equal {
+        return None;
+    }
+    for (matched, literal) in [(left, right), (right, left)] {
+        if let MachineOperandView::Shared(root) = matched
+            && let KernelTermNode::Match(matched) = root.node()
+            && literal.written_word32().is_some()
+        {
+            return Some(matched);
+        }
+    }
+    None
+}
+
 fn machine_comparison_match_key(
     format: MachineIntegerType,
     relation: CompareRelation,

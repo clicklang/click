@@ -1712,7 +1712,7 @@ impl<'a> ConditionIdentity<'a> {
         let word = |operand| match operand {
             MachineOperandView::Old(word) => PredicateWord::Native(word),
             MachineOperandView::Shared(root) => {
-                PredicateWord::from_view(operand).unwrap_or(PredicateWord::Root(root))
+                PredicateWord::from_predicate_view(operand).unwrap_or(PredicateWord::Root(root))
             }
         };
         match operator {

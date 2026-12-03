@@ -1729,12 +1729,13 @@ impl StoredConditionTerm {
             KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
                 if let Some((operator, operands)) = root.machine_predicate_roots()
                     && operands.iter().any(|root| {
-                        PredicateWord::from_view(MachineOperandView::Shared(root)).is_some()
+                        PredicateWord::from_predicate_view(MachineOperandView::Shared(root))
+                            .is_some()
                     })
                 {
                     let written = operands.map(|root| {
                         let view = MachineOperandView::Shared(root);
-                        PredicateWord::from_view(view)
+                        PredicateWord::from_predicate_view(view)
                             .is_none()
                             .then(|| view.written_predicate_operand())
                     });
