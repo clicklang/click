@@ -3729,6 +3729,23 @@ fn comparison_observation_format(
     {
         return Some((MachineIntegerType::UInt64, operator));
     }
+    // A retained int32 comparison can come from explicit observations of a
+    // conditional. Bare operands can instead lower to an Integer comparison,
+    // for example when the guard compares a selected cell read.
+    if format == MachineIntegerType::Int32
+        && operands
+            .iter()
+            .any(|operand| operand.conditional_view().is_some())
+        && machine_spelling_lowers_to_integer(
+            format,
+            relation,
+            operands.map(|operand| {
+                crate::kernel::KernelTerm::retained_machine_operand(format, operand)
+            }),
+        )
+    {
+        return Some((format, operator));
+    }
     let conditional = |term: MachineOperandView<'_>, observed| {
         term.conditional_view().is_some_and(|(_, arms)| {
             arms.into_iter()
@@ -8882,26 +8899,70 @@ fn synthesize_pointer_equality_operand(
                     .machine(MachineIntegerType::UInt64, bits)
             }
         };
-        let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables) else {
-            note_reason(|| "integer-converted pointer: its word has no spelling".into());
-            return None;
-        };
-        let mask_on_left = match MachineOperandView::Shared(&root).binary() {
-            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+        let bits = MachineOperandView::Shared(&root);
+        let (read, format, mask_on_left) = match bits.binary() {
+            Some((format, MachineBinaryOp::BitwiseAnd, [left, right]))
                 if left.written_literal_bits().is_some()
                     && right.written_read_point().is_some() =>
             {
-                Some(true)
+                (right.written_read_point(), format, Some(true))
             }
-            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+            Some((format, MachineBinaryOp::BitwiseAnd, [left, right]))
                 if right.written_literal_bits().is_some()
                     && left.written_read_point().is_some() =>
             {
-                Some(false)
+                (left.written_read_point(), format, Some(false))
             }
-            _ => None,
+            _ => (bits.written_read_point(), MachineIntegerType::UInt64, None),
         };
-        let cast = synthesize_integer_pointer_cast(word, value.program_type(), mask_on_left);
+        // The numeric read can name entry bytes at a later complete-word read.
+        // The complete pointer's own domain names where the C cast occurs.
+        let split_origin = read.as_ref().and_then(|(numeric, cell, kind)| {
+            let origin = value.complete_word_read_origin()?;
+            (origin.defining_address == *cell
+                && matches!(origin.displacement.view(), OffsetView::Constant(0))
+                && !numeric.is_exact_read()
+                && matches!(
+                    format,
+                    MachineIntegerType::Int64 | MachineIntegerType::UInt64
+                )
+                && Some(*kind) == crate::kernel::LoadKind::of_type(format.program_type())
+                && origin.point != **numeric)
+                .then_some(origin)
+        });
+        let cast_at = |selected: &ExecutionState| {
+            let Some(word) = raise_kernel_term(&root, parameter_binding, selected, bound_variables)
+            else {
+                note_reason(|| "integer-converted pointer: its word has no spelling".into());
+                return None;
+            };
+            let read_at_cast = if let Some(origin) = &split_origin {
+                Some(
+                    synthesize_cell_place(
+                        &origin.defining_address,
+                        format.program_type(),
+                        parameter_binding,
+                        selected,
+                        bound_variables,
+                    )?
+                    .0,
+                )
+            } else {
+                None
+            };
+            synthesize_integer_pointer_cast(word, value.program_type(), mask_on_left, read_at_cast)
+        };
+        let cast = match &split_origin {
+            Some(origin)
+                if state
+                    .program_point()
+                    .pointer_read_point(&origin.defining_address)
+                    != origin.point =>
+            {
+                synthesize_at_read_origin(&origin.point, state, cast_at)
+            }
+            _ => cast_at(state),
+        };
         if cast.is_none() {
             note_reason(|| {
                 "integer-converted pointer: its word is not a C expression at one point".into()
@@ -9047,6 +9108,7 @@ fn synthesize_integer_pointer_cast(
     word: SyntaxTerm,
     target_type: ProgramType,
     mask_on_left: Option<bool>,
+    read_at_cast: Option<SyntaxTerm>,
 ) -> Option<SyntaxTerm> {
     let (read, mask) = match (word, mask_on_left) {
         (SyntaxTerm::BitwiseAnd(left, right), Some(true)) => (*right, Some((left, true))),
@@ -9074,6 +9136,9 @@ fn synthesize_integer_pointer_cast(
             },
         ))
     };
+    if let Some(read_at_cast) = read_at_cast {
+        return cast(read_at_cast);
+    }
     match read {
         SyntaxTerm::At {
             selector,

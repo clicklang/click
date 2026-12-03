@@ -55,10 +55,7 @@ pub(in crate::kernel) fn checked_value(
 ) -> Option<Pointer> {
     // The opaque bounds owner identifies the complete written read. A member
     // selection or other pointer conversion may have supplied different bounds.
-    if cast.bounds_are_known() || cast.bounds_owner() != Some(cast.provenance()) {
-        return None;
-    }
-    let origin = cast.provenance().as_loaded_value()?;
+    let origin = cast.complete_word_read_origin()?;
     let operand = cast.integer_cast_operand()?;
     let root = operand.producer_root();
     let bits = match &root {

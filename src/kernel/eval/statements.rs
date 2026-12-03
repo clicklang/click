@@ -2848,7 +2848,7 @@ fn execute_program_realloc_result_paths(
         let (old_complete_range, old_range_width) =
             heap_block_range(old_pointer.clone(), &old_bytes, element_width);
         let old_allocation_range = old_bytes.byte_range(old_pointer.clone());
-        for new_size_path in evaluate_program_expression_paths(
+        for new_size_path in evaluate_expression_value_paths(
             state,
             element_count_expression.unwrap_or(size_expression),
             &effective_assumptions,
@@ -2892,14 +2892,16 @@ fn execute_program_realloc_result_paths(
                 &size_facts,
                 &size_obligations,
             );
-            let refusal = allocation_size_refusal(&new_size_value);
-            let Some(size) = allocation_size_value(new_size_value, &size_assumptions) else {
-                paths.push(StatementExecutionPath::new(
-                    StatementOutcome::RuntimeError(refusal),
-                    size_facts,
-                    size_obligations,
-                ));
-                continue;
+            let size = match requested_allocation_input(new_size_value, &size_assumptions) {
+                Ok(size) => size,
+                Err(refusal) => {
+                    paths.push(StatementExecutionPath::new(
+                        StatementOutcome::RuntimeError(refusal),
+                        size_facts,
+                        size_obligations,
+                    ));
+                    continue;
+                }
             };
             let new_bytes = if element_count_expression.is_some() {
                 if let Some(refusal) =
