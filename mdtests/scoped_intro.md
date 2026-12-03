@@ -19,7 +19,7 @@ theorem scoped_implication() {
     ensures forall (written: Integer) { 1 <= written implies 0 < written } by {
         intro(k) {
             intro() {
-                close() using { 1 <= k; };
+                deduce(1 <= k);
             }
         }
     }
@@ -43,7 +43,7 @@ theorem nested_scoped_ranges(end: uint64) {
         intro() {
             intro() {
                 intro() {
-                    close() using { j < i; i < end; };
+                    deduce(j < i, i < end);
                 }
             }
         }

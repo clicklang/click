@@ -103,10 +103,10 @@ theorem walk_frame(a: int32[], b: int32[], n: int32, from: int32, fuel: Nat) {
                 }
                 unfold(walk(a, from, Nat::Succ(previous)));
                 unfold(walk(b, from, Nat::Succ(previous)));
-                close() using {
-                    walk(a, from, previous) == walk(b, from, previous);
-                    a[walk(a, from, previous)] == b[walk(a, from, previous)];
-                };
+                deduce(
+                    walk(a, from, previous) == walk(b, from, previous),
+                    a[walk(a, from, previous)] == b[walk(a, from, previous)]
+                );
             }
         }
     }
@@ -181,7 +181,7 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
                                 apply(click::separation::separate_restrict(memory(visited[0..n]), memory(next[0..n]), memory(visited[cur]), memory(next[k])));
                             }
                             have separate(loop(0).statement(1).footprint, memory(next[k])) by {
-                                close() using { separate(memory(visited[cur]), memory(next[k])); };
+                                deduce(separate(memory(visited[cur]), memory(next[k])));
                             }
                             have next[k] == at(iter, next[k]) by {
                                 preserve(memory(next[k]), loop(0).statement(1));
@@ -209,12 +209,12 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
                 have forall (k: int32) { 0 <= k and k < cur implies at(iter, visited[k]) == visited[k] } by {
                     intro() {
                         intro() {
-                            have cur != k by { close() using { k < cur; }; }
+                            have cur != k by { deduce(k < cur); }
                             have separate(memory(visited[cur]), memory(visited[k])) by {
                                 apply(click::separation::separate_elements(visited, cur, k));
                             }
                             have separate(loop(0).statement(1).footprint, memory(visited[k])) by {
-                                close() using { separate(memory(visited[cur]), memory(visited[k])); };
+                                deduce(separate(memory(visited[cur]), memory(visited[k])));
                             }
                             have visited[k] == at(iter, visited[k]) by {
                                 preserve(memory(visited[k]), loop(0).statement(1));
@@ -226,12 +226,12 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
                 have forall (k: int32) { cur < k and k < n implies at(iter, visited[k]) == visited[k] } by {
                     intro() {
                         intro() {
-                            have cur != k by { close() using { cur < k; }; }
+                            have cur != k by { deduce(cur < k); }
                             have separate(memory(visited[cur]), memory(visited[k])) by {
                                 apply(click::separation::separate_elements(visited, cur, k));
                             }
                             have separate(loop(0).statement(1).footprint, memory(visited[k])) by {
-                                close() using { separate(memory(visited[cur]), memory(visited[k])); };
+                                deduce(separate(memory(visited[cur]), memory(visited[k])));
                             }
                             have visited[k] == at(iter, visited[k]) by {
                                 preserve(memory(visited[k]), loop(0).statement(1));
@@ -244,9 +244,9 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
                 apply(unmarked_point_update(at(iter, visited), visited, 0, n, n, cur));
                 apply(unmarked_nonnegative(visited, 0, n, n));
                 have unmarked(visited, 0, n) < unmarked(at(iter, visited), 0, n) by {
-                    close() using {
-                        to_integer(unmarked(visited, 0, n)) == to_integer(unmarked(at(iter, visited), 0, n) - 1);
-                    };
+                    deduce(
+                        to_integer(unmarked(visited, 0, n)) == to_integer(unmarked(at(iter, visited), 0, n) - 1)
+                    );
                 }
                 have 0 <= next[cur] and next[cur] < n by {
                     instantiate(at(iter, forall (k: int32) {
@@ -262,13 +262,13 @@ int32 search(int32 *next, int32 *visited, int32 n, int32 from, int32 to) {
                 observe(next[0..n]);
                 apply(walk_frame(at(iter, next), next, n, from, previous));
                 have walk(next, from, previous) == at(iter, cur) by {
-                    close() using {
-                        at(iter, walk(next, from, previous)) == at(iter, cur);
-                        walk(at(iter, next), from, previous) == walk(next, from, previous);
-                    };
+                    deduce(
+                        at(iter, walk(next, from, previous)) == at(iter, cur),
+                        walk(at(iter, next), from, previous) == walk(next, from, previous)
+                    );
                 }
                 have next[walk(next, from, previous)] == next[at(iter, cur)] by {
-                    close() using { walk(next, from, previous) == at(iter, cur); };
+                    deduce(walk(next, from, previous) == at(iter, cur));
                 }
                 have exists (fuel: Nat) { walk(next, from, fuel) == cur } by {
                     witness(Nat::Succ(previous));

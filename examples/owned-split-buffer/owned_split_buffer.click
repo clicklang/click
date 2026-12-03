@@ -110,21 +110,21 @@ int32 owned_split_buffer_set_left(
     }
     step();
     have separate(statement(0).footprint, memory(owner->data)) by {
-        close() using {
-            at(before_store, separate(memory(owner->data), memory(owner->data[index])));
-        };
+        deduce(
+            at(before_store, separate(memory(owner->data), memory(owner->data[index])))
+        );
     }
     have owner->data == at(before_store, owner->data) by {
         preserve(memory(owner->data), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->split)) by {
-        close() using { at(before_store, separate(memory(owner->data[index]), memory(owner->split))); };
+        deduce(at(before_store, separate(memory(owner->data[index]), memory(owner->split))));
     }
     have owner->split == old(owner->split) by {
         preserve(memory(owner->split), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->len)) by {
-        close() using { at(before_store, separate(memory(owner->data[index]), memory(owner->len))); };
+        deduce(at(before_store, separate(memory(owner->data[index]), memory(owner->len))));
     }
     have owner->len == old(owner->len) by {
         preserve(memory(owner->len), statement(0));
@@ -184,21 +184,21 @@ int32 owned_split_buffer_set_right(
     }
     step();
     have separate(statement(0).footprint, memory(owner->data)) by {
-        close() using {
-            at(before_store, separate(memory(owner->data), memory(owner->data[index])));
-        };
+        deduce(
+            at(before_store, separate(memory(owner->data), memory(owner->data[index])))
+        );
     }
     have owner->data == at(before_store, owner->data) by {
         preserve(memory(owner->data), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->split)) by {
-        close() using { at(before_store, separate(memory(owner->data[index]), memory(owner->split))); };
+        deduce(at(before_store, separate(memory(owner->data[index]), memory(owner->split))));
     }
     have owner->split == old(owner->split) by {
         preserve(memory(owner->split), statement(0));
     }
     have separate(statement(0).footprint, memory(owner->len)) by {
-        close() using { at(before_store, separate(memory(owner->data[index]), memory(owner->len))); };
+        deduce(at(before_store, separate(memory(owner->data[index]), memory(owner->len))));
     }
     have owner->len == old(owner->len) by {
         preserve(memory(owner->len), statement(0));
@@ -262,7 +262,7 @@ int32 owned_split_buffer_pipeline(
     have owner->len == length by { close(); }
     have owner->data == data by { close(); }
     have 1 < length by {
-        close() using { at(function.entry, 2 <= length); };
+        deduce(at(function.entry, 2 <= length));
     }
     have 1 < owner->len by {
         close();
@@ -280,14 +280,14 @@ int32 owned_split_buffer_pipeline(
     step();
     have separate(memory(owner->split), memory(data[1])) by { close(); }
     have separate(statement(5).call(0).footprint, memory(data[1])) by {
-        close() using { separate(memory(owner->split), memory(data[1])); };
+        deduce(separate(memory(owner->split), memory(data[1])));
     }
     have at(statement(5).call(0).exit, data[1]) == at(statement(5).call(0).entry, data[1]) by {
         preserve(memory(data[1]), statement(5).call(0));
     }
     have separate(memory(ignored), memory(data[1])) by { close(); }
     have separate(statement(5).assignment(ignored, 0).footprint, memory(data[1])) by {
-        close() using { separate(memory(ignored), memory(data[1])); };
+        deduce(separate(memory(ignored), memory(data[1])));
     }
     have at(statement(5).assignment(ignored, 0).exit, data[1]) == at(statement(5).assignment(ignored, 0).entry, data[1]) by {
         preserve(memory(data[1]), statement(5).assignment(ignored, 0));
@@ -301,7 +301,7 @@ int32 owned_split_buffer_pipeline(
     step();
     have separate(memory(result), memory(data[1])) by { close(); }
     have separate(statement(6).assignment(result, 0).footprint, memory(data[1])) by {
-        close() using { separate(memory(result), memory(data[1])); };
+        deduce(separate(memory(result), memory(data[1])));
     }
     have at(statement(6).assignment(result, 0).exit, data[1]) == at(statement(6).assignment(result, 0).entry, data[1]) by {
         preserve(memory(data[1]), statement(6).assignment(result, 0));

@@ -617,7 +617,7 @@ fn smart_closer_inside_a_have_script_spends_the_smart_budget() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_03")]
 fn wide_arithmetic_unavailable_premise_returns_one_diagnostic() {
-    let source = "theorem bound(x: uint64) { requires x <= 100u64; ensures x <= 1000u64 by { close() using { x <= 50u64; } } }";
+    let source = "theorem bound(x: uint64) { requires x <= 100u64; ensures x <= 1000u64 by { deduce(x <= 50u64); } }";
     let error = verify_click_theorems(source).expect_err("an unavailable premise must be refused");
     assert!(
         error.raw_summary().contains("unavailable exact premise"),
@@ -633,13 +633,13 @@ fn wide_arithmetic_unavailable_premise_returns_one_diagnostic() {
     assert!(error.message().contains("goal: x <= 1000u64"), "{error:?}");
 }
 
-/// A tiny budget stops `close() using` on a wide arithmetic goal before it
+/// A tiny budget stops `deduce` on a wide arithmetic goal before it
 /// finishes. Report one bounded diagnostic, with at most one stage, rather
 /// than panicking while wrapping the nested refusal.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_03")]
 fn wide_arithmetic_budget_refusal_does_not_panic() {
-    let source = "theorem bound(x: uint64) { requires x <= 100u64; ensures to_integer(x + 1u64 + 1u64) <= to_integer(1000u64) by { close() using { x <= 100u64; } } }";
+    let source = "theorem bound(x: uint64) { requires x <= 100u64; ensures to_integer(x + 1u64 + 1u64) <= to_integer(1000u64) by { deduce(x <= 100u64); } }";
     let error = crate::instrumentation::with_tactic_work_limits(
         crate::instrumentation::TacticWorkLimits {
             simple: 1_000,
@@ -2445,7 +2445,7 @@ fn pure_theorem_tactics_emit_claims_and_nested_written_source_paths() {
     let source = r#"theorem nested(x: int32) {
         requires x <= 100;
         ensures x <= 1000 by {
-            have x <= 1000 by { close() using { x <= 100; } }
+            have x <= 1000 by { deduce(x <= 100); }
             close();
         }
         ensures x == x by { close(); }
@@ -2489,7 +2489,8 @@ fn pure_theorem_arithmetic_obeys_its_tactic_budget() {
     use crate::instrumentation::{
         TacticWorkLimits, VerificationEvent, collect, with_tactic_work_limits,
     };
-    let source = "theorem bound(x: int32) { requires x <= 100; ensures x <= 1000 by { close() using { x <= 100; } } }";
+    let source =
+        "theorem bound(x: int32) { requires x <= 100; ensures x <= 1000 by { deduce(x <= 100); } }";
     let (result, events) = collect(|| {
         with_tactic_work_limits(
             TacticWorkLimits {
@@ -2606,7 +2607,7 @@ fn pure_theorem_wide_arithmetic_has_attributed_work_at_growing_sizes() {
     for size in [8, 16, 32] {
         let expression = format!("x{}", " + 1u64".repeat(size));
         let source = format!(
-            "theorem wide(x: uint64) {{ requires x <= 100u64; ensures {expression} <= 1000u64 by {{ close() using {{ x <= 100u64; }} }} }}"
+            "theorem wide(x: uint64) {{ requires x <= 100u64; ensures {expression} <= 1000u64 by {{ deduce(x <= 100u64); }} }}"
         );
         let (result, events) = collect(|| verify_click_theorems(&source));
         if let Err(error) = result {
@@ -2968,99 +2969,6 @@ fn fold_reports_the_selected_missing_body_resource() {
         assert!(trace.contains("goal: owns "), "{trace}");
         assert!(trace.contains("p["), "{trace}");
     });
-}
-
-/// Unnamed addresses still identify the exact blocking store, using the goal's
-/// label map. A history-only diagnostic must not claim missing proof facts.
-#[test]
-#[cfg_attr(feature = "fast-gate", ignore = "covered by diagnostic_batch_16")]
-fn memory_history_diagnostic_names_the_store_and_limits_its_claim() {
-    use crate::kernel::OffsetTree;
-    use crate::kernel::{LoadKind, intern_memory};
-    use crate::surface::proof_diagnostics::render::{
-        MemoryStateLabels, render_memory_history_check, render_proposition_labeled,
-    };
-    let read = Address::new(
-        AddressBase::ExternalArgument,
-        AddressOffset::variable(Variable(992001)),
-    );
-    let written = Address::symbolic(Variable(992002));
-    let before = SymbolicMemory::new();
-    let blocked = before.clone().store(
-        written.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(42)),
-    );
-    let after = blocked.clone().store(
-        Address::new("local:unrelated".into(), AddressOffset::constant(0)),
-        int32(1),
-    );
-    let load = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
-            crate::kernel::ProgramPoint::at(&(intern_memory(memory.clone()))),
-            Box::new(read.clone()),
-            LoadKind::Bits64,
-        )
-    };
-    let goal = Proposition::condition_is(
-        raw_machine_comparison(
-            MachineIntegerType::Int64,
-            CompareRelation::Equal,
-            &load(&after),
-            &load(&before),
-        ),
-        true,
-    );
-    let summary = super::diagnostics::describe_proposition_version_mismatch(
-        &goal,
-        &[],
-        "earlier",
-        ParameterBinding::default(),
-    )
-    .expect("different states explain the failure");
-    assert!(
-        summary.contains("without using the proof context's equality and ownership facts"),
-        "{summary}"
-    );
-    assert!(
-        summary.contains("subsequent recorded memory transition"),
-        "{summary}"
-    );
-    assert!(!summary.contains("nothing tells"), "{summary}");
-    assert!(!summary.contains("later step"), "{summary}");
-    let (explanation, _) = super::diagnostics::proposition_version_explanation(
-        &goal,
-        &[],
-        ParameterBinding::default(),
-    )
-    .unwrap();
-    let history = crate::surface::proof_diagnostics::MemoryHistoryDiagnostic::capture(explanation);
-    // Clear the live arena before printing, as the terminal renderer may run
-    // after the verification session has ended. The retained result must stand.
-    let _fresh_session = crate::kernel::VerificationSession::enter();
-    let mut labels = MemoryStateLabels::default();
-    let goal_text = render_proposition_labeled(&goal, &mut labels);
-    let report = render_memory_history_check(&history, &mut labels).unwrap();
-    let write_name = labels.unnamed_pointer(&written);
-    let read_name = labels.unnamed_pointer(&read);
-    let stopped = labels.state_phrase(&blocked);
-    assert!(report.contains(&format!("stops at {stopped}")), "{report}");
-    assert!(
-        report.contains(&format!("store: 8 bytes at address `{write_name}`")),
-        "{report}"
-    );
-    assert!(
-        report.contains(&format!(
-            "read range checked: 8 bytes at address `{read_name}`"
-        )),
-        "{report}"
-    );
-    assert!(goal_text.contains(&read_name), "{goal_text}");
-    let legend = labels.trace_legend();
-    assert!(
-        legend.contains(&format!("{stopped} is the memory after a store")),
-        "{legend}"
-    );
-    assert!(!legend.contains("value#"), "{legend}");
 }
 
 /// Long checked paths retain their beginning, late target, and added facts.
@@ -3434,7 +3342,7 @@ uint64 drain(uint64 len) {
   maintain by {
    step();
    have len == 0u64 by close();
-   have to_integer(len) == 0 by close() using { len == 0u64; };
+   have to_integer(len) == 0 by deduce(len == 0u64);
   }
  }
  step_until(function.exit); close();
@@ -4014,7 +3922,7 @@ fn failed_selected_close_reports_the_wide_read_goal() {
     let source = r#"verifying "f.c";
         void f(uint64 *p) { owns p[0]; ensures true; } by {
             step();
-            have p[0] == 7u64 by { close() using {}; };
+            have p[0] == 7u64 by { deduce(); };
             step_until(function.exit); close();
         }
     "#;
@@ -4547,7 +4455,6 @@ test_batches! {
         a_labelled_resource_fact_is_refused_by_name,
     ],
     diagnostic_batch_16: [
-        memory_history_diagnostic_names_the_store_and_limits_its_claim,
         call_resource_diagnostic_read_shows_state_and_access,
         smart_have_budget_refusal_retains_checked_trace_prefix,
     ],

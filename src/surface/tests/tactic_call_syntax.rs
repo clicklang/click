@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 fn smart_proof_calls_have_identical_meaning_with_optional_braces() {
-    for tactic in ["close()", "close() using { x == 7; }"] {
+    for tactic in ["close()", "deduce(x == 7)"] {
         let call = format!("by {tactic};");
         let block = format!("by {{ {tactic}; }}");
         let source = |proof: &str| {
@@ -60,7 +60,7 @@ fn nested_single_tactic_calls_keep_their_checked_scopes() {
             have first: x == 7;
             have second: x == 7 by { close(); }
             have x == 7 by close();
-            close() using { first; second; };
+            deduce(first, second);
         }
     }",
     )
@@ -80,14 +80,14 @@ fn canonical_using_calls_wrap_long_premises_and_keep_their_terminator() {
     let head = format!(
         "theorem equal({left}: Integer, {right}: Integer) {{ requires {left} == {right}; ensures {left} == {right}"
     );
-    let source = format!("{head} by {{ close() using {{ {left} == {right}; }} }} }}");
+    let source = format!("{head} by {{ deduce({left} == {right}); }} }}");
     verify_click_theorems(&source).unwrap();
     let parsed = parser::parse(&source).unwrap();
     let proof = parsed.theorem_definitions()[0].ensures()[0].proof();
     let printed = super::super::printing::format_partial_tactic_sequence(proof.tactics().unwrap());
-    assert!(printed.ends_with("};"), "{printed}");
+    assert!(printed.ends_with(");"), "{printed}");
     assert!(printed.lines().all(|line| line.len() <= 100), "{printed}");
-    assert!(printed.contains("\n        "), "{printed}");
+    assert!(printed.contains("\n    "), "{printed}");
     let rewritten = format!("{head} by {{ {printed} }} }}");
     let reparsed = parser::parse(&rewritten).unwrap();
     assert_eq!(
@@ -154,20 +154,14 @@ fn removed_tactic_spellings_name_their_replacement() {
             "by { have x == 7 by auto(); close(); }",
             "the omitted proof",
         ),
-        ("by arithmetic();", "`close() using {}`"),
-        (
-            "by { arithmetic() using { x == 7; }; }",
-            "`close() using { ... }`",
-        ),
+        ("by arithmetic();", "`deduce()`"),
+        ("by { arithmetic() using { x == 7; }; }", "`deduce(...)`"),
         ("by known();", "`close()`"),
         ("by { known(); }", "`close()`"),
         ("by solve();", "`close()`"),
         ("by { solve(); }", "`close()`"),
-        ("by solve() using { x == 7; };", "`close() using { ... }`"),
-        (
-            "by { solve() using { x == 7; } }",
-            "`close() using { ... }`",
-        ),
+        ("by solve() using { x == 7; };", "`deduce(...)`"),
+        ("by { solve() using { x == 7; } }", "`deduce(...)`"),
         ("by { execute_until(function.exit); }", "`step_until`"),
     ] {
         let source =

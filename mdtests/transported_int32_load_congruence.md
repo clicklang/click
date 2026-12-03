@@ -34,13 +34,13 @@ void write_other(int32 p[], int32 n, int32 i, int32 j, int32 k) {
             apply(click::separation::separate_elements(p, k, i));
         }
         have separate(statement(0).footprint, memory(p[i])) by {
-            close() using { separate(memory(p[k]), memory(p[i])); };
+            deduce(separate(memory(p[k]), memory(p[i])));
         }
         preserve(memory(p[i]), statement(0));
     }
     have p[j] == at(entry, p[i]) by {
         rewrite(j, i);
-        close() using { p[i] == at(entry, p[i]); };
+        deduce(p[i] == at(entry, p[i]));
     }
 }
 ```

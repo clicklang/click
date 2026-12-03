@@ -80,17 +80,17 @@ void with_fresh_map(int32* data, int32 capacity) {
                                 }, k);
                                 close();
                             }
-                            have at(iteration, i) != k by { close() using { k < at(iteration, i); }; }
+                            have at(iteration, i) != k by { deduce(k < at(iteration, i)); }
                             have at(iteration, separate(memory(occupied[i]), memory(occupied[k]))) by {
                                 apply(separation::separate_elements(occupied, at(iteration, i), k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(occupied[k])) by {
-                                close() using { at(iteration, separate(memory(occupied[i]), memory(occupied[k]))); };
+                                deduce(at(iteration, separate(memory(occupied[i]), memory(occupied[k]))));
                             }
                             have at(loop(0).statement(0).exit, occupied[k]) == at(iteration, occupied[k]) by {
                                 preserve(memory(occupied[k]), loop(0).statement(0));
                             }
-                            have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { close() using {}; }
+                            have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { deduce(); }
                             have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
                                 preserve(memory(occupied[k]), loop(0).statement(1));
                             }

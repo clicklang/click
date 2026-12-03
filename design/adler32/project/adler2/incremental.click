@@ -10,10 +10,10 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
  mark input_bytes;
  // Compose the two updates over the uint64 specification at the split.
  have to_integer((bytes.len()) - split) == to_integer((bytes.len())) - to_integer(split);
- have to_integer(split) + to_integer(bytes.len() - split) <= 18446744073709551615 by close() using {
-  to_integer(bytes.len() - split) == to_integer(bytes.len()) - to_integer(split);
-  to_integer(bytes.len()) <= 18446744073709551615;
- };
+ have to_integer(split) + to_integer(bytes.len() - split) <= 18446744073709551615 by deduce(
+  to_integer(bytes.len() - split) == to_integer(bytes.len()) - to_integer(split),
+  to_integer(bytes.len()) <= 18446744073709551615
+ );
  apply(adler_spec_a_concat_u64(bytes.as_ptr(), split, bytes.len() - split, 1));
  apply(adler_spec_b_concat_u64(bytes.as_ptr(), split, bytes.len() - split, 1, 0));
  have to_integer(split + (bytes.len() - split)) == to_integer(bytes.len()) by close();
@@ -50,59 +50,59 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
         have at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(1).footprint, at(input_bytes, memory(bytes[k]))) by close();
         have at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(1)); }
-        have at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-         at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-         at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-        };
+        have at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+         at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+        );
         have at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(2).footprint, at(input_bytes, memory(bytes[k]))) by close();
         have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(2)); }
-        have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-         at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-        };
+        have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+         at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+        );
         have at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(3).footprint, at(input_bytes, memory(bytes[k]))) by close();
         have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(3)); }
-        have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-         at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-        };
+        have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+         at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+        );
         have at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(4).footprint, at(input_bytes, memory(bytes[k]))) by close();
         have at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(4)); }
-        have at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-         at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-        };
+        have at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+         at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+        );
         have at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(21).footprint, at(input_bytes, memory(bytes[k]))) by close();
         have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(21)); }
-        have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-         at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-        };
+        have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+         at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+        );
         have at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
         have separate(region(24).footprint, at(input_bytes, memory(bytes[k]))) by close();
         have at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(24)); }
-        have at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-         at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-        };
+        have at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+         at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+        );
         rewrite(prefix.as_ptr() + k, bytes.as_ptr() + k);
         rewrite(bytes.as_ptr() + k, old(bytes.as_ptr()) + k);
         have load<uint8>(old(bytes.as_ptr()) + k) == at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
-        close() using {
-         load<uint8>(old(bytes.as_ptr()) + k) == at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k));
-         at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-         at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == old(bytes[k]);
-        };
+        deduce(
+         load<uint8>(old(bytes.as_ptr()) + k) == at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)),
+         at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == old(bytes[k])
+        );
        }
       }
      }
@@ -112,8 +112,8 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
  have to_integer(state.b) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by { rewrite(1, at(initial_seed, to_integer((state.a as u32)))); rewrite(0, at(initial_seed, to_integer((state.b as u32)))); close(); }
  apply(adler_u16_observation(state.a));
  apply(adler_u16_observation(state.b));
- have to_integer((state.a as u32)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by close() using { to_integer((state.a as u32)) == to_integer(state.a); to_integer(state.a) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)); };
- have to_integer((state.b as u32)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by close() using { to_integer((state.b as u32)) == to_integer(state.b); to_integer(state.b) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)); };
+ have to_integer((state.a as u32)) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)) by deduce(to_integer((state.a as u32)) == to_integer(state.a), to_integer(state.a) == old(adler_spec_a_u64(bytes.as_ptr(), split, 1)));
+ have to_integer((state.b as u32)) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)) by deduce(to_integer((state.b as u32)) == to_integer(state.b), to_integer(state.b) == old(adler_spec_b_u64(bytes.as_ptr(), split, 1, 0)));
  mark prefix_done;
  have forall (k: uint64) { k < bytes.len() - split implies suffix[k] == old((bytes.as_ptr() + split)[k]) } by {
   intro() {
@@ -127,75 +127,75 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
     have at(region(1).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(1).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), region(1)); }
-    have at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
-     at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(1).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-    };
+    have at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by deduce(
+     at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(1).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k))
+    );
     have at(region(2).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(2).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), region(2)); }
-    have at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
-     at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(2).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-    };
+    have at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by deduce(
+     at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(2).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(1).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k))
+    );
     have at(region(3).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(3).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), region(3)); }
-    have at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
-     at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(3).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-    };
+    have at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by deduce(
+     at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(3).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(2).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k))
+    );
     have at(region(4).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(4).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), region(4)); }
-    have at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
-     at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(4).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-    };
+    have at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by deduce(
+     at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(4).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(3).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k))
+    );
     have at(region(21).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(21).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), region(21)); }
-    have at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
-     at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(21).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-    };
+    have at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by deduce(
+     at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(21).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(4).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k))
+    );
     have at(region(24).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(24).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), region(24)); }
-    have at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
-     at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(24).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-    };
+    have at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by deduce(
+     at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(24).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(21).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k))
+    );
     have at(region(35).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(region(35).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), region(35)); }
-    have at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
-     at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(35).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-    };
+    have at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by deduce(
+     at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(35).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(24).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k))
+    );
     rewrite(suffix.as_ptr() + k, (bytes.as_ptr() + split) + k);
     rewrite((bytes.as_ptr() + split) + k, old(bytes.as_ptr() + split) + k);
     have at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
     have separate(statement(2).call(0).footprint, at(input_bytes, memory((bytes.as_ptr() + split)[k]))) by close();
     have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) by { preserve(at(input_bytes, memory((bytes.as_ptr() + split)[k])), statement(2).call(0)); }
-    have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by close() using {
-     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-    };
+    have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) by deduce(
+     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(region(35).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k))
+    );
     have load<uint8>(old(bytes.as_ptr() + split) + k) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) by close();
-    close() using {
-     load<uint8>(old(bytes.as_ptr() + split) + k) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k));
-     at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) == old((bytes.as_ptr() + split)[k]);
-    };
+    deduce(
+     load<uint8>(old(bytes.as_ptr() + split) + k) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr() + split) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)),
+     at(input_bytes, load<uint8>(old(bytes.as_ptr() + split) + k)) == old((bytes.as_ptr() + split)[k])
+    );
    }
   }
  }
@@ -246,94 +246,94 @@ fn adler_incremental::incremental(bytes: &[u8], split: usize) -> u32 {
     have at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(1).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(1)); }
-    have at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-     at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(1).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(2).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(2)); }
-    have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(2).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(1).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(3).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(3)); }
-    have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(3).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(2).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(4).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(4)); }
-    have at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(4).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(3).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(21).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(21)); }
-    have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(21).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(4).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(24).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(24)); }
-    have at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(24).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(21).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(35).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(35)); }
-    have at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(35).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(24).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(statement(2).call(0).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), statement(2).call(0)); }
-    have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(statement(2).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(35).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(region(45).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), region(45)); }
-    have at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(45).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(statement(2).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     rewrite(bytes.as_ptr() + k, old(bytes.as_ptr()) + k);
     have at(statement(3).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
     have separate(statement(3).call(0).footprint, at(input_bytes, memory(bytes[k]))) by close();
     have at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(3).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) by { preserve(at(input_bytes, memory(bytes[k])), statement(3).call(0)); }
-    have at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by close() using {
-     at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(3).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k));
-     at(statement(3).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-    };
+    have at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) by deduce(
+     at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(statement(3).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(statement(3).call(0).entry, load<uint8>(old(bytes.as_ptr()) + k)) == at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(region(45).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k))
+    );
     have load<uint8>(old(bytes.as_ptr()) + k) == at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) by close();
-    close() using {
-     load<uint8>(old(bytes.as_ptr()) + k) == at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k));
-     at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k));
-     at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == old(bytes[k]);
-    };
+    deduce(
+     load<uint8>(old(bytes.as_ptr()) + k) == at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(statement(3).call(0).exit, load<uint8>(old(bytes.as_ptr()) + k)) == at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)),
+     at(input_bytes, load<uint8>(old(bytes.as_ptr()) + k)) == old(bytes[k])
+    );
    }
   }
  }
  step_until(function.exit);
- close() using { forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) }; };
- close() using { to_integer(statement(4).call(0).result) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0)); };
+ deduce(forall (k: uint64) { k < bytes.len() implies bytes[k] == old(bytes[k]) });
+ deduce(to_integer(statement(4).call(0).result) == old(adler_spec_checksum_u64(bytes.as_ptr(), bytes.len(), 1, 0)));
 }

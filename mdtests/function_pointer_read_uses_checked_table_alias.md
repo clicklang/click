@@ -21,7 +21,7 @@ void copy(const struct callbacks* cb, struct callbacks* out) {
     step();
     have separate(statement(0).footprint, memory(table.call)) by {
         rewrite(&table, cb);
-        close() using { separate(memory(out->call), memory(cb->call)); };
+        deduce(separate(memory(out->call), memory(cb->call)));
     }
     have table.call == at(write, table.call) by {
         preserve(memory(table.call), statement(0));

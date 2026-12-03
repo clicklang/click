@@ -118,8 +118,8 @@ int spin(struct node* p, int n) {
                         unfold(head_value(Tree::Node(id, value, left_model)));
                         close();
                     }
-                    have 0 <= to_integer(n - i - 1) by { close() using { i < n; i >= 0; n >= 0; }; }
-                    have to_integer(n - i - 1) < to_integer(n - i) by { close() using { i < n; i >= 0; n >= 0; }; }
+                    have 0 <= to_integer(n - i - 1) by { deduce(i < n, i >= 0, n >= 0); }
+                    have to_integer(n - i - 1) < to_integer(n - i) by { deduce(i < n, i >= 0, n >= 0); }
                     step();
                 }
             }

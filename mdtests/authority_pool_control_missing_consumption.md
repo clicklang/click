@@ -39,10 +39,10 @@ void checkout(struct pool* pool, struct payload* p) {
         have 1 <= to_integer(count(slot(pool))) by { close(); }
         have defined(pool->checked_out);
         have to_integer(pool->checked_out) + 1 <= 2147483647 by {
-            close() using { to_integer(pool->checked_out) < 2147483647; };
+            deduce(to_integer(pool->checked_out) < 2147483647);
         }
         have to_integer(pool->checked_out) + 1 >= -2147483648 by {
-            close() using { 0 <= to_integer(pool->checked_out); };
+            deduce(0 <= to_integer(pool->checked_out));
         }
         have defined(pool->checked_out + 1) by { close(); }
         step();
@@ -53,10 +53,10 @@ void checkout(struct pool* pool, struct payload* p) {
             close();
         }
         have to_integer(pool->checked_out) == to_integer(old(pool->checked_out)) + 1 by {
-            close() using {
-                to_integer(old(pool->checked_out)) + 1 <= 2147483647;
-                to_integer(old(pool->checked_out)) + 1 >= -2147483648;
-            };
+            deduce(
+                to_integer(old(pool->checked_out)) + 1 <= 2147483647,
+                to_integer(old(pool->checked_out)) + 1 >= -2147483648
+            );
         }
         have to_integer(pool->capacity) ==
             to_integer(pool->checked_out) + to_integer(count(slot(pool))) by {
@@ -64,7 +64,7 @@ void checkout(struct pool* pool, struct payload* p) {
             rewrite(to_integer(old(pool->capacity)),
                 to_integer(old(pool->checked_out)) + to_integer(old(count(slot(pool)))));
             rewrite(to_integer(pool->checked_out), to_integer(old(pool->checked_out)) + 1);
-            close() using { 1 <= to_integer(old(count(slot(pool)))); };
+            deduce(1 <= to_integer(old(count(slot(pool)))));
         }
     }
 }

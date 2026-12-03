@@ -6273,6 +6273,17 @@ impl AnnotationLowerer<'_> {
                 })
             }
             SyntaxProposition::Defined { expression } => {
+                // `defined(e)` claims `e`'s root operation reaches a value.
+                // An Integer operation always does, so the claim says
+                // nothing: refuse it rather than read it as C arithmetic.
+                if self
+                    .contract_expression_is_integer(expression, &TypingEnvironment::of(environment))
+                {
+                    return Err(format!(
+                        "`defined` of the Integer expression `{}` states nothing: an Integer operation is always defined; `defined` applies to a C operation",
+                        diagnostics::describe_contract_expression(expression)
+                    ));
+                }
                 let mut checked_environment = environment.clone();
                 checked_environment.checking_definedness = true;
                 Ok(SpecProposition::OperationDefined(

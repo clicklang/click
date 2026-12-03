@@ -59,7 +59,7 @@ theorem links_len_is_nonnegative(m: Links) {
             Links::Cons(rest) => {
                 apply(ih(rest));
                 unfold(links_len(Links::Cons(rest)));
-                close() using { 0 <= links_len(rest); };
+                deduce(0 <= links_len(rest));
             }
         }
     }
@@ -108,7 +108,7 @@ int32 walk_even(struct node* p) {
             }
             have links_len(r.model) < links_len(old(x.model)) by {
                 rewrite(r.model, rest_model);
-                close() using { links_len(old(x.model)) == links_len(rest_model) + 1; };
+                deduce(links_len(old(x.model)) == links_len(rest_model) + 1);
             }
             step();
             step();
@@ -150,7 +150,7 @@ int32 walk_odd(struct node* p) {
             }
             have links_len(r.model) < links_len(old(x.model)) by {
                 rewrite(r.model, rest_model);
-                close() using { links_len(old(x.model)) == links_len(rest_model) + 1; };
+                deduce(links_len(old(x.model)) == links_len(rest_model) + 1);
             }
             step();
             step();

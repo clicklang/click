@@ -74,7 +74,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                     rewrite(rb_color(old(tree.model)), color);
                     rewrite(color, Color::Black);
                     unfold(erase_leaf_result(old(up.model), Color::Black));
-                    close() using {};
+                    deduce();
                 }
                 have (node->__rb_parent_color & 1) == 1 by {
                     rewrite((node->__rb_parent_color & 1), color_bit(color));

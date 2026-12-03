@@ -11,7 +11,7 @@ theorem pointer_association(base: const uint8*, p: uint64, q: uint64) {
     requires to_integer(p) + to_integer(q) <= 18446744073709551615;
     ensures (base + p) + q == base + (p + q) by {
         apply(integer::uint64_add_to_integer(p, q));
-        close() using { to_integer(p + q) == to_integer(p) + to_integer(q); };
+        deduce(to_integer(p + q) == to_integer(p) + to_integer(q));
     }
 }
 theorem read_same_byte(base: const uint8*, alias: const uint8*) {
@@ -51,11 +51,11 @@ fn sum(bytes: &[u8]) -> i32 {
             if 0u64 < iter.len() {
                 mark iteration;
                 have to_integer(total) <= 255000 by {
-                    close() using {
-                        to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len()));
-                        iter.len() <= bytes.len();
-                        bytes.len() <= 1000u64;
-                    };
+                    deduce(
+                        to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len())),
+                        iter.len() <= bytes.len(),
+                        bytes.len() <= 1000u64
+                    );
                 }
                 have 0 <= to_integer(bytes.len() - iter.len());
                 have to_integer(bytes.len() - iter.len()) < 18446744073709551615;
@@ -85,12 +85,12 @@ fn sum(bytes: &[u8]) -> i32 {
                 have at(iteration, *iter.as_slice().as_ptr()) == byte;
                 have at(iteration, bytes[(bytes.len() - iter.len())]) == byte;
                 have defined(total + byte as i32) by {
-                    close() using { 0 <= total; to_integer(total) <= 255000; };
+                    deduce(0 <= total, to_integer(total) <= 255000);
                 }
                 mark before_total_write;
                 have to_integer(total + byte as i32) == to_integer(total) + to_integer(byte as i32);
                 have 0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32) by {
-                    close() using { 0 <= total; };
+                    deduce(0 <= total);
                 }
                 step_until(assignment(total, 1).entry); step();
                 step_until(loop.back_edge);
@@ -109,10 +109,10 @@ fn sum(bytes: &[u8]) -> i32 {
                 have iter.len() < at(iteration, iter.len());
                 have to_integer(total) == to_integer(at(before_total_write, total)) + to_integer(byte as i32) by { close(); }
                 have 0 <= total by {
-                    close() using {
-                        0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32);
-                        to_integer(total) == to_integer(at(before_total_write, total)) + to_integer(byte as i32);
-                    };
+                    deduce(
+                        0 <= to_integer(at(before_total_write, total)) + to_integer(byte as i32),
+                        to_integer(total) == to_integer(at(before_total_write, total)) + to_integer(byte as i32)
+                    );
                 }
                 have to_integer(total) <= 255 * (to_integer(bytes.len()) - to_integer(iter.len()));
             } else {

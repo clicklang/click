@@ -22,11 +22,11 @@ theorem selected(x: Payload) {
         unfold(joined(wrapped(x)));
         rewrite(flag(wrapped(x)), flag(x));
         rewrite(value(wrapped(x)), value(x));
-        close() using { flag(x) == 1; };
+        deduce(flag(x) == 1);
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

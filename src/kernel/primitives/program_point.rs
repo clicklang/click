@@ -2225,6 +2225,21 @@ impl ProgramPoint {
         })
     }
 
+    /// [`Self::unchanged_since`] for every byte of the object `block`: the
+    /// newest point after which nothing could have changed any of them.
+    pub(crate) fn block_unchanged_since(&self, block: &AddressBase) -> Option<Self> {
+        let version = self
+            .memory_node()?
+            .touch_index
+            .last_block_change(block)
+            .node()?;
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(version), IndexedView::Recorded),
+            read: ReadSelection::CellVersion,
+        })
+    }
+
     fn read_key_at(&self, id: ProgramPointId) -> ReadKey {
         if self.path.matches_indexed_view(self.shared_memory()) {
             ReadKey::Point(id)

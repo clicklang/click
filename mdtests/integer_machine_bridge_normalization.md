@@ -15,7 +15,7 @@ theorem cast(z: Integer) {
     requires 0 <= z;
     requires z <= 255;
     ensures to_integer(to_uint8(z)) == z by {
-        close() using { 0 <= z; z <= 255; };
+        deduce(0 <= z, z <= 255);
     }
 }
 
@@ -25,10 +25,10 @@ theorem product(a: Integer, b: Integer) {
     requires -4 <= b;
     requires b <= 5;
     ensures -12 <= a * b by {
-        close() using { -2 <= a; a <= 3; -4 <= b; b <= 5; };
+        deduce(-2 <= a, a <= 3, -4 <= b, b <= 5);
     }
     ensures a * b <= 15 by {
-        close() using { -2 <= a; a <= 3; -4 <= b; b <= 5; };
+        deduce(-2 <= a, a <= 3, -4 <= b, b <= 5);
     }
 }
 ```

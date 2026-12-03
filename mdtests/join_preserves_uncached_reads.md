@@ -36,9 +36,9 @@ void keep(struct pair* p, int32 x) {
     have p->count == 17 by { close(); }
     have p->tag == 42 by {
         have p->tag == 42 by {
-            close() using {
-                at(before_join, p->tag) == 42;
-            };
+            deduce(
+                at(before_join, p->tag) == 42
+            );
         }
         close();
     }

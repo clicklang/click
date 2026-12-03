@@ -1,11 +1,8 @@
-# Every `using` list accepts a premise that holds without facts
+# Deduction accepts premises that hold without facts
 
 A listed premise that lowers to the ground constant it asserts (`0 <= 0`), or
 to a comparison of a term with itself (`n <= n`), holds with no fact behind
-it. The listed-premise check every `using` list shares accepts both, so
-the same premise is accepted by `apply ... using`,
-`close() using` alike, and a proof does not
-need a `have 0 <= 0` or `have n <= n` first.
+it. Both are valid arguments to `deduce` without a preceding `have`.
 
 Ordinary `unfold` likewise discharges reflexive range guards without a
 separate fact. The kernel's condition decision answers these comparisons, so a
@@ -64,7 +61,7 @@ theorem last_cell(a: int32[], n: int32) {
 theorem listed_arithmetic(n: int32) {
     requires 0 <= n;
     ensures 0 <= n by {
-        close() using { 0 <= n; n <= n; 0 <= 0; };
+        deduce(0 <= n, n <= n, 0 <= 0);
     }
 }
 

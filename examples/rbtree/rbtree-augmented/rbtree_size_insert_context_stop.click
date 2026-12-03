@@ -140,7 +140,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have sized_parent_is(tree.model, sized_context_parent(path.model, 0)) == 1 by {
                         rewrite(tree.model, SizedTree::Node(node, a, Color::Red, value, left_model, right_model));
                         unfold(sized_parent_is(SizedTree::Node(node, a, Color::Red, value, left_model, right_model), sized_context_parent(path.model, 0)));
-                        close() using { sized_context_parent(path.model, 0) == a; };
+                        deduce(sized_context_parent(path.model, 0) == a);
                     }
                     have sized_value(tree.model) == value by {
                         rewrite(tree.model, SizedTree::Node(node, a, Color::Red, value, left_model, right_model));
@@ -235,7 +235,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have sized_parent_is(tree.model, sized_context_parent(path.model, 0)) == 1 by {
                         rewrite(tree.model, SizedTree::Node(node, a, Color::Red, value, left_model, right_model));
                         unfold(sized_parent_is(SizedTree::Node(node, a, Color::Red, value, left_model, right_model), sized_context_parent(path.model, 0)));
-                        close() using { sized_context_parent(path.model, 0) == a; };
+                        deduce(sized_context_parent(path.model, 0) == a);
                     }
                     have sized_value(tree.model) == value by {
                         rewrite(tree.model, SizedTree::Node(node, a, Color::Red, value, left_model, right_model));

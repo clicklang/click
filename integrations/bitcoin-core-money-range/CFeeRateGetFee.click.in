@@ -53,7 +53,7 @@ int64 CFeeRate::GetFee(int32 virtual_bytes) const {
     if rounded == 0i64 {
         have to_integer(rounded) == 0 by { rewrite(rounded, 0i64); close(); }
         have to_integer(rounded) * to_integer(this->m_feerate.base.size) == 0 by { rewrite(to_integer(rounded), 0); close(); }
-        have (to_integer(rounded) + -1) * to_integer(this->m_feerate.base.size) == -to_integer(this->m_feerate.base.size) by { rewrite(to_integer(rounded), 0); close() using {}; }
+        have (to_integer(rounded) + -1) * to_integer(this->m_feerate.base.size) == -to_integer(this->m_feerate.base.size) by { rewrite(to_integer(rounded), 0); deduce(); }
         have to_integer(this->m_feerate.base.fee) * to_integer(virtual_bytes) <= 0 by {
             rewrite(0, to_integer(rounded) * to_integer(this->m_feerate.base.size));
             close();

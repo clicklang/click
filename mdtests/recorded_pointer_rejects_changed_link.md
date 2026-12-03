@@ -51,11 +51,11 @@ void call(struct node* p, struct node* q, int32* anchor) {
         rewrite(at(before, p->right), 0);
         close();
     }
-    have q->left == p by { close() using { }; }
+    have q->left == p by { deduce(); }
     unfold(c);
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

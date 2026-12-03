@@ -1122,13 +1122,19 @@ successor and close its contract claims.
 ///
 /// A fact over none of the goal's atoms cannot have been the missing
 /// premise of a closure that failed on it, so listing it only pushes the
-/// relevant ones past the item limit. The walk is over a atom-to-fact
+/// relevant ones past the item limit. The walk is over an atom-to-fact
 /// index, so it reads each fact's atoms once.
 pub(super) fn pure_facts_relevant_to(
     goal: &Proposition,
     facts: &[Proposition],
 ) -> Vec<Proposition> {
     use std::collections::{BTreeMap, BTreeSet};
+    #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+    enum Atom {
+        Variable(Variable),
+        Read((crate::kernel::Load, crate::kernel::LoadKind)),
+    }
+
     let atoms_of = |proposition: &Proposition| {
         let mut collector =
             crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector::uncharged();
@@ -1138,8 +1144,12 @@ pub(super) fn pure_facts_relevant_to(
         collector.extend_into(&mut variables);
         variables
             .into_iter()
-            .map(OldMachineTerm::var)
-            .chain(collector.take_read_terms())
+            .map(Atom::Variable)
+            .chain(
+                collector
+                    .take_read_inputs()
+                    .map(|(read, kind)| Atom::Read(read.written_read(kind).identity())),
+            )
             .collect::<BTreeSet<_>>()
     };
     let mut conjuncts = Vec::new();
@@ -1155,7 +1165,7 @@ pub(super) fn pure_facts_relevant_to(
     }
     let facts = conjuncts;
     let fact_atoms = facts.iter().map(|fact| atoms_of(fact)).collect::<Vec<_>>();
-    let mut facts_by_atom = BTreeMap::<OldMachineTerm, Vec<usize>>::new();
+    let mut facts_by_atom = BTreeMap::<Atom, Vec<usize>>::new();
     for (index, variables) in fact_atoms.iter().enumerate() {
         for variable in variables {
             facts_by_atom
@@ -9514,6 +9524,54 @@ mod wide_range_reader_tests {
             describe_missing_range_end_note(&error, &[resource], None, ParameterBinding::default())
                 .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+mod relevant_fact_tests {
+    use super::*;
+    use crate::kernel::{
+        KernelTerm, LoadKind, ProgramPoint, SymbolicMemory, Term, VerificationSession,
+        intern_memory,
+    };
+
+    #[test]
+    fn structural_read_relevance_keeps_the_cell_version_and_decoding() {
+        let _session = VerificationSession::enter();
+        let cell = Address::new(
+            AddressBase::Concrete("slot".into()),
+            AddressOffset::constant(0),
+        );
+        let neighbor = cell.clone().with_offset(AddressOffset::constant(4));
+        let memory = SymbolicMemory::new().with_block("slot", 8);
+        let point = ProgramPoint::at(&intern_memory(memory.clone()));
+        let other_point = ProgramPoint::at(&intern_memory(memory.with_block("other", 1)));
+        let read = |point, cell: &Address, format, kind| {
+            KernelTerm::shared_scalar_read_descriptor(format, point, cell.shared(), kind)
+        };
+        let signed = MachineIntegerType::Int32;
+        let selected = read(&point, &cell, signed, LoadKind::Int32);
+        let different_cell = read(&point, &neighbor, signed, LoadKind::Int32);
+        let different_version = read(&other_point, &cell, signed, LoadKind::Int32);
+        let different_kind = read(&point, &cell, MachineIntegerType::UInt32, LoadKind::UInt32);
+        let predicate = |name: &str, root: &KernelTerm| Proposition::Predicate {
+            name: name.into(),
+            arguments: vec![Term::Bitvector32(
+                StoredMachineTerm::from_root(root.clone()).unwrap(),
+            )],
+        };
+        let goal = predicate("goal", &selected);
+        let relevant = predicate("stored", &selected);
+        let facts = [
+            predicate("other_cell", &different_cell),
+            predicate("other_version", &different_version),
+            relevant.clone(),
+            predicate("other_kind", &different_kind),
+        ];
+        assert_eq!(pure_facts_relevant_to(&goal, &facts), [relevant]);
+        for root in [selected, different_cell, different_version, different_kind] {
+            assert!(!root.has_cached_machine_leaf());
+        }
     }
 }
 

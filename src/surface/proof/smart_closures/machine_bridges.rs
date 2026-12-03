@@ -1289,7 +1289,8 @@ mod widened_sum_tests {
                 .filter(|p| !p.trim().is_empty())
                 .map(|p| format!("requires {p};"))
                 .collect::<String>();
-            for tactic in [format!("close() using {{ {bounds} }};"), "close();".into()] {
+            let arguments = bounds.trim_end_matches(';').replace(';', ",");
+            for tactic in [format!("deduce({arguments});"), "close();".into()] {
                 let source = format!(
                     "theorem widened({parameters}) {{ {requires} ensures {goal} by {{ {tactic} }} }}"
                 );
@@ -1302,7 +1303,7 @@ mod widened_sum_tests {
                 requires sum <= 4294967040u32;
                 ensures result <= 4294967295i64 by {
                     step_until(function.exit);
-                    close() using { (byte as uint32) <= 255u32; sum <= 4294967040u32; };
+                    deduce((byte as uint32) <= 255u32, sum <= 4294967040u32);
                 }
             }"#;
         replay(source, &[("wide.c", c)], "add_byte.ensures_0");
@@ -1316,17 +1317,17 @@ mod widened_sum_tests {
             (
                 "requires a <= 10u32; requires b <= 20u32;",
                 "a as int64 + b as int64 <= 30i64",
-                "a <= 10u32;",
+                "a <= 10u32",
             ),
             (
                 "requires a <= 10u32; requires b <= 20u32;",
                 "a as int64 + b as int64 <= 29i64",
-                "a <= 10u32; b <= 20u32;",
+                "a <= 10u32, b <= 20u32",
             ),
             ("", "a as int64 + b as int64 <= 8589934589i64", ""),
         ] {
             let source = format!(
-                "theorem bad(a: uint32,b: uint32) {{ {bounds} ensures {goal} by {{ close() using {{ {selected} }}; }} }}"
+                "theorem bad(a: uint32,b: uint32) {{ {bounds} ensures {goal} by {{ deduce({selected}); }} }}"
             );
             assert!(verify_c_sources(&source, &[]).is_err(), "{source}");
         }
@@ -1412,7 +1413,8 @@ mod nested_conditional_tests {
                 .filter(|p| !p.trim().is_empty())
                 .map(|p| format!("requires {p};"))
                 .collect::<String>();
-            for tactic in [format!("close() using {{ {bounds} }};"), "close();".into()] {
+            let arguments = bounds.trim_end_matches(';').replace(';', ",");
+            for tactic in [format!("deduce({arguments});"), "close();".into()] {
                 let source = format!(
                     "theorem nested({parameters}) {{ {requirements} ensures {goal} by {{ {tactic} }} }}"
                 );
@@ -1438,10 +1440,10 @@ mod nested_conditional_tests {
     #[ignore = "nightly: nested conditional guard and type refusal controls"]
     fn nested_conditionals_preserve_selected_guards_and_arm_domains() {
         for source in [
-            "theorem bad(flag: Bool,x: Integer,y: Integer) {requires flag; requires x<=5; ensures (if flag{x}else{y})+3<=8 by {close() using {x<=5;};}}",
-            "theorem bad(flag: Bool,inner: Bool,x: Integer,y: Integer) {requires flag; requires inner; requires x<=5; ensures (if flag{if inner{x}else{y}}else{0})+3<=8 by {close() using {flag;x<=5;};}}",
-            "theorem bad(flag: Bool) {requires flag; ensures to_integer((if flag{4294967295u32}else{0u32}) as int64)==-1 by {close() using {flag;};}}",
-            "theorem bad(flag: Bool) {requires flag; ensures (if flag{1}else{3})+3==6 by {close() using {flag;};}}",
+            "theorem bad(flag: Bool,x: Integer,y: Integer) {requires flag; requires x<=5; ensures (if flag{x}else{y})+3<=8 by {deduce(x<=5);}}",
+            "theorem bad(flag: Bool,inner: Bool,x: Integer,y: Integer) {requires flag; requires inner; requires x<=5; ensures (if flag{if inner{x}else{y}}else{0})+3<=8 by {deduce(flag,x<=5);}}",
+            "theorem bad(flag: Bool) {requires flag; ensures to_integer((if flag{4294967295u32}else{0u32}) as int64)==-1 by {deduce(flag);}}",
+            "theorem bad(flag: Bool) {requires flag; ensures (if flag{1}else{3})+3==6 by {deduce(flag);}}",
         ] {
             crate::surface::parse(source).unwrap();
             assert!(verify_c_sources(source, &[]).is_err(), "{source}");
@@ -1449,7 +1451,7 @@ mod nested_conditional_tests {
         let source = r#"theorem bad(flag: Bool, a: uint64, d: uint64) {
             requires flag; requires d == 64u64;
             ensures to_integer(if flag {a << d} else {0u64}) == 0 by {
-                close() using {flag; d == 64u64;};
+                deduce(flag, d == 64u64);
             }
         }"#;
         crate::surface::parse(source).unwrap();
@@ -1515,10 +1517,8 @@ fn non_numeric_conditional_arms_expand_without_normalize() {
             .filter(|p| !p.trim().is_empty())
             .map(|p| format!("requires {};", p.trim()))
             .collect::<String>();
-        for tactic in [
-            format!("close() using {{ {premises} }};"),
-            "close();".into(),
-        ] {
+        let arguments = premises.trim_end_matches(';').replace(';', ",");
+        for tactic in [format!("deduce({arguments});"), "close();".into()] {
             let source = format!(
                 "{prelude} theorem selected({parameters}) {{ {requirements} ensures {goal} by {{ {tactic} }} }}"
             );
@@ -1532,8 +1532,8 @@ fn non_numeric_conditional_arms_expand_without_normalize() {
     }
 
     for claim in [
-        "theorem omitted(g: Bool, a: Bool, b: Bool) { requires g == true; ensures (if g { a } else { b }) == a by { close() using {}; } }",
-        "theorem omitted(g: Bool, x: int32) { requires g == true; ensures (if g { Choice::Present(x) } else { Choice::Missing }) == Choice::Present(x) by { close() using {}; } }",
+        "theorem omitted(g: Bool, a: Bool, b: Bool) { requires g == true; ensures (if g { a } else { b }) == a by { deduce(); } }",
+        "theorem omitted(g: Bool, x: int32) { requires g == true; ensures (if g { Choice::Present(x) } else { Choice::Missing }) == Choice::Present(x) by { deduce(); } }",
         "theorem wrong(g: Bool, x: int32) { requires g == true; ensures (if g { Choice::Present(x) } else { Choice::Missing }) == Choice::Missing by close(); }",
     ] {
         let source = format!("{prelude} {claim}");

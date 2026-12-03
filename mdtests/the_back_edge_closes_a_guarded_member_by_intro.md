@@ -70,7 +70,7 @@ int32 count_run(int32 n) {
                     intro() { close(); }
                 }
                 have 0 <= to_integer(n) - to_integer(i) by {
-                    close() using { i <= n; };
+                    deduce(i <= n);
                 }
                 have to_integer(n) - to_integer(i) < to_integer(n) - to_integer(at(iteration, i)) by {
                     have to_integer(i) == to_integer(at(iteration, i)) + 1;
@@ -78,14 +78,14 @@ int32 count_run(int32 n) {
                     close();
                 }
             } else {
-                have 2 <= i by { close() using { not (i < 2); }; }
+                have 2 <= i by { deduce(not (i < 2)); }
                 have to_integer(2 + run) == to_integer(i) by {
                     cases {
                         (i <= 2 and run == 0) => {
                             have i == 2;
                             rewrite(run, 0);
                             rewrite(i, 2);
-                            close() using { i <= 2; };
+                            deduce(i <= 2);
                         }
                         (2 <= i and to_integer(2 + run) == to_integer(i)) => {
                             have to_integer(2 + run) == to_integer(i);
@@ -94,10 +94,10 @@ int32 count_run(int32 n) {
                     }
                 }
                 have run < n by {
-                    close() using {
-                        run <= i;
-                        i < n;
-                    };
+                    deduce(
+                        run <= i,
+                        i < n
+                    );
                 }
                 branch { true => { close(); } false => { step(); } }
                 step();
@@ -136,7 +136,7 @@ int32 count_run(int32 n) {
                     close();
                 }
                 have 0 <= to_integer(n) - to_integer(i) by {
-                    close() using { i <= n; };
+                    deduce(i <= n);
                 }
                 have to_integer(n) - to_integer(i) < to_integer(n) - to_integer(at(iteration, i)) by {
                     have to_integer(i) == to_integer(at(iteration, i)) + 1;

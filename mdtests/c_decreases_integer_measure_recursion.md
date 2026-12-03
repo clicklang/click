@@ -43,9 +43,9 @@ int32 drain(int32 n) {
         true => {
             have 0 <= to_integer(n - 1);
             have 1 <= n by {
-                close() using {
-                    n > 0;
-                };
+                deduce(
+                    n > 0
+                );
             }
             have defined(n - 1) by {
                 have defined(n - 1);
@@ -58,9 +58,9 @@ int32 drain(int32 n) {
                 unfold(level(n - 1));
                 unfold(level(n));
                 have to_integer(n - 1) == to_integer(n) - to_integer(1);
-                close() using {
-                    to_integer(n - 1) == to_integer(n) - to_integer(1);
-                };
+                deduce(
+                    to_integer(n - 1) == to_integer(n) - to_integer(1)
+                );
             }
             step();
             step();

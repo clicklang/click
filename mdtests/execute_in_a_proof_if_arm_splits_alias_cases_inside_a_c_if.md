@@ -45,7 +45,7 @@ int32 f(int32 u, int32 w) {
         if u == 0 {
             if w > 0 { step_until(function.exit); } else { step_until(function.exit); }
         } else {
-            have 1 <= u by { close() using { u != 0; 0 <= u; }; }
+            have 1 <= u by { deduce(u != 0, 0 <= u); }
             have separate(memory(buf[1]), memory(buf[0])) by { apply(separation::separate_elements(buf, 1 as uint64, 0 as uint64)); }
             have separate(memory(buf[2]), memory(buf[0])) by { apply(separation::separate_elements(buf, 2 as uint64, 0 as uint64)); }
             have separate(memory(buf[3]), memory(buf[0])) by { apply(separation::separate_elements(buf, 3 as uint64, 0 as uint64)); }
@@ -80,7 +80,7 @@ int32 f(int32 u, int32 w) {
                 }
             }
             have separate(statement(5).footprint, memory(buf[0])) by {
-                close() using { separate(memory(buf[u]), memory(buf[0])); };
+                deduce(separate(memory(buf[u]), memory(buf[0])));
             }
             have buf[0] == at(before_store, buf[0]) by {
                 preserve(memory(buf[0]), statement(5));

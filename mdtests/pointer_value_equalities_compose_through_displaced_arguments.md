@@ -19,11 +19,11 @@ void compose(const uint8* base, const uint8* middle, const uint8* end) {
 } by {
  step_until(function.exit);
  have base + 2u64 + 3u64 == base + 5u64 by close();
- close() using {
-  end == middle + 3u64;
-  middle == base + 2u64;
-  base + 2u64 + 3u64 == base + 5u64;
- };
+ deduce(
+  end == middle + 3u64,
+  middle == base + 2u64,
+  base + 2u64 + 3u64 == base + 5u64
+ );
 }
 void join(const uint8* base, const uint8* middle, const uint8* end, uint64 first, uint64 second) {
  requires first <= 100u64;
@@ -34,11 +34,11 @@ void join(const uint8* base, const uint8* middle, const uint8* end, uint64 first
  ensures end == base + (first + second);
 } by {
  step_until(function.exit);
- close() using {
-  end == middle + second;
-  middle == base + first;
-  base + first + second == base + (first + second);
- };
+ deduce(
+  end == middle + second,
+  middle == base + first,
+  base + first + second == base + (first + second)
+ );
 }
 ```
 

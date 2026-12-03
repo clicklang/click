@@ -1948,7 +1948,7 @@ impl IntegerSubstitutionVariableCollector {
             .map(|((_, _, kind), read)| (read, kind))
     }
 
-    /// Render the selected read inputs for diagnostics that display native terms.
+    #[cfg(test)]
     pub(crate) fn take_read_terms(&mut self) -> impl Iterator<Item = OldMachineTerm> {
         self.take_read_inputs()
             .map(|(read, kind)| read.written_scalar(kind))

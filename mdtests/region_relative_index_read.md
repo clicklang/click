@@ -34,16 +34,16 @@ int32 region_read(struct region* region, int32 index) {
 } by {
     unfold(live_region(region));
     have defined(region->start + index) by {
-        close() using {
+        deduce(
             defined(region->start + index) and
-                to_integer(region->start + index) < to_integer(region->end);
-        };
+                to_integer(region->start + index) < to_integer(region->end)
+        );
     }
     have to_integer(region->start + index) < to_integer(region->end) by {
-        close() using {
+        deduce(
             defined(region->start + index) and
-                to_integer(region->start + index) < to_integer(region->end);
-        };
+                to_integer(region->start + index) < to_integer(region->end)
+        );
     }
     have 0 <= index by {
         close();

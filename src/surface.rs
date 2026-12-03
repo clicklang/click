@@ -237,6 +237,7 @@ pub const SURFACE_CLICK_WORDS: &[&str] = &[
     "call",
     "cases",
     "close",
+    "deduce",
     "close_invariants",
     "constructs",
     "consumes",
@@ -7101,8 +7102,8 @@ pub const PUBLIC_TACTIC_FORMS: &[PublicTacticForm] = &[
         class: "simple",
     },
     PublicTacticForm {
-        id: "close-using",
-        syntax: "close() using",
+        id: "deduce",
+        syntax: "deduce(",
         class: "smart",
     },
     PublicTacticForm {

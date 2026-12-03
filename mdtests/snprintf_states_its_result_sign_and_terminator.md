@@ -35,7 +35,7 @@ int32 never_negative(char buf[], int32 len, uint32 value, char name[]) {
 } by {
     have 0 <= len and len <= 2147483647 by close();
     have to_integer(len as uint64) == to_integer(len) by {
-        close() using { 0 <= to_integer(len); to_integer(len) <= 2147483647; };
+        deduce(0 <= to_integer(len), to_integer(len) <= 2147483647);
     }
     have len as uint64 != 0u64;
     step(snprintf, { n1: 8u64 });

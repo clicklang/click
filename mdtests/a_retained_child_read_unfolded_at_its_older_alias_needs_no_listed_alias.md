@@ -1,7 +1,7 @@
 # A retained child read unfolded at its older alias needs no listed alias
 
 The companion of `a_retained_child_read_frames_across_a_call_through_a_loop_alias.md`
-without the `using` premise `n == old(n)`. The loop invariant states that alias,
+without the `deduce` premise `n == old(n)`. The loop invariant states that alias,
 and the reads of `n->right` before and after the call resolve through it to one
 read, so the transport needs no listed premise. When the body also
 stores to the field, the transport is still refused
