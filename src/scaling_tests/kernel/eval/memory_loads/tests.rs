@@ -1901,9 +1901,7 @@ fn narrow_read_selection_ignores_unrelated_wide_observations() {
         let pointer = Address::symbolic(Variable(995_000));
         record_load_access_width(&pointer, 8);
         for i in 0..size {
-            record_load_access_width(&Address::symbolic(Variable(996_000 + i)),
-                8,
-            );
+            record_load_access_width(&Address::symbolic(Variable(996_000 + i)), 8);
         }
         let raw =
             scalar_read_for_exact_cell_at(&ProgramPoint::at(&memory), &pointer, LoadKind::UInt8, 1);
