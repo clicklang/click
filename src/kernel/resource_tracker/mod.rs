@@ -674,6 +674,7 @@ pub(crate) fn last_same_version_point(
 /// [`last_same_version_point`] for a caller that asks about a memory, not a
 /// point: the memory the walk from `memory` stops at. No point is made, so
 /// none is claimed.
+#[cfg(test)]
 #[track_caller]
 pub(crate) fn last_same_version_memory(
     resource: TrackedResource<'_>,
@@ -733,33 +734,6 @@ pub(crate) fn last_same_named_cell(
     let point = at.unchanged_since(pointer, bytes.bytes()?)?;
     let stopped_by = Stop::at_point(&point, TrackedResource::Cell { pointer, bytes });
     Some(LastSame { point, stopped_by })
-}
-
-/// [`last_same_named_cell`] for a caller that asks about a memory, not a
-/// point: the memory the walk from `memory` stops at, and why. No point is
-/// made, so none is claimed.
-#[track_caller]
-pub(crate) fn last_same_cell_memory(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: AccessExtent,
-) -> Option<(SharedMemory, Stop)> {
-    let version = legacy_walk_audit::counted(&TrackedResource::Cell { pointer, bytes }, || {
-        cell_last_same_version(memory, pointer, bytes)
-    })?;
-    let change = version
-        .memory
-        .derivation()
-        .map_or(Change::BeginningOfHistory, |edge| {
-            Change::of_derivation(&edge)
-        });
-    Some((
-        version.memory,
-        Stop {
-            change,
-            reason: version.reason,
-        },
-    ))
 }
 
 /// Whether the resource is known to hold the same version at both points.
@@ -1224,6 +1198,7 @@ struct NamedCellVersion {
     reason: StopReason,
 }
 
+#[cfg(test)]
 pub(super) fn cell_last_same_version_point(
     memory: &SharedMemory,
     pointer: &Address,

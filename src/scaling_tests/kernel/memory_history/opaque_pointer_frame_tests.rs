@@ -475,7 +475,7 @@ fn complete_word_record_at_bounded_stop_has_flat_lookup_work() {
         assert!(memory.known_value(&field).is_none());
         let read = Address::loaded_value(&intern_memory(memory), &field);
         let (recovered, work) = crate::instrumentation::measure_deterministic_work(|| {
-            complete_pointer_carrier_read_value(&read, &context)
+            complete_pointer_carrier_read_value(&read)
         });
         assert_eq!(recovered, Some(value));
         assert!(work > 0);

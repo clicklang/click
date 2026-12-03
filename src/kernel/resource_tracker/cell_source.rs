@@ -1745,6 +1745,7 @@ pub(in crate::kernel) fn memory_dag_cell_source_with_stop(
 /// A locally bounded read-value query. Reaching the limit preserves only the
 /// stopping state's own cell; it never assumes that an unchecked hop frames
 /// the read. This prevents a simple normalization from scanning a whole path.
+#[cfg(test)]
 pub(in crate::kernel) fn memory_dag_cell_source_with_hop_limit(
     memory: &SharedMemory,
     pointer: &Address,

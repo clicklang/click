@@ -87,7 +87,7 @@ pub(in crate::kernel) fn checked_value(
         return None;
     }
     let ExecutionValue::Native(value @ ProgramValue::PointerInteger(_)) =
-        crate::kernel::memory_history::complete_pointer_carrier_read_at(point, &cell, assumptions)?
+        crate::kernel::memory_history::complete_pointer_carrier_read_at(point, &cell)?
     else {
         return None;
     };

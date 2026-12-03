@@ -1335,7 +1335,6 @@ mod tests {
             let recovered =
                 crate::kernel::memory_history::complete_pointer_carrier_read_retained_value(
                     &origin,
-                    &PureFactContext::new(),
                 )
                 .unwrap();
             assert_eq!(recovered.shared(), Some(&root));

@@ -2454,10 +2454,8 @@ fn canonicalized_pointer_value_from_int_cell(
     // equalities belong in the graph.
     if purpose != LoadPurpose::Logical
         && !SpecificationReadScope::is_active()
-        && let Some(stored) = crate::kernel::memory_history::complete_pointer_read_value(
-            result.provenance(),
-            assumptions,
-        )
+        && let Some(stored) =
+            crate::kernel::memory_history::complete_pointer_read_value(result.provenance())
     {
         return Some(ProgramValue::Pointer(stored.with_type(value_type)));
     }
@@ -2749,7 +2747,6 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         && let Some(value @ ProgramValue::PointerInteger(_)) =
             crate::kernel::memory_history::complete_pointer_carrier_read_value(
                 &Address::loaded_value_at(site, &address),
-                assumptions,
             )
         && value_type.accepts(&value)
     {
@@ -2888,7 +2885,6 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         && !assumptions.should_force_symbolic_external_loads()
         && let Some(stored) = crate::kernel::memory_history::complete_pointer_read_retained_value(
             complete_read.provenance(),
-            assumptions,
         )
     {
         let pointer = stored
@@ -3925,7 +3921,7 @@ fn holds_pointer_cell(memory: &SymbolicMemory, address: &Address) -> bool {
 /// whole cell. Anything else, a havoc that kept a cell because a fact showed
 /// it separate included, gives nothing here; the read-over-write authority
 /// never stands in for a frame fact.
-fn memory_shown_cell_value(
+pub(in crate::kernel) fn memory_shown_cell_value(
     point: &ProgramPoint,
     address: &Address,
     bytes: u32,
