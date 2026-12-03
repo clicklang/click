@@ -1286,6 +1286,7 @@ pub(super) fn normalizes_selected(goal: &Proposition, premises: &[Proposition]) 
     }
     let selected = |required: &[Proposition]| matches_selected_guards(premises, required);
     if signed_quotient_bridge_requirement(goal).is_some_and(|guard| selected(&[guard]))
+        || (matches!(premises, [wide] if shifted_one_widened_count_bound(goal).as_ref() == Some(wide)))
         || (matches!(premises.len(), 1 | 2)
             && shifted_one_bounds(goal, premises.len() == 2)
                 .is_some_and(|bounds| selected(&bounds)))
@@ -3210,6 +3211,39 @@ fn with_shifted_one_count<R>(
 pub(crate) fn shifted_one_bounds(goal: &Proposition, signed: bool) -> Option<Vec<Proposition>> {
     with_shifted_one_count(goal, |format, count| {
         shifted_one_count_bounds(format, count, signed)
+    })
+}
+
+/// A low-word count is in range when its original unsigned word is below the
+/// shift width. This is an alternative to citing a bound on the cast result.
+pub(crate) fn shifted_one_widened_count_bound(goal: &Proposition) -> Option<Proposition> {
+    use crate::kernel::MachineCastSpelling;
+    use crate::kernel::MachineOperandView as View;
+    use crate::kernel::machine_integer::{
+        comparison::condition_for_operand_views, range::constant_word,
+    };
+    with_shifted_one_count(goal, |format, count| {
+        if format != MachineIntegerType::UInt32 {
+            return None;
+        }
+        let (
+            MachineCastSpelling::UInt32From64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::UInt32,
+            source,
+        ) = count.cast()?
+        else {
+            return None;
+        };
+        let width = constant_word(MachineIntegerType::UInt64, &format.format().bits().into())?;
+        Some(Proposition::condition_is(
+            condition_for_operand_views(
+                MachineIntegerType::UInt64,
+                CompareRelation::LessThan,
+                [source, View::Old(&width)],
+            ),
+            true,
+        ))
     })
 }
 
