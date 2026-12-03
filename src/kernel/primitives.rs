@@ -15757,6 +15757,10 @@ pub struct FunctionContractRefinementContext {
     /// execution-relative: the refinement obligations continue from it
     /// rather than restarting the counter over arguments already issued.
     pub(super) next_kernel_variable: u64,
+    /// The entry both sides are judged at: one starting point, so a read of
+    /// the entry on the contract side and on the implementation side is the
+    /// same read.
+    pub(super) start: ProgramPoint,
 }
 
 /// Kernel-generated sufficient logical obligations for one contract relation.

@@ -407,6 +407,7 @@ pub(in crate::kernel) fn contract_refinement_context_for_interface(
         argument_values,
         result_variable,
         next_kernel_variable: budget.next_kernel_variable(),
+        start: crate::kernel::ProgramPoint::starting_at(&crate::kernel::SymbolicMemory::new()),
     })
 }
 
@@ -414,7 +415,7 @@ pub(in crate::kernel) fn function_contract_refinement_entry_state(
     context: &FunctionContractRefinementContext,
 ) -> ExecutionState {
     let mut state = with_contract_interface_argument_views(
-        &ExecutionState::new().with_population_creation_tracking(),
+        &ExecutionState::at_point(&context.start).with_population_creation_tracking(),
         &context.contract.interface,
         &context.argument_values,
     );
@@ -444,7 +445,7 @@ pub(super) fn function_contract_refinement_implementation_state(
     context: &FunctionContractRefinementContext,
 ) -> ExecutionState {
     let mut state = with_contract_interface_argument_views(
-        &ExecutionState::new().with_population_creation_tracking(),
+        &ExecutionState::at_point(&context.start).with_population_creation_tracking(),
         &context.function_interface,
         &context.argument_values,
     );
