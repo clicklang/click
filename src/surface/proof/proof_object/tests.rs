@@ -112,6 +112,42 @@ fn recorded_bool_names_keep_the_written_declaration_without_a_native_word() {
     }
 }
 
+#[test]
+fn recorded_algebraic_call_result_names_only_the_retained_variable() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, TypeParameterName,
+        VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let parameter = TypeParameterName::intern("DiagnosticCallParameter");
+    let ty = parameter.algebraic_type();
+    let variable = Variable(985_221);
+    let named = KernelTerm::variable(KernelType::Algebraic(ty.clone()), variable);
+    let state = ExecutionState::new();
+    let address = crate::kernel::Address::symbolic(Variable(985_222));
+    let read =
+        crate::kernel::StoredMachineTerm::read_at(&state, &address, MachineIntegerType::Int32);
+    let read_root = read.root().unwrap();
+    let call = KernelTerm::algebraic_call(
+        ty,
+        "diagnostic_result".to_owned(),
+        vec![(read_root.clone(), None)],
+    );
+    let exports = KernelTermExport::algebraic_export_count();
+    for (operand, expected) in [(&named, Some(variable)), (&call, None)] {
+        let wrapped = KernelTerm::program_parameter(operand.clone());
+        for root in [operand, &wrapped] {
+            let value = ExecutionValue::Shared(root.clone());
+            assert_eq!(diagnostic_result_variable(&value), expected);
+            assert!(DiagnosticSourceValue::of(&value).is_none());
+            assert!(!root.has_cached_native_argument());
+        }
+    }
+    assert!(!read_root.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+}
+
 // These tests measure local proof updates rather than fixture setup.
 // A 64-fold fact increase still rejects linear copies through the existing
 // allocation ceilings or exact index-sharing assertions.
