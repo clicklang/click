@@ -5873,6 +5873,15 @@ pub(super) fn finish_ordered_proof<'a>(
                                         .step_error(message));
                                 }
 
+                                // Every outcome here has already reached function.exit.
+                                // Leave its goals alone and emit zero steps for this occurrence.
+                                if matches!(
+                                    tactic,
+                                    ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT)
+                                ) {
+                                    continue;
+                                }
+
                                 // A predicate unfold and a theorem application
                                 // read the returned value.
                                 let return_operation = match tactic {
