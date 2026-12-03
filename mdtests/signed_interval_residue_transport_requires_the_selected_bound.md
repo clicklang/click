@@ -1,7 +1,7 @@
 # Residue transport needs the selected upper bound
 
 The omitted upper bound makes the claim true in the full context, but a
-restricted solve must not borrow it to establish the translated residue.
+deduce must not borrow it to establish the translated residue.
 
 ```click
 theorem omitted(x: int32) {

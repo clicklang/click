@@ -736,7 +736,7 @@ fn parses_and_classifies_simple_and_smart_tactics() {
         TacticClass::Smart(SmartSite::Engine(SmartTacticKind::Solve))
     ));
     assert!(matches!(
-        ProofTactic::SolveUsing(ProofSolveUsing {
+        ProofTactic::Deduce(ProofDeduce {
             premises: Vec::new(),
         })
         .class(),

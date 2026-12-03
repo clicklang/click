@@ -6065,7 +6065,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let Ok(scope) = search_input.driver().open_have(equality) else {
                         continue;
                     };
-                    if let Some(closed) = scope.driver().try_restricted_solve_closure(&spelled)
+                    if let Some(closed) = scope.driver().try_deduce(&spelled)
                         && let Ok(joined) = closed.join()
                         && let Ok(closed) = joined.driver().apply_step(ProofStep::Known)
                     {
@@ -6373,7 +6373,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_goal_conditional_closure");
         // Select guards by exact indexed lookup from the written expression.
         // After ordinary arm rewrites, ambient solve can select the arithmetic
-        // bounds of the newly exposed operands. Restricted solve instead keeps
+        // bounds of the newly exposed operands. `deduce` keeps
         // its original explicit source list throughout the same rewrite prefix.
         if let Some(SyntaxProposition::Comparison { left, right, .. }) = search_input
             .surface_goal()
@@ -12121,7 +12121,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 ];
                 let spelled = spell_signed_goal(goal, &pairs)?;
                 let scope = joined.driver().open_have(spelled).ok()?;
-                let Some(body) = scope.driver().try_restricted_solve_closure(&listed) else {
+                let Some(body) = scope.driver().try_deduce(&listed) else {
                     continue;
                 };
                 let Ok(applied) = body.join() else {
@@ -13464,21 +13464,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// This query cannot add facts or close the goal: it returns only the
     /// descendant obtained by checking the typed atomic decision through the
     /// ordinary Proof transitions.
-    pub(in crate::surface::proof) fn try_restricted_solve_closure(
+    pub(in crate::surface::proof) fn try_deduce(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("try_restricted_solve_closure");
+        crate::kernel::search::record_discovery("try_deduce");
         if crate::surface::proof::implicit_solve_scope::checked_only() {
             crate::instrumentation::replay_forbids_discovery("deduce");
             return None;
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_restricted_solve_closure_before_arithmetic(
-                search_input,
-                surfaces,
-            )
+            crate::kernel::search::ProofSearch::try_deduce_before_arithmetic(search_input, surfaces)
         {
             return Some(closed);
         }
@@ -14005,11 +14002,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         right: base.clone(),
                     };
                     let scope = current.driver().open_have(equality.clone()).ok()?;
-                    current = scope
-                        .driver()
-                        .try_restricted_solve_closure(surfaces)?
-                        .join()
-                        .ok()?;
+                    current = scope.driver().try_deduce(surfaces)?.join().ok()?;
                     Some(equality)
                 } else {
                     None
@@ -14022,11 +14015,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         right: observe(right),
                     };
                     let scope = current.driver().open_have(bound.clone()).ok()?;
-                    current = scope
-                        .driver()
-                        .try_restricted_solve_closure(surfaces)?
-                        .join()
-                        .ok()?;
+                    current = scope.driver().try_deduce(surfaces)?.join().ok()?;
                     bounds.push(bound);
                 }
                 let mut scope = current.driver().open_have(containment.clone()).ok()?;
@@ -14069,12 +14058,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         None
     }
 
-    pub(in crate::surface::proof) fn try_restricted_solve_closure_before_arithmetic(
+    pub(in crate::surface::proof) fn try_deduce_before_arithmetic(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("try_restricted_solve_closure_before_arithmetic");
+        crate::kernel::search::record_discovery("try_deduce_before_arithmetic");
         if let Ok(Some(closed)) = Self::try_pointer_translation_using(search_input, surfaces) {
             return Some(closed);
         }
@@ -14114,11 +14103,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let split = (|| {
                 let (proof, split, ids) = search_input.split_focused_both().ok()?;
                 let marker = proof.conjunction_checkpoint(ids).ok()?;
-                let left = crate::kernel::search::ProofSearch::try_restricted_solve_closure(
+                let left = crate::kernel::search::ProofSearch::try_deduce(
                     &(proof.focus_branch(ids[0]).ok()?),
                     surfaces,
                 )?;
-                let right = crate::kernel::search::ProofSearch::try_restricted_solve_closure(
+                let right = crate::kernel::search::ProofSearch::try_deduce(
                     &(left.focus_branch(ids[1]).ok()?),
                     surfaces,
                 )?;
@@ -14137,11 +14126,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let mut proof = search_input.clone();
             for conjunct in [left, right] {
                 let scope = proof.driver().open_have(conjunct.as_ref().clone()).ok()?;
-                proof = (scope)
-                    .driver()
-                    .try_restricted_solve_closure(surfaces)?
-                    .join()
-                    .ok()?;
+                proof = (scope).driver().try_deduce(surfaces)?.join().ok()?;
             }
             return proof
                 .driver()
@@ -14159,7 +14144,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut proof = search_input.clone();
         for surface in surfaces {
             let kernel = proof
-                .lower_surface_proposition(surface, "restricted solve premise")
+                .lower_surface_proposition(surface, "deduce premise")
                 .ok()?;
             proof = proof.materialize_selected_resource_separation(&kernel)?;
             if !proof.facts().contains_top_level(&kernel)
@@ -14187,7 +14172,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .iter()
             .map(|surface| {
                 let kernel = proof
-                    .lower_surface_proposition(surface, "restricted solve premise")
+                    .lower_surface_proposition(surface, "deduce premise")
                     .ok()?;
                 // A listed premise that lowers to a context-free truth needs
                 // no ambient fact authority. Retaining it lets the restricted
@@ -14658,7 +14643,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .iter()
                 .map(|(_, p)| p.clone())
                 .collect::<Vec<_>>();
-            let closed = scope.driver().try_restricted_solve_closure(&selected)?;
+            let closed = scope.driver().try_deduce(&selected)?;
             return closed
                 .join()
                 .ok()?
@@ -14984,7 +14969,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Some(surface_goal) = base.surface_goal() else {
                 let spelled = spell_signed_goal(goal, &pairs)?;
                 let scope = base.driver().open_have(spelled).ok()?;
-                let closed = scope.driver().try_restricted_solve_closure(listed)?;
+                let closed = scope.driver().try_deduce(listed)?;
                 return closed
                     .join()
                     .ok()?

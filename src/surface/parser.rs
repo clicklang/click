@@ -12522,7 +12522,7 @@ impl Parser {
                     self.position += 1;
                 }
                 self.expect(Token::RParen)?;
-                ProofTactic::SolveUsing(ProofSolveUsing { premises })
+                ProofTactic::Deduce(ProofDeduce { premises })
             }
             "close" => {
                 let start = self.position - 1;
@@ -20352,7 +20352,7 @@ mod tactic_classification_tests {
     ];
 
     #[test]
-    fn rejects_retired_close_using_forms() {
+    fn rejects_retired_premise_blocks() {
         assert!(parse("theorem f() { ensures true by { close() using {}; } }").is_err());
         assert!(parse("theorem f() { ensures true by { close() using bounds {}; } }").is_err());
     }

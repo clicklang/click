@@ -1,9 +1,8 @@
-# explicit scripts step to exit before solve, and solve can restrict its premises
+# Stepping to exit before `close()` or `deduce`
 
-This checks the two script shapes from the proof-scripts concept page: a
-whole-function proof that steps to function exit with
-`step_until(function.exit)` before `close()`, which runs no C, and a
-`close()` whose search is restricted to the facts listed in `using`.
+Both proofs use `step_until(function.exit)` to reach the return. The first
+closes its goal with `close()`. The second uses `deduce` to prove the
+postcondition from its two cited bounds and the returned value.
 
 ```c filename=identity_value.c
 int32 identity_value(int32 x) {

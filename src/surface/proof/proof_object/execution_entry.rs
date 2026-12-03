@@ -306,7 +306,7 @@ impl<'a> Proof<'a> {
                                         &tactic,
                                         PostExecutionTactic::Solve
                                             | PostExecutionTactic::ImplicitSolve
-                                            | PostExecutionTactic::SolveUsing(_)
+                                            | PostExecutionTactic::Deduce(_)
                                             | PostExecutionTactic::Have(_)
                                             | PostExecutionTactic::ReturnJoin { .. }
                                     ),
@@ -368,7 +368,7 @@ impl<'a> Proof<'a> {
                         &tactic,
                         PostExecutionTactic::Solve
                             | PostExecutionTactic::ImplicitSolve
-                            | PostExecutionTactic::SolveUsing(_)
+                            | PostExecutionTactic::Deduce(_)
                             | PostExecutionTactic::Have(_)
                             | PostExecutionTactic::ReturnJoin { .. }
                     ),

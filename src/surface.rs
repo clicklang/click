@@ -6723,7 +6723,7 @@ pub enum ProofTactic {
     /// The driver schedules ordinary `solve` for every remaining claim.
     /// This has no written spelling; explicit `close()` selects one goal.
     ImplicitSolve,
-    SolveUsing(ProofSolveUsing),
+    Deduce(ProofDeduce),
 
     /// Dev-only proof hole. Closes the enclosing proof unit without checking
     /// anything. Parses only while `verification::with_allow_sorry` is active
@@ -7272,7 +7272,7 @@ impl ProofTactic {
             Self::SmartExecute | Self::ExecuteUntil(_) => {
                 TacticClass::smart(SmartTacticKind::Execute)
             }
-            Self::Close | Self::Solve | Self::SolveUsing(_) => {
+            Self::Close | Self::Solve | Self::Deduce(_) => {
                 TacticClass::smart(SmartTacticKind::Solve)
             }
             Self::ImplicitSolve => TacticClass::Smart(SmartSite::Implicit),
@@ -7671,7 +7671,7 @@ pub struct ProofCallOutcomes {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProofSolveUsing {
+pub struct ProofDeduce {
     premises: Vec<SyntaxProposition>,
 }
 
