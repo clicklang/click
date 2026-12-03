@@ -210,3 +210,46 @@ fn aggregate_copy_builds_one_borrow_obligation_without_visiting_aliases_or_borro
         );
     }
 }
+
+#[test]
+fn aggregate_copy_refuses_scalar_matches_without_assembling_the_arms() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
+
+    let _session = VerificationSession::enter();
+    let (state, pointer, layout) = fixture(2);
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: BindingNames::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_024)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let scalar = ProgramExpression::value(ExecutionValue::Shared(matched));
+    let machine_exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    for (target, source) in [(&pointer, &scalar), (&scalar, &pointer)] {
+        let paths = execute_program_aggregate_copy_paths(
+            &state,
+            &state.program_point(),
+            target,
+            source,
+            &layout,
+            AggregateCopyDestination::Assignment,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::for_new_execution(),
+        )
+        .unwrap();
+        assert!(paths.is_empty());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
