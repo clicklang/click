@@ -1491,7 +1491,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         .iter()
                         .any(|arm| script_finish_position(&arm.tactics).is_some());
                     let joining = (fixed_state_frontier
-                        || pure_source && (source.ensuring.is_none() || finishes))
+                        || pure_source
+                            && index + 1 < tactics.len()
+                            && (source.ensuring.is_none() || finishes))
                         && common.is_none();
                     if joining {
                         let interface = source
@@ -1521,7 +1523,8 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         continue;
                     }
                     let assertions = source.ensuring.as_deref().or_else(|| {
-                        (common.is_none()
+                        (index + 1 < tactics.len()
+                            && common.is_none()
                             && !proof.uses_structural_induction()
                             && source
                                 .arms
