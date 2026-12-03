@@ -3645,6 +3645,28 @@ fn struct_loadable_spans_relower_without_widening_over_padding() {
     let value = ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer);
     let state = ExecutionState::new().with_local("p", value.clone());
     let arguments = [ProgramExpression::value(value)];
+    let cell = Address::symbolic(Variable(982882));
+    let point = state.program_point().for_exact_read();
+    let read = crate::kernel::KernelMemoryRead::at(point.clone(), &cell)
+        .scalar_operand(MachineIntegerType::Int32, crate::kernel::LoadKind::Int32);
+    let index = MachineOperandView::Shared(&read).retain(MachineIntegerType::Int32);
+    let displaced = pointer.offset_by_shared_elements(index, 1);
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    assert!(
+        synthesize_struct_loadable_segment(
+            &displaced,
+            (&OldMachineTerm::constant(4)).into(),
+            ParameterBinding::new(function.parameters(), &arguments),
+            &state,
+        )
+        .is_none()
+    );
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    assert!(!read.has_cached_machine_leaf());
+    assert!(!read.has_cached_native_argument());
     let plain = synthesize_struct_loadable_segment(
         &pointer.offset_by_bytes(4),
         MachineOperandView::Old(&OldMachineTerm::constant(4)),
