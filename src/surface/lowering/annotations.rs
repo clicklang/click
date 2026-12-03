@@ -6873,6 +6873,20 @@ impl AnnotationLowerer<'_> {
         environment: &SpecElaborationContext,
     ) -> Result<SpecExpression, String> {
         let pointer = self.lower_contract_expression_to_spec(base, environment)?;
+        self.program_point_field_read(pointer, lowered, offset_bytes, environment)
+    }
+
+    /// The field at `offset_bytes` from `pointer`, the lowered base of a
+    /// field read through a state reference or `result`, read as the front
+    /// end's `lowered` read says: an array field is its address, any other
+    /// a load of the field's cell.
+    pub(super) fn program_point_field_read(
+        &mut self,
+        pointer: SpecExpression,
+        lowered: &ProgramExpression,
+        offset_bytes: crate::kernel::LayoutOffset,
+        environment: &SpecElaborationContext,
+    ) -> Result<SpecExpression, String> {
         let pointer = if offset_bytes == crate::kernel::LayoutOffset::Bytes(0) {
             pointer
         } else {
