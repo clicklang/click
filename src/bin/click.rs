@@ -1477,7 +1477,7 @@ int32 check(struct link* node) {
             (
                 "cases_arms_that_do_not_rejoin_are_refused.md",
                 "tactic error",
-                "do not rejoin",
+                "could not prove that the next C `if` condition",
             ),
             (
                 "loop_body_proof_match_missing_arm.md",
@@ -1612,7 +1612,7 @@ int32 check(struct link* node) {
             (
                 "a_contract_that_cannot_be_applied_names_the_clause_that_refused.md",
                 "type error",
-                "cannot infer type argument T",
+                "cannot infer type arguments for function `click::rust::slice::from_raw_parts`",
             ),
             (
                 "exceptional_named_contract_rejects_throwing_implementation.md",
