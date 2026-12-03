@@ -704,24 +704,6 @@ impl<'a> Proof<'a> {
                 instance,
                 selected_children.clone(),
                 execution.presentation.refuting_exit_match_arm,
-                |rewrite, facts| {
-                    // Use the opening delta to name exposed cells. Later
-                    // body facts must not rename a cell after publication.
-                    let naming_assumptions = rewrite.naming_facts.iter().cloned().fold(
-                        self.facts().assumptions().clone(),
-                        PureFactContext::assume_proposition,
-                    );
-                    crate::surface::proof::resources::materialize_unfolded_instance_arm_cells(
-                        context.resource_environment,
-                        context.spec_definitions,
-                        context.parameter_binding(),
-                        rewrite.state.clone(),
-                        instance,
-                        facts.assumptions(),
-                        &naming_assumptions,
-                        rewrite.body_active,
-                    )
-                },
             )
         }
         .map_err(|error| {
@@ -2742,19 +2724,27 @@ impl<'a> Proof<'a> {
         }
         let mut locals = self.state().locals().clone();
         let mut fixed_state_derivations = Default::default();
-        let (before, spellings, derivations) = match &mut execution {
+        let (before, source, events, spellings, derivations) = match &mut execution {
             Some(execution) => {
                 if at_frontier {
                     execution.core.materialize_original_entry();
                 }
                 (
                     &*execution.core.state,
+                    if at_frontier {
+                        execution.core.reached_state().clone()
+                    } else {
+                        view.fixed_state.state.clone()
+                    },
+                    execution.core.checked_call_events(),
                     &mut execution.presentation.surface_propositions,
                     &mut execution.core.function_entry_derivations,
                 )
             }
             None => (
                 view.fixed_state.state,
+                view.fixed_state.state.clone(),
+                Default::default(),
                 &mut locals.surface_facts,
                 &mut fixed_state_derivations,
             ),
@@ -2766,42 +2756,27 @@ impl<'a> Proof<'a> {
             view.parameter_binding,
             before.clone(),
             self.facts().clone(),
+            &source,
+            &events,
             spellings,
             derivations,
             view.spec_definitions,
             view.claim_label,
             view.tactic_index,
         )?;
-        let observation = match &mut execution {
-            Some(execution) if at_frontier => execution.core.record_resource_observation(
-                function,
-                view.parameter_binding.arguments,
-                self.facts(),
-                &checked.observed_resource,
-                checked.successor.input(),
-                &checked.facts,
-            ),
-            Some(execution) => execution.core.project_resource(
-                function,
-                view.fixed_state.state,
-                self.facts(),
-                &checked.observed_resource,
-                checked.successor.input(),
-                &checked.facts,
-            ),
-            None => crate::kernel::proof::ExecutionProofCore::project_fixed_state_resource(
-                function,
-                view.fixed_state.state,
-                self.facts(),
-                &checked.observed_resource,
-                checked.successor.input(),
-                &checked.facts,
-                &fixed_state_derivations,
-            ),
+        let observation = checked.event;
+        if at_frontier && let Some(execution) = &mut execution {
+            execution
+                .core
+                .record_checked_resource_observation(
+                    function,
+                    view.parameter_binding.arguments,
+                    observation.clone(),
+                )
+                .map_err(|message| {
+                    self.step_error(format!("kernel rejected checked `observe`: {message}"))
+                })?;
         }
-        .map_err(|message| {
-            self.step_error(format!("kernel rejected checked `observe`: {message}"))
-        })?;
         self.publish_resource_observation(
             execution,
             locals,
@@ -2942,6 +2917,7 @@ impl<'a> Proof<'a> {
         let resource = &self.with_entry_arguments_resolved(resource, context, &execution)?;
         let checked = unfold_composite_resource_for_proof(
             context.resource_environment,
+            Some((context.function, execution.core.reached_state())),
             resource,
             source_resource,
             context.parameter_binding(),
@@ -2953,9 +2929,17 @@ impl<'a> Proof<'a> {
             context.tactic_index,
             true,
         )?;
-        execution
-            .core
-            .record_resource_rewrite(
+        let successor = if let Some(opening) = &checked.opening {
+            execution.core.record_resource_opening(
+                context.function,
+                context.arguments,
+                &before_facts,
+                opening,
+                checked.state.resources(),
+                &checked.facts,
+            )
+        } else {
+            execution.core.record_resource_rewrite(
                 context.function,
                 context.arguments,
                 &before_facts,
@@ -2963,13 +2947,14 @@ impl<'a> Proof<'a> {
                 &checked.state,
                 &checked.facts,
             )
-            .map_err(|message| {
-                self.step_error(format!(
-                    "kernel rejected checked resource `unfold`: {message}"
-                ))
-            })?;
+        }
+        .map_err(|message| {
+            self.step_error(format!(
+                "kernel rejected checked resource `unfold`: {message}"
+            ))
+        })?;
         execution.presentation.resource_unfolded = true;
-        execution.core.state = checked.state.into();
+        execution.core.state = successor.into();
         let branch = self
             .focused_branch()
             .expect("resource unfold requires an open goal")
@@ -3246,6 +3231,7 @@ impl<'a> Proof<'a> {
         let mut data = (*goal.data).clone();
         let checked = unfold_composite_resource_for_proof_with_access(
             context.resource_environment,
+            Some((context.function, &data.core.state)),
             &resource,
             source_resource,
             context.parameter_binding(),
@@ -3270,6 +3256,7 @@ impl<'a> Proof<'a> {
                     &checked.state,
                     &checked.facts,
                     &checked.published_facts,
+                    checked.opening.as_ref(),
                     false,
                 )
                 .map_err(|message| self.step_error(message))?;
@@ -3466,6 +3453,7 @@ impl<'a> Proof<'a> {
                     &state,
                     &checked.facts,
                     &[],
+                    None,
                     crate::surface::proof::execution_planning::collecting_step_requirements(),
                 )
                 .map_err(|message| self.step_error(message))?;

@@ -3834,6 +3834,42 @@ pub(in crate::surface) fn contract_segment_element_width_with_pointer_types(
         })
 }
 
+pub(in crate::surface) fn resource_cell_fields(
+    layout: &crate::languages::interface::RecordLayout,
+) -> std::sync::Arc<[(u32, ProgramType, u32)]> {
+    layout
+        .fields()
+        .values()
+        .map(|field| {
+            let ty = field.interface_type().to_kernel_type();
+            let (ty, count) = array_field_elements(ty).unwrap_or((ty, 1));
+            (field.offset_bytes(), ty, count)
+        })
+        .collect()
+}
+
+pub(in crate::surface) fn resource_cell_layout(
+    parameters: &[crate::languages::interface::ImportedParameter],
+    segment: &ContractSegment,
+    plain_body: bool,
+) -> crate::kernel::ResourceCellLayout {
+    let fields = object_segment_layout(parameters, segment)
+        .filter(|record| record.symbolic_layout().is_none())
+        .map(resource_cell_fields);
+    crate::kernel::ResourceCellLayout {
+        element_type: contract_segment_element_type(parameters, segment),
+        field_count: declared_segment_observation_count(segment),
+        fields,
+        plain_integer: plain_body
+            && matches!(
+                segment.base,
+                ProgramExpression::Variable(_) | ProgramExpression::Value(_)
+            )
+            && contract_expression_element_type(parameters, &segment.base)
+                == Some(ProgramType::Int32),
+    }
+}
+
 pub(in crate::surface) fn declared_segment_observation_count(
     segment: &ContractSegment,
 ) -> Option<u32> {

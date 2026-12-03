@@ -1971,7 +1971,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     resource: &ResourceSpec,
     s: &S,
 ) -> ResourceSpec {
-    let substituted = ResourceSpec::new(
+    let mut substituted = ResourceSpec::new(
         walk_resource_term(resource.term(), s),
         resource.access(),
         match resource.quantity() {
@@ -1985,6 +1985,7 @@ fn walk_resource_spec<S: VariableSubstitution + ?Sized>(
     )
     .expect("pointer substitution preserves resource validity")
     .with_resource_arguments(resource.resource_arguments().to_vec());
+    substituted.cell_layout = resource.cell_layout.clone();
     match resource.mutex_authority_binding() {
         Some((identity, binder)) => substituted
             .with_mutex_authority_binding(identity, binder.to_string())

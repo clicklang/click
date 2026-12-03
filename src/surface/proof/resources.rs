@@ -118,6 +118,7 @@ impl ResourcePureFacts for ProofResourcePureFacts {
 }
 
 pub(super) struct UnfoldedCompositeResource {
+    pub(super) opening: Option<crate::kernel::proof::PreparedResourceOpening>,
     pub(super) state: ExecutionState,
     pub(super) selected: ResourceFact,
     pub(super) body_was_already_exposed: bool,
@@ -989,73 +990,6 @@ fn common_possible_instance_arm(
     Some(common)
 }
 
-/// Names the cells an `unfold` of an instance has just exposed.
-///
-/// Naming is atomic across producers (`docs/internals/canonicalization.md`).
-/// Contract lowering already materializes the cells of the arm a section
-/// selects for a held instance, so the fact it states about a cell and the
-/// C's own read of that cell are one load variable. An unfold exposes the same
-/// cells one layer deeper and must name them the same way. Without this, the
-/// unfolded child's facts keep the unfold-time epoch while a later C read of
-/// the same cell walks its own epoch, and the two differ as soon as a store
-/// the assumption-free version walk cannot cross lies between them — a write to
-/// a *separate* object, whose separation is a resource fact and not a DAG
-/// edge. That is exactly the gap between `*new = *victim` and the refold after
-/// `rb_set_parent(victim->rb_left, new)`.
-///
-/// This is the same projection contract lowering runs, so the cell layout and
-/// element types are the ones already chosen there rather than a second
-/// convention. It is bounded by the arm body: one cell per element of each
-/// constant-bounded range the arm owns, no search, and cells the state
-/// already holds are left alone.
-#[allow(clippy::too_many_arguments)]
-pub(in crate::surface) fn materialize_unfolded_instance_arm_cells(
-    resource_environment: &ResourceEnvironment,
-    spec_definitions: SpecDefinitions<'_>,
-    parameter_binding: ParameterBinding<'_>,
-    state: ExecutionState,
-    instance: &ResourceInstance,
-    assumptions: &PureFactContext,
-    naming_assumptions: &PureFactContext,
-    checked_active_body: bool,
-) -> ExecutionState {
-    if !checked_active_body {
-        return state;
-    }
-    // An unfold consumes the instance and exposes its body, so an unmatched
-    // body is the one it exposes. Its cells are named here exactly as a
-    // selected arm's are; otherwise a C read of a cell the body owns, after
-    // any later write, mints a second load identity for it.
-    let selected = selected_resource_instance_arm(
-        resource_environment,
-        spec_definitions.functions,
-        instance,
-        assumptions,
-    )
-    .or_else(|| {
-        let definition = resource_environment.get(instance.name())?;
-        let body = definition.composite_body()?;
-        body.matched
-            .is_none()
-            .then(|| unmatched_instance_body(definition, body, instance, checked_active_body))?
-    });
-    let Some(selected) = selected else {
-        return state;
-    };
-    // Select the arm from the facts the rewrite published, but choose its
-    // pointer spellings from the exact opening context used by the kernel.
-    // Facts introduced later must not rename an already published scalar load.
-    project_selected_instance_arm_cells(
-        &selected,
-        instance,
-        parameter_binding,
-        state,
-        naming_assumptions,
-        false,
-        None,
-    )
-}
-
 /// How the entry projection gives read authority for the memory an owned
 /// resource owns directly. Holding a resource, viewed or owned, lets C read
 /// that memory; a write still needs `unfold`.
@@ -1103,7 +1037,7 @@ pub(super) fn project_initial_composite_resource_cores(
                 // a store to a separately owned object is the same load the
                 // body spoke about at entry, and an `unfold` after that
                 // store finds the name it was folded at
-                // (`materialize_unfolded_instance_arm_cells`). Holding the
+                // by the kernel rewrite. Holding the
                 // instance lets C read them, by views attached to it.
                 if resource.is_own()
                     && let Some(selected) =
@@ -1493,26 +1427,10 @@ fn project_folded_resource_observable_facts_with_store(
     Ok(())
 }
 
-pub(super) enum ResourceObservationSuccessor {
-    NamedCells(SymbolicMemory),
-    Legacy(Box<ExecutionState>),
-}
-
-impl ResourceObservationSuccessor {
-    pub(super) fn input(&self) -> crate::kernel::proof::ResourceObservationInput<'_> {
-        use crate::kernel::proof::ResourceObservationInput;
-        match self {
-            Self::NamedCells(memory) => ResourceObservationInput::NamedCells(memory),
-            Self::Legacy(state) => ResourceObservationInput::Legacy(state),
-        }
-    }
-}
-
 pub(super) struct CheckedResourceObservation {
-    pub(super) successor: ResourceObservationSuccessor,
     pub(super) facts: PureFactStore,
     pub(super) added_facts: Vec<Proposition>,
-    pub(super) observed_resource: ResourceFact,
+    pub(super) event: crate::kernel::proof::CheckedResourceObservation,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1523,20 +1441,33 @@ pub(super) fn observe_composite_resource_for_proof(
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
     facts: PureFactStore,
+    observation_source: &ExecutionState,
+    call_events: &crate::kernel::proof::CheckedCallEvents,
     surface_propositions: &mut SurfacePropositionMap,
     count_derivations: &mut PersistentOrderedSet<Theorem>,
     spec_definitions: SpecDefinitions<'_>,
     claim_label: &str,
     tactic_index: usize,
 ) -> Result<CheckedResourceObservation, ClickError> {
+    let before_facts = facts.clone();
     let mut facts = ProofResourcePureFacts::new(facts);
-    let (successor, observed_resource) = observe_composite_resource_with_facts(
+    let prepared = observe_composite_resource_with_facts(
         function,
         resource_environment,
         resource,
         parameter_binding,
         state,
         &mut facts,
+        |observed| {
+            crate::kernel::proof::CheckedResourceObservation::prepare(
+                function,
+                observation_source,
+                &before_facts,
+                observed,
+                call_events,
+            )
+            .map_err(ClickError::new)
+        },
         surface_propositions,
         count_derivations,
         spec_definitions,
@@ -1544,10 +1475,11 @@ pub(super) fn observe_composite_resource_for_proof(
         tactic_index,
     )?;
     Ok(CheckedResourceObservation {
-        successor,
+        event: prepared
+            .finish(&facts.facts, count_derivations)
+            .map_err(ClickError::new)?,
         facts: facts.facts,
         added_facts: facts.added,
-        observed_resource,
     })
 }
 
@@ -1559,12 +1491,15 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
     parameter_binding: ParameterBinding<'_>,
     state: ExecutionState,
     available_pure_facts: &mut F,
+    prepare: impl FnOnce(
+        &ResourceFact,
+    ) -> Result<crate::kernel::proof::PreparedResourceObservation, ClickError>,
     surface_propositions: &mut SurfacePropositionMap,
     count_derivations: &mut PersistentOrderedSet<Theorem>,
     spec_definitions: SpecDefinitions<'_>,
     claim_label: &str,
     tactic_index: usize,
-) -> Result<(ResourceObservationSuccessor, ResourceFact), ClickError> {
+) -> Result<crate::kernel::proof::PreparedResourceObservation, ClickError> {
     let requested_resource = lower_resource_clause_at_state(resource, parameter_binding, &state)?;
     let assumptions = available_pure_facts.assumptions().clone();
     let viewed_resource = ResourceFact::View(requested_resource.resource().clone());
@@ -1752,13 +1687,11 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 .record_lowering(&count_nonnegative_witness, &count_nonnegative_kernel)?;
         }
     }
+    let prepared = prepare(&abstract_resource)?;
     if counts_population {
         // A population observation names checked count/quantity facts only.
         // Member bodies remain folded, with their custody and memory unchanged.
-        return Ok((
-            ResourceObservationSuccessor::Legacy(Box::new(state)),
-            abstract_resource,
-        ));
+        return Ok(prepared);
     }
     let underlying_resource = match resource {
         ResourceClause::Quantified { resource, .. } => resource.as_ref(),
@@ -1771,10 +1704,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             ..
         }
     ) {
-        return Ok((
-            ResourceObservationSuccessor::Legacy(Box::new(state)),
-            abstract_resource,
-        ));
+        return Ok(prepared);
     }
     if explicit_quantity {
         let quantity = abstract_resource
@@ -1789,10 +1719,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             // The count lower bound remains valid for zero or an undecided
             // nonnegative quantity. The population body, however, grants
             // authority only when the held quantity is proved positive.
-            return Ok((
-                ResourceObservationSuccessor::NamedCells(state.memory().clone()),
-                abstract_resource,
-            ));
+            return Ok(prepared);
         }
     }
     let definition = composite_resource_law_definition(
@@ -1839,7 +1766,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
                 ))
             })?
     };
-    let (memory, contained_resources, body_projected) = apply_composite_observation_law_with_facts(
+    let (_, contained_resources, body_projected) = apply_composite_observation_law_with_facts(
         resource_environment,
         definition,
         resource_arguments,
@@ -1849,7 +1776,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
         FixedStateResult::Native(&ProgramValue::Int32(OldMachineTerm::constant(0))),
         available_pure_facts,
         spec_definitions,
-        CompositeObservation::Explicit(&surface_substitutions),
+        CompositeObservation::Explicit(&surface_substitutions, &prepared),
         Some(function.composite_resource_definitions()),
     )
     .map_err(|message| {
@@ -1858,9 +1785,8 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             describe_resource_clause(resource)
         ))
     })?;
-    let fact_state = observation_pre_state
-        .clone()
-        .with_materialized_memory_at_current_point(memory.clone());
+    let mut fact_state = observation_pre_state.clone();
+    fact_state.keep_memory_of(prepared.state());
     let instantiated = if body_projected {
         Some(crate::kernel::instantiate_composite_resource_facts_at(
             &abstract_resource,
@@ -1948,10 +1874,7 @@ fn observe_composite_resource_with_facts<F: ResourcePureFacts>(
             }
         }
     }
-    Ok((
-        ResourceObservationSuccessor::NamedCells(memory),
-        abstract_resource,
-    ))
+    Ok(prepared)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2386,7 +2309,10 @@ fn composite_resource_body_is_active_with_assumptions(
 }
 
 enum CompositeObservation<'a> {
-    Explicit(&'a BTreeMap<String, SyntaxTerm>),
+    Explicit(
+        &'a BTreeMap<String, SyntaxTerm>,
+        &'a crate::kernel::proof::PreparedResourceObservation,
+    ),
     Implicit,
 }
 
@@ -2438,7 +2364,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
         spec_definitions,
     )?
     else {
-        if let CompositeObservation::Explicit(substitutions) = observation {
+        if let CompositeObservation::Explicit(substitutions, _) = observation {
             let guard = composite_body
                 .condition()
                 .expect("only a guarded body can be undecided");
@@ -2453,18 +2379,40 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
     if !body_active {
         return Ok((state.memory().clone(), ResourceContext::new(), false));
     }
-    let (memory, contained_resources) = instantiate_composite_resource_body_resources(
-        definition.name(),
-        composite_body,
-        &substitutions,
-        parameter_binding,
-        state,
-        &available_pure_facts
-            .assumptions()
-            .clone()
-            .assume_entry_clause_spans()
-            .assume_held_resource_domains(),
-    )?;
+    let (mut fact_state, contained_resources) = match observation {
+        CompositeObservation::Explicit(_, prepared) => {
+            let mut named = state.clone();
+            named.keep_memory_of(prepared.state());
+            (
+                named,
+                prepared
+                    .children()
+                    .ok_or("ordinary observation requires a composite body")?
+                    .clone(),
+            )
+        }
+        CompositeObservation::Implicit => {
+            let (memory, contained_resources) = instantiate_composite_resource_body_resources(
+                definition.name(),
+                composite_body,
+                &substitutions,
+                parameter_binding,
+                state,
+                &available_pure_facts
+                    .assumptions()
+                    .clone()
+                    .assume_entry_clause_spans()
+                    .assume_held_resource_domains(),
+            )?;
+            (
+                state
+                    .clone()
+                    .with_materialized_memory_at_current_point(memory),
+                contained_resources,
+            )
+        }
+    };
+    let memory = fact_state.memory().clone();
     let owned_body_resources = contained_resources
         .facts()
         .iter()
@@ -2483,9 +2431,6 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
         // not re-project its invariant at a newer memory/count state.
         return Ok((memory, ResourceContext::new(), false));
     }
-    let mut fact_state = state
-        .clone()
-        .with_materialized_memory_at_current_point(memory.clone());
     if contained_resources
         .facts()
         .iter()
@@ -2825,7 +2770,7 @@ fn materialize_composite_resource_memory(
             &contained,
             &lowered,
             parameter_binding.parameters,
-            names_plain_scalar_body_at_entry(composite_body),
+            composite_body.names_plain_scalar_body_at_entry(),
         );
         state = state.with_materialized_memory_at_current_point(memory);
     }
@@ -2886,7 +2831,7 @@ pub(in crate::surface) fn instantiate_composite_resource_body_resources(
             &contained,
             &lowered,
             parameter_binding.parameters,
-            names_plain_scalar_body_at_entry(composite_body),
+            composite_body.names_plain_scalar_body_at_entry(),
         );
         // This composite-body instantiation path has no fact assumptions yet.
         // Projection/packing paths check composition once assumptions are
@@ -2976,6 +2921,7 @@ fn resource_value_substitutions_with_witnesses(
 }
 
 pub(super) struct CheckedResourceUnfold {
+    pub(super) opening: Option<crate::kernel::proof::PreparedResourceOpening>,
     /// Facts this unfold publishes, including facts already known locally.
     pub(super) published_facts: Vec<Proposition>,
     pub(super) state: ExecutionState,
@@ -2988,6 +2934,7 @@ pub(super) struct CheckedResourceUnfold {
 #[allow(clippy::too_many_arguments)]
 pub(super) fn unfold_composite_resource_for_proof(
     resource_environment: &ResourceEnvironment,
+    kernel_source: Option<(&ProgramFunction, &ExecutionState)>,
     resource: &ResourceClause,
     source_resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
@@ -3001,6 +2948,7 @@ pub(super) fn unfold_composite_resource_for_proof(
 ) -> Result<CheckedResourceUnfold, ClickError> {
     unfold_composite_resource_for_proof_with_access(
         resource_environment,
+        kernel_source,
         resource,
         source_resource,
         parameter_binding,
@@ -3018,6 +2966,7 @@ pub(super) fn unfold_composite_resource_for_proof(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn open_composite_resource_for_proof(
     resource_environment: &ResourceEnvironment,
+    kernel_source: Option<(&ProgramFunction, &ExecutionState)>,
     resource: &ResourceClause,
     source_resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
@@ -3030,6 +2979,7 @@ pub(super) fn open_composite_resource_for_proof(
 ) -> Result<CheckedResourceUnfold, ClickError> {
     unfold_composite_resource_for_proof_with_access(
         resource_environment,
+        kernel_source,
         resource,
         source_resource,
         parameter_binding,
@@ -3047,6 +2997,7 @@ pub(super) fn open_composite_resource_for_proof(
 #[allow(clippy::too_many_arguments)]
 pub(super) fn unfold_composite_resource_for_proof_with_access(
     resource_environment: &ResourceEnvironment,
+    kernel_source: Option<(&ProgramFunction, &ExecutionState)>,
     resource: &ResourceClause,
     source_resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
@@ -3062,6 +3013,7 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
     let mut facts = ProofResourcePureFacts::new(facts);
     let unfolded = unfold_composite_resource_with_facts(
         resource_environment,
+        kernel_source,
         resource,
         source_resource,
         parameter_binding,
@@ -3077,6 +3029,7 @@ pub(super) fn unfold_composite_resource_for_proof_with_access(
     Ok(CheckedResourceUnfold {
         published_facts: facts.published,
         state: unfolded.state,
+        opening: unfolded.opening,
         facts: facts.facts,
         added_facts: facts.added,
         selected: unfolded.selected,
@@ -3181,6 +3134,7 @@ pub(super) fn with_unfold_witness_names<R>(
 
 fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     resource_environment: &ResourceEnvironment,
+    kernel_source: Option<(&ProgramFunction, &ExecutionState)>,
     resource: &ResourceClause,
     source_resource: &ResourceClause,
     parameter_binding: ParameterBinding<'_>,
@@ -3352,6 +3306,18 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // Authenticate and project it before taking apart the folded resource;
     // this projection is used only to lower its invariant, while the kernel
     // independently checks the actual body exchange.
+    let opening = if let Some((function, before)) = kernel_source {
+        crate::kernel::proof::PreparedResourceOpening::prepare(
+            function,
+            before,
+            &abstract_resource,
+            &assumptions,
+            access == ResourceBodyAccess::Open,
+        )
+        .map_err(ClickError::new)?
+    } else {
+        None
+    };
     let authority_projection = if authority_control_body {
         let definitions = crate::surface::verification::composite_resource_definitions(
             resource_environment,
@@ -3531,6 +3497,9 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     // Lower later selectors through earlier cached fields, but name every
     // exposed cell at this one rewrite's input state. Caching a read is
     // not a new program write or a new load-naming epoch.
+    if let Some(opening) = &opening {
+        state.keep_memory_of(opening.named_state());
+    }
     let naming_point = state.program_point();
     for contained_source in contained_clauses {
         let contained = instantiate_resource_clause(contained_source, &substitutions).map_err(|message| {
@@ -3556,14 +3525,14 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
         // A completed outcome has no more C loads to execute. Its proof
         // receives loadability and symbolic loads without modifying the
         // certified program memory by installing cached cells into it.
-        if materialize_memory {
+        if materialize_memory && opening.is_none() {
             let memory = materialize_composite_resource_cells_from_state(
                 state.memory().clone(),
                 &naming_point,
                 &contained,
                 &lowered,
                 parameter_binding.parameters,
-                names_plain_scalar_body_at_entry(composite_body),
+                composite_body.names_plain_scalar_body_at_entry(),
             );
             // Keep the program point and unrelated memory-backed views when
             // the proof rewrite gives cells names.
@@ -3918,6 +3887,7 @@ fn unfold_composite_resource_with_facts<F: ResourcePureFacts>(
     }
 
     Ok(UnfoldedCompositeResource {
+        opening,
         state,
         selected: abstract_resource,
         body_was_already_exposed,
@@ -5477,16 +5447,8 @@ fn instantiate_contract_segment(
     })
 }
 
-fn names_plain_scalar_body_at_entry(body: &CompositeResourceBody) -> bool {
-    body.fields.is_empty()
-        && body.facts().is_empty()
-        && body.condition().is_none()
-        && body.matched.is_none()
-        && matches!(body.contains(), [ResourceClause::OwnMemory(_)])
-}
-
 fn materialize_composite_resource_cells_from_state(
-    mut memory: SymbolicMemory,
+    memory: SymbolicMemory,
     naming_point: &crate::kernel::ProgramPoint,
     resource_clause: &ResourceClause,
     lowered: &ResourceFact,
@@ -5509,166 +5471,8 @@ fn materialize_composite_resource_cells_from_state(
     }) else {
         return memory;
     };
-    // A whole object of a symbolic layout, `[p, p + sizeof(S))`, has its
-    // fields at their `offsetof` terms: each is observed as a concrete
-    // object's is.
-    if let Some(layout) = range.symbolic_object()
-        && !range.has_holes()
-    {
-        for field in 0..layout.field_count() {
-            // An embedded record holds no one cell.
-            let Some(field_type) = layout.field_type(field) else {
-                continue;
-            };
-            let pointer = range.base().offset_by_layout(layout.field_offset(field));
-            if !matches!(memory.load(&pointer), ExpressionOutcome::Value(_)) {
-                memory = memory.materialize_cell_at(pointer, field_type, naming_point);
-            }
-        }
-        return memory;
-    }
-    // Only signed constant spans have the bounded cell-materialization rule.
-    let Some((start, end)) = range.int32_bounds() else {
-        return memory;
-    };
-    let (Some((crate::kernel::MachineIntegerType::Int32, start)), Some(end)) = (
-        start.written_literal_bits(),
-        crate::kernel::MachineOperandView::from(end).written_word32(),
-    ) else {
-        return memory;
-    };
-    let start = constant_u32(start);
-    if end < start {
-        return memory;
-    }
-
-    // Observe complete typed fields. In particular, an eight-byte pointer read
-    // cannot reuse two independently named four-byte integer observations.
-    if let Some(layout) = crate::surface::lowering::object_segment_layout(parameters, segment)
-        && start == 0
-    {
-        for field in layout.fields().values() {
-            memory = crate::surface::lowering::visit_struct_field_cells(
-                field,
-                range.base(),
-                memory,
-                |mut memory, pointer, element_type| {
-                    if !matches!(memory.load(&pointer), ExpressionOutcome::Value(_)) {
-                        // Function pointers retain their scalar function-name
-                        // carrier. Object-pointer observations use the same
-                        // selected source as the range path below.
-                        let storage_type =
-                            if matches!(element_type, ProgramType::FunctionPointer(_)) {
-                                ProgramType::Int32
-                            } else {
-                                element_type
-                            };
-                        memory = memory.materialize_cell_at(pointer, storage_type, naming_point);
-                    }
-                    memory
-                },
-            );
-        }
-        return memory;
-    }
-    let element_width = contract_segment_element_width(parameters, segment);
-    let segment_type = contract_segment_element_type(parameters, segment);
-    // A scalar field's ownership span can include alignment padding. Its retained
-    // declaration names only the actual scalar/array elements, not typed reads
-    // of every word in that wider span.
-    let (element_width, start, end) = if let Some(count) =
-        crate::surface::lowering::declared_segment_observation_count(segment)
-    {
-        let width = segment_type.byte_width();
-        let Some(first_byte) = start.checked_mul(element_width) else {
-            return memory;
-        };
-        let Some(end_byte) = end.checked_mul(element_width) else {
-            return memory;
-        };
-        if !first_byte.is_multiple_of(width) {
-            return memory;
-        }
-        let first = first_byte / width;
-        let Some(last) = first.checked_add(count) else {
-            return memory;
-        };
-        if last.checked_mul(width).is_none_or(|bytes| bytes > end_byte) {
-            return memory;
-        }
-        (width, first, last)
-    } else {
-        (element_width, start, end)
-    };
-    // Keep typed reads at their physical stride. A narrower byte/word view
-    // does not authorize overlapping whole-pointer observations.
-    let run_type = if !segment_type.is_pointer()
-        || (segment_type.is_object_pointer() && segment_type.byte_width() <= element_width)
-    {
-        segment_type
-    } else if element_width == 1 {
-        ProgramType::UInt8
-    } else {
-        ProgramType::Int32
-    };
-    let point_named = name_at_entry
-        && start == 0
-        && run_type == ProgramType::Int32
-        && element_width == ProgramType::Int32.byte_width()
-        && matches!(&segment.base,
-            ProgramExpression::Value(value) if value.program_type() == ProgramType::Int32Pointer)
-        && naming_point
-            .entry_integer_version(range.base(), crate::kernel::LoadKind::Int32)
-            .is_some();
-    if point_named && end == 1 {
-        return memory.materialize_entry_integer_cell_at(range.base().clone(), naming_point);
-    }
-    if run_type.byte_width() <= element_width {
-        let indexed_pointer_field = run_type.is_object_pointer()
-            && start == 0
-            && end == 1
-            && naming_point
-                .indexed_typed_version(range.base(), run_type)
-                .is_some();
-        let point_named_float = crate::kernel::KernelFloatType::from_program_type(run_type)
-            .is_some()
-            && naming_point.has_certified_read_view();
-        let source = if point_named_float
-            || indexed_pointer_field
-            || naming_point
-                .entry_cell_version(range.base(), run_type)
-                .is_some()
-        {
-            naming_point.clone()
-        } else {
-            // Named by the memory, as a legacy read is, and recording the
-            // point the cells are read at.
-            crate::kernel::ProgramPoint::read_at(naming_point.shared_memory(), naming_point)
-        };
-        match memory.with_named_cell_run(
-            range.base().clone(),
-            element_width,
-            run_type,
-            start,
-            end,
-            source,
-        ) {
-            Ok(seeded) => return seeded,
-            Err(unchanged) => memory = unchanged,
-        }
-    }
-    for index in start..end {
-        let pointer = offset_pointer_by_elements(
-            range.base().clone(),
-            OldMachineTerm::constant(index),
-            element_width,
-        );
-        if matches!(memory.load(&pointer), ExpressionOutcome::Value(_)) {
-            continue;
-        }
-        memory = memory.materialize_cell_at(pointer, run_type, naming_point);
-    }
-    memory
+    let layout = crate::surface::lowering::resource_cell_layout(parameters, segment, name_at_entry);
+    layout.name_range(memory, naming_point, range)
 }
 
 #[cfg(test)]
@@ -6506,6 +6310,7 @@ mod guarded_unmatched_materialization_tests {
 
         let checked = unfold_composite_resource_for_proof_with_access(
             &resources,
+            None,
             resource,
             resource,
             ParameterBinding::new(parsed.parameters(), &arguments),
@@ -6665,20 +6470,15 @@ mod guarded_unmatched_materialization_tests {
         ));
         let point = before.observation_point_id().unwrap();
         let assumptions = PureFactContext::new();
-        let rewrite = crate::kernel::rewrite_resource_instance_selecting_children(
+        let rewrite = crate::kernel::unfold_resource_instance_naming_cells(
             &before,
             &instance,
             definition,
             &definitions,
             &assumptions,
-            true,
             None,
         )
         .unwrap();
-        let naming_assumptions = rewrite
-            .naming_facts
-            .into_iter()
-            .fold(assumptions.clone(), PureFactContext::assume_proposition);
         let published = Proposition::MemoryReadDefined {
             point: Default::default(),
             at: Some(point),
@@ -6687,16 +6487,7 @@ mod guarded_unmatched_materialization_tests {
             value_type: ProgramType::Int32,
         };
         assert!(rewrite.semantic_facts.contains(&published));
-        let after = materialize_unfolded_instance_arm_cells(
-            &resources,
-            specs,
-            ParameterBinding::new(&[], &[]),
-            rewrite.state,
-            &instance,
-            &assumptions,
-            &naming_assumptions,
-            rewrite.body_active,
-        );
+        let after = rewrite.state;
         assert!(matches!(
             after.memory().load(&pointer),
             ExpressionOutcome::Value(_)
@@ -6855,11 +6646,11 @@ resource cell(p: int32*) {
         let functions = ClickFunctionEnvironment::new(&[]);
         let predicates = PredicateEnvironment::new(&[]);
         let specs = SpecDefinitions::new(&predicates, &functions);
-        let schema = crate::kernel::ResourceFieldSchema::new(vec![(
-            "number".to_string(),
-            crate::kernel::ResourceFieldType::Program(ProgramType::Int32),
-        )])
-        .unwrap();
+        let definitions =
+            crate::surface::verification::composite_resource_definitions(&resources, specs)
+                .unwrap();
+        let definition = &definitions[0];
+        let schema = definition.instance_field_schema().unwrap().clone();
         for (pointer, active) in [
             (crate::kernel::Address::null(), false),
             (
@@ -6883,26 +6674,29 @@ resource cell(p: int32*) {
                 vec![AlgebraicValue::Program(crate::kernel::int32(3))].into(),
             )
             .unwrap();
-            let before = ExecutionState::new();
-            let after = materialize_unfolded_instance_arm_cells(
-                &resources,
-                specs,
-                ParameterBinding::new(&[], &[]),
-                before.clone(),
-                &instance,
-                &PureFactContext::new(),
-                &PureFactContext::new(),
-                active,
+            let before = ExecutionState::new().with_resource_context(
+                ResourceContext::new()
+                    .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance.clone()))),
             );
+            let rewrite = crate::kernel::unfold_resource_instance_naming_cells(
+                &before,
+                &instance,
+                definition,
+                &definitions,
+                &PureFactContext::new(),
+                None,
+            );
+            if pointer == Address::symbolic(crate::kernel::Variable(88_001)) {
+                assert!(rewrite.is_err(), "undecided guard");
+                continue;
+            }
+            let rewrite = rewrite.unwrap();
+            let after = rewrite.state;
             assert_eq!(
                 matches!(after.memory().load(&pointer), ExpressionOutcome::Value(_)),
                 active
             );
-            assert_eq!(
-                after.resources().facts(),
-                before.resources().facts(),
-                "naming cells grants no ownership"
-            );
+
             if !active {
                 assert_eq!(after.memory(), before.memory());
             }

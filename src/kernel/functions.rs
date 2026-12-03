@@ -15013,15 +15013,11 @@ impl ResourceBodyClauseRecord {
 
 #[derive(Clone, Debug)]
 pub(crate) struct ResourceInstanceRewriteResult {
-    /// The body guard case checked by this rewrite. Unknown guards refuse the rewrite.
-    pub(crate) body_active: bool,
     pub(crate) state: ExecutionState,
     /// Justified consequences to admit; either rewrite may return facts the caller
     /// already holds. Ordinary fact insertion handles those duplicates.
     pub(crate) semantic_facts: Vec<Proposition>,
     pub(crate) body_clauses: Vec<ResourceBodyClauseRecord>,
-    /// The checked opening delta used to choose the body's pointer spellings.
-    pub(crate) naming_facts: Vec<Proposition>,
     /// The active body's witness values, in definition order.
     pub(crate) witness_values: Vec<ProgramValue>,
 }
@@ -15561,7 +15557,28 @@ pub(crate) fn rewrite_resource_instance_selecting_children(
 enum InstanceBodyOperation {
     Fold,
     Unfold,
+    UnfoldNamingCells,
     Observe,
+}
+
+/// Unfold at a live frontier, naming the cells later C reads can select.
+pub(crate) fn unfold_resource_instance_naming_cells(
+    state: &ExecutionState,
+    instance: &ResourceInstance,
+    definition: &CompositeResourceDefinition,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+    selected_children: Option<&[(String, InstanceId)]>,
+) -> Result<ResourceInstanceRewriteResult, ResourceRewriteRefusal> {
+    rewrite_resource_instance_selecting_children_unspelled(
+        state,
+        instance,
+        definition,
+        definitions,
+        assumptions,
+        InstanceBodyOperation::UnfoldNamingCells,
+        selected_children,
+    )
 }
 
 /// Project the readable part of the checked body of one live instance.
@@ -16027,7 +16044,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     } else {
         assumptions.clone()
     };
-    let mut body = evaluate_function_resource_context_with_normalization(
+    let (mut body, evaluated) = evaluate_function_resource_context_with_normalization(
         &evaluation,
         body_specs,
         // A resource body is rewritten against its own declared memory only;
@@ -16039,7 +16056,6 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         false,
     )
     .map_err(|_| "instance body evaluation exceeded its budget")?
-    .map(|(context, _)| context)
     .map_err(|error| {
         ResourceRewriteRefusal::OwnedMessage(format!(
             "could not evaluate instance memory body: {}",
@@ -16443,11 +16459,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     };
     if observe {
         return Ok(ResourceInstanceRewriteResult {
-            body_active: active,
             state: next,
             semantic_facts,
             body_clauses,
-            naming_facts: opening_facts,
             witness_values,
         });
     }
@@ -16538,12 +16552,17 @@ fn rewrite_resource_instance_selecting_children_unspelled(
                 )
         });
     }
+    if matches!(operation, InstanceBodyOperation::UnfoldNamingCells) {
+        let named = state.naming_resource_cells(evaluated.iter().filter_map(|checked| {
+            let spec = &body_specs[checked.section_index.expect("evaluated body clause")];
+            Some((spec.cell_layout.as_deref()?, checked.fact.memory_range()?))
+        }));
+        next.keep_memory_of(&named);
+    }
     Ok(ResourceInstanceRewriteResult {
-        body_active: active,
         state: next,
         semantic_facts,
         body_clauses,
-        naming_facts: opening_facts,
         witness_values,
     })
 }
@@ -16847,10 +16866,41 @@ fn construct_composite_resource_body(
     .ok()
 }
 
-#[derive(Clone, Copy)]
-enum CompositeBodySource {
+/// The selected body's clauses can use reads exposed by earlier clauses.
+pub(super) fn expand_composite_resource_naming_cells(
+    state: &mut ExecutionState,
+    context: &ResourceContext,
+    composite: &ResourceFact,
+    definitions: &[CompositeResourceDefinition],
+    assumptions: &PureFactContext,
+) -> Result<
+    (ResourceContext, Vec<ResourceFact>, Vec<ResourceFact>),
+    crate::kernel::ContractEntryRefusal,
+> {
+    let point = state.program_point();
+    construct_composite_resource_body_with_source(
+        context,
+        composite,
+        definitions,
+        Some(&point),
+        assumptions,
+        None,
+        None,
+        CompositeBodySource::Opening {
+            named: state,
+            point: &point,
+        },
+    )
+    .map(|body| (body.expanded, body.children, body.raw_children))
+}
+
+enum CompositeBodySource<'a> {
     Held,
     Description,
+    Opening {
+        named: &'a mut ExecutionState,
+        point: &'a ProgramPoint,
+    },
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -16862,7 +16912,7 @@ fn construct_composite_resource_body_with_source(
     assumptions: &PureFactContext,
     selected: Option<ResourceOccurrenceId>,
     mut return_admission: Option<&mut mixed_return_resources::ReturnFrontierAdmission>,
-    source_kind: CompositeBodySource,
+    mut source_kind: CompositeBodySource<'_>,
 ) -> Result<CompositeBodyConstruction, crate::kernel::ContractEntryRefusal> {
     use crate::kernel::ContractEntryRefusal;
     let Resource::Composite { name, arguments } = composite.resource() else {
@@ -17009,6 +17059,13 @@ fn construct_composite_resource_body_with_source(
                 ));
             }
         };
+        if let CompositeBodySource::Opening { named, point } = &mut source_kind
+            && let (Some(layout), Some(range)) =
+                (contained.cell_layout.as_deref(), child.memory_range())
+        {
+            **named = named.naming_resource_cells_at(point, [(layout, range)]);
+            state.keep_memory_of(named);
+        }
         state.resources = state
             .resources
             .clone()

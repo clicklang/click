@@ -1088,169 +1088,6 @@ impl CheckedPopulationMemberRewrite {
     }
 }
 
-/// Whether `after` differs from `before` only by cells that name their own
-/// load: each added cell holds the canonical form of the load of that very
-/// pointer at `before`. Adding one is definitional — it records what the
-/// state already said about the cell — so a rewrite that names the cells it
-/// exposes stays checkable without a second state comparison rule. Bounded by
-/// the cell count, with no assumption consulted and nothing searched.
-///
-/// Returns a description of the first deviation when the rule does not hold,
-/// naming the offending cell, so the caller can report which cell or field a
-/// rejected rewrite changed.
-fn memory_only_adds_named_cells(
-    before_state: &ExecutionState,
-    after: &crate::kernel::SymbolicMemory,
-) -> Result<(), String> {
-    let before = before_state.memory();
-    let mut rebased = after.clone();
-    rebased.cells = before.cells.clone();
-    if rebased != *before {
-        let changed = if rebased.blocks != before.blocks {
-            "blocks"
-        } else if rebased.union_cells != before.union_cells {
-            "union cells"
-        } else if rebased.forgotten != before.forgotten {
-            "forgotten-cell history"
-        } else if rebased.heap.initialized != before.heap.initialized {
-            "initialized bytes"
-        } else {
-            "heap allocation state"
-        };
-        return Err(format!("changed non-cell memory state ({changed})"));
-    }
-    let source = before_state.program_point();
-    let base = source.shared_memory();
-    for change in before.cells.diff_after_naming(&after.cells, &source)? {
-        let crate::kernel::HashedOrdMapChange::Added(pointer) = change else {
-            return Err("removed or rewrote an existing cell".into());
-        };
-        let value = after.cells.get(pointer).expect("added cell exists");
-        // A cell of an abstract type holds the load of its type, which no
-        // machine load kind reads.
-        if let ProgramValue::Parameter(term) = &value {
-            let load = crate::kernel::AlgebraicTermNode::parameter_cell_load(
-                &source,
-                pointer.clone(),
-                crate::kernel::TypeParameterName::of(&term.algebraic_type),
-            );
-            if value != load {
-                return Err("added an abstract-type cell that is not its own load".into());
-            }
-            continue;
-        }
-        if let ProgramValue::Pointer(named) = &value
-            && named
-                .address()
-                .as_loaded_value()
-                .is_some_and(|read| read.point.read_version_id().is_some())
-        {
-            let expected = crate::kernel::eval::point_named_pointer_cell_read(
-                &source,
-                pointer,
-                named.program_type(),
-            );
-            if expected.as_ref() != Some(named) {
-                return Err(format!(
-                    "added a pointer cell at {pointer:?} without its complete indexed source read"
-                ));
-            }
-            continue;
-        }
-        let Some(kind) = LoadKind::of_value(&value) else {
-            return Err("added a cell no load reads".into());
-        };
-        if let Some(OldMachineTerm::MemoryLoad(point, _, _)) =
-            crate::kernel::spec::program_value_bitvector_term(&value)
-            && point.read_version_id().is_some()
-        {
-            let expected = crate::kernel::eval::expected_point_named_cell_read(
-                &source,
-                pointer,
-                value.program_type(),
-            );
-            // A read named at the point after which its bytes are unchanged
-            // is the cell's own read as every read is now named.
-            if expected
-                .as_ref()
-                .is_none_or(|load| !cell_value_is_exactly_load(&value, load))
-                && !cell_value_is_exactly_load(
-                    &value,
-                    &crate::kernel::canonical_form_of_load_at(&source, pointer.clone(), kind),
-                )
-            {
-                return Err(format!(
-                    "added a cell at {pointer:?} without its indexed source read"
-                ));
-            }
-            continue;
-        }
-        let load = crate::kernel::canonical_form_of_load_at(&source, pointer.clone(), kind);
-        if !cell_value_is_exactly_load(&value, &load) {
-            return Err(describe_unnamed_cell_addition(base, pointer, &value, &load));
-        }
-    }
-    Ok(())
-}
-
-/// Explains a rejected unnamed-cell addition with bounded, actionable detail.
-///
-/// Names the held value and the recomputed canonical load, the pre-rewrite
-/// state and version identities (compact arena ids, not
-/// memory dumps), and whether the pointer itself embeds an inner load whose own
-/// version drift would cascade into this outer name. The version lookup is the same
-/// assumption-free memoized walk the naming itself uses, so this adds no proof
-/// search or ambient-fact scan.
-fn describe_unnamed_cell_addition(
-    base: &crate::kernel::SharedMemory,
-    pointer: &crate::kernel::Address,
-    value: &ProgramValue,
-    load: &OldMachineTerm,
-) -> String {
-    let held = truncate_debug(value, 240);
-    let expected = truncate_debug(load, 240);
-    let (base_arena, base_id) = base.arena_id();
-    let version_note = match crate::kernel::resource_tracker::last_same_version_memory(
-        crate::kernel::resource_tracker::TrackedResource::Cell {
-            pointer,
-            bytes: crate::kernel::AccessExtent::from(
-                crate::kernel::resource_tracker::widest_scalar_access_bytes(),
-            ),
-        },
-        base,
-    ) {
-        Some(version) => {
-            let (version_arena, version_id) = version.arena_id();
-            format!("version state ({version_arena},{version_id})")
-        }
-        None => "version state none (unwritten at a derivation root)".to_string(),
-    };
-    let mut detail = format!(
-        "added a cell at {pointer:?} that is not the canonical load of its own pointer at the pre-rewrite memory state; \
-held {held} but canonical is {expected}; \
-pre-rewrite retained_state ({base_arena},{base_id}), {version_note}"
-    );
-    let embedded: Vec<String> = pointer
-        .offset
-        .native_scaled_values_for_output()
-        .iter()
-        .take(2)
-        .map(|term| truncate_debug(term, 120))
-        .collect();
-    if !embedded.is_empty() {
-        detail.push_str(&format!(
-            "; pointer embeds {} scaled value(s) such as {} — if that inner load's version drifted, this outer name drifts too",
-            pointer.offset.native_scaled_values_for_output().len(),
-            embedded.join(", "),
-        ));
-    }
-    detail.push_str(
-        "; the proposed rewrite stored a different load variable than the consistency check \
-recomputed from the rewrite's input state; this is an internal naming divergence",
-    );
-    detail
-}
-
 /// Renders a value for diagnostics without risking a huge repeated
 /// internal-state dump: load terms can embed whole memory states, so cap
 /// the text at `width` chars.
@@ -1281,47 +1118,6 @@ fn describe_changed_state_field(
         "observed population families"
     } else {
         "state outside memory, locals, and resources"
-    }
-}
-
-/// Whether a materialized cell's value is exactly the given load of its own
-/// cell, in one of the representations resource projection writes: the scalar
-/// term itself, the `_Bool` normalization of it, or the complete typed pointer
-/// read (including its provenance and bounds).
-fn cell_value_is_exactly_load(value: &ProgramValue, load: &OldMachineTerm) -> bool {
-    match value {
-        ProgramValue::Int8(term) => term == load,
-        ProgramValue::Int16(term)
-        | ProgramValue::Int32(term)
-        | ProgramValue::UInt8(term)
-        | ProgramValue::UInt16(term)
-        | ProgramValue::UInt32(term)
-        | ProgramValue::Int64(term)
-        | ProgramValue::UInt64(term)
-        | ProgramValue::Int128(term)
-        | ProgramValue::UInt128(term)
-        | ProgramValue::Float32(term)
-        | ProgramValue::Float64(term) => term == load,
-        ProgramValue::Bool(term) => {
-            let guard = crate::kernel::StoredConditionTerm::int32_equal(
-                load.clone(),
-                OldMachineTerm::constant(0),
-            );
-            let word = crate::kernel::MachineOperandView::from(term);
-            if let Some(is_zero) = guard.producer_view().constant() {
-                return word.literal() == Some(OldMachineTerm::constant(u32::from(!is_zero)));
-            }
-            let Some((written, [zero, one])) = word.conditional_view() else {
-                return false;
-            };
-            written.stored_field() == guard
-                && zero.literal() == Some(OldMachineTerm::constant(0))
-                && one.literal() == Some(OldMachineTerm::constant(1))
-        }
-        ProgramValue::Pointer(pointer) => {
-            value == &crate::kernel::cell_run_value(pointer.program_type(), load.clone())
-        }
-        _ => false,
     }
 }
 
@@ -1399,6 +1195,118 @@ fn cached_body_loadability(
     })
 }
 
+/// The selected private or authority body, opened at the input of the
+/// transition. Surface reads the named cells while lowering body facts.
+pub(crate) struct PreparedResourceOpening {
+    before: ExecutionState,
+    named: ExecutionState,
+    selected: ResourceFact,
+    children: Vec<ResourceFact>,
+    scoped: bool,
+}
+
+impl PreparedResourceOpening {
+    pub(crate) fn prepare(
+        function: &ProgramFunction,
+        before: &ExecutionState,
+        selected: &ResourceFact,
+        assumptions: &PureFactContext,
+        scoped: bool,
+    ) -> Result<Option<Self>, String> {
+        let Resource::Composite { name, .. } = selected.resource() else {
+            return Ok(None);
+        };
+        let Some(definition) = function.proof_composite_resource_definition(name) else {
+            return Ok(None);
+        };
+        let (children, named) = if definition.contains().iter().any(|spec| {
+            matches!(
+                spec.term(),
+                crate::kernel::ResourceTerm::PopulationAuthority { .. }
+            )
+        }) {
+            let (children, _) =
+                before.checked_authority_wrapper_body(selected, definition, assumptions)?;
+            let named = before.naming_resource_cells(crate::kernel::resource_body_cells(
+                definition.contains(),
+                &children,
+            ));
+            (children, named)
+        } else if scoped && definition.is_authorized() {
+            let (expanded, raw) = private_member_body(before, selected, definition, assumptions)?;
+            let named = before.naming_resource_cells(crate::kernel::resource_body_cells(
+                definition.contains(),
+                &raw,
+            ));
+            (expanded.facts().to_vec(), named)
+        } else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            before: before.clone(),
+            named,
+            selected: selected.clone(),
+            children,
+            scoped,
+        }))
+    }
+
+    pub(crate) fn named_state(&self) -> &ExecutionState {
+        &self.named
+    }
+
+    fn finish(
+        &self,
+        function: &ProgramFunction,
+        before_facts: &PureFactStore,
+        resources: &ResourceContext,
+        after_facts: &PureFactStore,
+        calls: &CheckedCallEvents,
+    ) -> Result<CheckedResourceRewrite, String> {
+        let mut next = self.named.clone().with_resource_context(resources.clone());
+        if self.scoped {
+            let Resource::Composite { name, arguments } = self.selected.resource() else {
+                unreachable!()
+            };
+            next = next.open_population_body(name.clone(), arguments.clone())?;
+        }
+        CheckedResourceRewrite::check_with_children_recording(
+            function,
+            &self.before,
+            before_facts,
+            &self.selected,
+            &next,
+            after_facts,
+            calls,
+            None,
+            &mut None,
+            None,
+            &[],
+            Some(self),
+        )
+    }
+}
+
+fn private_member_body(
+    state: &ExecutionState,
+    selected: &ResourceFact,
+    definition: &CompositeResourceDefinition,
+    assumptions: &PureFactContext,
+) -> Result<(ResourceContext, Vec<ResourceFact>), &'static str> {
+    let singleton =
+        ResourceContext::new_with_equalities(assumptions).unchecked_with_fact(selected.clone());
+    let (expanded, _, children) =
+        crate::kernel::functions::expand_composite_resource_fact_with_children(
+            &singleton,
+            selected,
+            std::slice::from_ref(definition),
+            Some(&state.program_point()),
+            assumptions,
+        )
+        .ok_or("member body access cannot instantiate its private body")?;
+    Ok((expanded, children))
+}
+
 impl CheckedResourceRewrite {
     pub(crate) fn before_state(&self) -> &ExecutionState {
         &self.before_state
@@ -1435,6 +1343,7 @@ impl CheckedResourceRewrite {
         after_facts: &PureFactStore,
         definition: &CompositeResourceDefinition,
         selected_children: Option<Arc<[(String, InstanceId)]>>,
+        opening: Option<&PreparedResourceOpening>,
     ) -> Result<Self, String> {
         let ResourceFact::Own(Resource::Composite { name, arguments }, quantity) = selected else {
             return Err("authority control requires one owned composite".into());
@@ -1473,8 +1382,15 @@ impl CheckedResourceRewrite {
         {
             return Err("authority control changed another open scope".into());
         }
-        let (children, _) =
-            folded.checked_authority_wrapper_body(selected, definition, assumptions)?;
+        let constructed;
+        let children = if let Some(opening) = opening {
+            &opening.children
+        } else {
+            constructed = folded
+                .checked_authority_wrapper_body(selected, definition, assumptions)?
+                .0;
+            &constructed
+        };
         if children.len() != definition.contains().len()
             || children
                 .iter()
@@ -1500,7 +1416,7 @@ impl CheckedResourceRewrite {
                     .collect::<Option<Vec<_>>>()
             });
         let imported_control_cell = imported_counts.is_some();
-        for child in &children {
+        for child in children {
             let Some(range) = child.memory_own_range() else {
                 continue;
             };
@@ -1543,7 +1459,7 @@ impl CheckedResourceRewrite {
                 })?
         } else {
             let mut base = before_state.resources().clone();
-            for child in &children {
+            for child in children {
                 base = base
                     .without_fact_incrementally(child, assumptions)
                     .ok_or("Requires the authority control body")?;
@@ -1568,13 +1484,13 @@ impl CheckedResourceRewrite {
         {
             return Err("authority control has the wrong resource exchange".into());
         }
-        if exposing {
-            memory_only_adds_named_cells(before_state, after_state.memory())?;
-        } else if !crate::kernel::api::contract_certification::memories_definitionally_equal(
-            before_state.memory(),
-            after_state.memory(),
-            assumptions,
-        ) {
+        if !exposing
+            && !crate::kernel::api::contract_certification::memories_definitionally_equal(
+                before_state.memory(),
+                after_state.memory(),
+                assumptions,
+            )
+        {
             return Err("authority control close changed C memory".into());
         }
         let expected_creation = if exposing {
@@ -1594,7 +1510,7 @@ impl CheckedResourceRewrite {
         let mut unchanged = after_state.clone();
         Arc::make_mut(&mut unchanged.population_effects).creation =
             before_state.population_effects.creation.clone();
-        *unchanged.memory_mut() = before_state.memory().clone();
+        unchanged.keep_memory_of(before_state);
         unchanged.resources = before_state.resources.clone();
         unchanged.population_access = before_state.population_access.clone();
         if unchanged != *before_state {
@@ -1603,6 +1519,17 @@ impl CheckedResourceRewrite {
                 describe_changed_state_field(&unchanged, before_state),
             ));
         }
+        let after_state = if exposing && opening.is_none() {
+            let named = before_state.naming_resource_cells(crate::kernel::resource_body_cells(
+                definition.contains(),
+                children,
+            ));
+            let mut next = after_state.clone();
+            next.keep_memory_of(&named);
+            next
+        } else {
+            after_state.clone()
+        };
         let (projected, _) =
             folded.checked_authority_wrapper_projection(selected, definition, assumptions)?;
         let mut evaluation = folded.clone().with_resource_context(projected);
@@ -1909,7 +1836,8 @@ impl CheckedResourceRewrite {
         selected_children: Option<Arc<[(String, InstanceId)]>>,
         borrow_holds: &[crate::kernel::CheckedBorrowTransition],
     ) -> Result<Self, ResourceRewriteCheckError> {
-        Self::check_with_return_observation(
+        let mut rejected_fact = None;
+        Self::check_with_children_recording(
             function,
             before_state,
             before_facts,
@@ -1918,10 +1846,15 @@ impl CheckedResourceRewrite {
             after_facts,
             call_events,
             selected_children,
+            &mut rejected_fact,
             None,
             borrow_holds,
             None,
         )
+        .map_err(|message| ResourceRewriteCheckError {
+            message,
+            rejected_fact,
+        })
     }
 
     fn check_instance_definition(
@@ -1962,41 +1895,6 @@ impl CheckedResourceRewrite {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn check_with_return_observation(
-        function: &ProgramFunction,
-        before_state: &ExecutionState,
-        before_facts: &PureFactStore,
-        selected: &ResourceFact,
-        after_state: &ExecutionState,
-        after_facts: &PureFactStore,
-        call_events: &CheckedCallEvents,
-        selected_children: Option<Arc<[(String, InstanceId)]>>,
-        return_observation: Option<Arc<ReturnResourceObservation>>,
-        borrow_holds: &[crate::kernel::CheckedBorrowTransition],
-        prepared_instance: Option<&crate::kernel::functions::ResourceInstanceRewriteResult>,
-    ) -> Result<Self, ResourceRewriteCheckError> {
-        let mut rejected_fact = None;
-        Self::check_with_children_recording(
-            function,
-            before_state,
-            before_facts,
-            selected,
-            after_state,
-            after_facts,
-            call_events,
-            selected_children,
-            &mut rejected_fact,
-            return_observation,
-            borrow_holds,
-            prepared_instance,
-        )
-        .map_err(|message| ResourceRewriteCheckError {
-            message,
-            rejected_fact,
-        })
-    }
-
-    #[allow(clippy::too_many_arguments)]
     fn check_with_children_recording(
         function: &ProgramFunction,
         before_state: &ExecutionState,
@@ -2009,7 +1907,7 @@ impl CheckedResourceRewrite {
         rejected_fact: &mut Option<Arc<RejectedResourceRewriteFact>>,
         return_observation: Option<Arc<ReturnResourceObservation>>,
         borrow_holds: &[crate::kernel::CheckedBorrowTransition],
-        prepared_instance: Option<&crate::kernel::functions::ResourceInstanceRewriteResult>,
+        opening: Option<&PreparedResourceOpening>,
     ) -> Result<Self, String> {
         if !borrow_holds.is_empty() {
             // Check the hold on its own, then check the fold as a
@@ -2066,6 +1964,7 @@ impl CheckedResourceRewrite {
                     after_facts,
                     definition,
                     selected_children,
+                    opening,
                 );
             }
             if let ResourceFact::Own(Resource::Composite { name, arguments }, _) = selected
@@ -2171,17 +2070,31 @@ impl CheckedResourceRewrite {
                 ) {
                     return Err("member body access changed another open scope".into());
                 }
-                let singleton = ResourceContext::new_with_equalities(assumptions)
-                    .unchecked_with_fact(selected.clone());
-                let expanded = crate::kernel::functions::expand_composite_resource_fact(
-                    &singleton,
-                    selected,
-                    std::slice::from_ref(definition),
-                    &before_state.program_point(),
-                    assumptions,
-                )
-                .ok_or("member body access cannot instantiate its private body")?;
-                let children = expanded.facts();
+                let constructed;
+                let named_state;
+                let (children, after_state) = if let Some(opening) = opening {
+                    (opening.children.as_slice(), after_state)
+                } else {
+                    let (expanded, raw_children) =
+                        private_member_body(before_state, selected, definition, assumptions)?;
+                    constructed = expanded;
+                    let after = if now_open {
+                        let named =
+                            before_state.naming_resource_cells(crate::kernel::resource_body_cells(
+                                definition.contains(),
+                                &raw_children,
+                            ));
+                        named_state = {
+                            let mut next = after_state.clone();
+                            next.keep_memory_of(&named);
+                            next
+                        };
+                        &named_state
+                    } else {
+                        after_state
+                    };
+                    (constructed.facts(), after)
+                };
                 // The exact owned member checked above carries its private body,
                 // including at an abstract helper entry. Body access does not
                 // change membership and requires no population authority import.
@@ -2312,13 +2225,13 @@ impl CheckedResourceRewrite {
                 {
                     return Err("member body access has the wrong resource exchange".into());
                 }
-                if now_open {
-                    memory_only_adds_named_cells(before_state, after_state.memory())?;
-                } else if !crate::kernel::api::contract_certification::memories_definitionally_equal(
-                    before_state.memory(),
-                    after_state.memory(),
-                    assumptions,
-                ) {
+                if !now_open
+                    && !crate::kernel::api::contract_certification::memories_definitionally_equal(
+                        before_state.memory(),
+                        after_state.memory(),
+                        assumptions,
+                    )
+                {
                     return Err("member body close changed C memory".into());
                 }
                 let same_bindings = match (
@@ -2412,22 +2325,27 @@ impl CheckedResourceRewrite {
                 .resources()
                 .owned_instance(instance.identity())
                 .is_some();
-            let checked;
-            let rewrite = if let Some(prepared) = prepared_instance {
-                prepared
-            } else {
-                checked = crate::kernel::rewrite_resource_instance_selecting_children(
+            let rewrite = if unfold {
+                crate::kernel::unfold_resource_instance_naming_cells(
                     before_state,
                     instance,
                     definition,
                     function.composite_resource_definitions(),
                     assumptions,
-                    unfold,
                     selected_children.as_deref(),
                 )
-                .map_err(|refusal| refusal.describe())?;
-                &checked
-            };
+            } else {
+                crate::kernel::rewrite_resource_instance_selecting_children(
+                    before_state,
+                    instance,
+                    definition,
+                    function.composite_resource_definitions(),
+                    assumptions,
+                    false,
+                    selected_children.as_deref(),
+                )
+            }
+            .map_err(|refusal| refusal.describe())?;
             let expected = &rewrite.state;
             let allowed = rewrite.semantic_facts.iter().cloned().chain(
                 rewrite
@@ -2441,53 +2359,29 @@ impl CheckedResourceRewrite {
                         .into(),
                 );
             }
-            let mut unchanged = after_state.clone();
-            unchanged = unchanged.with_resource_context(before_state.resources.clone());
+            // A completion that carries a resource presentation must still
+            // preserve the other fields. An unfold supplies its own memory.
+            let mut unchanged = after_state
+                .clone()
+                .with_resource_context(before_state.resources.clone());
             Arc::make_mut(&mut unchanged.population_effects).creation =
                 before_state.population_effects.creation.clone();
+            if unfold {
+                unchanged.keep_memory_of(before_state);
+            }
             if unchanged != *before_state {
-                // An unfold names the cells it exposes, which materializes
-                // them in the state so the body's facts and a later C read
-                // of one of those cells are one load variable
-                // (`docs/internals/canonicalization.md`). Adding such a cell
-                // is the only memory change a resource rewrite may make, and
-                // each added cell must hold the canonical load form of its own
-                // pointer at the pre-rewrite state. That is a definitional
-                // identity, checked here per added cell with no search.
-                if let Err(detail) =
-                    memory_only_adds_named_cells(before_state, &after_state.memory())
-                {
-                    return Err(if unfold {
-                        format!(
-                            "internal error while applying an unfold: Click named an exposed cell \
-inconsistently; it {detail}; this is a Click implementation error, not an invalid unfold"
-                        )
-                    } else {
-                        format!("a fold may not change the memory state, but it {detail}")
-                    });
-                }
-                if !unfold {
-                    return Err("a fold may not change the memory state".to_string());
-                }
-                *unchanged.memory_mut() = before_state.memory().clone();
-                if unchanged != *before_state {
-                    return Err(format!(
-                        "instance rewrite changed {} outside its own resources",
-                        describe_changed_state_field(&unchanged, before_state)
-                    ));
-                }
+                return Err(format!(
+                    "instance rewrite changed {} outside its own resources",
+                    describe_changed_state_field(&unchanged, before_state)
+                ));
             }
             if !expected
                 .resources
                 .same_exchange_from(&after_state.resources, &before_state.resources)
             {
-                return Err(
-                    "internal error while checking an instance rewrite: the resource context is not "
-                        .to_string()
-                        + "the exchange its definition requires; this is a Click implementation "
-                        + "error, not an invalid proof",
-                );
+                return Err("instance rewrite has the wrong resource exchange".into());
             }
+            let after_state = expected;
             let introduced = after_facts.introduced_since(before_facts).ok_or_else(|| {
                 "instance rewrite facts do not descend from their input".to_string()
             })?;
@@ -2749,14 +2643,6 @@ impl CheckedIteratedStep {
     }
 }
 
-/// Surface can request naming of cells for an ordinary observation. The
-/// kernel builds the successor's resource partition from the selected body.
-/// Counted observations use their ledger rule.
-pub(crate) enum ResourceObservationInput<'a> {
-    NamedCells(&'a SymbolicMemory),
-    Legacy(&'a ExecutionState),
-}
-
 /// Kernel-checked evidence for one source-ordered, non-consuming, one-layer
 /// observation of a folded composite resource. The event advances no C
 /// source; it changes only the ghost-resource representation and the exact
@@ -2766,6 +2652,57 @@ pub(crate) struct CheckedResourceObservation {
     before_state: ExecutionState,
     after_state: ExecutionState,
     definition: Option<CompositeResourceDefinition>,
+}
+
+/// The kernel opens the selected body before its Surface facts are lowered.
+/// Finishing the observation consumes this same successor and its premises.
+pub(crate) struct PreparedResourceObservation {
+    event: CheckedResourceObservation,
+    before_facts: PureFactStore,
+    allowed: Vec<Proposition>,
+    children: Option<ResourceContext>,
+}
+
+impl PreparedResourceObservation {
+    pub(crate) fn state(&self) -> &ExecutionState {
+        &self.event.after_state
+    }
+    pub(crate) fn children(&self) -> Option<&ResourceContext> {
+        self.children.as_ref()
+    }
+
+    pub(crate) fn finish(
+        self,
+        after_facts: &PureFactStore,
+        derivations: &PersistentOrderedSet<Theorem>,
+    ) -> Result<CheckedResourceObservation, &'static str> {
+        let introduced = after_facts
+            .introduced_since(&self.before_facts)
+            .ok_or("resource observation facts do not descend from the input facts")?;
+        let mut allowed = self.allowed;
+        if let Some(children) = self.children {
+            let assumptions = self.before_facts.assumptions();
+            allowed.extend(
+                derivations
+                    .iter()
+                    .map(|theorem| theorem.proposition().clone()),
+            );
+            let allowed_assumptions = allowed.iter().fold(assumptions.clone(), |facts, fact| {
+                facts.assume_proposition(fact.clone())
+            });
+            if introduced.iter().any(|fact| {
+                !allowed.contains(fact)
+                    && !crate::kernel::proposition_holds_without_facts(fact)
+                    && !resource_composition_is_supported_by(fact, &children, assumptions)
+                    && !allowed_assumptions.proves_exact(fact)
+            }) {
+                return Err("resource observation produced an unchecked pure-fact delta");
+            }
+        } else if introduced.iter().any(|fact| !allowed.contains(fact)) {
+            return Err("count observation introduced an unrelated fact or member body");
+        }
+        Ok(self.event)
+    }
 }
 
 impl CheckedResourceObservation {
@@ -2778,38 +2715,26 @@ impl CheckedResourceObservation {
     }
 
     #[cfg(test)]
-    fn check(
-        function: &ProgramFunction,
-        before_state: &ExecutionState,
-        before_facts: &PureFactStore,
-        observed: &ResourceFact,
-        after_state: &ExecutionState,
-        after_facts: &PureFactStore,
-        derivations: &PersistentOrderedSet<Theorem>,
-        call_events: &CheckedCallEvents,
-    ) -> Result<Self, &'static str> {
-        Self::certify(
-            function,
-            before_state,
-            before_facts,
-            observed,
-            ResourceObservationInput::Legacy(after_state),
-            after_facts,
-            derivations,
-            call_events,
-        )
-    }
-
     fn certify(
         function: &ProgramFunction,
         before_state: &ExecutionState,
         before_facts: &PureFactStore,
         observed: &ResourceFact,
-        input: ResourceObservationInput<'_>,
         after_facts: &PureFactStore,
         derivations: &PersistentOrderedSet<Theorem>,
         call_events: &CheckedCallEvents,
     ) -> Result<Self, &'static str> {
+        Self::prepare(function, before_state, before_facts, observed, call_events)?
+            .finish(after_facts, derivations)
+    }
+
+    pub(crate) fn prepare(
+        function: &ProgramFunction,
+        before_state: &ExecutionState,
+        before_facts: &PureFactStore,
+        observed: &ResourceFact,
+        call_events: &CheckedCallEvents,
+    ) -> Result<PreparedResourceObservation, &'static str> {
         // Only an authorized family has a population count to observe; any
         // other observation is an ordinary resource observation.
         let counted = match observed.resource() {
@@ -2822,19 +2747,6 @@ impl CheckedResourceObservation {
             _ => true,
         };
         if counted {
-            let ResourceObservationInput::Legacy(after_state) = input else {
-                return Err("count observation requires the ledger observation rule");
-            };
-            let unchanged = before_state.memory().diagnostic_identity()
-                == after_state.memory().diagnostic_identity()
-                && before_state.shares_non_memory_storage_with(after_state)
-                && Arc::ptr_eq(
-                    &before_state.population_effects,
-                    &after_state.population_effects,
-                );
-            if !unchanged {
-                return Err("count observation changed execution state or member custody");
-            }
             let crate::kernel::Resource::Composite { name, .. } = observed.resource() else {
                 return Err("count observation requires an owned declared member");
             };
@@ -2849,32 +2761,22 @@ impl CheckedResourceObservation {
             .ok_or("count observation lacks member ownership or count authority")?;
             let nonnegative = crate::kernel::api::owned_quantity_nonnegative_claim(observed)
                 .ok_or("count observation requires owned member quantity")?;
-            let introduced = after_facts
-                .introduced_since(before_facts)
-                .ok_or("count observation facts do not descend from input facts")?;
-            for fact in introduced {
-                let checked = if fact == bound {
-                    // The bound was reconstructed and certified from this
-                    // immutable ledger and its exact member custody above.
-                    continue;
-                } else if fact == nonnegative {
-                    crate::kernel::api::prove_owned_resource_quantity_nonnegative(
-                        before_state,
-                        observed,
-                        &fact,
-                        before_facts.assumptions(),
-                    )
-                } else {
-                    return Err("count observation introduced an unrelated fact or member body");
-                };
-                if checked.is_none() {
-                    return Err("count observation has no checked bound derivation");
-                }
-            }
-            return Ok(Self {
-                before_state: before_state.clone(),
-                after_state: after_state.clone(),
-                definition: None,
+            crate::kernel::api::prove_owned_resource_quantity_nonnegative(
+                before_state,
+                observed,
+                &nonnegative,
+                before_facts.assumptions(),
+            )
+            .ok_or("count observation has no checked bound derivation")?;
+            return Ok(PreparedResourceObservation {
+                event: Self {
+                    before_state: before_state.clone(),
+                    after_state: before_state.clone(),
+                    definition: None,
+                },
+                before_facts: before_facts.clone(),
+                allowed: vec![bound, nonnegative],
+                children: None,
             });
         }
         if !before_state.borrow_bindings_are_consistent() {
@@ -2900,49 +2802,6 @@ impl CheckedResourceObservation {
             .cloned()
             .ok_or("the observed composite definition is not registered on the function")?;
 
-        let named_state;
-        let (after_state, construct) = match input {
-            ResourceObservationInput::NamedCells(memory) => {
-                // The input describes memory naming only. No caller-supplied
-                // locals, resource context, or borrow ledger enters construction.
-                named_state = before_state
-                    .clone()
-                    .with_materialized_memory_at_current_point(memory.clone());
-                (&named_state, true)
-            }
-            #[cfg(not(test))]
-            ResourceObservationInput::Legacy(_) => {
-                return Err("ordinary resource observation requires named cells");
-            }
-            #[cfg(test)]
-            ResourceObservationInput::Legacy(after_state) => {
-                if !after_state.borrow_bindings_are_consistent() {
-                    return Err(
-                        "resource observation carries mismatched borrow dependency sidecar",
-                    );
-                }
-                // Compare everything but memory: take the before state's memory
-                // and place, without making a point for the scratch copy.
-                let mut concrete_after = after_state.clone();
-                concrete_after.keep_memory_of(before_state);
-                concrete_after =
-                    concrete_after.with_resource_context(before_state.resources.clone());
-                if concrete_after != *before_state {
-                    return Err("resource observation changed concrete execution state");
-                }
-                (after_state, false)
-            }
-        };
-        if memory_only_adds_named_cells(before_state, after_state.memory()).is_err()
-            && !crate::kernel::api::contract_certification::memories_definitionally_equal(
-                before_state.memory(),
-                after_state.memory(),
-                assumptions,
-            )
-        {
-            return Err("resource observation changed concrete execution state");
-        }
-
         let observation_support = before_state
             .resources()
             .directly_supporting_owned_entry(observed, assumptions);
@@ -2955,7 +2814,7 @@ impl CheckedResourceObservation {
             .unwrap_or(observed);
         let projects_body =
             observed.is_view() || observed.has_proven_positive_quantity(assumptions);
-        let observed_at = after_state.program_point();
+        let mut after_state = before_state.clone();
         let (children, raw_children) = if !projects_body {
             (Vec::new(), Vec::new())
         } else {
@@ -2963,16 +2822,17 @@ impl CheckedResourceObservation {
             let temporary = ResourceContext::new_with_equalities(assumptions)
                 .unchecked_with_fact(definition_authority.clone());
             let (_, children, raw_children) =
-                crate::kernel::functions::expand_composite_resource_fact_with_children(
+                crate::kernel::functions::expand_composite_resource_naming_cells(
+                    &mut after_state,
                     &temporary,
                     &definition_authority,
                     function.composite_resource_definitions(),
-                    Some(&observed_at),
                     assumptions,
                 )
-                .ok_or("the observed composite body could not be instantiated")?;
+                .map_err(|_| "the observed composite body could not be instantiated")?;
             (children, raw_children)
         };
+        let observed_at = after_state.program_point();
         let body_is_already_exposed = raw_children.iter().any(ResourceFact::is_own)
             && raw_children
                 .iter()
@@ -3020,7 +2880,7 @@ impl CheckedResourceObservation {
                 expected_views.push(child);
             }
         }
-        let after_state = if construct {
+        let after_state = {
             let resources = before_state.resources().clone();
             let witness = (!body_is_already_exposed)
                 .then(|| resources.open_structural_witness(observed, assumptions))
@@ -3075,45 +2935,8 @@ impl CheckedResourceObservation {
             } else {
                 next.with_resource_context(resources)
             }
-        } else {
-            #[cfg(not(test))]
-            unreachable!("ordinary observation only accepts a naming input");
-            #[cfg(test)]
-            {
-                let Some(resource_delta) = after_state
-                    .resources()
-                    .facts()
-                    .strip_prefix(before_state.resources().facts())
-                else {
-                    return Err("resource observation changed an existing resource representation");
-                };
-                if resource_delta != expected_views.as_slice() {
-                    return Err("resource observation produced an unchecked resource delta");
-                }
-                if let Some((support_occurrence, support)) = observation_support {
-                    if !after_state
-                        .resources()
-                        .support_occurrence_is_live(support_occurrence, support)
-                    {
-                        return Err("resource observation support is stale or malformed");
-                    }
-                    if expected_views.iter().any(|fact| {
-                        !after_state.resources().has_supported_projection(
-                            fact,
-                            support_occurrence,
-                            support,
-                        )
-                    }) {
-                        return Err("resource observation views are missing their owned support");
-                    }
-                }
-                after_state.clone()
-            }
         };
 
-        let introduced = after_facts
-            .introduced_since(before_facts)
-            .ok_or("resource observation facts do not descend from the input facts")?;
         let child_context =
             ResourceContext::new_with_equalities(assumptions).unchecked_with_facts(children);
         let mut allowed = child_context.observable_facts_assuming_valid(assumptions);
@@ -3153,29 +2976,16 @@ impl CheckedResourceObservation {
         {
             allowed.extend(instantiated.propositions);
         }
-        allowed.extend(
-            derivations
-                .iter()
-                .map(|theorem| theorem.proposition().clone()),
-        );
-        let allowed_assumptions = allowed.iter().fold(assumptions.clone(), |facts, fact| {
-            facts.assume_proposition(fact.clone())
-        });
-        if introduced.iter().any(|fact| {
-            !allowed.contains(fact)
-                && !crate::kernel::proposition_holds_without_facts(fact)
-                && !resource_composition_is_supported_by(fact, &child_context, assumptions)
-                && !allowed_assumptions.proves_exact(fact)
-        }) {
-            return Err("resource observation produced an unchecked pure-fact delta");
-        }
-
-        // The capture lent its call events to the checks above.
         load_equality_capture.finish();
-        Ok(Self {
-            before_state: before_state.clone(),
-            after_state: after_state.clone(),
-            definition: Some(definition),
+        Ok(PreparedResourceObservation {
+            event: Self {
+                before_state: before_state.clone(),
+                after_state,
+                definition: Some(definition),
+            },
+            before_facts: before_facts.clone(),
+            allowed,
+            children: Some(child_context),
         })
     }
 
@@ -10590,80 +10400,15 @@ impl ExecutionProofCore {
         Ok((result, observation))
     }
 
-    pub(crate) fn project_resource(
-        &self,
-        function: &ProgramFunction,
-        state: &ExecutionState,
-        before_facts: &PureFactStore,
-        observed: &ResourceFact,
-        input: ResourceObservationInput<'_>,
-        after_facts: &PureFactStore,
-    ) -> Result<CheckedResourceObservation, &'static str> {
-        CheckedResourceObservation::certify(
-            function,
-            state,
-            before_facts,
-            observed,
-            input,
-            after_facts,
-            &self.function_entry_derivations,
-            &self.checked_call_events,
-        )
-    }
-
-    pub(crate) fn project_fixed_state_resource(
-        function: &ProgramFunction,
-        state: &ExecutionState,
-        before_facts: &PureFactStore,
-        observed: &ResourceFact,
-        input: ResourceObservationInput<'_>,
-        after_facts: &PureFactStore,
-        derivations: &PersistentOrderedSet<Theorem>,
-    ) -> Result<CheckedResourceObservation, &'static str> {
-        CheckedResourceObservation::certify(
-            function,
-            state,
-            before_facts,
-            observed,
-            input,
-            after_facts,
-            derivations,
-            &CheckedCallEvents::default(),
-        )
-    }
-
-    pub(crate) fn record_resource_observation(
-        &mut self,
-        function: &ProgramFunction,
-        arguments: &[ProgramExpression],
-        before_facts: &PureFactStore,
-        observed: &ResourceFact,
-        input: ResourceObservationInput<'_>,
-        after_facts: &PureFactStore,
-    ) -> Result<CheckedResourceObservation, &'static str> {
-        if self.evidence_completed {
-            return Err("a resource observation was recorded after the trace completed");
-        }
-        let observation = CheckedResourceObservation::certify(
-            function,
-            self.reached_state(),
-            before_facts,
-            observed,
-            input,
-            after_facts,
-            &self.function_entry_derivations,
-            &self.checked_call_events,
-        )?;
-        self.record_checked_resource_observation(function, arguments, observation.clone())?;
-        Ok(observation)
-    }
-
-    fn record_checked_resource_observation(
+    pub(crate) fn record_checked_resource_observation(
         &mut self,
         function: &ProgramFunction,
         arguments: &[ProgramExpression],
         mut observation: CheckedResourceObservation,
     ) -> Result<(), &'static str> {
+        if self.evidence_completed {
+            return Err("a resource observation was recorded after the trace completed");
+        }
         if self.frontier.is_at_function_entry() && !self.frontier.entry_member_prefix {
             observation.before_state = crate::kernel::program_function_entry_state(
                 &observation.before_state,
@@ -10810,6 +10555,38 @@ impl ExecutionProofCore {
         }
     }
 
+    pub(crate) fn record_resource_opening(
+        &mut self,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+        before_facts: &PureFactStore,
+        opening: &PreparedResourceOpening,
+        resources: &ResourceContext,
+        after_facts: &PureFactStore,
+    ) -> Result<ExecutionState, String> {
+        if self.evidence_completed && !self.is_at_loop_resource_boundary() {
+            return Err("a resource rewrite was recorded after the trace completed".into());
+        }
+        let rewrite = opening.finish(
+            function,
+            before_facts,
+            resources,
+            after_facts,
+            &self.checked_call_events,
+        )?;
+        let next = rewrite.after_state.clone();
+        self.retain_resource_rewrite(
+            function,
+            arguments,
+            before_facts,
+            after_facts,
+            rewrite,
+            false,
+        )
+        .map_err(|error| error.message)?;
+        Ok(next)
+    }
+
     pub(crate) fn record_resource_rewrite(
         &mut self,
         function: &ProgramFunction,
@@ -10818,7 +10595,7 @@ impl ExecutionProofCore {
         selected: &ResourceFact,
         after_state: &ExecutionState,
         after_facts: &PureFactStore,
-    ) -> Result<(), String> {
+    ) -> Result<ExecutionState, String> {
         self.record_resource_rewrite_with_children(
             function,
             arguments,
@@ -11184,7 +10961,7 @@ impl ExecutionProofCore {
         after_state: &ExecutionState,
         after_facts: &PureFactStore,
         selected_children: Option<Arc<[(String, InstanceId)]>>,
-    ) -> Result<(), ResourceRewriteCheckError> {
+    ) -> Result<ExecutionState, ResourceRewriteCheckError> {
         self.record_resource_rewrite_with_borrow_holds(
             function,
             arguments,
@@ -11198,8 +10975,7 @@ impl ExecutionProofCore {
         )
     }
 
-    /// Construct the selected unfold once. During execution the retained
-    /// exchange also checks the surface presentation against the trace state.
+    /// Construct and retain the selected unfold at the reached state.
     /// A refuting exit-match arm uses the kernel-produced delta directly.
     /// It needs neither names for later C reads nor an execution event.
     #[allow(clippy::too_many_arguments)]
@@ -11211,10 +10987,6 @@ impl ExecutionProofCore {
         instance: &crate::kernel::ResourceInstance,
         selected_children: Option<Arc<[(String, InstanceId)]>>,
         refuting_exit_match_arm: bool,
-        materialize: impl FnOnce(
-            &crate::kernel::functions::ResourceInstanceRewriteResult,
-            &PureFactStore,
-        ) -> ExecutionState,
     ) -> Result<
         (
             crate::kernel::functions::ResourceInstanceRewriteResult,
@@ -11234,16 +11006,38 @@ impl ExecutionProofCore {
                     "instance definition is not registered on the function".into(),
                 )
             })?;
-        let mut result = crate::kernel::rewrite_resource_instance_selecting_children(
-            &self.state,
-            instance,
-            definition,
-            function.composite_resource_definitions(),
-            before_facts.assumptions(),
-            true,
-            selected_children.as_deref(),
-        )
+        CheckedResourceRewrite::check_instance_definition(function, definition)
+            .map_err(|message| InstanceUnfoldError::Recording(message.into()))?;
+        let before = if self.evidence_completed {
+            &*self.state
+        } else {
+            self.reached_state()
+        };
+        let capture = crate::kernel::CheckedLoadEqualityCapture::start_with_call_events(
+            &self.checked_call_events,
+        );
+        let result = if self.evidence_completed {
+            crate::kernel::rewrite_resource_instance_selecting_children(
+                before,
+                instance,
+                definition,
+                function.composite_resource_definitions(),
+                before_facts.assumptions(),
+                true,
+                selected_children.as_deref(),
+            )
+        } else {
+            crate::kernel::unfold_resource_instance_naming_cells(
+                before,
+                instance,
+                definition,
+                function.composite_resource_definitions(),
+                before_facts.assumptions(),
+                selected_children.as_deref(),
+            )
+        }
         .map_err(InstanceUnfoldError::Construction)?;
+        capture.finish();
         let after_facts = result
             .semantic_facts
             .iter()
@@ -11251,47 +11045,21 @@ impl ExecutionProofCore {
                 facts.with_kernel_checked_fact(fact.clone())
             });
         if self.evidence_completed {
-            CheckedResourceRewrite::check_instance_definition(function, definition)
-                .map_err(|message| InstanceUnfoldError::Recording(message.into()))?;
             return Ok((result, after_facts));
         }
-        let after_state = materialize(&result, &after_facts);
-        // A proof view can differ from the state reached by the trace. The
-        // retained exchange is reusable only at its exact input.
-        let before_state = self.reached_state();
-        let state = &*self.state;
-        let same_pending_steps = match (
-            &before_state.memory().pending_steps,
-            &state.memory().pending_steps,
-        ) {
-            (None, None) => true,
-            (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-            _ => false,
-        };
-        let prepared = (same_pending_steps
-            && before_state
-                .path_link()
-                .shares_point_and_view(state.path_link())
-            && before_state
-                .resources()
-                .shares_projection_inputs_with(state.resources())
-            && before_state == state)
-            .then_some(&result);
-        let selected = ResourceFact::own(Resource::Instance(instance.clone()));
-        let checked = CheckedResourceRewrite::check_with_return_observation(
-            function,
-            before_state,
-            before_facts,
-            &selected,
-            &after_state,
-            &after_facts,
-            &self.checked_call_events,
+        let checked = CheckedResourceRewrite {
+            before_state: before.clone(),
+            after_state: result.state.clone(),
+            before_facts: before_facts.clone(),
+            after_facts: after_facts.clone(),
+            definition: definition.clone(),
+            consumption_contract: None,
+            return_context: None,
+            instance: Some(instance.clone()),
             selected_children,
-            None,
-            &[],
-            prepared,
-        )
-        .map_err(InstanceUnfoldError::Recording)?;
+            return_presentation: None,
+            return_observation: None,
+        };
         self.retain_resource_rewrite(
             function,
             arguments,
@@ -11301,7 +11069,6 @@ impl ExecutionProofCore {
             false,
         )
         .map_err(InstanceUnfoldError::Recording)?;
-        result.state = after_state;
         Ok((result, after_facts))
     }
 
@@ -11327,7 +11094,7 @@ impl ExecutionProofCore {
         selected_children: Option<Arc<[(String, InstanceId)]>>,
         borrow_holds: &[crate::kernel::CheckedBorrowTransition],
         defer: bool,
-    ) -> Result<(), ResourceRewriteCheckError> {
+    ) -> Result<ExecutionState, ResourceRewriteCheckError> {
         if self.evidence_completed && !self.is_at_loop_resource_boundary() {
             return Err("a resource rewrite was recorded after the trace completed"
                 .to_string()
@@ -11344,6 +11111,7 @@ impl ExecutionProofCore {
             selected_children,
             borrow_holds,
         )?;
+        let successor = rewrite.after_state.clone();
         self.retain_resource_rewrite(
             function,
             arguments,
@@ -11351,7 +11119,8 @@ impl ExecutionProofCore {
             after_facts,
             rewrite,
             defer,
-        )
+        )?;
+        Ok(successor)
     }
 
     fn retain_resource_rewrite(
@@ -11764,6 +11533,7 @@ impl ExecutionProofCore {
         after_state: &ExecutionState,
         after_facts: &PureFactStore,
         published_facts: &[Proposition],
+        opening: Option<&PreparedResourceOpening>,
         defer: bool,
     ) -> Result<(), String> {
         // The checked outcome operation owns this goal's current logical
@@ -11812,16 +11582,26 @@ impl ExecutionProofCore {
         if !matches!(&context.published, FunctionOutcome::Return { .. }) {
             return Err("return composite exchange requires a returning path".into());
         }
-        let presented = CheckedResourceRewrite::check_with_children(
-            function,
-            presented_before_state,
-            before_facts,
-            selected,
-            after_state,
-            after_facts,
-            &self.checked_call_events,
-            None,
-        )?;
+        let presented = if let Some(opening) = opening {
+            opening.finish(
+                function,
+                before_facts,
+                after_state.resources(),
+                after_facts,
+                &self.checked_call_events,
+            )?
+        } else {
+            CheckedResourceRewrite::check_with_children(
+                function,
+                presented_before_state,
+                before_facts,
+                selected,
+                after_state,
+                after_facts,
+                &self.checked_call_events,
+                None,
+            )?
+        };
         // Publication ends automatic local lifetimes. Apply only this
         // logical resource exchange on the C-body state, retaining the local
         // cells that publication removed from its expression-facing outcome.

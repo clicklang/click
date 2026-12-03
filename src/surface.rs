@@ -10028,6 +10028,14 @@ impl ResourceDefinition {
 }
 
 impl CompositeResourceBody {
+    fn names_plain_scalar_body_at_entry(&self) -> bool {
+        self.fields.is_empty()
+            && self.facts().is_empty()
+            && self.condition().is_none()
+            && self.matched.is_none()
+            && matches!(self.contains(), [ResourceClause::OwnMemory(_)])
+    }
+
     /// The named child slots of this body, its unmatched part and every
     /// match arm, each with the resource it owns, or `None` when two arms
     /// give one slot name different resources. A child may name another

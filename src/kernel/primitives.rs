@@ -289,6 +289,7 @@ pub use integer::{MachineIntegerType, SharedMachineIntegerTerm, SignedDefinedWid
 mod alias_candidates;
 pub(crate) use alias_candidates::{AliasCandidates, BlockKeyed};
 mod cell_store;
+mod resource_cells;
 #[cfg(debug_assertions)]
 pub(crate) use cell_store::CHECKED_RUN_SLOTS;
 pub use cell_store::CellRun;
@@ -296,6 +297,8 @@ pub(crate) use cell_store::{
     CellStore, DroppedRunSlots, IndexIntervals, RuleAnswer, RunValueMode, SlotSet, cell_run_value,
     offset_stem_and_constant,
 };
+pub(crate) use resource_cells::ResourceCellLayout;
+pub(in crate::kernel) use resource_cells::resource_body_cells;
 mod cell_version_intervals;
 mod derivations;
 mod heap_effective_types;
@@ -13721,6 +13724,7 @@ pub enum ResourceStateSource {
 
 #[derive(Clone, Debug)]
 pub struct ResourceSpec {
+    pub(crate) cell_layout: Option<Arc<ResourceCellLayout>>,
     /// Actual resource-reference binders, separate from C-valued arguments.
     /// Naming a binder here grants no ownership of its occurrence.
     resource_arguments: Arc<[InstanceId]>,
@@ -13879,6 +13883,7 @@ impl ResourceSpec {
     ) -> Result<Self, ResourceSpecError> {
         let spec = Self {
             term,
+            cell_layout: None,
             mutex_authority_binding: None,
             resource_arguments: Arc::from([]),
             access,

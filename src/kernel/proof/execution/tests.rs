@@ -1953,76 +1953,38 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         .with_resource_context(ResourceContext::new().unchecked_with_fact(selected.clone()));
     let facts = PureFactStore::default();
 
-    let observed = before.clone().with_resource_context(
-        before
-            .resources()
-            .clone()
-            .unchecked_with_supported_facts(&selected, [child_view.clone()]),
-    );
-    let observation = CheckedResourceObservation::check(
+    let observation = CheckedResourceObservation::certify(
         &function,
         &before,
         &facts,
         &selected,
-        &observed,
         &facts,
         &PersistentOrderedSet::default(),
         &CheckedCallEvents::default(),
     )
     .expect("the exact one-layer child view should check");
 
-    let untracked_observation = before.clone().with_resource_context(
-        before
-            .resources()
-            .clone()
-            .unchecked_with_fact(child_view.clone()),
-    );
+    let support = before
+        .resources()
+        .first_exact_occurrence(&selected)
+        .unwrap();
     assert!(
-        CheckedResourceObservation::check(
-            &function,
-            &before,
-            &facts,
-            &selected,
-            &untracked_observation,
-            &facts,
-            &PersistentOrderedSet::default(),
-            &CheckedCallEvents::default(),
-        )
-        .is_err(),
-        "observation evidence must retain the owned support relation"
-    );
-
-    let forged_resource = observed.clone().with_resource_context(
-        observed
+        observation
+            .after_state
             .resources()
-            .clone()
-            .unchecked_with_fact(ResourceFact::view_token("forged".to_string(), Vec::new())),
+            .has_supported_projection(&child_view, support, &selected)
     );
-    assert!(
-        CheckedResourceObservation::check(
-            &function,
-            &before,
-            &facts,
-            &selected,
-            &forged_resource,
-            &facts,
-            &PersistentOrderedSet::default(),
-            &CheckedCallEvents::default(),
-        )
-        .is_err(),
-        "observation must not invent an unrelated child view"
-    );
+    assert_eq!(observation.after_state.memory(), before.memory());
     let forged_fact = facts.with_fact(Proposition::condition_is(
         crate::kernel::StoredConditionTerm::constant(false),
         true,
     ));
     assert!(
-        CheckedResourceObservation::check(
+        CheckedResourceObservation::certify(
             &function,
             &before,
             &facts,
             &selected,
-            &observed,
             &forged_fact,
             &PersistentOrderedSet::default(),
             &CheckedCallEvents::default(),
@@ -2030,25 +1992,6 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
         .is_err(),
         "observation must not invent an unrelated pure fact"
     );
-    let pointer = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
-    let changed_memory = observed.clone().with_memory(
-        SymbolicMemory::new().store(pointer, ProgramValue::Int32(OldMachineTerm::constant(1))),
-    );
-    assert!(
-        CheckedResourceObservation::check(
-            &function,
-            &before,
-            &facts,
-            &selected,
-            &changed_memory,
-            &facts,
-            &PersistentOrderedSet::default(),
-            &CheckedCallEvents::default(),
-        )
-        .is_err(),
-        "observation must not change C memory"
-    );
-
     let unfolded = before
         .clone()
         .with_resource_context(ResourceContext::new().unchecked_with_fact(child.clone()));
@@ -2079,12 +2022,11 @@ fn checked_composite_events_reject_forged_resources_facts_memory_and_definitions
     ));
     assert!(!premise.assumptions().proves_exact(&weak));
     assert!(
-        CheckedResourceObservation::check(
+        CheckedResourceObservation::certify(
             &function,
             &before,
             &premise,
             &selected,
-            &observed,
             &derivable_delta,
             &PersistentOrderedSet::default(),
             &CheckedCallEvents::default(),
@@ -2833,43 +2775,6 @@ mod scaling_tests {
 }
 
 #[test]
-fn named_pointer_cell_requires_its_complete_read_and_provenance() {
-    use crate::kernel::{Address, LoadKind, SymbolicMemory, VerificationSession};
-    let _session = VerificationSession::enter();
-    let address = Address::symbolic(Variable(986_101));
-    let memory = SymbolicMemory::new();
-    let name = crate::kernel::canonical_form_of_load(
-        crate::kernel::intern_memory(memory.clone()),
-        address.clone(),
-        LoadKind::Int32,
-    );
-    let value = crate::kernel::cell_run_value(ProgramType::Int32Pointer, name.clone());
-    assert!(super::cell_value_is_exactly_load(&value, &name));
-    let ProgramValue::Pointer(pointer) = value else {
-        panic!("pointer cell")
-    };
-    for wrong in [
-        ProgramValue::typed_pointer(
-            pointer.address().offset_by_bytes(4),
-            ProgramType::Int32Pointer,
-        ),
-        ProgramValue::typed_pointer(address.clone(), ProgramType::Int32Pointer),
-        ProgramValue::Pointer(pointer.clone().with_provenance(address.clone())),
-    ] {
-        assert!(!super::cell_value_is_exactly_load(&wrong, &name));
-    }
-    let changed = memory.store(address.offset_by_bytes(4), ProgramValue::Int32(7.into()));
-    let next = crate::kernel::canonical_form_of_load(
-        crate::kernel::intern_memory(changed),
-        address,
-        LoadKind::Int32,
-    );
-    // Even where the scalar prefix is unchanged, a pointer covers eight bytes.
-    let later = crate::kernel::cell_run_value(ProgramType::Int32Pointer, next);
-    assert!(!super::cell_value_is_exactly_load(&later, &name));
-}
-
-#[test]
 fn opened_contract_entry_selects_premises_before_body_execution() {
     use crate::kernel::proof::PropositionSource;
     let state = ExecutionState::new();
@@ -3099,242 +3004,91 @@ fn retained_condition_theorem_preserves_the_standalone_premises() {
 }
 
 #[test]
-fn resource_cell_naming_checks_the_recorded_integer_version_after_forgetting_a_name() {
+fn observation_names_the_declared_fields_at_the_input_point() {
+    use crate::kernel::{AlgebraicTermNode, ResourceCellLayout, TypeParameterName};
     let _session = crate::kernel::VerificationSession::enter();
-    let slot = Address::new(
-        crate::kernel::AddressBase::ExternalArgument,
-        AddressOffset::constant(0),
-    );
-    let start = ExecutionState::new().with_memory(SymbolicMemory::new().with_block("other", 4));
-    let without_name = || {
-        let stored = start.clone().with_memory(
-            start
-                .memory()
-                .clone()
-                .store(slot.clone(), ProgramValue::Int32(7u32.into())),
-        );
-        let forgotten =
-            stored
-                .memory()
-                .without_possible_aliasing_cells(&slot, 4, &PureFactContext::new());
-        stored.with_memory(forgotten)
-    };
-    let before = without_name();
-    assert!(before.memory().known_value(&slot).is_none());
+    let base = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    let parameter = TypeParameterName::intern("T");
+    let pointer_type = ProgramType::Int32Pointer;
+    let mut spec = ResourceSpec::owned_memory(crate::kernel::MemorySegment::new(
+        ProgramExpression::value(ProgramValue::typed_pointer(base.clone(), pointer_type)),
+        ProgramExpression::value(crate::kernel::int32(0)),
+        ProgramExpression::value(crate::kernel::int32(8)),
+    ));
+    spec.cell_layout = Some(Arc::new(ResourceCellLayout {
+        element_type: ProgramType::Int32,
+        field_count: None,
+        fields: Some(Arc::from([
+            (0, ProgramType::Int32, 1),
+            (8, pointer_type, 1),
+            (16, ProgramType::Parameter(parameter), 1),
+            (24, ProgramType::Float32, 1),
+        ])),
+        plain_integer: false,
+    }));
+    let definition =
+        CompositeResourceDefinition::new("record", vec![], None, false, vec![spec], vec![]);
+    let function = program_function(
+        ProgramType::Void,
+        "observe_record",
+        vec![],
+        ProgramStatement::Skip,
+    )
+    .with_composite_resource_definitions(vec![definition]);
+    let head = ResourceFact::own_composite("record".into(), vec![]);
+    let before = ExecutionState::new()
+        .begin_function_entry_memory()
+        .with_resource_context(ResourceContext::new().unchecked_with_fact(head.clone()));
+    let facts = PureFactStore::default();
+    let after = CheckedResourceObservation::certify(
+        &function,
+        &before,
+        &facts,
+        &head,
+        &facts,
+        &PersistentOrderedSet::default(),
+        &CheckedCallEvents::default(),
+    )
+    .unwrap()
+    .into_observed_state();
     let point = before.program_point();
-    let version = point
-        .indexed_integer_version(&slot, LoadKind::Int32)
-        .unwrap();
-    let named =
-        before
-            .memory()
-            .clone()
-            .materialize_cell_at(slot.clone(), ProgramType::Int32, &point);
-    assert_eq!(
-        named.known_value(&slot),
-        Some(ProgramValue::Int32(OldMachineTerm::read_named(
-            version,
-            Box::new(slot.clone()),
-            LoadKind::Int32,
-        ))),
-    );
-    assert!(super::memory_only_adds_named_cells(&before, &named).is_ok());
-    let other = without_name();
-    assert_eq!(before.memory(), other.memory());
-    assert!(super::memory_only_adds_named_cells(&other, &named).is_err());
-}
-
-#[test]
-fn resource_pointer_cell_keeps_the_complete_read_from_its_recorded_store() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let slot = Address::new(
-        crate::kernel::AddressBase::ExternalArgument,
-        AddressOffset::constant(0),
-    );
-    let ty = ProgramType::Int32Pointer;
-    let bytes = ty.byte_width();
-    let initial = ExecutionState::new().with_memory(SymbolicMemory::new().with_block("other", 4));
-    let without_name = || {
-        let stored = initial.clone().with_memory(initial.memory().clone().store(
-            slot.clone(),
-            ProgramValue::typed_pointer(Address::symbolic(Variable(986_220)), ty),
-        ));
-        let forgotten =
-            stored
-                .memory()
-                .without_possible_aliasing_cells(&slot, bytes, &PureFactContext::new());
-        stored.with_memory(forgotten)
-    };
-    let before = without_name();
-    assert!(before.memory().known_value(&slot).is_none());
-    let source = before.program_point();
-    let version = source.indexed_typed_version(&slot, ty).unwrap();
-    let pointer = crate::kernel::Pointer::from_point_read(version, ty, &slot);
-    let expected = ProgramValue::Pointer(pointer.clone());
-    let named = before
-        .memory()
-        .clone()
-        .materialize_cell_at(slot.clone(), ty, &source);
-    assert_eq!(named.known_value(&slot), Some(expected.clone()));
-    assert!(super::memory_only_adds_named_cells(&before, &named).is_ok());
-
-    let work = [1, 8, 64, 256].map(|count| {
-        let run = before
-            .memory()
-            .clone()
-            .with_named_cell_run(slot.clone(), bytes, ty, 0, count, source.clone())
-            .unwrap();
-        let ((value, checked), work) = crate::instrumentation::measure_deterministic_work(|| {
-            (
-                run.known_value(&slot),
-                super::memory_only_adds_named_cells(&before, &run),
-            )
-        });
-        assert_eq!(value, Some(expected.clone()));
-        assert!(checked.is_ok());
-        work
-    });
-    assert!(work.iter().all(|units| *units <= work[0] + 8), "{work:?}");
-
-    let forged = before.memory().clone().materialize_named_cell(
-        slot.clone(),
-        ProgramValue::Pointer(pointer.with_provenance(Address::null())),
-    );
-    assert!(super::memory_only_adds_named_cells(&before, &forged).is_err());
-    let other = without_name();
-    assert_eq!(before.memory(), other.memory());
-    assert!(super::memory_only_adds_named_cells(&other, &named).is_err());
-}
-
-#[test]
-fn resource_float_cell_naming_distinguishes_equal_memory_source_points() {
-    use crate::kernel::KernelFloatType;
-    let _session = crate::kernel::VerificationSession::enter();
-    let slot = Address::new(
-        crate::kernel::AddressBase::ExternalArgument,
-        AddressOffset::constant(0),
-    );
-    let before = ExecutionState::new().begin_function_entry_memory();
-    let other = before.clone().begin_function_entry_memory();
-    assert_eq!(before.memory(), other.memory());
-    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
-        let point = before.program_point();
-        let named = before.memory().clone().materialize_cell_at(
-            slot.clone(),
-            format.program_type(),
-            &point,
-        );
-        assert_eq!(
-            named.known_value(&slot),
-            Some(format.value(OldMachineTerm::read_named(
-                point.for_exact_read(),
-                Box::new(slot.clone()),
-                format.load_kind(),
-            ))),
-        );
-        assert!(super::memory_only_adds_named_cells(&before, &named).is_ok());
-        assert!(super::memory_only_adds_named_cells(&other, &named).is_err());
-    }
-}
-
-#[test]
-fn resource_cell_naming_checks_the_entry_point_without_a_store() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let slot = Address::new(
-        crate::kernel::AddressBase::ExternalArgument,
-        AddressOffset::constant(0),
-    );
-    let before = ExecutionState::new().begin_function_entry_memory();
-    let source = before.program_point();
-    assert!(
-        source
-            .indexed_integer_version(&slot, LoadKind::Int32)
-            .is_none()
-    );
-    let version = source
-        .entry_integer_version(&slot, LoadKind::Int32)
-        .unwrap();
-    let named = before
-        .memory()
-        .clone()
-        .materialize_entry_integer_cell_at(slot.clone(), &source);
-    assert_eq!(
-        named.known_value(&slot),
-        Some(ProgramValue::Int32(OldMachineTerm::read_named(
-            version,
-            Box::new(slot),
-            LoadKind::Int32,
-        ))),
-    );
-    assert!(super::memory_only_adds_named_cells(&before, &named).is_ok());
-    let other = ExecutionState::new().begin_function_entry_memory();
-    assert_eq!(before.memory(), other.memory());
-    assert!(super::memory_only_adds_named_cells(&other, &named).is_err());
-}
-
-#[test]
-fn resource_run_naming_checks_the_source_without_expanding_slots() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let slot = Address::new(
-        crate::kernel::AddressBase::ExternalArgument,
-        AddressOffset::constant(0),
-    );
-    let before = ExecutionState::new().begin_function_entry_memory();
-    let point = before.program_point();
-    let check = |count| {
-        let named = before
-            .memory()
-            .clone()
-            .with_named_cell_run(slot.clone(), 4, ProgramType::Int32, 0, count, point.clone())
-            .unwrap();
-        let (checked, work) = crate::instrumentation::measure_deterministic_work(|| {
-            super::memory_only_adds_named_cells(&before, &named)
-        });
-        checked.unwrap();
-        let run = named.cells.runs().next().unwrap();
-        assert!(point.names_exact_read(run.reading_source()));
-        work
-    };
-
-    let small = check(4);
-    let large = check(1024);
-    assert!(large <= small + 4, "run check work: {small} vs {large}");
-
-    let named = before
-        .memory()
-        .clone()
-        .with_named_cell_run(slot.clone(), 4, ProgramType::Int32, 0, 4, point)
-        .unwrap();
-    let other = ExecutionState::new().begin_function_entry_memory();
-    assert_eq!(before.memory(), other.memory());
-    assert!(super::memory_only_adds_named_cells(&other, &named).is_err());
-    let overwritten = named.store(slot, ProgramValue::Int32(OldMachineTerm::constant(7)));
-    assert!(super::memory_only_adds_named_cells(&before, &overwritten).is_err());
-}
-
-#[test]
-fn named_boolean_cell_replays_the_guard_and_both_written_machine_arms() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let load = OldMachineTerm::var(Variable(1017110));
-    let guard =
-        crate::kernel::StoredConditionTerm::int32_equal(load.clone(), OldMachineTerm::constant(0));
-    let check = |guard, yes, no| {
-        super::cell_value_is_exactly_load(
-            &ProgramValue::Bool(OldMachineTerm::if_then_else_stored(guard, yes, no)),
-            &load,
+    assert_eq!(after.observation_point_id(), before.observation_point_id());
+    let name = |address: &Address, kind| {
+        OldMachineTerm::read_named(
+            point.entry_integer_version(address, kind).unwrap(),
+            Box::new(address.clone()),
+            kind,
         )
     };
-    let word = OldMachineTerm::constant;
-    assert!(check(guard.clone(), word(0), word(1)));
-    assert!(!check(guard.clone(), word(1), word(0)));
-    assert!(!check(
-        guard.clone(),
-        word(0),
-        OldMachineTerm::uint64_constant(1)
-    ));
-    let other = crate::kernel::StoredConditionTerm::int32_equal(
-        OldMachineTerm::var(Variable(1017111)),
-        word(0),
+    assert_eq!(
+        after.memory().known_value(&base),
+        Some(ProgramValue::Int32(name(&base, LoadKind::Int32)))
     );
-    assert!(!check(other, word(0), word(1)));
+    assert_eq!(after.memory().known_value(&base.offset_by_bytes(4)), None);
+    let slot = base.offset_by_bytes(8);
+    assert_eq!(
+        after.memory().known_value(&slot),
+        Some(ProgramValue::Pointer(
+            crate::kernel::eval::point_named_pointer_cell_read(&point, &slot, pointer_type)
+                .unwrap()
+        ))
+    );
+    let slot = base.offset_by_bytes(16);
+    assert_eq!(
+        after.memory().known_value(&slot),
+        Some(AlgebraicTermNode::parameter_cell_load(
+            &point,
+            slot.clone(),
+            parameter
+        ))
+    );
+    let slot = base.offset_by_bytes(24);
+    assert_eq!(
+        after.memory().known_value(&slot),
+        Some(ProgramValue::Float32(OldMachineTerm::read_named(
+            point.for_exact_read(),
+            Box::new(slot),
+            LoadKind::Float32
+        )))
+    );
 }

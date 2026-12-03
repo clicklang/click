@@ -6991,29 +6991,36 @@ impl SymbolicMemory {
         // An element that already holds a cell keeps it: seeding skips it,
         // so it is a hole of the new run from the start. Only the cells of
         // the run's own block can be one of its slots.
-        let own = AliasCandidates::only_block(&base.base);
-        for (pointer, _) in own.entries(self.cells.concrete()) {
-            if let Some(index) = probe.slot_index(pointer) {
-                holes.insert(index);
-            }
-        }
+        self.cells
+            .record_concrete_run_holes(&probe, first, &mut holes);
         // A slot can match only on its exact address line. Reuse the cover
         // index before examining slots: unrelated parameter stems share the
         // external-argument block, but none of their elements can match.
-        for run in self.cells.runs_meeting_slot_span(&probe) {
+        for run in self.cells.runs_meeting_slot_span(&probe, first) {
             crate::instrumentation::record_deterministic_work(1);
-            if run.base() == &base && run.element_width() == element_width {
+            let same_slots = run.base() == &base && run.element_width() == element_width;
+            let length = count - first;
+            if (same_slots && run.holes().interval_count() > length as usize)
+                || (!same_slots && run.count() > length)
+            {
+                for index in first..count {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if run.live_slot_index(&probe.slot_pointer(index)).is_some() {
+                        holes.insert(index);
+                    }
+                }
+            } else if same_slots {
                 // One spelling, one stride: the live slots of the older run
                 // are the elements it has in common with this one.
                 for (low, high) in run.holes().gaps(run.count()) {
                     holes.insert_range(low.min(count), high.min(count));
                 }
-                continue;
-            }
-            for index in run.live_indexes() {
-                crate::instrumentation::record_deterministic_work(1);
-                if let Some(slot) = probe.slot_index(&run.slot_pointer(index)) {
-                    holes.insert(slot);
+            } else {
+                for index in run.live_indexes() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if let Some(slot) = probe.slot_index(&run.slot_pointer(index)) {
+                        holes.insert(slot);
+                    }
                 }
             }
         }

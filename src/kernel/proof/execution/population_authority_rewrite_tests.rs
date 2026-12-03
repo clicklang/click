@@ -848,12 +848,11 @@ fn generic_resource_observations_cannot_check_under_authority_history() {
         vec![],
     )]);
     assert!(
-        CheckedResourceObservation::check(
+        CheckedResourceObservation::certify(
             &function,
             &before,
             &facts,
             &selected,
-            &before,
             &facts,
             &PersistentOrderedSet::default(),
             &CheckedCallEvents::default(),

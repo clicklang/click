@@ -57,10 +57,12 @@ pub(crate) use functions::interface_join_instance_fields;
 pub(crate) use functions::memory_range_is_initialized;
 #[cfg(test)]
 pub(crate) use functions::rewrite_resource_instance;
-pub(crate) use functions::rewrite_resource_instance_selecting_children;
 pub(crate) use functions::{
     InstantiatedCompositeResourceFacts, instantiate_composite_resource_facts_at,
     instantiate_private_member_body_facts,
+};
+pub(crate) use functions::{
+    rewrite_resource_instance_selecting_children, unfold_resource_instance_naming_cells,
 };
 pub use resource_description::{ResourceDescription, ResourceReference};
 pub(crate) use thread_confinement::propagate_population_reach;

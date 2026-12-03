@@ -162,12 +162,11 @@ fn authority_count_observation_rejects_unchecked_deltas_and_scales() {
         assert!(matches!(&bound, Proposition::ConditionIs(condition, true) if condition.root().is_some()));
         let after_facts = facts.with_fact(bound);
         let (_, work) = crate::persistent::measure_persistent_work(|| {
-            let observation = CheckedResourceObservation::check(
+            let observation = CheckedResourceObservation::certify(
                 &function,
                 &state,
                 &facts,
                 &member,
-                &state,
                 &after_facts,
                 &PersistentOrderedSet::default(),
                 &CheckedCallEvents::default(),
@@ -180,32 +179,12 @@ fn authority_count_observation_rejects_unchecked_deltas_and_scales() {
             arguments: vec![],
         });
         assert!(
-            CheckedResourceObservation::check(
+            CheckedResourceObservation::certify(
                 &function,
                 &state,
                 &facts,
                 &member,
-                &state,
                 &forged_facts,
-                &PersistentOrderedSet::default(),
-                &CheckedCallEvents::default(),
-            )
-            .is_err()
-        );
-        let added_member = state.clone().with_resource_context(
-            state
-                .resources()
-                .clone()
-                .unchecked_with_fact(ResourceFact::own_token("forged_child".into(), vec![])),
-        );
-        assert!(
-            CheckedResourceObservation::check(
-                &function,
-                &state,
-                &facts,
-                &member,
-                &added_member,
-                &after_facts,
                 &PersistentOrderedSet::default(),
                 &CheckedCallEvents::default(),
             )
@@ -220,12 +199,11 @@ fn authority_count_observation_rejects_unchecked_deltas_and_scales() {
                     .unwrap(),
             );
             assert!(
-                CheckedResourceObservation::check(
+                CheckedResourceObservation::certify(
                     &function,
                     &missing,
                     &facts,
                     &member,
-                    &missing,
                     &after_facts,
                     &PersistentOrderedSet::default(),
                     &CheckedCallEvents::default(),
