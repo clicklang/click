@@ -6306,7 +6306,7 @@ pub(crate) mod duplicate_read_names {
 /// Each read is its own load: a 32-bit read of either signedness has a name
 /// of its own, and the two reads of one cell are related by σ (R-mem, in
 /// the equality graph's cell reads; `design/machine-integers.md`, G5).
-fn mint_load_variable_at(
+pub(in crate::kernel) fn mint_load_variable_at(
     point: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,

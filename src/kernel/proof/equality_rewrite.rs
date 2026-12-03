@@ -880,28 +880,17 @@ fn rewrite_through_loaded_address_base(
     fn name_read(
         site: &crate::kernel::ProgramPoint,
         address: Address,
-        kind: Option<LoadKind>,
-    ) -> Option<Address> {
+        scalar: Option<(LoadKind, u32)>,
+    ) -> Address {
         crate::instrumentation::record_deterministic_work(1);
-        let memory = site.shared_memory();
-        let Some(kind) = kind else {
-            return Some(Address::version_read_at(memory, site, &address));
-        };
-        // Name the legacy scalar-carrier read, too: folding stored bits can
-        // discard the rewritten read or cease to be a pointer carrier.
-        let load = crate::kernel::canonical_form_of_load_at(
-            &crate::kernel::ProgramPoint::read_at(memory, site),
-            address,
-            kind,
-        );
-        let variable = match load {
-            OldMachineTerm::RetainedVariable(variable) => *variable.variable(),
-            load @ OldMachineTerm::MemoryLoad(_, _, _) => {
-                crate::kernel::load_variable_for_term(&load)?.0
-            }
-            _ => return None,
-        };
-        Some(Address::symbolic(variable))
+        let bytes = scalar.map_or(crate::kernel::C_POINTER_BYTE_WIDTH, |(_, bytes)| bytes);
+        let point = site.reread_at_site(&address, Some(bytes));
+        match scalar {
+            Some((kind, _)) => Address::symbolic(crate::kernel::eval::mint_load_variable_at(
+                &point, &address, kind, site, bytes,
+            )),
+            None => crate::kernel::Load::at(point, &address).address(),
+        }
     }
 
     let mut cursor = pointer.clone();
@@ -922,34 +911,41 @@ fn rewrite_through_loaded_address_base(
             // A load variable's read is made at its origin point, or where it
             // was registered when it has no recorded origin.
             AddressBase::Symbolic(variable) if crate::kernel::is_load_variable(variable) => {
-                crate::kernel::eval::registered_load_origin_point_for_variable(variable)
-                    .or_else(|| crate::kernel::eval::registered_load_point_for_variable(variable))
-                    .zip(crate::kernel::registered_load_kind_for_variable(variable))
-                    .map(|((point, address), kind)| (point, address, Some(kind)))
+                let term = OldMachineTerm::var(*variable);
+                crate::kernel::eval::scalar_read_observation(
+                    crate::kernel::MachineOperandView::Old(&term),
+                )
+                .map(|read| {
+                    (
+                        read.origin.unwrap_or(read.point),
+                        read.pointer,
+                        Some((read.kind, read.bytes)),
+                    )
+                })
             }
             _ => None,
         };
-        let Some((site, address, kind)) = definition else {
+        let Some((site, address, scalar)) = definition else {
             cache.borrow_mut().insert(cursor.base.clone(), None);
             break None;
         };
         let rewritten = rewrite_pointer(&address);
         if rewritten != address {
-            let named = name_read(&site, rewritten, kind);
+            let named = Some(name_read(&site, rewritten, scalar));
             cache
                 .borrow_mut()
                 .insert(cursor.base.clone(), named.clone());
             break named;
         }
-        frames.push((cursor.base.clone(), site, kind, address.offset.clone()));
+        frames.push((cursor.base.clone(), site, scalar, address.offset.clone()));
         cursor = address;
     };
-    for (block, site, kind, displacement) in frames.into_iter().rev() {
-        result = result.and_then(|address| {
+    for (block, site, scalar, displacement) in frames.into_iter().rev() {
+        result = result.map(|address| {
             name_read(
                 &site,
                 address.with_offset(AddressOffset::add(address.offset.clone(), displacement)),
-                kind,
+                scalar,
             )
         });
         cache.borrow_mut().insert(block, result.clone());
@@ -2967,6 +2963,58 @@ mod tests {
     }
 
     #[test]
+    fn rewritten_pointer_carriers_select_the_last_write_to_their_bytes() {
+        for scalar_bytes in [Some(4), Some(8), None] {
+            let _session = VerificationSession::enter();
+            let from = Address::new(AddressBase::Temporary(1), AddressOffset::constant(0));
+            let to = Address::new(AddressBase::Temporary(2), AddressOffset::constant(0));
+            let store = |state: &crate::kernel::ExecutionState, cell: Address| {
+                state.clone().with_memory(
+                    state
+                        .memory()
+                        .clone()
+                        .store(cell, ProgramValue::Int32(1u32.into())),
+                )
+            };
+            let low = store(&crate::kernel::ExecutionState::new(), to.clone());
+            let high = store(&low, to.offset_by_bytes(4));
+            let site = store(&high, from.clone()).program_point();
+            let input = match scalar_bytes {
+                Some(bytes) => Address::symbolic(crate::kernel::eval::mint_load_variable_at(
+                    &site,
+                    &from,
+                    LoadKind::Int32,
+                    &site,
+                    bytes,
+                )),
+                None => crate::kernel::Load::at(site, &from).address(),
+            };
+            let moved = rewrite_through_loaded_address_base(
+                &input,
+                &|cell| {
+                    if cell == &from {
+                        to.clone()
+                    } else {
+                        cell.clone()
+                    }
+                },
+                &PointerReadRewrites::default(),
+            )
+            .unwrap();
+            let (point, address) = match &moved.base {
+                AddressBase::Load(load) => (load.point().clone(), load.cell().clone()),
+                AddressBase::Symbolic(variable) => {
+                    crate::kernel::eval::registered_load_point_for_variable(variable).unwrap()
+                }
+                _ => panic!("expected a pointer read"),
+            };
+            let expected = if scalar_bytes == Some(4) { &low } else { &high };
+            assert_eq!(point.read_version_id(), expected.program_point().id());
+            assert_eq!(address, to);
+        }
+    }
+
+    #[test]
     fn address_rewrite_reaches_legacy_pointer_reads_beyond_eight_levels() {
         let _session = VerificationSession::enter();
         let memory = crate::kernel::intern_memory(SymbolicMemory::new());
@@ -3013,7 +3061,14 @@ mod tests {
         let to = Address::symbolic(Variable(998_941));
         let stored = ProgramValue::pointer(Address::symbolic(Variable(998_942)));
         let memory = SymbolicMemory::new().store(to.clone(), stored);
-        let memory = crate::kernel::intern_memory(memory);
+        let state = crate::kernel::ExecutionState::new().with_memory(memory);
+        let site = state.program_point();
+        let read = |address: &Address| {
+            let point = site
+                .unchanged_since(address, crate::kernel::C_POINTER_BYTE_WIDTH)
+                .unwrap();
+            crate::kernel::Load::at(point, address).address()
+        };
         let cited = Proposition::condition_is(
             StoredConditionTerm::address_equal(&from.clone(), &to.clone()),
             true,
@@ -3022,8 +3077,8 @@ mod tests {
         let mut input = from.clone();
         let mut expected = to.clone();
         for depth in 1..=32 {
-            input = Address::version_read(&memory, &input);
-            expected = Address::version_read(&memory, &expected);
+            input = read(&input);
+            expected = read(&expected);
             let goal = Proposition::condition_is(
                 StoredConditionTerm::address_equal(&input.clone(), &from.clone()),
                 true,
@@ -3041,7 +3096,7 @@ mod tests {
                 "read depth {depth}"
             );
         }
-        let later = memory.memory().clone().store(
+        let later = state.memory().clone().store(
             to.clone(),
             ProgramValue::pointer(Address::symbolic(Variable(998_943))),
         );
