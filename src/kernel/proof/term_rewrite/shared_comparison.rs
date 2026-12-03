@@ -399,6 +399,16 @@ impl TermRewrite<'_> {
                     KernelTerm::application_count(&self.rewrite_application(&count.application)?)
                         .with_machine_observation_type(format)
                 }
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if let Some(application) = observation.captured_machine_application() =>
+                {
+                    let rewritten = self.rewrite_application(application)?;
+                    if rewritten.payload_id() == application.payload_id() {
+                        term.clone()
+                    } else {
+                        KernelTermImport::for_exact_field_inputs().machine_call(format, &rewritten)
+                    }
+                }
                 KernelTermNode::MachineObservationInput { .. }
                 | KernelTermNode::WrittenMachine(_) => {
                     let original = term
@@ -2165,6 +2175,49 @@ mod call_tests {
             );
             assert_eq!(KernelTermExport::machine(&arguments[1]).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn mixed_call_observation_rewrites_a_retained_argument_without_exporting_the_call() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let name = "observed_mixed_call";
+        let from = OldMachineTerm::var(Variable(995_863));
+        let producer = KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&from));
+        let integer = SharedIntegerTerm::from(IntegerTerm::constant_i64(11));
+        let observation = SharedMachineIntegerTerm::intern(
+            format,
+            OldMachineTerm::ClickFunctionApplication {
+                name: name.into(),
+                arguments: vec![
+                    PureFunctionArgument::SharedMachine(
+                        SharedMachineIntegerTerm::from_shared(format, producer).unwrap(),
+                    ),
+                    PureFunctionArgument::Integer(integer.clone()),
+                ],
+            },
+        );
+        let application = observation.captured_machine_application().unwrap().clone();
+        let root = KernelTerm::machine_observation_leaf(format, observation);
+        let missing = OldMachineTerm::var(Variable(995_864));
+        let to = OldMachineTerm::constant(7);
+        let mut noop = TermRewrite::for_bits_checked(&missing, &to);
+        assert_eq!(noop.shared_machine_operand(&root), Some(root.clone()));
+        assert_eq!(noop.refusal(), None);
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        let result = rewrite.shared_machine_operand(&root).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert!(!application.has_native_call_output());
+        let result = result.captured_machine_application().unwrap();
+        assert_eq!(result.name(), name);
+        assert_eq!(result.arity(), 2);
+        let PureFunctionArgument::SharedMachine(word) = result.argument(0) else {
+            panic!("machine argument sort");
+        };
+        assert_eq!(word.ty(), format);
+        assert_eq!(word.operand_view().word32_constant(), Some(7));
+        assert_eq!(result.argument(1), &PureFunctionArgument::Integer(integer));
+        assert!(!result.has_native_call_output());
     }
 
     #[test]
