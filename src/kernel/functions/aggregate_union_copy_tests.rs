@@ -106,21 +106,25 @@ fn forgotten_local_packet(
 #[test]
 fn copying_forgotten_initialized_fields_carries_unknown_values() {
     let (memory, source, destination, layout) = forgotten_local_packet(true);
-    let copied = copy_aggregate_fields_checked(
-        &crate::kernel::ProgramPoint::starting_at(&memory),
-        &source,
-        &destination,
-        &layout,
-    )
-    .expect("forgotten but initialized fields are not an uninitialized read");
-    // The destination holds a value for every member, so it is
-    // initialized: each is the typed load of the forgotten source.
-    assert!(copied.known_value(&destination).is_some());
-    assert!(
-        copied
-            .known_union_value(&destination.offset_by_bytes(4), ProgramType::Int32)
-            .is_some()
-    );
+    let source_point = crate::kernel::ProgramPoint::starting_at(&memory);
+    let copied = copy_aggregate_fields_checked(&source_point, &source, &destination, &layout)
+        .expect("forgotten but initialized fields are not an uninitialized read");
+    // The union is copied after the tag. Both still read the pre-copy source.
+    for (offset, value) in [
+        (0, copied.known_value(&destination)),
+        (
+            4,
+            copied.known_union_value(&destination.offset_by_bytes(4), ProgramType::Int32),
+        ),
+    ] {
+        let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(point, field, LoadKind::Int32))) =
+            value
+        else {
+            panic!("expected a typed read of the forgotten source field");
+        };
+        assert_eq!(point.read_version_id(), source_point.id());
+        assert_eq!(*field, source.offset_by_bytes(offset));
+    }
 }
 
 #[test]
