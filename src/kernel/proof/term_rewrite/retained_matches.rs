@@ -523,16 +523,25 @@ mod tests {
     }
 
     #[test]
-    fn wide_match_comparison_rewrites_the_selected_payload_without_legacy_arms() {
+    fn machine_match_comparison_rewrites_the_selected_payload_without_legacy_arms() {
         let _session = VerificationSession::enter();
-        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
             let carrier = format.program_type();
             let ty = KernelType::Program(carrier);
             let symbolic = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(carrier)]);
             let payload_id = Variable(996_026);
             let payload = KernelTerm::variable(ty.clone(), payload_id);
             let binding = KernelTerm::variable(ty.clone(), Variable(996_027));
-            let other = KernelTerm::variable(ty.clone(), Variable(996_028));
+            let other = if format == MachineIntegerType::UInt32 {
+                KernelTerm::written_machine_literal(format, 3)
+            } else {
+                KernelTerm::variable(ty.clone(), Variable(996_028))
+            };
             let mut known = symbolic.clone();
             known.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
@@ -574,7 +583,14 @@ mod tests {
                     (actual_format, relation),
                     (format, CompareRelation::LessThan)
                 );
-                assert_eq!(right.variable(), Some(&Variable(996_028)));
+                if format == MachineIntegerType::UInt32 {
+                    assert_eq!(
+                        right.written_literal_bits(),
+                        Some((MachineIntegerType::Int32, 3))
+                    );
+                } else {
+                    assert_eq!(right.variable(), Some(&Variable(996_028)));
+                }
                 if scrutinee == &known {
                     assert_eq!(left, expected);
                 } else {

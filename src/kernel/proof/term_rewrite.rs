@@ -7106,11 +7106,13 @@ impl<'a> TermRewrite<'a> {
     ) -> Option<StoredConditionTerm> {
         let view = field.producer_view();
         let (format, relation, operands) = view.comparison()?;
+        let bits = format.format().bits();
+        let retained_format = bits == 128 || (bits == 32 && !self.preserves_algebraic_matches());
         let roots = match operands {
             [
                 MachineOperandView::Shared(left),
                 MachineOperandView::Shared(right),
-            ] if format.format().bits() == 128
+            ] if retained_format
                 && self.comparison_reads.is_none()
                 && !renaming()
                 && left.is_shared_machine_operand()
@@ -7148,7 +7150,18 @@ impl<'a> TermRewrite<'a> {
         if let Some(operands) = written {
             return Some(self.rewrite_machine_comparison(format, relation, operands));
         }
-        let [Some(left), Some(right)] = roots?.map(|root| self.shared_machine_operand(root)) else {
+        let [Some(left), Some(right)] = roots?.map(|root| {
+            let rewritten = self.shared_machine_operand(root)?;
+            if bits == 32
+                && let Some((MachineIntegerType::UInt32, bits)) =
+                    MachineOperandView::Shared(&rewritten).written_literal_bits()
+            {
+                return Some(
+                    KernelTerm::int32_literal(bits as u32).with_machine_observation_type(format),
+                );
+            }
+            Some(rewritten)
+        }) else {
             if self.refusal_status().is_none() {
                 self.unsupported_integer_scope = true;
             }
@@ -7737,9 +7750,14 @@ impl<'a> TermRewrite<'a> {
         relation: CompareRelation,
         operands: [MachineOperandView<'_>; 2],
     ) -> Option<StoredConditionTerm> {
+        // A symbolic match cannot be a truncated index or its literal bound.
+        let needs_index_guards = format == MachineIntegerType::Int32
+            && operands.iter().all(|operand| {
+                !matches!(operand, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+            });
         if self.comparison_reads.is_some()
             || (format == MachineIntegerType::Int64 && relation == CompareRelation::Equal)
-            || format == MachineIntegerType::Int32
+            || needs_index_guards
         {
             let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
             // Resolving a read can expose a closed comparison. Leave symbolic
@@ -7761,7 +7779,7 @@ impl<'a> TermRewrite<'a> {
             {
                 return Some(StoredConditionTerm::constant(true));
             }
-            if format == MachineIntegerType::Int32
+            if needs_index_guards
                 && let Some(guards) = relation.uint64_index_order_guards(&left, &right)
             {
                 if let Some(conditions) = &mut self.collected_conditions {
