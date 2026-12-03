@@ -267,6 +267,15 @@ impl TermRewrite<'_> {
                         }
                     }
                 }
+                KernelTermNode::Variable(variable)
+                    if !self.scope.program_values.contains_key(variable)
+                        && let Some(replacements) = &self.typed_variables
+                        && let Some(TypedProgramValueReplacement::Machine(value)) =
+                            replacements.program_values.get(variable) =>
+                {
+                    self.changed = true;
+                    value.root()?.with_machine_observation_type(format)
+                }
                 KernelTermNode::Variable(variable) => {
                     let rewritten = self.bits(&OldMachineTerm::var(*variable));
                     if rewritten.written_variable() == Some(variable) {

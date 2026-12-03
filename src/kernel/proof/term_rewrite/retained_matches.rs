@@ -43,6 +43,42 @@ pub(super) fn collect_match_carriers(matched: &KernelMatch, variables: &mut Carr
     }
 }
 
+fn retained_match_replacements(
+    arm: &KernelMatchArm,
+    constructor: &KernelConstructor,
+    schema: &AlgebraicVariantType,
+    export: &mut KernelTermExport,
+) -> Option<MatchFieldReplacements> {
+    if arm.bindings.len() != constructor.fields.len() {
+        return None;
+    }
+    let mut replacements = MatchFieldReplacements::default();
+    for ((binding, field), expected) in arm
+        .bindings
+        .iter()
+        .zip(&constructor.fields)
+        .zip(&schema.fields)
+    {
+        if let (KernelTermNode::Variable(variable), AlgebraicValueType::Program(carrier)) =
+            (binding.node(), expected)
+            && binding.ty() == &KernelType::Program(*carrier)
+            && field.ty() == binding.ty()
+            && field.is_shared_machine_operand()
+            && let Some(value) = StoredMachineTerm::from_root(field.clone())
+        {
+            let replacement = TypedProgramValueReplacement::Machine(value);
+            if replacements.0.insert(*variable, replacement).is_some() {
+                return None;
+            }
+        } else {
+            let field = constructor.checked_native_field(field, expected, export)?;
+            let binding = KernelMatchArm::export_binding(binding, export).ok()?;
+            insert_match_field(&mut replacements, &binding, &field, expected)?;
+        }
+    }
+    Some(replacements)
+}
+
 impl TermRewrite<'_> {
     pub(in crate::kernel::proof) fn reduce_known_int32_match(
         operand: MachineOperandView<'_>,
@@ -137,34 +173,20 @@ impl TermRewrite<'_> {
 
     pub(super) fn reduce_retained_match_in(&mut self, matched: &KernelMatch) -> Option<KernelTerm> {
         let scrutinee = &matched.arguments[0];
-        // Inspect the selected common constructor before the compatibility
-        // boundary for typed replacement fields. Symbolic roots have no iota
-        // reduction and do not need a native expression tree to say so.
-        let common_fields;
-        let (algebraic_type, variant, fields) = match scrutinee.node() {
-            KernelTermNode::Constructor(constructor) => {
-                common_fields = constructor.checked_native_fields(&mut self.fold_integer_bridge)?;
-                (
-                    &constructor.algebraic_type,
-                    &constructor.variant,
-                    common_fields.as_slice(),
-                )
-            }
-            _ => return None,
+        let KernelTermNode::Constructor(constructor) = scrutinee.node() else {
+            return None;
         };
+        let schema = constructor.checked_schema()?;
         let index = matched
             .arms
             .iter()
-            .position(|arm| arm.variant == *variant)?;
-        let schema = algebraic_type
-            .variants
-            .iter()
-            .find(|schema| schema.name == *variant)?;
-        let bindings = matched.arms[index]
-            .export_bindings(&mut self.fold_integer_bridge)
-            .ok()?;
-        self.substitute_match_fields(&bindings, fields, &schema.fields, |rewrite| {
-            rewrite.rewrite_retained_match_child(&matched.arguments[index + 1])
+            .position(|arm| arm.variant == constructor.variant)?;
+        let arm = &matched.arms[index];
+        let body = &matched.arguments[index + 1];
+        let replacements =
+            retained_match_replacements(arm, constructor, schema, &mut self.fold_integer_bridge)?;
+        self.substitute_match_replacements(replacements, |rewrite| {
+            rewrite.rewrite_retained_match_child(body)
         })
     }
 
@@ -180,8 +202,15 @@ impl TermRewrite<'_> {
         if bindings.len() != fields.len() {
             return None;
         }
-        let (c, integer, algebraic) = match_field_replacements(bindings, fields, types)?;
-        let mut rewrite = TermRewrite::for_typed_variables(&c, &integer, &algebraic);
+        self.substitute_match_replacements(match_field_replacements(bindings, fields, types)?, body)
+    }
+
+    fn substitute_match_replacements<T>(
+        &mut self,
+        (program, integer, algebraic): MatchFieldReplacements,
+        body: impl FnOnce(&mut TermRewrite<'_>) -> Option<T>,
+    ) -> Option<T> {
+        let mut rewrite = TermRewrite::for_typed_variables(&program, &integer, &algebraic);
         let value = body(&mut rewrite);
         self.changed |= rewrite.changed;
         rewrite.refusal_observed.set(true);
@@ -427,6 +456,61 @@ impl TermRewrite<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn known_machine_match_substitutes_the_exact_retained_wide_field() {
+        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let carrier = format.program_type();
+            let ty = KernelType::Program(carrier);
+            let arm = |bindings| KernelMatchArm {
+                variant: "Arm".into(),
+                bindings,
+                binding_names: Default::default(),
+            };
+            let symbolic =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let field = KernelMatch::new(
+                ty.clone(),
+                symbolic,
+                vec![(
+                    arm(vec![]),
+                    KernelTerm::variable(ty.clone(), Variable(996_022)),
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let binding = KernelTerm::variable(ty.clone(), Variable(996_023));
+            for with_integer in [false, true] {
+                let mut types = vec![AlgebraicValueType::Program(carrier)];
+                let mut fields = vec![field.clone()];
+                let mut bindings = vec![binding.clone()];
+                if with_integer {
+                    types.push(AlgebraicValueType::Integer);
+                    fields.push(KernelTerm::variable(KernelType::Integer, Variable(996_024)));
+                    bindings.push(KernelTerm::variable(KernelType::Integer, Variable(996_025)));
+                }
+                let datatype = KernelMatch::test_scrutinee(types);
+                let known = KernelConstructor {
+                    algebraic_type: datatype.algebraic_type,
+                    variant: "Arm".into(),
+                    fields,
+                }
+                .into_term();
+                let matched =
+                    KernelMatch::new(ty.clone(), known, vec![(arm(bindings), binding.clone())])
+                        .unwrap();
+                let exports = KernelTermExport::machine_export_count();
+                let match_outputs = KernelMatch::scalar_output_count();
+                let reduced = TermRewrite::empty()
+                    .reduce_retained_match(&matched)
+                    .unwrap();
+                assert_eq!(reduced, Some(field.clone()));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(KernelMatch::scalar_output_count(), match_outputs);
+            }
+        }
+    }
 
     #[test]
     fn int32_match_computation_uses_the_selected_arm_without_exporting_the_match() {

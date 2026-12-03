@@ -15,7 +15,7 @@ impl TermRewrite<'_> {
             .as_ref()
             .and_then(|replacements| replacements.program_values.get(&variable));
         if !self.scope.program_values.contains_key(&variable)
-            && let Some(TypedProgramValueReplacement::Bitvector(word)) = replacement
+            && let Some(word) = replacement.and_then(TypedProgramValueReplacement::written_word)
             && let Some(condition) = word.bool_cast_operand()
         {
             self.changed = true;
@@ -36,7 +36,7 @@ impl TermRewrite<'_> {
         if let Some(mapped) = self.scope.program_values.get(&variable) {
             return StoredConditionTerm::variable(*mapped);
         }
-        if let Some(TypedProgramValueReplacement::Bitvector(word)) = replacement {
+        if let Some(word) = replacement.and_then(TypedProgramValueReplacement::written_word) {
             self.changed = true;
             return StoredConditionTerm::truth_of_bool_word(word);
         }

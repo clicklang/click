@@ -525,13 +525,7 @@ impl KernelConstructor {
             .flatten()
     }
 
-    /// The existing match checker still consumes native typed replacements.
-    /// Check precisely its schema/field policy at that selected boundary;
-    /// constructor selection itself reads the common descriptor.
-    pub(crate) fn checked_native_fields(
-        &self,
-        export: &mut KernelTermExport,
-    ) -> Option<Vec<AlgebraicValue>> {
+    pub(in crate::kernel) fn checked_schema(&self) -> Option<&AlgebraicVariantType> {
         if !self.algebraic_type.has_consistent_root_schema() {
             return None;
         }
@@ -540,18 +534,29 @@ impl KernelConstructor {
             .variants
             .iter()
             .find(|v| v.name == self.variant)?;
-        if schema.fields.len() != self.fields.len() {
-            return None;
-        }
+        (schema.fields.len() == self.fields.len()).then_some(schema)
+    }
+
+    /// Check a selected field whose replacement still has a native carrier.
+    pub(crate) fn checked_native_field(
+        &self,
+        field: &KernelTerm,
+        expected: &AlgebraicValueType,
+        export: &mut KernelTermExport,
+    ) -> Option<AlgebraicValue> {
+        let value = export_value(export, field).ok()?;
+        value
+            .is_well_formed_for(expected, &self.algebraic_type.schemas)
+            .then_some(value)
+    }
+
+    #[cfg(test)]
+    fn checked_native_fields(&self, export: &mut KernelTermExport) -> Option<Vec<AlgebraicValue>> {
+        let schema = self.checked_schema()?;
         self.fields
             .iter()
             .zip(&schema.fields)
-            .map(|(field, expected)| {
-                let value = export_value(export, field).ok()?;
-                value
-                    .is_well_formed_for(expected, &self.algebraic_type.schemas)
-                    .then_some(value)
-            })
+            .map(|(field, expected)| self.checked_native_field(field, expected, export))
             .collect()
     }
 
