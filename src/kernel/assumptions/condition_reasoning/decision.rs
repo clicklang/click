@@ -1242,6 +1242,12 @@ impl PureFactContext {
                                 .shared_word_checking_form(view)
                                 .and_then(|read| read.producer_view().constant());
                         }
+                        if literal_machine_match_operand(format, relation, operands).is_some()
+                            && let Some(value) =
+                                self.exact_retained_match_equality(&field, format, operands)
+                        {
+                            return Some(value);
+                        }
                         field.written_machine_predicate_operands()?.1
                     }
                 };
@@ -1477,6 +1483,13 @@ impl PureFactContext {
             });
         }
         if let Some((format, relation, operands)) = view.comparison() {
+            if literal_machine_match_operand(format, relation, operands).is_some() {
+                return self
+                    .exact_retained_match_equality(equivalent, format, operands)
+                    .or_else(|| {
+                        self.known_machine_comparison_graph_value(view, format, relation, operands)
+                    });
+            }
             let written = operands.map(MachineOperandView::written_predicate_operand);
             return self.known_machine_comparison_value(
                 view,
@@ -1526,20 +1539,31 @@ impl PureFactContext {
     ) -> Option<bool> {
         self.exact_machine_comparison_value(view, format, relation, operands)
             .or_else(|| {
-                let value = [true, false].into_iter().find(|&value| {
-                    self.equality_graph.knows_machine_comparison(
-                        format,
-                        relation,
-                        operands.map(MachineOperandView::Old),
-                        value,
-                    )
-                })?;
-                record_implicit_consulted_premises(
-                    self,
-                    &Proposition::condition_is(view.stored_field(), value),
-                );
-                Some(value)
+                self.known_machine_comparison_graph_value(
+                    view,
+                    format,
+                    relation,
+                    operands.map(MachineOperandView::Old),
+                )
             })
+    }
+
+    fn known_machine_comparison_graph_value(
+        &self,
+        view: BooleanOperandView<'_>,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        let value = [true, false].into_iter().find(|&value| {
+            self.equality_graph
+                .knows_machine_comparison(format, relation, operands, value)
+        })?;
+        record_implicit_consulted_premises(
+            self,
+            &Proposition::condition_is(view.stored_field(), value),
+        );
+        Some(value)
     }
 
     pub(in crate::kernel) fn has_condition_fact(
@@ -1671,6 +1695,11 @@ impl PureFactContext {
             let direct = self.condition_facts.stored_value(condition);
             return self.exact_overflow_reading(format, op, operands, direct, Some(condition));
         }
+        if let Some((format, relation, operands)) = view.comparison()
+            && literal_machine_match_operand(format, relation, operands).is_some()
+        {
+            return self.exact_retained_match_equality(condition, format, operands);
+        }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             return self.exact_machine_comparison_value(view, format, relation, operands);
         }
@@ -1705,6 +1734,56 @@ impl PureFactContext {
         condition: &StoredConditionTerm,
     ) -> Option<bool> {
         self.exact_written_condition_value(condition)
+    }
+
+    /// A literal match shares the native equality buckets. Leave its arms
+    /// in storage while selecting the original premise or its signed mirror.
+    fn exact_retained_match_equality(
+        &self,
+        condition: &StoredConditionTerm,
+        format: MachineIntegerType,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<bool> {
+        if let Some((source, value)) =
+            self.condition_facts
+                .retained_comparison_fact(format, CompareRelation::Equal, operands)
+        {
+            if implicit_consulted_premises_capturing() {
+                record_implicit_consulted_premises(
+                    self,
+                    &Proposition::condition_is(source.clone(), value),
+                );
+            }
+            return Some(value);
+        }
+        for truth in [true, false] {
+            if let Some(source) = self
+                .observation_comparisons
+                .source(condition.producer_view(), truth)
+            {
+                record_implicit_consulted_premises(self, source);
+                return Some(truth);
+            }
+        }
+        let signed_literal =
+            operands.map(|operand| operand.written_word32().map(OldMachineTerm::constant));
+        let [left, right] = std::array::from_fn(|index| {
+            signed_literal[index]
+                .as_ref()
+                .map_or(operands[index], MachineOperandView::Old)
+        });
+        let (_, value) = self.condition_facts.retained_comparison_fact(
+            MachineIntegerType::Int32,
+            CompareRelation::Equal,
+            [right, left],
+        )?;
+        if implicit_consulted_premises_capturing() {
+            record_implicit_consulted_premises(
+                self,
+                &Proposition::condition_is(condition.clone(), value),
+            );
+        }
+        Some(value)
     }
 
     /// A written or observed premise retains its admitted spelling.
@@ -3016,6 +3095,67 @@ fn condition_after_read(condition: &StoredConditionTerm) -> Option<StoredConditi
         return None;
     };
     Some(resolved)
+}
+
+#[test]
+fn symbolic_match_premise_lookup_keeps_the_written_arms_cold() {
+    use crate::kernel::{
+        BindingNames, KernelMatch, KernelMatchArm, KernelTerm, KernelTermExport, KernelTermImport,
+        KernelType, ProgramType, VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: BindingNames::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_035)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let signed = OldMachineTerm::constant(u32::MAX);
+    let unsigned = OldMachineTerm::uint32_constant(u32::MAX);
+    let word = MachineOperandView::Shared(&matched);
+    let comparison = |format, operands| {
+        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, operands)
+    };
+    let premise = comparison(
+        MachineIntegerType::Int32,
+        [MachineOperandView::Old(&signed), word],
+    );
+    let query = comparison(
+        MachineIntegerType::UInt32,
+        [word, MachineOperandView::Old(&unsigned)],
+    );
+    let before = (
+        KernelTermExport::machine_export_count(),
+        KernelMatch::scalar_output_count(),
+    );
+    let unrelated = StoredConditionTerm::int32_equal(
+        OldMachineTerm::var(Variable(996_036)),
+        OldMachineTerm::constant(17),
+    );
+    let facts = PureFactContext::new().assume_condition_field(unrelated, true);
+    assert_eq!(facts.exact_condition_value(&query), None);
+    assert_eq!(facts.known_stored_condition_value(&query), None);
+    let facts = facts.assume_condition_field(premise, false);
+    assert_eq!(facts.exact_condition_value(&query), Some(false));
+    assert_eq!(facts.known_stored_condition_value(&query), Some(false));
+    assert_eq!(
+        (
+            KernelTermExport::machine_export_count(),
+            KernelMatch::scalar_output_count()
+        ),
+        before
+    );
 }
 
 #[test]
