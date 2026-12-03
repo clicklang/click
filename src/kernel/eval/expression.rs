@@ -2458,19 +2458,15 @@ fn evaluate_program_float_classification_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     let mut paths = Vec::new();
-    for path in evaluate_program_expression_paths(state, expression, assumptions, budget)? {
+    for path in evaluate_expression_value_paths(state, expression, assumptions, budget)? {
         match path.outcome {
-            ExpressionOutcome::Value(ProgramValue::Float32(value)) => {
+            ExpressionOutcome::Value(ref value) if let Some(operand) = value.float() => {
+                let condition = StoredConditionTerm::from_root(
+                    operand.evaluated_classification(classification),
+                )
+                .expect("float classification is Boolean");
                 paths.extend(condition_as_program_int32_paths(
-                    crate::kernel::KernelFloatType::Float32.classification(value, classification),
-                    path.facts,
-                    path.obligations,
-                    assumptions,
-                ));
-            }
-            ExpressionOutcome::Value(ProgramValue::Float64(value)) => {
-                paths.extend(condition_as_program_int32_paths(
-                    crate::kernel::KernelFloatType::Float64.classification(value, classification),
+                    condition,
                     path.facts,
                     path.obligations,
                     assumptions,
