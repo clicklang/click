@@ -186,8 +186,8 @@ fn shared_operand_leaf_pairs_with_policy(
                 || b.word_call().is_some()
                 || a.fold().is_some()
                 || b.fold().is_some()
-                || a.matched().is_some()
-                || b.matched().is_some()
+                || a.is_match()
+                || b.is_match()
             {
                 pairs.insert(
                     key,
@@ -369,9 +369,9 @@ pub(crate) fn machine_operand_syntax_cmp(
                 then_term: zero(),
                 else_term: zero(),
             }
-        } else if let Some(matched) = view.matched() {
+        } else if view.is_match() {
             OldMachineTerm::AlgebraicMatch {
-                scrutinee: Box::new(matched.scrutinee.into_owned()),
+                scrutinee: Box::new(view.match_scrutinee().expect("match scrutinee").clone()),
                 arms: vec![],
             }
         } else if view.fold().is_some() {
@@ -484,11 +484,13 @@ pub(crate) fn machine_operand_syntax_cmp(
             );
             continue;
         }
-        if let (Some(a), Some(b)) = (a.matched(), b.matched()) {
-            let order = a.scrutinee.cmp(&b.scrutinee);
+        if a.is_match() && b.is_match() {
+            let order = a.match_scrutinee().cmp(&b.match_scrutinee());
             if !order.is_eq() {
                 return order;
             }
+            let a = a.matched().expect("left written match arms");
+            let b = b.matched().expect("right written match arms");
             pending.push(Task::Order(a.arms.len().cmp(&b.arms.len())));
             for (a, b) in a.arms.iter().zip(&b.arms).rev() {
                 pending.push(Task::Pair(a.body, b.body));
@@ -522,4 +524,58 @@ pub(crate) fn machine_operand_syntax_cmp(
         }
     }
     Ordering::Equal
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::kernel::{AlgebraicValueType, KernelMatch, KernelMatchArm, KernelType, ProgramType};
+
+    #[test]
+    fn different_machine_match_scrutinees_leave_arm_declarations_unread() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let work = [2u64, 256].map(|arity| {
+            let schema =
+                KernelMatch::test_scrutinee(vec![
+                    AlgebraicValueType::Program(ProgramType::UInt128);
+                    arity as usize
+                ]);
+            let make_match = |variable| {
+                KernelMatch::new(
+                    KernelType::Program(ProgramType::Int32),
+                    KernelTerm::variable(
+                        KernelType::Algebraic(schema.algebraic_type.clone()),
+                        variable,
+                    ),
+                    vec![(
+                        KernelMatchArm {
+                            variant: "Arm".into(),
+                            bindings: (0..arity)
+                                .map(|index| {
+                                    KernelTerm::variable(
+                                        KernelType::Program(ProgramType::UInt128),
+                                        Variable(1_008_000 + index),
+                                    )
+                                })
+                                .collect(),
+                            binding_names: Default::default(),
+                        },
+                        KernelTerm::int32_literal(1),
+                    )],
+                )
+                .unwrap()
+                .into_term()
+            };
+            let left = make_match(Variable(1_007_990));
+            let right = make_match(Variable(1_007_991));
+            let operands = [&left, &right].map(MachineOperandView::Shared);
+            let (order, work) = crate::instrumentation::measure_deterministic_work(|| {
+                machine_operand_syntax_cmp(operands[0], operands[1])
+            });
+            assert_eq!(order, std::cmp::Ordering::Less);
+            assert!(!left.has_cached_machine_leaf() && !right.has_cached_machine_leaf());
+            work
+        });
+        assert_eq!(work[0], work[1]);
+    }
 }

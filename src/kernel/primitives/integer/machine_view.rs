@@ -872,6 +872,11 @@ impl<'a> MachineOperandView<'a> {
         alignment.is_power_of_two().then_some((pointer, alignment))
     }
 
+    pub(crate) fn is_match(self) -> bool {
+        matches!(self, Self::Old(OldMachineTerm::AlgebraicMatch { .. }))
+            || matches!(self, Self::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+    }
+
     /// The selected scrutinee alone; equality-premise selection does not need arms.
     pub(crate) fn match_scrutinee(self) -> Option<&'a AlgebraicTerm> {
         match self {
@@ -922,11 +927,7 @@ impl<'a> MachineOperandView<'a> {
                     return None;
                 };
                 let mut export = KernelTermExport::default();
-                let PureFunctionArgument::Algebraic(scrutinee) =
-                    export.argument(&matched.arguments[0]).ok()?
-                else {
-                    return None;
-                };
+                let scrutinee = self.match_scrutinee()?;
                 let arms = matched
                     .arms
                     .iter()
@@ -941,7 +942,7 @@ impl<'a> MachineOperandView<'a> {
                     })
                     .collect::<Option<Vec<_>>>()?;
                 Some(MachineMatchView {
-                    scrutinee: Cow::Owned(scrutinee),
+                    scrutinee: Cow::Borrowed(scrutinee),
                     arms,
                 })
             }
