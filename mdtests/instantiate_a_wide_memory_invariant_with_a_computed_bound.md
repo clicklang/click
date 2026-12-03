@@ -33,6 +33,8 @@ void f(int32* p, uint64 end, uint64 count, uint64 k) {
             }
         }
         maintain by {
+            mark iteration;
+            have at(iteration, k) < start by close();
             have forall (x: uint64) { x < start implies p[x] == old(p[x]) } by {
                 intro() {
                     intro() {
@@ -42,6 +44,8 @@ void f(int32* p, uint64 end, uint64 count, uint64 k) {
                 }
             }
             step();
+            have to_integer(at(iteration, k) + 1u64) == to_integer(at(iteration, k)) + 1;
+            have 0 <= to_integer(start) - to_integer(at(iteration, k) + 1u64);
         }
     }
 }

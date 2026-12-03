@@ -20,6 +20,30 @@ impl From<u32> for StoredMachineTerm {
     }
 }
 impl StoredMachineTerm {
+    /// The machine read of `address` at this exact execution state, including
+    /// when a disjoint store preserved the cell's earlier value.
+    pub fn read_at(state: &ExecutionState, address: &Address, format: MachineIntegerType) -> Self {
+        let kind = LoadKind::of_type(format.program_type()).expect("machine integer load kind");
+        let point = state.program_point().for_exact_read();
+        let root = KernelMemoryRead::at(point, address).scalar_operand(format, kind);
+        Self(ExecutionValue::Shared(root).into())
+    }
+
+    /// Form a comparison of two operands written at the same machine type.
+    pub fn compare(&self, relation: CompareRelation, other: &Self) -> Option<StoredConditionTerm> {
+        let format = self.format();
+        (format == other.format()).then(|| {
+            let arguments = [self, other].map(|term| {
+                term.producer_root().unwrap_or_else(|| {
+                    StoredConditionTerm::machine_predicate_operand(format, term.operand_view())
+                })
+            });
+            StoredConditionTerm(KernelTerm::boolean_comparison_raw(
+                format, relation, arguments,
+            ))
+        })
+    }
+
     /// Own an exact machine producer for a result or descriptor. Its type and
     /// children remain those of the producer, including match and fold binders.
     pub(crate) fn from_root(root: KernelTerm) -> Option<Self> {
