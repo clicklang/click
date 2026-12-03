@@ -1285,6 +1285,8 @@ pub(in crate::kernel) fn stored_machine_spelling(
     operator: IntegerComparisonOperator,
     operands: [&KernelTerm; 2],
 ) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
+    use crate::kernel::KernelTermImport;
+
     match operands.map(KernelTerm::node) {
         [
             KernelTermNode::MachineObservation { .. },
@@ -1306,22 +1308,61 @@ pub(in crate::kernel) fn stored_machine_spelling(
         left.integer_native_compat()?,
         right.integer_native_compat()?,
     )?;
-    let comparison = match relation {
-        Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
-        Relation::Less => CompareRelation::LessThan,
-        Relation::LessEqual => CompareRelation::LessEqual,
-    };
-    let condition = StoredConditionTerm::machine_compare_views(
-        view.format,
-        comparison,
-        view.operands
+    if view.operands.iter().any(|operand| {
+        matches!(operand, ComparisonOperand::Observation(machine)
+            if machine.shared_operand().is_some_and(KernelTerm::has_machine_folds))
+    }) {
+        let words = view
+            .operands
             .each_ref()
-            .map(ComparisonOperand::operand_view),
-    );
-    if condition.producer_view().constant().is_some() {
+            .map(ComparisonOperand::operand_view);
+        let comparison = match relation {
+            Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
+            Relation::Less => CompareRelation::LessThan,
+            Relation::LessEqual => CompareRelation::LessEqual,
+        };
+        // Wide word equality shares one signed predicate carrier.
+        let format = match (view.format, comparison) {
+            (MachineIntegerType::UInt64, CompareRelation::Equal) => MachineIntegerType::Int64,
+            (format, _) => format,
+        };
+        let condition = StoredConditionTerm::machine_compare_views(format, comparison, words);
+        return condition
+            .producer_view()
+            .constant()
+            .is_none()
+            .then_some((condition, relation != Relation::NotEqual));
+    }
+    let (native, truth) = view.boxed_condition()?;
+    if native.producer_view().constant().is_some() {
         return None;
     }
-    Some((condition, relation != Relation::NotEqual))
+    if let Some((format, relation, [written_left, written_right])) =
+        native.written_comparison_operands()
+    {
+        // Canonical comparison construction preserves a variable observation
+        // and converts a literal to the selected machine format. More complex
+        // operands can be rewritten and must come from the canonical output.
+        let operand = |root: &KernelTerm, written: &OldMachineTerm| match root.node() {
+            KernelTermNode::MachineObservation { operand, .. }
+                if matches!(operand.node(), KernelTermNode::Variable(_)) =>
+            {
+                Some(operand.with_machine_observation_type(format))
+            }
+            KernelTermNode::IntegerLiteral(_) => {
+                Some(KernelTermImport::for_exact_field_inputs().machine(format, written))
+            }
+            _ => None,
+        };
+        if let (Some(a), Some(b)) = (operand(left, written_left), operand(right, written_right)) {
+            let root = KernelTerm::boolean_comparison_raw(format, relation, [a, b]);
+            return Some((
+                StoredConditionTerm::from_root(root).expect("machine comparison"),
+                truth,
+            ));
+        }
+    }
+    Some((native, truth))
 }
 
 pub(crate) fn structural_native_comparison_view(
@@ -2074,8 +2115,8 @@ mod borrowed_comparison_tests {
 mod stored_spelling_tests {
     use super::*;
     use crate::kernel::{
-        KernelFold, KernelFoldIndex, KernelTermImport, KernelType, MachineBinaryOp, ProgramType,
-        Variable, VerificationSession,
+        KernelFold, KernelFoldIndex, KernelType, MachineBinaryOp, ProgramType, Variable,
+        VerificationSession,
     };
 
     #[test]
@@ -2154,27 +2195,26 @@ mod stored_spelling_tests {
             assert_eq!((retained.accumulator, retained.item), (accumulator, item));
             assert_eq!(retained.arguments, children);
         }
+        let widened = KernelTerm::machine_cast_shared(
+            crate::kernel::MachineCastSpelling::Generic,
+            format,
+            MachineIntegerType::UInt64,
+            fold,
+        );
+        let unsigned = SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, widened)
+            .expect("retained UInt64 fold observation");
+        let integer = SharedIntegerTerm::from(IntegerTerm::Machine(unsigned));
+        let zero = KernelTerm::integer_literal(0.into());
+        assert!(
+            stored_machine_spelling(
+                IntegerComparisonOperator::LessEqual,
+                [&zero, integer.root()]
+            )
+            .is_none()
+        );
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),
             exports
-        );
-    }
-
-    #[test]
-    fn stored_machine_spelling_still_declines_a_decided_unsigned_bound() {
-        let _session = VerificationSession::enter();
-        let format = MachineIntegerType::UInt64;
-        let word = KernelTerm::variable(
-            KernelType::Program(ProgramType::UInt64),
-            Variable(1_021_804),
-        );
-        let observation = SharedMachineIntegerTerm::from_shared(format, word).unwrap();
-        let integer =
-            KernelTermImport::default().integer(&IntegerTerm::Machine(observation).into());
-        let zero = KernelTerm::integer_literal(0.into());
-        assert!(
-            stored_machine_spelling(IntegerComparisonOperator::LessEqual, [&zero, &integer])
-                .is_none()
         );
     }
 }

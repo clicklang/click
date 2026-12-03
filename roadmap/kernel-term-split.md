@@ -1507,7 +1507,7 @@ The Step 19 comparison probe disables only the machine exporter's fold arm.
 On `215aaa92ab`, the short fold fixture reaches it through
 `retained_integer_comparison`, `stored_machine_spelling`, and
 `NativeComparisonView::boxed_condition`. The spelling selector now builds the
-comparison from retained operands, preserving its format, polarity and
+fold comparison from retained operands, preserving its format, polarity and
 constructor reductions.
 
 With that route migrated, the same probe reaches
