@@ -91,8 +91,8 @@ impl Form {
 /// Direct constructions per file and form. Lower an entry when converting
 /// sites; never raise one.
 const BASELINE: &[(&str, Form, usize)] = &[
-    // `OldMachineTerm::read_named` itself, which builds the read's operands
-    // with `read_operands`.
+    // `WrittenMachineRead::named` builds the operands of a named read.
+    // `into_word` produces its native output.
     (
         "src/kernel/primitives/machine_integer.rs",
         Form::MemoryLoad,
