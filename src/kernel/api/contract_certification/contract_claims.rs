@@ -556,15 +556,18 @@ fn retained_values_equal_for_memory_resolution(
     if floats.0.map(FloatOperandView::format) != floats.1.map(FloatOperandView::format) {
         return false;
     }
-    if left.same_written_value(right) {
-        return true;
-    }
     if let (Some(a), Some(b)) = floats {
+        if matches!((a, b), (FloatOperandView::Shared(a), FloatOperandView::Shared(b)) if a == b) {
+            return true;
+        }
         return crate::kernel::reasoning::bitvector_terms_proven_equal_for_memory_resolution(
             &float_bits_for_resolution(a),
             &float_bits_for_resolution(b),
             assumptions,
         );
+    }
+    if left.same_written_value(right) {
+        return true;
     }
     if let (Some((af, a)), Some((bf, b))) = (left.written_machine(), right.written_machine()) {
         return af == bf
@@ -3307,6 +3310,7 @@ mod materialized_function_load_tests {
                 .map(|cell| KernelTerm::float_read(format, at.clone(), cell.shared().clone()));
             let [a, b] = reads.clone().map(ExecutionValue::Shared);
             let exports = KernelTermExport::float_export_count();
+            assert!(reads.iter().all(|read| !read.has_cached_native_argument()));
             assert!(!retained_values_equal_for_memory_resolution(&a, &b, &empty));
             assert!(retained_values_equal_for_memory_resolution(
                 &a, &b, &aliases
