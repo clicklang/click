@@ -3352,12 +3352,7 @@ impl Elaborator<'_> {
         ) {
             // The body sees the name at its stated algebraic type, or else
             // at the type of its value, as an algebraic body's `let` does.
-            let declared = match click_type {
-                Some(declared @ ClickType::Algebraic(_)) => Some(declared.clone()),
-                _ => self
-                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-                    .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
-            };
+            let declared = self.let_algebraic_type(value, click_type, typing);
             return Some((
                 crate::surface::SurfaceLetValue::Algebraic(
                     self.algebraic_surface_term(value.clone(), typing),
@@ -3378,6 +3373,33 @@ impl Elaborator<'_> {
             },
             click_type.cloned(),
         ))
+    }
+
+    /// The algebraic type a `let` binds its name at: the stated one, or
+    /// else its value's. A call's value is of its definition's result
+    /// instantiated for its arguments, as lowering applies it, so a
+    /// generic function's `Vec<T>` result is the `Vec<uint32>` it returns
+    /// here.
+    fn let_algebraic_type(
+        &self,
+        value: &SyntaxTerm,
+        click_type: Option<&ClickType>,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ClickType> {
+        if let Some(declared @ ClickType::Algebraic(_)) = click_type {
+            return Some(declared.clone());
+        }
+        let inferred = match value {
+            SyntaxTerm::Call { name, arguments } => {
+                let definition = self.definitions.functions.get(name)?;
+                self.instantiate_click_function_for_call(definition, arguments, typing)
+                    .ok()?
+                    .return_type()
+                    .clone()
+            }
+            _ => self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())?,
+        };
+        matches!(inferred, ClickType::Algebraic(_)).then_some(inferred)
     }
 
     /// The value an algebraic body's `let` binds, classified as lowering
@@ -3410,12 +3432,7 @@ impl Elaborator<'_> {
                 &mut Vec::new(),
             )
         {
-            let declared = match click_type {
-                Some(declared @ ClickType::Algebraic(_)) => Some(declared.clone()),
-                _ => self
-                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-                    .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
-            };
+            let declared = self.let_algebraic_type(value, click_type, typing);
             return Some((
                 crate::surface::SurfaceLetValue::Algebraic(
                     self.algebraic_surface_term(value.clone(), typing),
