@@ -593,6 +593,51 @@ mod tests {
     }
 
     #[test]
+    fn signed_product_and_shift_normalization_preserves_selected_read_and_literal_spelling() {
+        use crate::kernel::{
+            KernelMemoryRead, KernelTermExport, LoadKind, MachineBinaryOp as Op,
+            MachineIntegerType as T,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = ExecutionState::new();
+        let cell = Address::symbolic(Variable(985_680));
+        let read = KernelMemoryRead::at(state.program_point().for_exact_read(), &cell)
+            .scalar_operand(T::Int32, LoadKind::Int32);
+        let one = KernelTerm::int32_literal(1);
+        let unsigned_one = KernelTerm::written_machine_literal(T::UInt32, 1);
+        let zero = KernelTerm::int32_literal(0);
+        let raw = |op, a, b| KernelTerm::machine_binary_shared(T::Int32, op, [a, b]);
+        let reduced = |root: KernelTerm| {
+            normalize_stored_bitvector(&StoredMachineTerm::from_root(root).unwrap())
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for input in [
+            raw(Op::Multiply, one.clone(), read.clone()),
+            raw(Op::Multiply, read.clone(), unsigned_one.clone()),
+            raw(Op::ShiftRight, read.clone(), zero.clone()),
+        ] {
+            assert_eq!(reduced(input), read);
+        }
+        for input in [
+            raw(Op::Multiply, unsigned_one, read.clone()),
+            raw(Op::ShiftLeft, read.clone(), zero),
+            raw(Op::ShiftRight, read.clone(), KernelTerm::int32_literal(32)),
+            raw(
+                Op::ShiftLeft,
+                KernelTerm::int32_literal(i32::MAX as u32),
+                one,
+            ),
+        ] {
+            assert_eq!(reduced(input.clone()), input);
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_native_argument());
+    }
+
+    #[test]
     fn signed_division_normalization_keeps_the_selected_child_and_invalid_divisors() {
         use crate::kernel::{KernelTermExport, MachineBinaryOp as Op};
         let _session = crate::kernel::VerificationSession::enter();

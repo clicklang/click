@@ -83,7 +83,11 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
             | N::MachineWordCall { .. }
             | N::MachineBinary {
                 format: MachineIntegerType::Int32,
-                operator: MachineBinaryOp::Divide | MachineBinaryOp::Remainder,
+                operator: MachineBinaryOp::Divide
+                    | MachineBinaryOp::Remainder
+                    | MachineBinaryOp::Multiply
+                    | MachineBinaryOp::ShiftLeft
+                    | MachineBinaryOp::ShiftRight,
                 ..
             }
     ) {
@@ -92,7 +96,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     enum Work<'a> {
         Visit(&'a KernelTerm),
         Selected(&'a KernelTerm, &'a KernelTerm),
-        Division(&'a KernelTerm, MachineBinaryOp, &'a [KernelTerm; 2]),
+        Word32(&'a KernelTerm, MachineBinaryOp, &'a [KernelTerm; 2]),
         WordCall(&'a KernelTerm, &'a str, &'a [KernelTerm]),
         Both(&'a KernelTerm, &'a [KernelTerm; 3]),
         Fold(&'a KernelTerm, &'a crate::kernel::KernelFold),
@@ -116,10 +120,15 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 let value = match term.node() {
                     N::MachineBinary {
                         format: MachineIntegerType::Int32,
-                        operator: operator @ (MachineBinaryOp::Divide | MachineBinaryOp::Remainder),
+                        operator:
+                            operator @ (MachineBinaryOp::Divide
+                            | MachineBinaryOp::Remainder
+                            | MachineBinaryOp::Multiply
+                            | MachineBinaryOp::ShiftLeft
+                            | MachineBinaryOp::ShiftRight),
                         arguments,
                     } => {
-                        pending.push(Work::Division(term, *operator, arguments));
+                        pending.push(Work::Word32(term, *operator, arguments));
                         pending.extend(arguments.iter().rev().map(Work::Visit));
                         continue;
                     }
@@ -183,39 +192,9 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 };
                 (term, value)
             }
-            Work::Division(term, operator, [left, right]) => {
+            Work::Word32(term, operator, [left, right]) => {
                 let (left, right) = (&values[&left.id()], &values[&right.id()]);
-                let literal = |root| match MachineOperandView::Shared(root).written_leaf() {
-                    Some(crate::kernel::WrittenMachineLeaf::Literal(
-                        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-                        bits,
-                    )) => u32::try_from(bits).ok().map(|v| v as i32),
-                    _ => None,
-                };
-                let divisor = literal(right);
-                let quotient = operator == MachineBinaryOp::Divide;
-                let folded = literal(left).zip(divisor).and_then(|(a, b)| {
-                    if quotient {
-                        a.checked_div(b)
-                    } else {
-                        a.checked_rem(b)
-                    }
-                });
-                let value = if let Some(bits) = folded {
-                    KernelTerm::int32_literal(bits as u32)
-                } else if divisor == Some(1) {
-                    if quotient {
-                        left.clone()
-                    } else {
-                        KernelTerm::int32_literal(0)
-                    }
-                } else {
-                    KernelTerm::machine_binary_shared(
-                        MachineIntegerType::Int32,
-                        operator,
-                        [left.clone(), right.clone()],
-                    )
-                };
+                let value = normalize_word32_binary(operator, left, right);
                 (term, value.with_machine_observation_type(format(term)))
             }
             Work::WordCall(term, name, arguments) => {
@@ -276,6 +255,50 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
         values.insert(term.id(), value);
     }
     values.remove(&root.id())
+}
+
+/// Normalize literal pairs with the Surface arithmetic constructors. The
+/// identity cases select the written child, including the signed spelling
+/// required for a product's left factor.
+fn normalize_word32_binary(
+    operator: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    use MachineBinaryOp as Op;
+    use MachineIntegerType::{Int32, UInt32};
+
+    let literal = |term| match MachineOperandView::Shared(term).written_literal_bits()? {
+        (format @ (Int32 | UInt32), bits) => Some((format, u32::try_from(bits).ok()?)),
+        _ => None,
+    };
+    let a = literal(left);
+    let b = literal(right);
+    if let (Some((af, a)), Some((bf, b))) = (a, b) {
+        let a = OldMachineTerm::literal_word(af, u128::from(a));
+        let b = OldMachineTerm::literal_word(bf, u128::from(b));
+        let constant = match operator {
+            Op::Multiply => Some(bitvector32_multiply(a, b)),
+            Op::Divide => bitvector32_divide(a, b).ok(),
+            Op::Remainder => bitvector32_remainder(a, b).ok(),
+            Op::ShiftLeft => bitvector32_shift_left(a, b).ok(),
+            Op::ShiftRight => bitvector32_shift_right(a, b).ok(),
+            _ => unreachable!("selected Surface word operator"),
+        };
+        if let Some(bits) = constant.and_then(|word| word.written_word32_bits()) {
+            return KernelTerm::int32_literal(bits as u32);
+        }
+    }
+    match (operator, a, b) {
+        (Op::Multiply | Op::Divide, _, Some((_, 1))) | (Op::ShiftRight, _, Some((_, 0))) => {
+            left.clone()
+        }
+        (Op::Multiply, Some((Int32, 1)), _) => right.clone(),
+        (Op::Multiply, Some((Int32, 0)), _)
+        | (Op::Multiply, _, Some((_, 0)))
+        | (Op::Remainder, _, Some((_, 1))) => KernelTerm::int32_literal(0),
+        _ => KernelTerm::machine_binary_shared(Int32, operator, [left.clone(), right.clone()]),
+    }
 }
 
 fn cast(
