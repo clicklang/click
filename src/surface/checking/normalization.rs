@@ -688,6 +688,65 @@ mod tests {
     }
 
     #[test]
+    fn sum_cancellation_keeps_the_remaining_read_and_written_operand_order() {
+        use crate::kernel::{KernelTermExport, MachineBinaryOp as Op, MachineIntegerType as T};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let first = crate::kernel::ExecutionState::new();
+        let cell = Address::symbolic(Variable(985_691));
+        let last = first
+            .clone()
+            .with_memory(first.memory().clone().store(cell.clone(), int32(1)));
+        let read = |state| {
+            StoredMachineTerm::read_at(state, &cell, T::Int32)
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let (a, b) = (read(&first), read(&last));
+        assert_ne!(a, b);
+        let signed = KernelTerm::int32_literal(3);
+        let unsigned = KernelTerm::written_machine_literal(T::UInt32, 3);
+        let zero = KernelTerm::int32_literal(0);
+        let add = |a: &KernelTerm, b: &KernelTerm| {
+            KernelTerm::machine_binary_shared(T::Int32, Op::Add, [a.clone(), b.clone()])
+        };
+        let sub = |a: &KernelTerm, b: &KernelTerm| {
+            KernelTerm::machine_binary_shared(T::Int32, Op::Subtract, [a.clone(), b.clone()])
+        };
+        let reduced = |term| {
+            normalize_stored_bitvector(&StoredMachineTerm::from_root(term).unwrap())
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for sum in [add(&a, &b), add(&b, &a)] {
+            assert_eq!(reduced(sub(&sum, &a)), b);
+            assert_eq!(reduced(sub(&sum, &b)), a);
+            assert_eq!(reduced(sub(&a, &sum)), sub(&zero, &b));
+            assert_eq!(reduced(add(&sub(&zero, &a), &sum)), b);
+            assert_eq!(reduced(add(&sum, &sub(&zero, &b))), a);
+        }
+        for left in [add(&a, &signed), add(&signed, &a)] {
+            for right in [add(&b, &signed), add(&signed, &b)] {
+                assert_eq!(reduced(sub(&left, &right)), sub(&a, &b));
+            }
+        }
+        let offset = sub(&b, &signed);
+        assert_eq!(reduced(add(&offset, &unsigned)), b);
+        assert_eq!(reduced(add(&signed, &offset)), b);
+        let written = add(&unsigned, &offset);
+        assert_eq!(reduced(written.clone()), written);
+        assert_eq!(reduced(sub(&b, &a)), sub(&b, &a));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        for root in [&a, &b] {
+            assert!(!root.has_cached_native_argument());
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
     fn complement_normalization_selects_the_read_under_a_double_complement() {
         use crate::kernel::{KernelTermExport, MachineIntegerType as T, MachineUnaryOp};
         let _session = crate::kernel::VerificationSession::enter();

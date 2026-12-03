@@ -87,14 +87,6 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
             }
             | N::MachineBinary {
                 format: MachineIntegerType::Int32,
-                operator: MachineBinaryOp::Divide
-                    | MachineBinaryOp::Remainder
-                    | MachineBinaryOp::Multiply
-                    | MachineBinaryOp::ShiftLeft
-                    | MachineBinaryOp::ShiftRight
-                    | MachineBinaryOp::BitwiseAnd
-                    | MachineBinaryOp::BitwiseOr
-                    | MachineBinaryOp::BitwiseXor,
                 ..
             }
     ) {
@@ -136,15 +128,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     }
                     N::MachineBinary {
                         format: MachineIntegerType::Int32,
-                        operator:
-                            operator @ (MachineBinaryOp::Divide
-                            | MachineBinaryOp::Remainder
-                            | MachineBinaryOp::Multiply
-                            | MachineBinaryOp::ShiftLeft
-                            | MachineBinaryOp::ShiftRight
-                            | MachineBinaryOp::BitwiseAnd
-                            | MachineBinaryOp::BitwiseOr
-                            | MachineBinaryOp::BitwiseXor),
+                        operator,
                         arguments,
                     } => {
                         pending.push(Work::Word32(term, *operator, arguments));
@@ -299,6 +283,119 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     values.remove(&root.id())
 }
 
+fn word32_literal(root: &KernelTerm) -> Option<(MachineIntegerType, u32)> {
+    let (format, bits) = MachineOperandView::Shared(root).written_literal_bits()?;
+    matches!(
+        format,
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32
+    )
+    .then_some((format, u32::try_from(bits).ok()?))
+}
+
+/// The written Int32 sum rules can select a grandchild, including a read at
+/// an earlier point. Keep the selected operand throughout cancellation.
+fn normalize_sum(operator: MachineBinaryOp, left: &KernelTerm, right: &KernelTerm) -> KernelTerm {
+    use MachineBinaryOp::{Add, Subtract};
+    use MachineIntegerType::Int32;
+
+    let same =
+        |a, b| MachineOperandView::Shared(a).same_predicate_operand(MachineOperandView::Shared(b));
+    fn parts(term: &KernelTerm, op: MachineBinaryOp) -> Option<&[KernelTerm; 2]> {
+        match term.node() {
+            KernelTermNode::MachineBinary {
+                format: MachineIntegerType::Int32,
+                operator,
+                arguments,
+            } if *operator == op => Some(arguments),
+            _ => None,
+        }
+    }
+    if operator == Add {
+        let (a, b) = (word32_literal(left), word32_literal(right));
+        if let (Some((_, a)), Some((_, b))) = (a, b) {
+            return KernelTerm::int32_literal(a.wrapping_add(b));
+        }
+        if let Some([base, offset]) = parts(right, Subtract)
+            && let Some((Int32, bits)) = a
+            && word32_literal(offset) == Some((Int32, bits))
+        {
+            return base.clone();
+        }
+        if let Some([base, offset]) = parts(left, Subtract)
+            && let Some((_, bits)) = b
+            && word32_literal(offset) == Some((Int32, bits))
+        {
+            return base.clone();
+        }
+        for (difference, sum) in [(left, right), (right, left)] {
+            if let Some([zero, negative]) = parts(difference, Subtract)
+                && word32_literal(zero) == Some((Int32, 0))
+                && let Some([a, b]) = parts(sum, Add)
+            {
+                if same(negative, a) {
+                    return b.clone();
+                }
+                if same(negative, b) {
+                    return a.clone();
+                }
+            }
+        }
+        if b.is_some_and(|(_, bits)| bits == 0) {
+            return left.clone();
+        }
+        if a == Some((Int32, 0)) {
+            return right.clone();
+        }
+        return KernelTerm::machine_binary_shared(Int32, Add, [left.clone(), right.clone()]);
+    }
+
+    let zero = std::cell::LazyCell::new(|| KernelTerm::int32_literal(0));
+    let (mut left, mut right) = (left, right);
+    loop {
+        let (a, b) = (word32_literal(left), word32_literal(right));
+        if let (Some((_, a)), Some((_, b))) = (a, b) {
+            return KernelTerm::int32_literal(a.wrapping_sub(b));
+        }
+        if b.is_some_and(|(_, bits)| bits == 0) {
+            return left.clone();
+        }
+        if same(left, right) {
+            return (*zero).clone();
+        }
+        let left_sum = parts(left, Add);
+        let right_sum = parts(right, Add);
+        if let (Some(a), Some(b)) = (left_sum, right_sum)
+            && let Some((i, j)) = [(0, 0), (0, 1), (1, 0), (1, 1)]
+                .into_iter()
+                .find(|&(i, j)| same(&a[i], &b[j]))
+        {
+            (left, right) = (&a[1 - i], &b[1 - j]);
+            continue;
+        }
+        if let Some([a, b]) = left_sum {
+            if same(a, right) {
+                return b.clone();
+            }
+            if same(b, right) {
+                return a.clone();
+            }
+        }
+        if let Some([a, b]) = right_sum
+            && let Some(rest) = if same(left, a) {
+                Some(b)
+            } else if same(left, b) {
+                Some(a)
+            } else {
+                None
+            }
+        {
+            (left, right) = (&zero, rest);
+            continue;
+        }
+        return KernelTerm::machine_binary_shared(Int32, Subtract, [left.clone(), right.clone()]);
+    }
+}
+
 /// Normalize literal pairs with the Surface arithmetic constructors. The
 /// identity cases select the written child, including the signed spelling
 /// required for a product's left factor.
@@ -308,12 +405,11 @@ fn normalize_word32_binary(
     right: &KernelTerm,
 ) -> KernelTerm {
     use MachineBinaryOp as Op;
-    use MachineIntegerType::{Int32, UInt32};
+    use MachineIntegerType::Int32;
 
-    let literal = |term| match MachineOperandView::Shared(term).written_literal_bits()? {
-        (format @ (Int32 | UInt32), bits) => Some((format, u32::try_from(bits).ok()?)),
-        _ => None,
-    };
+    if matches!(operator, Op::Add | Op::Subtract) {
+        return normalize_sum(operator, left, right);
+    }
     if matches!(operator, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor) {
         return match reduce_bitwise(
             operator,
@@ -328,8 +424,8 @@ fn normalize_word32_binary(
             }
         };
     }
-    let a = literal(left);
-    let b = literal(right);
+    let a = word32_literal(left);
+    let b = word32_literal(right);
     if let (Some((af, a)), Some((bf, b))) = (a, b) {
         let a = OldMachineTerm::literal_word(af, u128::from(a));
         let b = OldMachineTerm::literal_word(bf, u128::from(b));
