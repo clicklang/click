@@ -581,6 +581,7 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
                 .unchecked_with_fact(ResourceFact::own_composite("cell".into(), vec![value])),
         );
     let current = historical.clone().with_memory(historical.memory().clone());
+    assert_eq!(historical.memory(), current.memory());
     let unfold = |state: ExecutionState| {
         let point = state.observation_point_id().unwrap();
         assert!(!matches!(
@@ -617,7 +618,8 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
     };
     let (historical, historical_fact) = unfold(historical);
     let (current, current_fact) = unfold(current);
-    assert_eq!(historical.memory(), current.memory());
+    // Each materialized run retains the point where its resource was unfolded.
+    assert_ne!(historical.memory(), current.memory());
     assert_ne!(
         historical.observation_point_id(),
         current.observation_point_id()
@@ -4877,9 +4879,8 @@ fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
     ];
     for order in [[0, 1], [1, 0]] {
         let _session = crate::kernel::VerificationSession::enter();
-        let state = ExecutionState::new();
-        let point =
-            crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory_ref(state.memory()));
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point();
         let branches = order.map(|i| {
             let (name, pointer_name) = declarations[i];
             let binding = LocalBindingId::new(
@@ -7759,7 +7760,9 @@ fn check_equality_certificate(
         EqualityProducer::Address => pointer(&locals[0]).with_address(other),
         _ => pointer(&other),
     };
-    let state = ExecutionState::new().with_local("other", ProgramValue::Pointer(other.clone()));
+    let state = ExecutionState::new()
+        .with_local("other", ProgramValue::Pointer(other.clone()))
+        .begin_function_entry_memory();
     let equality = |i: usize, local: &Address| {
         let field = match producer {
             EqualityProducer::Address | EqualityProducer::Pointer => {
@@ -7781,11 +7784,8 @@ fn check_equality_certificate(
                 // index read carries the local declaration.
                 // Admit the read selected for a load at this state. The state
                 // itself and the selected cell can have different read views.
-                let read = crate::kernel::canonical_form_of_load_at(
-                    &state.program_point(),
-                    local.clone(),
-                    LoadKind::Int32,
-                );
+                let read = crate::kernel::KernelMemoryRead::at(state.program_point(), local)
+                    .written_scalar(LoadKind::Int32);
                 let index = AddressOffset::scaled_int32_node(read, 4);
                 let limit = AddressOffset::scaled_int32_node(OldMachineTerm::constant(9), 4);
                 let offsets = if i == 0 {
@@ -7843,21 +7843,21 @@ fn check_equality_certificate(
                 panic!("expected comparison: {raised:?}")
             };
             let operand = if i == 0 { left } else { right };
-            let SyntaxTerm::ProgramExpression(expression) = operand else {
-                panic!("expected a program expression: {operand:?}");
-            };
             let address = if matches!(producer, EqualityProducer::Offset) {
-                let ProgramExpression::TypedLoad {
+                let SyntaxTerm::MemoryLoad {
                     pointer,
                     value_type: ProgramType::Int32,
                     ..
-                } = expression
+                } = operand
                 else {
-                    panic!("expected an int32 index read: {expression:?}");
+                    panic!("expected an int32 index read: {operand:?}");
                 };
                 pointer.as_ref()
             } else {
-                expression
+                operand
+            };
+            let SyntaxTerm::ProgramExpression(address) = address else {
+                panic!("expected a program address: {address:?}");
             };
             let Some(local) = address.pointer_literal() else {
                 panic!("expected local address: {address:?}");
