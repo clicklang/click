@@ -183,7 +183,7 @@ fn refresh_record(record: &mut Record, origin: &ProgramPoint, epoch: u64, bytes:
 /// Records that the read of `pointer` named at `point` accesses `bytes`
 /// bytes. One read recorded at two widths keeps the wider.
 pub(super) fn record_width(point: &ProgramPoint, pointer: &Address, kind: LoadKind, bytes: u32) {
-    crate::instrumentation::record_deterministic_work(1);
+    // One insert, made as the read is built: part of building it.
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     STATE.with(|state| {
         let mut state = state.borrow_mut();

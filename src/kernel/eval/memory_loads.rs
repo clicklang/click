@@ -486,11 +486,8 @@ pub(in crate::kernel) fn evaluate_retained_indexed_read(
     let cell = crate::kernel::KernelMemoryRead::at(version, &pointer);
     let read = cell.scalar_operand(format, kind);
     // The read term names its own point: its width is recorded there.
-    if let Some((point, address, kind)) = read
-        .machine_read_leaf()
-        .and_then(|leaf| MachineOperandView::Old(leaf).read_point())
-    {
-        record_read_access_width(point, address, kind, value_type.byte_width());
+    if let Some((point, address, kind)) = read.written_read_descriptor() {
+        record_read_access_width(point, &address, kind, value_type.byte_width());
     }
     // Retain the read and publish its exact store equation separately.
     if let Some(stored) = stored {
