@@ -51,7 +51,6 @@ impl resource_state::Store<u32> for resource_state::Slot {
             Option::Some(v) => {
                 let {} = unfold(state);
                 step_until(call(2).entry);
-                have load<uint32>(statement(1).region(13).result) == x by close();
                 have separate(memory(*_old), memory(self.item)) by close();
                 step();
                 have separate(call(2).footprint, memory(self.item)) by close();
@@ -63,11 +62,6 @@ impl resource_state::Store<u32> for resource_state::Slot {
                     preserve(at(call(2).entry, memory(*self.item)), call(2));
                 }
                 step_until(function.exit);
-                have self.item == statement(1).region(13).result by close();
-                have self.item.value == x by {
-                    rewrite(self.item, statement(1).region(13).result);
-                    close();
-                }
                 let state = fold(boxed(self.item), { value: Option<u32>::Some(x) });
             }
         }
