@@ -1645,6 +1645,18 @@ fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<V
             )
         });
     }
+    if let Some(root) = value.shared()
+        && matches!(
+            root.ty(),
+            crate::kernel::KernelType::Bool | crate::kernel::KernelType::Program(ProgramType::Bool)
+        )
+    {
+        match root.node() {
+            crate::kernel::KernelTermNode::Variable(variable) => return Some(*variable),
+            _ if root.ty() == &crate::kernel::KernelType::Bool => return None,
+            _ => {}
+        }
+    }
     diagnostic_value_variable(&value.native())
 }
 
@@ -1708,6 +1720,16 @@ impl DiagnosticSourceValue {
             return crate::kernel::MachineOperandView::Old(float.written_input()?)
                 .written_cell()
                 .map(Self::Read);
+        }
+        if let Some(root) = value.shared() {
+            match (root.ty(), root.node()) {
+                (
+                    crate::kernel::KernelType::Program(ProgramType::Bool),
+                    crate::kernel::KernelTermNode::Variable(variable),
+                ) => return Some(Self::Variable(*variable, ProgramType::Bool)),
+                (crate::kernel::KernelType::Bool, _) => return None,
+                _ => {}
+            }
         }
         match value.native().numeric_value() {
             crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(v)) => {

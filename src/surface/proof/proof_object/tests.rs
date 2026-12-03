@@ -81,6 +81,37 @@ fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
     assert_eq!(KernelTermExport::float_export_count(), exports);
 }
 
+#[test]
+fn recorded_bool_names_keep_the_written_declaration_without_a_native_word() {
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelType, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    for variable in [Variable(985_219), Variable(985_220)] {
+        let written = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
+        let value = ExecutionValue::Shared(written.clone());
+        assert!(matches!(
+            DiagnosticSourceValue::of(&value),
+            Some(DiagnosticSourceValue::Variable(named, ProgramType::Bool)) if named == variable
+        ));
+        assert_eq!(diagnostic_result_variable(&value), Some(variable));
+        assert!(!written.has_cached_native_argument());
+
+        let guard = KernelTerm::variable(KernelType::Bool, variable);
+        let value = ExecutionValue::Shared(guard.clone());
+        assert!(DiagnosticSourceValue::of(&value).is_none());
+        assert_eq!(diagnostic_result_variable(&value), Some(variable));
+        assert!(!guard.has_cached_native_argument());
+    }
+
+    for truth in [false, true] {
+        let guard = KernelTerm::boolean_literal(truth);
+        let value = ExecutionValue::Shared(guard.clone());
+        assert!(DiagnosticSourceValue::of(&value).is_none());
+        assert_eq!(diagnostic_result_variable(&value), None);
+        assert!(!guard.has_cached_native_argument());
+    }
+}
+
 // These tests measure local proof updates rather than fixture setup.
 // A 64-fold fact increase still rejects linear copies through the existing
 // allocation ceilings or exact index-sharing assertions.
