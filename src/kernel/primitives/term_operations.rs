@@ -4141,9 +4141,8 @@ impl Address {
     /// Name an eight-byte pointer read as a typed graph application. The
     /// caller supplies the assumption-free defining state and address.
     /// Access observations are retained separately from this identity.
-    /// A memory-named load (`ReadKey::Memory`): for a caller that holds only
-    /// a memory state. A caller with a program point uses
-    /// [`Self::loaded_value_at`].
+    /// A test's pointer read of a bare memory, at that memory's point.
+    /// A caller with a program point uses [`Self::loaded_value_at`].
     #[cfg(test)]
     pub(crate) fn loaded_value(memory: &SharedMemory, address: &Address) -> Self {
         crate::kernel::Load::at(ProgramPoint::unplaced(memory), address).address()

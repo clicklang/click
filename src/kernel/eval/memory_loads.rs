@@ -377,12 +377,6 @@ fn evaluate_logical_memory_load_paths_in_view(
         read,
     );
     retain_indexed_scalar_cell_value(memory, &pointer, value_type, assumptions, &mut paths);
-    #[cfg(test)]
-    if let [path] = paths.as_slice()
-        && let ExpressionOutcome::Value(value) = &path.outcome
-    {
-        super::typed_reads::record(memory, &pointer, value);
-    }
     paths
 }
 
