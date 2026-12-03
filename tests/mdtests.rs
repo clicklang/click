@@ -59,7 +59,6 @@ const QUARANTINED: &[(&str, &str)] = &[
         "authority_ordinary_exit_aggregate_parameter_pointee.md",
         "point-named reads: folding data_cell at exit cannot match the owned range through input.data",
     ),
-    ("do_while_rebinds_exit_resources.md", UNFOLD_POINTER_READ),
 ];
 
 /// Mdtests the ten-minute gate leaves to the nightly run

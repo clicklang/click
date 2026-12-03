@@ -5853,9 +5853,12 @@ pub(crate) fn load_variable_for_exact_cell(
     kind: LoadKind,
     bytes: u32,
 ) -> Variable {
-    // The variable is named by the memory read at `at`.
-    let at = ProgramPoint::viewing(at.shared_memory(), at);
-    mint_load_variable_at(&at, pointer, kind, &at, bytes)
+    // `at`'s memory is its own state: the read is named at the version the
+    // touch index selects there for the cell, else at `at` itself.
+    let point = at
+        .point_for_read(pointer, kind)
+        .unwrap_or_else(|| at.clone().for_exact_read());
+    mint_load_variable_at(&point, pointer, kind, at, bytes)
 }
 
 /// The variable naming a `kind` load of `pointer` in `memory`.
@@ -5870,10 +5873,8 @@ pub(crate) fn load_variable_for_cell_with_origin(
     bytes: u32,
     origin: &ProgramPoint,
 ) -> Variable {
-    // The variable is named by memory: the memory read at `at`, or the
-    // version the walk below reaches, placed where the read was made.
-    let at = ProgramPoint::viewing(at.shared_memory(), at);
-    let origin = ProgramPoint::viewing(origin.shared_memory(), origin);
+    // `at`'s memory is its own state, so the read is named at a point of
+    // `at`'s path.
     let bytes = bytes.max(kind.byte_width());
     // Derive the variable from the cell's version when one is recorded:
     // states that differ only by effects provably disjoint from this
@@ -5881,11 +5882,12 @@ pub(crate) fn load_variable_for_cell_with_origin(
     // stores do not mint new identities for one load.
     let point = at
         .unchanged_since(pointer, bytes)
-        .unwrap_or_else(|| at.clone());
+        .or_else(|| at.point_for_read(pointer, kind))
+        .unwrap_or_else(|| at.clone().for_exact_read());
     #[cfg(test)]
     duplicate_read_names::observe(point.shared_memory(), pointer, kind);
-    let point = point.for_unchanged_cell(&at, pointer, kind.byte_width());
-    mint_load_variable_at(&point, pointer, kind, &origin, bytes)
+    let point = point.for_unchanged_cell(at, pointer, kind.byte_width());
+    mint_load_variable_at(&point, pointer, kind, origin, bytes)
 }
 
 /// A test-only count of the facts that still hold a load variable when they
@@ -6317,20 +6319,22 @@ pub(in crate::kernel) fn mint_load_variable_at(
 // pointer. Load identities can recur in disconnected model arms; their first
 // registered origin is not necessarily in the current arm's memory history.
 fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
-    let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Bits64) = term else {
+    let OldMachineTerm::MemoryLoad(memory, pointer, kind @ LoadKind::Bits64) = term else {
         return;
     };
-    if registered_load_kind_for_variable(&variable) != Some(LoadKind::Bits64) {
+    if registered_load_kind_for_variable(&variable) != Some(*kind) {
         return;
     }
     let epoch = LOAD_ORIGIN_EPOCH.with(std::cell::Cell::get);
     crate::instrumentation::record_deterministic_work(1);
-    // A read with no selected version is keyed by its memory, placed where
-    // it was read.
+    // A read with no selected version is named at the point the touch index
+    // selects for its cell where it was read, else at that point itself.
     let point = if has_selected_read_point(memory) {
         memory.point().clone()
     } else {
-        ProgramPoint::viewing(memory.shared_memory(), memory)
+        memory
+            .point_for_read(pointer, *kind)
+            .unwrap_or_else(|| memory.point().clone().for_exact_read())
     };
     WIDE_LOAD_OBSERVATIONS.with(|registry| {
         let mut registry = registry.borrow_mut();

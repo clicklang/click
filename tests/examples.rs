@@ -40,16 +40,7 @@ const SOURCE_METADATA: &str = "SOURCE.md";
 /// suite is a meaningful green gate. Run one with `CLICK_EXAMPLE=<name>`, or
 /// all of them with `CLICK_RUN_QUARANTINED=1`. Each entry names the reason;
 /// remove entries as they are fixed (see docs/internals/testing.md).
-const QUARANTINED: &[(&str, &str)] = &[
-    (
-        "binary-tree",
-        "point-named reads: observing the child tree in tree_sum_root_and_children changes the recorded concrete state",
-    ),
-    (
-        "modeled-binary-tree",
-        "point-named reads: the unfold in tree_rotate_left exposes a pointer cell without its complete indexed source read",
-    ),
-];
+const QUARANTINED: &[(&str, &str)] = &[];
 
 /// The hidden prerequisite ratchet (`docs/internals/testing.md`): count the
 /// prerequisites simple statement checking derived by a search the proof does

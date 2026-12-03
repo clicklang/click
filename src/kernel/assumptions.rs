@@ -12091,7 +12091,7 @@ impl ExecutionPureFact {
         let value_equation =
             super::memory_history::store_value_equation_at(&after, &pointer, &value)
                 .map(std::sync::Arc::new);
-        let after_point = crate::kernel::ProgramPoint::viewing(after.shared_memory(), &after);
+        let after_point = after.clone();
         let after = after.memory().clone();
         // A store's fact claims nothing: the store payload is the record.
         // Its value equation stays in the payload, which the readers that

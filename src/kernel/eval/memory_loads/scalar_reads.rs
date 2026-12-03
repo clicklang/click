@@ -230,12 +230,10 @@ pub(super) fn record_comparison_observation(
     observed_bytes: Option<u32>,
 ) {
     let (memory, pointer, kind) = identity.parts();
-    // The identity is memory-named; place it where the read's own point is.
-    let point = ProgramPoint::viewing(memory.shared_memory(), memory);
-    let origin = ProgramPoint::viewing(origin.shared_memory(), origin);
+    // The identity is already named at its point: record it there.
     let id = match observed_bytes {
-        Some(bytes) => read_observations::record_at(&point, pointer, kind, &origin, bytes),
-        None => read_observations::record_untyped_at(&point, pointer, kind, &origin),
+        Some(bytes) => read_observations::record_at(memory, pointer, kind, origin, bytes),
+        None => read_observations::record_untyped_at(memory, pointer, kind, origin),
     };
     read_observations::select(id);
 }
