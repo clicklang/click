@@ -2501,8 +2501,8 @@ with constant `lo` and `hi` is one), when:
 **Failure, checking, and tools:**
 
 "requires a universal goal with constant bounds" means no constant table was
-found; "requires each in-range instance as an exact available fact" means some
-instance failed; neither names the instance. Click checks the finite table
+found. If an instance fails, the error names the first proposition still
+needed for that instance, such as `f(1) == 1`. Click checks the finite table
 with work proportional to it, one unit per instance, so a table beyond the
 simple-tactic work budget (about 750,000 instances) exhausts it; expansion is
 unchanged, and profiling reports that work.

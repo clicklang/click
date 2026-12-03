@@ -2926,8 +2926,11 @@ pub(crate) fn pointer_read_has_stored_value(
 /// a complete pointer read, whose eight bytes fit that projection, so its
 /// selected memory history is available without rebuilding either state.
 fn complete_pointer_read_source(read: &LoadedPointerView) -> SharedMemory {
-    canonical_load_projection_source(&read.defining_memory, &read.defining_address)
-        .unwrap_or_else(|| read.defining_memory.clone())
+    complete_pointer_read_memory(&read.defining_memory, &read.defining_address)
+}
+
+fn complete_pointer_read_memory(memory: &SharedMemory, cell: &Address) -> SharedMemory {
+    canonical_load_projection_source(memory, cell).unwrap_or_else(|| memory.clone())
 }
 
 /// Whether two reads at addresses the caller proved equal see the bytes of
@@ -3153,14 +3156,35 @@ pub(in crate::kernel) fn complete_pointer_carrier_read_retained_value(
     if let Some(stored) = read.point.indexed_stored_value() {
         return (!stored_slice(stored.native())).then(|| stored.value().clone());
     }
+    complete_pointer_carrier_from_memory(&read.defining_memory, &read.defining_address, assumptions)
+}
+
+/// Recover the word at the producer's own point and cell. An interned Load
+/// can share its key with another selection of the same version.
+pub(in crate::kernel) fn complete_pointer_carrier_read_at(
+    point: &ProgramPoint,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<ExecutionValue> {
+    if let Some(stored) = point.indexed_stored_value_for_cell(address) {
+        return (!stored_slice(stored.native())).then(|| stored.value().clone());
+    }
+    complete_pointer_carrier_from_memory(point.shared_memory(), address, assumptions)
+}
+
+fn complete_pointer_carrier_from_memory(
+    memory: &SharedMemory,
+    address: &Address,
+    assumptions: &PureFactContext,
+) -> Option<ExecutionValue> {
     // A copied value uses the same whole-byte frame premises as a read
     // retained in place. In particular, an explicit separation of the
     // enclosing header can protect this complete pointer field.
     let _scope = ExplicitReadScope(EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true)));
     let cell = with_extended_dag_bridging(|| {
         memory_dag_cell_source(
-            &complete_pointer_read_source(&read),
-            &read.defining_address,
+            &complete_pointer_read_memory(memory, address),
+            address,
             crate::kernel::C_POINTER_BYTE_WIDTH,
             assumptions,
             true,
@@ -3177,7 +3201,7 @@ pub(in crate::kernel) fn complete_pointer_carrier_read_retained_value(
             let MemoryDerivation::Store { pointer, value, .. } = derivation.as_ref() else {
                 return None;
             };
-            if pointer != &read.defining_address || value.byte_width() != C_POINTER_BYTE_WIDTH {
+            if pointer != address || value.byte_width() != C_POINTER_BYTE_WIDTH {
                 return None;
             }
             value.clone()

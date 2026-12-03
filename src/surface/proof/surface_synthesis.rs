@@ -4346,7 +4346,7 @@ fn raise_pointer_comparison(
                         name.into(),
                     )));
                 }
-                if shared_address {
+                if shared_address || value.node().address.integer_address_bits().is_some() {
                     return synthesize_pointer_equality_operand(
                         &value.export().ok()?,
                         parameter_binding,
@@ -8838,27 +8838,26 @@ fn synthesize_pointer_equality_operand(
             note_reason(|| "integer-converted pointer: its word has no spelling".into());
             return None;
         };
-        let Some(operand) =
-            crate::surface::lowering::contract_expression_as_program_expression(&word)
-        else {
-            note_reason(|| {
-                "integer-converted pointer: its word is not a current C expression".into()
-            });
-            return None;
+        let mask_on_left = match MachineOperandView::Shared(&root).binary() {
+            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+                if left.literal().is_some() && right.written_read_point().is_some() =>
+            {
+                Some(true)
+            }
+            Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
+                if right.literal().is_some() && left.written_read_point().is_some() =>
+            {
+                Some(false)
+            }
+            _ => None,
         };
-        return Some(crate::surface::lowering::contract_c_unary(
-            word,
-            ProgramExpression::Cast {
-                expression: Box::new(operand),
-                target_type: value.program_type(),
-                integer_mode: crate::kernel::IntegerCastMode::Standard,
-                pointee_struct_size: None,
-                pointee_struct: None,
-                pointee_volatile: false,
-                pointee_constant: false,
-                explicit_qualification: false,
-            },
-        ));
+        let cast = synthesize_integer_pointer_cast(word, value.program_type(), mask_on_left);
+        if cast.is_none() {
+            note_reason(|| {
+                "integer-converted pointer: its word is not a C expression at one point".into()
+            });
+        }
+        return cast;
     }
     let address_read = value
         .address()
@@ -8990,6 +8989,52 @@ fn synthesize_pointer_equality_operand(
         *held = ProgramValue::Pointer(value.clone()).into();
     }
     Some(expression)
+}
+
+/// A historic read's point wraps the complete cast, which Surface parses
+/// as a C expression at that point. A literal mask can move with the read.
+fn synthesize_integer_pointer_cast(
+    word: SyntaxTerm,
+    target_type: ProgramType,
+    mask_on_left: Option<bool>,
+) -> Option<SyntaxTerm> {
+    let (read, mask) = match (word, mask_on_left) {
+        (SyntaxTerm::BitwiseAnd(left, right), Some(true)) => (*right, Some((left, true))),
+        (SyntaxTerm::BitwiseAnd(left, right), Some(false)) => (*left, Some((right, false))),
+        (word, _) => (word, None),
+    };
+    let cast = |read| {
+        let word = match mask {
+            Some((mask, true)) => SyntaxTerm::BitwiseAnd(mask, Box::new(read)),
+            Some((mask, false)) => SyntaxTerm::BitwiseAnd(Box::new(read), mask),
+            None => read,
+        };
+        let operand = crate::surface::lowering::contract_expression_as_program_expression(&word)?;
+        Some(crate::surface::lowering::contract_c_unary(
+            word,
+            ProgramExpression::Cast {
+                expression: Box::new(operand),
+                target_type,
+                integer_mode: crate::kernel::IntegerCastMode::Standard,
+                pointee_struct_size: None,
+                pointee_struct: None,
+                pointee_volatile: false,
+                pointee_constant: false,
+                explicit_qualification: false,
+            },
+        ))
+    };
+    match read {
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } => Some(SyntaxTerm::At {
+            selector,
+            expression: Box::new(cast(*expression)?),
+        }),
+        SyntaxTerm::Old(expression) => Some(SyntaxTerm::Old(Box::new(cast(*expression)?))),
+        read => cast(read),
+    }
 }
 
 fn synthesize_pointer_equality_address(
