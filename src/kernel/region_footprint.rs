@@ -194,16 +194,37 @@ impl RegionFootprint {
         let complete = changed.is_some() && recorded;
 
         if let Some(changed) = changed {
+            let mut growing_quantities = std::collections::BTreeMap::new();
             for fact in changed {
                 crate::instrumentation::record_deterministic_work(1);
                 if let ResourceFact::Own(resource, _) = &fact
                     && !matches!(resource, Resource::Memory(_) | Resource::Iterated(_))
                 {
-                    // A bounded call's produced output is new ownership made
-                    // from its consumed inputs, not memory outside the bound.
+                    // A bounded call's produced output is ownership made
+                    // from its inputs, not memory outside the bound.
                     let produced_output = resource_bound.is_some()
-                        && after.resources().contains_exact_representation(&fact)
-                        && !before.resources().contains_exact_representation(&fact);
+                        && ((after.resources().contains_exact_representation(&fact)
+                            && !before.resources().contains_exact_representation(&fact))
+                            || *growing_quantities.entry(resource.clone()).or_insert_with(|| {
+                                // Returning a counted resource can increase an
+                                // existing quantity (for example, slot: 1 -> 2).
+                                // Both representations occur in the change
+                                // history. Only treat the old representation as
+                                // output when the exact owned quantity grows.
+                                // Query only indexed members for this resource,
+                                // once per changed resource.
+                                let total = |state: &ExecutionState| {
+                                    state
+                                        .resources()
+                                        .exact_resource_facts(resource)
+                                        .into_iter()
+                                        .try_fold(0u128, |sum, member| {
+                                            crate::instrumentation::record_deterministic_work(1);
+                                            Some(sum + u128::from(member.owned_quantity()?))
+                                        })
+                                };
+                                matches!((total(before), total(after)), (Some(old), Some(new)) if new > old)
+                            }));
                     // Spatial ownership may split or coalesce while a call
                     // lends and returns a cell; iterated ownership also updates
                     // its taken-out markers when a guard changes. Those map
