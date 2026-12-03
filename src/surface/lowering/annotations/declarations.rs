@@ -280,6 +280,8 @@ impl Declarations<'_> {
                         // A name bound to a value in this context: a fixed state's
                         // local, including one that keeps an enum in memory.
                         .or_else(|| typing.bound_enum_value_type(&name))
+                        // A global or static scalar has its declared type.
+                        .or_else(|| self.global_declarations.as_ref()?.object_type(&name))
                         // A global array names its first element.
                         .or_else(|| {
                             self.global_declarations
