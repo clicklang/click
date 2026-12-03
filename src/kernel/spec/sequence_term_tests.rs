@@ -680,7 +680,7 @@ fn wide_pointer_membership_keeps_both_counts_cold() {
         .map(|count| thin.shared().with_element_count(count.clone()));
     let [left, right] = pointers
         .clone()
-        .map(|pointer| ExecutionValue::Shared(KernelTerm::pointer(pointer)));
+        .map(|pointer| ExecutionValue::Shared(KernelTerm::shared_pointer_value(pointer)));
     let element = StoredProgramValue::from(left);
     let sequence = SequenceTerm {
         element_type: Some(element.program_type()),
