@@ -35,7 +35,8 @@ pub(crate) fn explicit_mathematical(
         return None;
     };
     let ty = machine.ty();
-    let (operation, [left, right]) = representation::view_operation(ty, machine.operand_view())?;
+    let (operation, [left, right]) =
+        representation::view_operation(ty, machine.operand_view_preserving_casts())?;
     Some((ty, operation.exact(left.observe(ty)?, right.observe(ty)?)))
 }
 
@@ -52,13 +53,25 @@ fn mathematical_operation(
     // an observation of a stored read needs the read-over-write adapter;
     // recursively expanding an explicit operation changes the identity the
     // source expression asks for.
-    let view = machine.operand_view();
+    let view = machine.operand_view_preserving_casts();
     if let Some((operation, [left, right])) = representation::view_operation(ty, view) {
         return Some((
             operation,
             ty,
             operation.exact(left.observe(ty)?, right.observe(ty)?),
         ));
+    }
+    // A written conversion is never the selected load. In particular,
+    // asking for its read source would build the compatibility cast leaf.
+    if let crate::kernel::MachineOperandView::Shared(term) = view
+        && matches!(
+            term.node(),
+            crate::kernel::KernelTermNode::MachineCast { .. }
+                | crate::kernel::KernelTermNode::IntegerToMachine { .. }
+                | crate::kernel::KernelTermNode::BoolCast { .. }
+        )
+    {
+        return None;
     }
     let source = view.read_source()?;
     crate::kernel::eval::with_read_over_write_operand(&source, |resolved| {
@@ -196,15 +209,19 @@ pub(crate) fn machine_operation_of_integer_value(
                 let (low, high) = range::range(machine.ty());
                 if machine.ty().format().bits() == ty.format().bits()
                     && machine
-                        .operand_view()
+                        .operand_view_preserving_casts()
                         .observe(ty)
                         .is_some_and(|observed| observed.value_read() == side.value_read())
                 {
-                    return Some((machine.operand_view().retain(ty), low, high));
+                    return Some((
+                        machine.operand_view_preserving_casts().retain(ty),
+                        low,
+                        high,
+                    ));
                 }
                 let widened = machine.cast_operand(ty);
                 widened
-                    .operand_view()
+                    .operand_view_preserving_casts()
                     .observe(ty)
                     .filter(|observed| observed.value_read() == side.value_read())?;
                 Some((widened, low, high))

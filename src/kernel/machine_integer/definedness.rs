@@ -164,14 +164,14 @@ pub(crate) fn overflow_query_of_integer_bound(
         |ty: MachineIntegerType, side: &IntegerTerm| -> Option<ComparisonOperand<'static>> {
             match side {
                 IntegerTerm::Machine(machine) => {
-                    let view = machine.operand_view();
+                    let view = machine.operand_view_preserving_casts();
                     if machine.ty().format().bits() == ty.format().bits()
                         && view.observe(ty).as_ref() == Some(side)
                     {
                         return Some(ComparisonOperand::Observation(view.retain(ty)));
                     }
                     let widened = machine.cast_operand(ty);
-                    (widened.operand_view().observe(ty).as_ref() == Some(side))
+                    (widened.operand_view_preserving_casts().observe(ty).as_ref() == Some(side))
                         .then_some(ComparisonOperand::Observation(widened))
                 }
                 IntegerTerm::Constant(value) => {
@@ -544,6 +544,61 @@ mod shared_query_tests {
                 unreachable!()
             };
             assert_eq!(annotation.class(), Some(CAccessClass::Scalar(class)));
+        }
+    }
+
+    #[test]
+    fn arithmetic_queries_keep_the_written_conversion_operand() {
+        use super::super::identity::{
+            IntegerOperationRangeBound, explicit_mathematical, mathematical,
+        };
+        use crate::kernel::{
+            KernelTerm, KernelTermExport, KernelType, MachineOperandView, SharedMachineIntegerTerm,
+            Variable,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let variable = Variable(989_805);
+        for root in [
+            KernelTerm::integer_to_machine(
+                format,
+                KernelTerm::variable(KernelType::Integer, variable),
+            )
+            .unwrap(),
+            KernelTerm::bool_cast(format, KernelTerm::variable(KernelType::Bool, variable))
+                .unwrap(),
+        ] {
+            let observed = IntegerTerm::Machine(
+                SharedMachineIntegerTerm::from_shared(format, root.clone()).unwrap(),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            assert!(explicit_mathematical(&observed).is_none());
+            assert!(mathematical(&observed).is_none());
+
+            let bound = IntegerOperationRangeBound {
+                exact: Operation::Add.exact(observed.clone(), IntegerTerm::constant(2.into())),
+                bound: i32::MAX.into(),
+                lower: false,
+            };
+            let query = bound.overflow_query().expect("an addition range query");
+            let condition = query.stored_condition();
+            let (_, _, [left, _]) = condition.producer_view().overflow().unwrap();
+            assert!(matches!(left, MachineOperandView::Shared(term) if term == &root));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_machine_leaf());
+
+            let legacy =
+                IntegerTerm::from_machine(format, KernelTermExport::machine(&root).unwrap())
+                    .unwrap();
+            assert_eq!(mathematical(&observed), mathematical(&legacy));
+            let legacy_bound = IntegerOperationRangeBound {
+                exact: Operation::Add.exact(legacy, IntegerTerm::constant(2.into())),
+                ..bound
+            };
+            assert_eq!(
+                condition,
+                legacy_bound.overflow_query().unwrap().stored_condition(),
+            );
         }
     }
 
