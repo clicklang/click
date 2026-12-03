@@ -3241,6 +3241,16 @@ impl Elaborator<'_> {
                     .to_kernel_type()
                     .pointee_type()?,
             )),
+            // The contract result is read as lowering reads it: the result
+            // pointer's pointee, from the declared result type or else the
+            // one the context carries.
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) if name == "result" && typing.contract_result_in_scope() => Some((
+                SurfaceArray::Name(name.clone()),
+                self.name_pointee_element_type(name, typing)?,
+            )),
             SyntaxTerm::Binding(name)
             | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
