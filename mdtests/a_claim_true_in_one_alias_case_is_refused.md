@@ -7,8 +7,9 @@ other `u` it reads the entry value. The implicit tail splits the load into
 those two cases and continues each, and the claim `result == 8` holds only in the first.
 The refusal is the ordinary unclosed goal of the other case, where the result
 is the entry value of `g[0]` plus one. Its proof context names that case,
-`0 == u is false`, on a line of its own: the condition shares no term with the
-goal, while the unrelated `requires u < 4` stays out.
+`0 != u`, on a line of its own, with the equality that carries `g[0]` across
+the store. The proof states that equality explicitly: a `preserve` across
+`g[u] = 7`, from `separate_elements` and `u != 0`.
 
 ```c filename=a_claim_true_in_one_alias_case_is_refused.c
 int32 g[4];
@@ -31,12 +32,32 @@ int32 planned(int32 u) {
     requires g[0] < 100;
     owns g[0..4];
     ensures result == 8;
+} by {
+    step();
+    step();
+    mark before_store;
+    step();
+    have u != 0 implies g[0] == at(before_store, g[0]) by {
+        if u == 0 {
+            close();
+        } else {
+            have separate(memory(g[u]), memory(g[0])) by {
+                apply(click::separation::separate_elements(g, u, 0));
+            }
+            have separate(statement(1).footprint, memory(g[0])) by {
+                deduce(separate(memory(g[u]), memory(g[0])));
+            }
+            have g[0] == at(before_store, g[0]) by {
+                preserve(memory(g[0]), statement(1));
+            }
+            close();
+        }
+    }
 }
 ```
 
 ```expect
-fail: `ensures result == 8` failed for `planned.ensures_0` path 1: unclosed goal: result == 8; left side evaluated to old(g[0]) + 1, right side evaluated to 8
+fail: `ensures result == 8` failed for `planned.ensures_0` path 1: unclosed goal: result == 8; left side evaluated to at(statement(1).exit, g[0]) + 1, right side evaluated to 8
 proof context for the goal:
-  case: [0 != u]
-  pure facts: [old(g[0]) < 100]
+  case: [0 != u, at(statement(1).exit, g[0]) == old(g[0])]
 ```

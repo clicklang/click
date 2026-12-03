@@ -35,6 +35,7 @@ int32 stepped(int32 u) {
 ```
 
 ```click
+import click::separation;
 verifying "a_load_that_may_read_an_earlier_store_splits_into_its_cases.c";
 
 int32 planned(int32 u) {
@@ -43,6 +44,27 @@ int32 planned(int32 u) {
     requires g[0] < 100;
     owns g[0..4];
     ensures result == 8 or to_integer(result) == to_integer(old(g[0]) + 1);
+} by {
+    step();
+    step();
+    mark before_store;
+    step();
+    have u != 0 implies g[0] == at(before_store, g[0]) by {
+        if u == 0 {
+            close();
+        } else {
+            have separate(memory(g[u]), memory(g[0])) by {
+                apply(separation::separate_elements(g, u, 0));
+            }
+            have separate(statement(1).footprint, memory(g[0])) by {
+                deduce(separate(memory(g[u]), memory(g[0])));
+            }
+            have g[0] == at(before_store, g[0]) by {
+                preserve(memory(g[0]), statement(1));
+            }
+            close();
+        }
+    }
 }
 
 int32 stepped(int32 u) {
@@ -54,7 +76,24 @@ int32 stepped(int32 u) {
 } by {
     step();
     step();
+    mark before_store;
     step();
+    have u != 0 implies g[0] == at(before_store, g[0]) by {
+        if u == 0 {
+            close();
+        } else {
+            have separate(memory(g[u]), memory(g[0])) by {
+                apply(separation::separate_elements(g, u, 0));
+            }
+            have separate(statement(1).footprint, memory(g[0])) by {
+                deduce(separate(memory(g[u]), memory(g[0])));
+            }
+            have g[0] == at(before_store, g[0]) by {
+                preserve(memory(g[0]), statement(1));
+            }
+            close();
+        }
+    }
     if u == 0 {
         step();
         step();
