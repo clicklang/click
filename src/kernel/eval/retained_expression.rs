@@ -823,12 +823,13 @@ fn conditional_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExecutionValuePath>> {
     let mut paths = Vec::new();
-    for path in evaluate_program_condition_paths(state, condition, assumptions, budget)? {
+    for path in evaluate_retained_condition_paths(state, condition, assumptions, budget)? {
         let ExpressionOutcome::Value(value) = path.outcome else {
-            paths.push(path.into());
+            paths.push(path);
             continue;
         };
-        for truthiness in program_truthiness_paths(value, path.facts, path.obligations, assumptions)
+        for truthiness in
+            retained_program_truthiness_paths(value, path.facts, path.obligations, assumptions)
         {
             let branch = if truthiness.is_true {
                 then_branch
@@ -1055,6 +1056,50 @@ fn combine_int32_increments(operands: &[KernelTerm; 2]) -> Option<[KernelTerm; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn symbolic_machine_match_reaches_both_ternary_paths_without_native_output() {
+        use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let ty = KernelType::Program(format.program_type());
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let matched = KernelMatch::new(
+                ty.clone(),
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![],
+                        binding_names: Default::default(),
+                    },
+                    KernelTerm::variable(ty, Variable(996_025)),
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let expression = ProgramExpression::Ternary {
+                condition: Box::new(ProgramExpression::value(ExecutionValue::Shared(matched))),
+                then_branch: Box::new(ProgramExpression::value(crate::kernel::int32(5))),
+                else_branch: Box::new(ProgramExpression::value(crate::kernel::int32(8))),
+            };
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            let paths = evaluate(&expression);
+            assert_eq!(paths.len(), 2);
+            for (path, expected) in paths.iter().zip([5, 8]) {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    panic!("ternary result");
+                };
+                assert_eq!(value.machine().unwrap().1.word32_constant(), Some(expected));
+                assert!(!path.facts.is_empty());
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        }
+    }
+
     #[test]
     fn retained_pointer_numeric_results_match_native_casts_and_differences() {
         let _session = crate::kernel::VerificationSession::enter();
