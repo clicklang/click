@@ -87,7 +87,10 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     | MachineBinaryOp::Remainder
                     | MachineBinaryOp::Multiply
                     | MachineBinaryOp::ShiftLeft
-                    | MachineBinaryOp::ShiftRight,
+                    | MachineBinaryOp::ShiftRight
+                    | MachineBinaryOp::BitwiseAnd
+                    | MachineBinaryOp::BitwiseOr
+                    | MachineBinaryOp::BitwiseXor,
                 ..
             }
     ) {
@@ -125,7 +128,10 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                             | MachineBinaryOp::Remainder
                             | MachineBinaryOp::Multiply
                             | MachineBinaryOp::ShiftLeft
-                            | MachineBinaryOp::ShiftRight),
+                            | MachineBinaryOp::ShiftRight
+                            | MachineBinaryOp::BitwiseAnd
+                            | MachineBinaryOp::BitwiseOr
+                            | MachineBinaryOp::BitwiseXor),
                         arguments,
                     } => {
                         pending.push(Work::Word32(term, *operator, arguments));
@@ -272,6 +278,20 @@ fn normalize_word32_binary(
         (format @ (Int32 | UInt32), bits) => Some((format, u32::try_from(bits).ok()?)),
         _ => None,
     };
+    if matches!(operator, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor) {
+        return match reduce_bitwise(
+            operator,
+            MachineOperandView::Shared(left),
+            MachineOperandView::Shared(right),
+        ) {
+            Some(BitwiseReduction::Left) => left.clone(),
+            Some(BitwiseReduction::Right) => right.clone(),
+            Some(BitwiseReduction::Bits(bits)) => KernelTerm::int32_literal(bits),
+            None => {
+                KernelTerm::machine_binary_shared(Int32, operator, [left.clone(), right.clone()])
+            }
+        };
+    }
     let a = literal(left);
     let b = literal(right);
     if let (Some((af, a)), Some((bf, b))) = (a, b) {
@@ -298,6 +318,68 @@ fn normalize_word32_binary(
         | (Op::Multiply, _, Some((_, 0)))
         | (Op::Remainder, _, Some((_, 1))) => KernelTerm::int32_literal(0),
         _ => KernelTerm::machine_binary_shared(Int32, operator, [left.clone(), right.clone()]),
+    }
+}
+
+enum BitwiseReduction {
+    Left,
+    Right,
+    Bits(u32),
+}
+
+fn reduce_bitwise(
+    operator: MachineBinaryOp,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Option<BitwiseReduction> {
+    use BitwiseReduction::{Bits, Left, Right};
+    use MachineBinaryOp::{BitwiseAnd, BitwiseOr, BitwiseXor};
+    use MachineIntegerType::{Int32, UInt32};
+    let literal = |word: MachineOperandView<'_>| match word.written_literal_bits()? {
+        (ty @ (Int32 | UInt32), bits) => Some((ty, u32::try_from(bits).ok()?)),
+        _ => None,
+    };
+    let a = literal(left);
+    let b = literal(right);
+    if let (Some((_, a)), Some((_, b))) = (a, b) {
+        return Some(Bits(match operator {
+            BitwiseAnd => a & b,
+            BitwiseOr => a | b,
+            BitwiseXor => a ^ b,
+            _ => unreachable!("bitwise operator"),
+        }));
+    }
+    // On the left, Surface identities require the signed literal spelling.
+    let a = a.and_then(|(format, bits)| (format == Int32).then_some(bits));
+    let b = b.map(|(_, bits)| bits);
+    match (operator, a, b) {
+        (BitwiseAnd, _, Some(u32::MAX)) | (BitwiseOr | BitwiseXor, _, Some(0)) => Some(Left),
+        (BitwiseAnd, Some(u32::MAX), _) | (BitwiseOr | BitwiseXor, Some(0), _) => Some(Right),
+        (BitwiseAnd, Some(0), _) | (BitwiseAnd, _, Some(0)) => Some(Bits(0)),
+        (BitwiseOr, Some(u32::MAX), _) | (BitwiseOr, _, Some(u32::MAX)) => Some(Bits(u32::MAX)),
+        _ if left.same_predicate_operand(right) => Some(if operator == BitwiseXor {
+            Bits(0)
+        } else {
+            Left
+        }),
+        _ => None,
+    }
+}
+
+pub(super) fn normalize_written_bitwise(
+    operator: MachineBinaryOp,
+    left: OldMachineTerm,
+    right: OldMachineTerm,
+) -> OldMachineTerm {
+    match reduce_bitwise(
+        operator,
+        MachineOperandView::Old(&left),
+        MachineOperandView::Old(&right),
+    ) {
+        Some(BitwiseReduction::Left) => left,
+        Some(BitwiseReduction::Right) => right,
+        Some(BitwiseReduction::Bits(bits)) => OldMachineTerm::constant(bits),
+        None => OldMachineTerm::written_binary(MachineIntegerType::Int32, operator, left, right),
     }
 }
 

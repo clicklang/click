@@ -238,49 +238,6 @@ pub(in crate::surface) fn bitvector32_shift_right(
     }
 }
 
-pub(in crate::surface) fn bitvector32_and(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> OldMachineTerm {
-    match (word32_literal(&left), word32_literal(&right)) {
-        (Some((_, left)), Some((_, right))) => OldMachineTerm::constant(left & right),
-        (_, Some((_, 0xFFFF_FFFF))) => left,
-        (Some((Int32, 0xFFFF_FFFF)), _) => right,
-        (_, Some((_, 0))) | (Some((Int32, 0)), _) => OldMachineTerm::constant(0),
-        _ if left == right => left,
-        _ => binary_node!(Int32, BitwiseAnd, left, right),
-    }
-}
-
-pub(in crate::surface) fn bitvector32_or(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> OldMachineTerm {
-    match (word32_literal(&left), word32_literal(&right)) {
-        (Some((_, left)), Some((_, right))) => OldMachineTerm::constant(left | right),
-        (_, Some((_, 0))) => left,
-        (Some((Int32, 0)), _) => right,
-        (_, Some((_, 0xFFFF_FFFF))) | (Some((Int32, 0xFFFF_FFFF)), _) => {
-            OldMachineTerm::constant(u32::MAX)
-        }
-        _ if left == right => left,
-        _ => binary_node!(Int32, BitwiseOr, left, right),
-    }
-}
-
-pub(in crate::surface) fn bitvector32_xor(
-    left: OldMachineTerm,
-    right: OldMachineTerm,
-) -> OldMachineTerm {
-    match (word32_literal(&left), word32_literal(&right)) {
-        (Some((_, left)), Some((_, right))) => OldMachineTerm::constant(left ^ right),
-        (_, Some((_, 0))) => left,
-        (Some((Int32, 0)), _) => right,
-        _ if left == right => OldMachineTerm::constant(0),
-        _ => binary_node!(Int32, BitwiseXor, left, right),
-    }
-}
-
 pub(in crate::surface) fn bitvector32_not(value: OldMachineTerm) -> OldMachineTerm {
     if let Some((_, bits)) = word32_literal(&value) {
         return OldMachineTerm::constant(!bits);
