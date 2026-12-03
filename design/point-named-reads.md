@@ -308,16 +308,11 @@ and the walk that found it is what knew where on the path that snapshot sits.
 Naming the read at that place instead is stage 2's renaming. Stage 1
 attaches only the **read site**: the point the read was made at.
 
-- `ReadSelection::Legacy` carries a place (`LegacyPlace`): where the
-  memory belongs. `ProgramPoint::viewing(memory, source)` places a memory
-  that is `source`'s state or a view of it (a substitution, a
-  materialization, a projection of that state) as true at `source`'s point.
-  `ProgramPoint::walked(memory, read_at)` places the legacy walk's memory,
-  which is the state of an earlier point the walk does not name, only as
-  walked from the read's point: it claims nothing about where the memory is
-  true. `ProgramPoint::read_at(memory, site)` picks between them.
-  `ProgramPoint::read_site()` is the point's own path when it has one, else
-  that place.
+- Done: `ReadSelection::Legacy` no longer carries a place. The interim
+  places (`LegacyPlace::TrueAt`, `WalkedFrom`, `Unplaced`) and their
+  constructors `ProgramPoint::viewing`, `walked` and `read_at` are gone:
+  every production read is made at a state's own point or at a version the
+  touch index names. `ProgramPoint::read_site()` is the point's own path.
 - A point with no place is built only by `ProgramPoint::unplaced`, whose
   production uses `build_support/read_construction.rs` holds to a shrinking
   count; it is removed when the count reaches zero. The walk's memory gets a

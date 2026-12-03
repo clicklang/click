@@ -496,15 +496,21 @@ pub(in crate::surface) fn normalize_bitvector(term: &OldMachineTerm) -> OldMachi
             bitvector32_shift_right(left.clone(), right.clone())
                 .unwrap_or_else(|_| binary_node!(Int32, ShiftRight, left, right))
         }
-        binary_term!(Int32, BitwiseAnd, left, right) => {
-            bitvector32_and(normalize_bitvector(left), normalize_bitvector(right))
-        }
-        binary_term!(Int32, BitwiseOr, left, right) => {
-            bitvector32_or(normalize_bitvector(left), normalize_bitvector(right))
-        }
-        binary_term!(Int32, BitwiseXor, left, right) => {
-            bitvector32_xor(normalize_bitvector(left), normalize_bitvector(right))
-        }
+        binary_term!(Int32, BitwiseAnd, left, right) => machine::normalize_written_bitwise(
+            crate::kernel::MachineBinaryOp::BitwiseAnd,
+            normalize_bitvector(left),
+            normalize_bitvector(right),
+        ),
+        binary_term!(Int32, BitwiseOr, left, right) => machine::normalize_written_bitwise(
+            crate::kernel::MachineBinaryOp::BitwiseOr,
+            normalize_bitvector(left),
+            normalize_bitvector(right),
+        ),
+        binary_term!(Int32, BitwiseXor, left, right) => machine::normalize_written_bitwise(
+            crate::kernel::MachineBinaryOp::BitwiseXor,
+            normalize_bitvector(left),
+            normalize_bitvector(right),
+        ),
         crate::kernel::OldMachineTerm::RetainedUnary(unary)
             if unary.parts().0 == crate::kernel::MachineIntegerType::Int32 =>
         {
@@ -590,6 +596,176 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!call.has_cached_native_argument());
         assert!(!source.has_cached_native_argument());
+    }
+
+    #[test]
+    fn signed_product_and_shift_normalization_preserves_selected_read_and_literal_spelling() {
+        use crate::kernel::{
+            KernelMemoryRead, KernelTermExport, LoadKind, MachineBinaryOp as Op,
+            MachineIntegerType as T,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = crate::kernel::ExecutionState::new();
+        let cell = Address::symbolic(Variable(985_680));
+        let read = KernelMemoryRead::at(state.program_point(), &cell)
+            .scalar_operand(T::Int32, LoadKind::Int32);
+        let one = KernelTerm::int32_literal(1);
+        let unsigned_one = KernelTerm::written_machine_literal(T::UInt32, 1);
+        let zero = KernelTerm::int32_literal(0);
+        let raw = |op, a, b| KernelTerm::machine_binary_shared(T::Int32, op, [a, b]);
+        let reduced = |root: KernelTerm| {
+            normalize_stored_bitvector(&StoredMachineTerm::from_root(root).unwrap())
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for input in [
+            raw(Op::Multiply, one.clone(), read.clone()),
+            raw(Op::Multiply, read.clone(), unsigned_one.clone()),
+            raw(Op::ShiftRight, read.clone(), zero.clone()),
+        ] {
+            assert_eq!(reduced(input), read);
+        }
+        for input in [
+            raw(Op::Multiply, unsigned_one, read.clone()),
+            raw(Op::ShiftLeft, read.clone(), zero),
+            raw(Op::ShiftRight, read.clone(), KernelTerm::int32_literal(32)),
+            raw(
+                Op::ShiftLeft,
+                KernelTerm::int32_literal(i32::MAX as u32),
+                one,
+            ),
+        ] {
+            assert_eq!(reduced(input.clone()), input);
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_native_argument());
+    }
+
+    #[test]
+    fn bitwise_normalization_keeps_both_read_points_and_literal_spelling() {
+        use crate::kernel::{KernelTermExport, MachineBinaryOp as Op, MachineIntegerType as T};
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = crate::kernel::ExecutionState::new();
+        let cell = Address::symbolic(Variable(985_683));
+        let later = state
+            .clone()
+            .with_memory(state.memory().clone().store(cell.clone(), int32(1)));
+        let read = |state| {
+            StoredMachineTerm::read_at(state, &cell, T::Int32)
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let a = read(&state);
+        let b = read(&later);
+        assert_ne!(a, b);
+        let raw = |op, left, right| KernelTerm::machine_binary_shared(T::Int32, op, [left, right]);
+        let normalize = |root| {
+            normalize_stored_bitvector(&StoredMachineTerm::from_root(root).unwrap())
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        for op in [Op::BitwiseAnd, Op::BitwiseOr, Op::BitwiseXor] {
+            let identity = if op == Op::BitwiseAnd { u32::MAX } else { 0 };
+            let unsigned = KernelTerm::written_machine_literal(T::UInt32, u128::from(identity));
+            assert_eq!(normalize(raw(op, a.clone(), unsigned.clone())), a);
+            let written = raw(op, unsigned, a.clone());
+            assert_eq!(normalize(written.clone()), written);
+            let pair = raw(op, b.clone(), a.clone());
+            assert_eq!(normalize(pair.clone()), pair);
+            let expected = if op == Op::BitwiseXor {
+                KernelTerm::int32_literal(0)
+            } else {
+                b.clone()
+            };
+            assert_eq!(normalize(raw(op, b.clone(), b.clone())), expected);
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!a.has_cached_native_argument());
+        assert!(!b.has_cached_native_argument());
+    }
+
+    #[test]
+    fn complement_normalization_selects_the_read_under_a_double_complement() {
+        use crate::kernel::{KernelTermExport, MachineIntegerType as T, MachineUnaryOp};
+        let _session = crate::kernel::VerificationSession::enter();
+        let state = crate::kernel::ExecutionState::new();
+        let cell = Address::symbolic(Variable(985_686));
+        let read = StoredMachineTerm::read_at(&state, &cell, T::Int32)
+            .root()
+            .unwrap()
+            .clone();
+        let complement =
+            |value| KernelTerm::machine_unary_shared(T::Int32, MachineUnaryOp::BitwiseNot, value);
+        let single = complement(read.clone());
+        let literal = KernelTerm::written_machine_literal(T::UInt32, 0x8000_0000);
+        let exports = KernelTermExport::machine_export_count();
+        for (written, expected) in [
+            (single.clone(), single.clone()),
+            (complement(single), read.clone()),
+            (complement(literal), KernelTerm::int32_literal(0x7fff_ffff)),
+        ] {
+            let field = StoredMachineTerm::from_root(written).unwrap();
+            assert_eq!(normalize_stored_bitvector(&field).root(), Some(&expected));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!read.has_cached_native_argument());
+        assert!(!read.has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn signed_division_normalization_keeps_the_selected_child_and_invalid_divisors() {
+        use crate::kernel::{KernelTermExport, MachineBinaryOp as Op};
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let left = KernelTerm::variable(
+            crate::kernel::KernelType::Program(ProgramType::Int32),
+            Variable(985_679),
+        );
+        let one = KernelTerm::int32_literal(1);
+        let choice = KernelTerm::machine_if_shared(
+            format,
+            [
+                KernelTerm::boolean_literal(false),
+                KernelTerm::int32_literal(9),
+                left.clone(),
+            ],
+        );
+        let calculate = |op, a, b| {
+            let root = KernelTerm::machine_binary_shared(format, op, [a, b]);
+            let captured = StoredMachineTerm::from_root(root).unwrap();
+            normalize_stored_bitvector(&captured)
+                .root()
+                .unwrap()
+                .clone()
+        };
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(calculate(Op::Divide, choice.clone(), one.clone()), left);
+        assert_eq!(
+            calculate(Op::Remainder, choice.clone(), one),
+            KernelTerm::int32_literal(0)
+        );
+        for op in [Op::Divide, Op::Remainder] {
+            for (a, b) in [
+                (choice.clone(), KernelTerm::int32_literal(0)),
+                (
+                    KernelTerm::int32_literal(i32::MIN as u32),
+                    KernelTerm::int32_literal(u32::MAX),
+                ),
+            ] {
+                let expected_left = if a == choice { left.clone() } else { a.clone() };
+                assert_eq!(
+                    calculate(op, a, b.clone()),
+                    KernelTerm::machine_binary_shared(format, op, [expected_left, b])
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!left.has_cached_native_argument());
     }
 
     #[test]

@@ -377,22 +377,44 @@ impl TermRewrite<'_> {
         let mut arms = Vec::with_capacity(matched.arms.len());
         let mut import = KernelTermImport::default();
         for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
-            let original = arm.export_bindings(&mut self.fold_integer_bridge).ok()?;
-            let (bindings, body) = self.in_match_arm(&original, |rewrite| {
-                if rewrite.conditions.is_some() {
-                    Some(body.clone())
+            let (retained, body) = self.in_match_scope(|rewrite, changes| {
+                if !rewrite.prepare_match_bindings(arm.bindings.len()) {
+                    return None;
+                }
+                let mut retained = arm.clone();
+                for binding in &mut retained.bindings {
+                    if let KernelTermNode::Variable(variable) = binding.node()
+                        && let KernelType::Program(ty) = binding.ty()
+                        && MachineIntegerType::from_program_type(*ty).is_some()
+                    {
+                        let mapped = rewrite.rewrite_match_binding(
+                            BindingCarrier::Program,
+                            *variable,
+                            changes,
+                        )?;
+                        if mapped != *variable {
+                            *binding = KernelTerm::variable(binding.ty().clone(), mapped);
+                        }
+                        continue;
+                    }
+                    let mut source =
+                        KernelMatchArm::export_binding(binding, &mut rewrite.fold_integer_bridge)
+                            .ok()?;
+                    if let Some((carrier, variable)) = binding_variable(&source) {
+                        let mapped = rewrite.rewrite_match_binding(carrier, variable, changes)?;
+                        if mapped != variable {
+                            replace_binding_variable(&mut source, carrier, mapped);
+                            *binding = import.match_field(&source);
+                        }
+                    }
+                }
+                let body = if rewrite.conditions.is_some() {
+                    body.clone()
                 } else {
-                    rewrite.rewrite_retained_match_child(body)
-                }
+                    rewrite.rewrite_retained_match_child(body)?
+                };
+                Some((retained, body))
             })?;
-            let mut retained = arm.clone();
-            for ((child, before), after) in
-                retained.bindings.iter_mut().zip(&original).zip(&bindings)
-            {
-                if before != after {
-                    *child = import.match_field(after);
-                }
-            }
             arms.push((retained, body));
             if self.checked_work_exhausted() {
                 return None;
@@ -698,47 +720,50 @@ mod tests {
         assert!(new.scope.integer.is_empty());
         assert!(!new.integer_shadowed);
 
-        let native = OldMachineTerm::AlgebraicMatch {
-            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
-                AlgebraicValueType::Program(ProgramType::Int32),
-            ])),
-            arms: vec![AlgebraicBitvectorMatchArm {
-                variant: "Arm".into(),
-                binding_names: Default::default(),
-                bindings: vec![AlgebraicValue::Program(ProgramValue::Int32(
-                    OldMachineTerm::var(Variable(2)),
-                ))],
-                body: OldMachineTerm::written_binary(
-                    MachineIntegerType::Int32,
-                    MachineBinaryOp::Add,
-                    OldMachineTerm::var(Variable(1)),
-                    OldMachineTerm::var(Variable(2)),
-                ),
-            }],
-        };
-        let common = KernelMatch::import_machine(
-            &mut KernelTermImport::default(),
+        for format in [
             MachineIntegerType::Int32,
-            &native,
-        )
-        .unwrap();
-        for target in [Variable(1), Variable(2)] {
-            let source = OldMachineTerm::var(target);
-            let replacement = OldMachineTerm::var(Variable(2));
-            let mut old = TermRewrite::for_bits(&source, &replacement);
-            let expected = old.bits(&native);
-            assert_eq!(old.refusal(), None);
-            let mut new = TermRewrite::for_bits(&source, &replacement);
-            let exports = KernelTermExport::machine_export_count();
-            let actual = new.retained_match(&common).unwrap();
-            assert_eq!(KernelTermExport::machine_export_count(), exports);
-            assert_eq!(
-                actual
-                    .export_machine(&mut KernelTermExport::default())
-                    .unwrap(),
-                expected
-            );
-            assert!(new.scope.program_values.is_empty());
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
+            let native = OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(KernelMatch::test_scrutinee(vec![
+                    AlgebraicValueType::Program(format.program_type()),
+                ])),
+                arms: vec![AlgebraicBitvectorMatchArm {
+                    variant: "Arm".into(),
+                    binding_names: Default::default(),
+                    bindings: vec![AlgebraicValue::Program(
+                        format.value_from_term(OldMachineTerm::var(Variable(2))),
+                    )],
+                    body: OldMachineTerm::written_binary(
+                        format,
+                        MachineBinaryOp::Add,
+                        OldMachineTerm::var(Variable(1)),
+                        OldMachineTerm::var(Variable(2)),
+                    ),
+                }],
+            };
+            let common =
+                KernelMatch::import_machine(&mut KernelTermImport::default(), format, &native)
+                    .unwrap();
+            for target in [Variable(1), Variable(2)] {
+                let source = OldMachineTerm::var(target);
+                let replacement = OldMachineTerm::var(Variable(2));
+                let mut old = TermRewrite::for_bits(&source, &replacement);
+                let expected = old.bits(&native);
+                assert_eq!(old.refusal(), None);
+                let mut new = TermRewrite::for_bits(&source, &replacement);
+                let exports = KernelTermExport::machine_export_count();
+                let actual = new.retained_match(&common).unwrap();
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(
+                    actual
+                        .export_machine(&mut KernelTermExport::default())
+                        .unwrap(),
+                    expected
+                );
+                assert!(new.scope.program_values.is_empty());
+            }
         }
     }
 

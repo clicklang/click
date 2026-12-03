@@ -167,13 +167,20 @@ impl KernelMatchArm {
             body,
         )
     }
+    pub(in crate::kernel) fn export_binding(
+        binding: &KernelTerm,
+        export: &mut KernelTermExport,
+    ) -> Result<AlgebraicValue, &'static str> {
+        export_value(export, binding)
+    }
+
     pub(crate) fn export_bindings(
         &self,
         export: &mut KernelTermExport,
     ) -> Result<Vec<AlgebraicValue>, &'static str> {
         self.bindings
             .iter()
-            .map(|value| export_value(export, value))
+            .map(|value| Self::export_binding(value, export))
             .collect()
     }
 }

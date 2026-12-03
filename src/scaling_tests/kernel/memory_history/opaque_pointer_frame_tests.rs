@@ -446,48 +446,6 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
 }
 
 #[test]
-fn complete_word_record_at_bounded_stop_has_flat_lookup_work() {
-    let samples = [4u64, 16, 64, 256].map(|size| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let field = Address::new("global:word-carrier".into(), AddressOffset::constant(0));
-        let context = PureFactContext::new();
-        let mut memory = SymbolicMemory::new();
-        for index in 0..size {
-            memory = memory.store(
-                Address::new(
-                    format!("local:carrier-noise-{index}").into(),
-                    AddressOffset::constant(0),
-                ),
-                ProgramValue::Int32(7u32.into()),
-            );
-        }
-        let target = Address::symbolic(Variable(9_887_001));
-        let value = ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(ProgramValue::UInt64(OldMachineTerm::integer_address(
-                target.clone(),
-            ))),
-            pointer: Box::new(Pointer::new(target, ProgramType::Int32Pointer)),
-            kind: PointerIntegerKind::Exact,
-        });
-        let memory = memory
-            .store(field.clone(), value.clone())
-            .without_possible_aliasing_cells(&Address::symbolic(Variable(9_887_002)), 8, &context);
-        assert!(memory.known_value(&field).is_none());
-        let read = Address::loaded_value(&intern_memory(memory), &field);
-        let (recovered, work) = crate::instrumentation::measure_deterministic_work(|| {
-            complete_pointer_carrier_read_value(&read, &context)
-        });
-        assert_eq!(recovered, Some(value));
-        assert!(work > 0);
-        work
-    });
-    assert!(
-        samples.windows(2).all(|pair| pair[0] == pair[1]),
-        "{samples:?}"
-    );
-}
-
-#[test]
 fn complete_word_frame_reuses_named_versions_across_observations() {
     let costs = [4u32, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();

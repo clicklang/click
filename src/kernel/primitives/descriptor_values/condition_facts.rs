@@ -117,6 +117,18 @@ impl ConditionFacts {
         self.atomic_fact(ConditionIdentity::comparison(format, relation, left, right))
     }
 
+    pub(in crate::kernel) fn retained_comparison_fact(
+        &self,
+        format: MachineIntegerType,
+        relation: CompareRelation,
+        operands: [MachineOperandView<'_>; 2],
+    ) -> Option<(&StoredConditionTerm, bool)> {
+        self.atomic_fact(ConditionIdentity::retained_machine_predicate(
+            BitvectorComparisonOp::Compare(format, relation),
+            operands,
+        ))
+    }
+
     /// Probe the fact a signed word comparison constructor would spell, including its closed result.
     pub(in crate::kernel) fn signed_word_comparison_fact(
         &self,

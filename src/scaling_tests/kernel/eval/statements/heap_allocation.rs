@@ -1,37 +1,77 @@
 use super::*;
 use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
 
+fn symbolic_heap_argument(format: MachineIntegerType, depth: usize) -> KernelTerm {
+    let ty = KernelType::Program(format.program_type());
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let mut body = KernelTerm::variable(ty.clone(), Variable(996_017));
+    for _ in 0..depth {
+        body =
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [body.clone(), body]);
+    }
+    KernelMatch::new(
+        ty,
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: BindingNames::default(),
+            },
+            body,
+        )],
+    )
+    .unwrap()
+    .into_term()
+}
+
+#[test]
+fn heap_pointer_arguments_refuse_a_symbolic_match_without_exporting_its_arms() {
+    for depth in [1, 4, 16] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let match_value =
+            ExecutionValue::Shared(symbolic_heap_argument(MachineIntegerType::Int32, depth));
+        let expression = ProgramExpression::value(match_value);
+        let size = ProgramExpression::value(ProgramValue::Int32(OldMachineTerm::constant(4)));
+        let state = ExecutionState::new();
+        let facts = PureFactContext::new();
+        let exports = KernelTermExport::machine_export_count();
+        let outputs = KernelMatch::scalar_output_count();
+        for paths in [
+            execute_program_heap_free_paths(
+                &state,
+                &expression,
+                &facts,
+                &mut ExecutionBudget::for_new_execution(),
+            ),
+            execute_program_realloc_result_paths(
+                &state,
+                Some(ProgramType::UInt8Pointer),
+                &[expression, size],
+                &facts,
+                &mut ExecutionBudget::for_new_execution(),
+            ),
+        ] {
+            let paths = paths.unwrap();
+            assert_eq!(paths.len(), 1);
+            assert!(matches!(
+                paths[0].outcome,
+                StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)
+            ));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    }
+}
+
 #[test]
 fn heap_allocation_and_realloc_refuse_a_wide_match_without_exporting_its_arms() {
     for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
         for depth in [1, 4, 16] {
             let _session = crate::kernel::VerificationSession::enter();
-            let ty = KernelType::Program(format.program_type());
-            let scrutinee =
-                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
-            let mut body = KernelTerm::variable(ty.clone(), Variable(996_017));
-            for _ in 0..depth {
-                body = KernelTerm::machine_binary_shared(
-                    format,
-                    MachineBinaryOp::Add,
-                    [body.clone(), body],
-                );
-            }
-            let selector = KernelMatch::new(
-                ty,
-                scrutinee,
-                vec![(
-                    KernelMatchArm {
-                        variant: "Arm".into(),
-                        bindings: vec![],
-                        binding_names: BindingNames::default(),
-                    },
-                    body,
-                )],
-            )
-            .unwrap()
-            .into_term();
-            let expression = ProgramExpression::value(ExecutionValue::Shared(selector));
+            let expression = ProgramExpression::value(ExecutionValue::Shared(
+                symbolic_heap_argument(format, depth),
+            ));
             let exports = KernelTermExport::machine_export_count();
             let outputs = KernelMatch::scalar_output_count();
             let target = ProgramType::UInt8Pointer;

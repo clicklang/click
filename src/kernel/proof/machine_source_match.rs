@@ -3,6 +3,9 @@
 //! Opaque native leaves use the existing native equality rule, but their
 //! enclosing shared DAG is never exported. These keys are matching evidence,
 //! not new term identities: the original typed operands and states survive.
+use crate::kernel::execution_value::storage_keys::{
+    AlgebraicStorageKey, ScalarStorageKey, algebraic_for_root,
+};
 use crate::kernel::program_point::ReadKey;
 use crate::kernel::*;
 use std::collections::HashMap;
@@ -13,13 +16,17 @@ enum Shape {
     Atom(KernelTerm),
     Read(ReadKey, SharedAddress, LoadKind),
     Fold(Variable, Variable, [usize; 4]),
-    Match(AlgebraicTerm, Vec<(String, Vec<AlgebraicValue>, usize)>),
+    Match(
+        AlgebraicStorageKey,
+        Vec<(String, Vec<AlgebraicStorageKey>, usize)>,
+    ),
     If(StoredConditionTerm, [usize; 2]),
     BoolCast(MachineIntegerType, StoredConditionTerm),
     IntegerToMachine(MachineIntegerType, SharedIntegerTerm),
     Native(OldMachineTerm),
     Application(std::sync::Arc<PureApplicationIdentity>),
     WordCall(String, Vec<usize>),
+    WrittenWordCall(ScalarStorageKey),
     Binary(MachineIntegerType, MachineBinaryOp, [usize; 2]),
     Unary(MachineIntegerType, MachineUnaryOp, usize),
     Cast(
@@ -105,27 +112,24 @@ impl<'a> MachineSourceMatcher<'a> {
                 continue;
             }
             let shape = match term.node() {
-                KernelTermNode::Match(matched) => {
-                    let mut export = KernelTermExport::default();
-                    let PureFunctionArgument::Algebraic(scrutinee) =
-                        export.argument(&matched.arguments[0]).ok()?
-                    else {
-                        return None;
-                    };
-                    let arms = matched
+                KernelTermNode::Match(matched) => Shape::Match(
+                    algebraic_for_root(&matched.arguments[0]),
+                    matched
                         .arms
                         .iter()
                         .zip(&matched.arguments[1..])
                         .map(|(arm, body)| {
-                            Some((
+                            (
                                 arm.variant.clone(),
-                                arm.export_bindings(&mut export).ok()?,
+                                arm.bindings
+                                    .iter()
+                                    .map(AlgebraicStorageKey::field)
+                                    .collect(),
                                 self.nodes[&body.id()],
-                            ))
+                            )
                         })
-                        .collect::<Option<Vec<_>>>()?;
-                    Shape::Match(scrutinee, arms)
-                }
+                        .collect(),
+                ),
                 KernelTermNode::Fold(fold) => Shape::Fold(
                     fold.accumulator,
                     fold.item,
@@ -160,6 +164,16 @@ impl<'a> MachineSourceMatcher<'a> {
                     destination,
                     operand,
                 } => Shape::Cast(*encoding, *source, *destination, self.nodes[&operand.id()]),
+                KernelTermNode::MachineObservationInput { observation, .. }
+                    if let Some(application) = observation.captured_machine_application() =>
+                {
+                    Shape::Application(application.identity())
+                }
+                node @ KernelTermNode::WrittenMachine(_)
+                    if let Some((name, slots)) = node.written_word_slots() =>
+                {
+                    Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
+                }
                 _ if let Some((destination, value)) =
                     MachineOperandView::Shared(term).boolean_conversion() =>
                 {
@@ -269,6 +283,159 @@ mod tests {
             }
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn machine_match_source_reads_scrutinee_and_wide_binders_without_export() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let source = |payload, unsigned_binding| {
+            let mut scrutinee = KernelMatch::test_scrutinee(vec![
+                AlgebraicValueType::Program(ProgramType::Int128),
+                AlgebraicValueType::Program(ProgramType::UInt128),
+            ]);
+            scrutinee.node = AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![
+                    AlgebraicValue::Program(ProgramValue::Int128(OldMachineTerm::var(payload))),
+                    AlgebraicValue::Program(ProgramValue::UInt128(OldMachineTerm::var(Variable(
+                        1_006_617,
+                    )))),
+                ],
+            };
+            OldMachineTerm::AlgebraicMatch {
+                scrutinee: Box::new(scrutinee),
+                arms: vec![AlgebraicBitvectorMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![
+                        AlgebraicValue::Program(ProgramValue::Int128(OldMachineTerm::var(
+                            Variable(1_006_618),
+                        ))),
+                        AlgebraicValue::Program(ProgramValue::UInt128(OldMachineTerm::var(
+                            unsigned_binding,
+                        ))),
+                    ],
+                    binding_names: Default::default(),
+                    body: OldMachineTerm::constant(5),
+                }],
+            }
+        };
+        let payload = Variable(1_006_615);
+        let binding = Variable(1_006_616);
+        let native = source(payload, binding);
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&native));
+        let machine_exports = KernelTermExport::machine_export_count();
+        let algebraic_exports = KernelTermExport::algebraic_export_count();
+        for (candidate, expected) in [
+            (source(payload, binding), true),
+            (source(Variable(1_006_619), binding), false),
+            (source(payload, Variable(1_006_620)), false),
+        ] {
+            let root = KernelTermImport::default().machine(format, &candidate);
+            assert_eq!(matcher.matches(format, &root), Some(expected));
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+        assert_eq!(
+            KernelTermExport::algebraic_export_count(),
+            algebraic_exports
+        );
+    }
+
+    #[test]
+    fn unsized_word_call_sources_match_without_building_written_output() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let name = "unsized_machine_source";
+        let variable = Variable(1_006_613);
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        let cell = Address::symbolic(Variable(1_006_614));
+        let source = |name: &str, variable, read_cell: &Address, reverse: bool| {
+            let mut arguments = vec![
+                OldMachineTerm::var(variable),
+                OldMachineTerm::PureFunctionApplication {
+                    name: "inner".into(),
+                    arguments: vec![OldMachineTerm::read_named(
+                        point.clone(),
+                        read_cell.clone(),
+                        LoadKind::UInt16,
+                    )],
+                },
+            ];
+            if reverse {
+                arguments.reverse();
+            }
+            OldMachineTerm::PureFunctionApplication {
+                name: name.into(),
+                arguments,
+            }
+        };
+        let native = source(name, variable, &cell, false);
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&native));
+        for candidate in [
+            source(name, variable, &cell, false),
+            source("different_name", variable, &cell, false),
+            source(name, Variable(variable.0 + 1), &cell, false),
+            source(name, variable, &cell, true),
+            source(
+                name,
+                variable,
+                &Address::symbolic(Variable(1_006_615)),
+                false,
+            ),
+        ] {
+            let root = KernelTerm::written_machine_operand(format, &candidate);
+            let operand = MachineOperandView::Shared(&root);
+            assert!(operand.boolean_conversion().is_none());
+            assert!(operand.integer_conversion().is_none());
+            assert!(!root.node().written_call_has_native_output());
+            assert_eq!(matcher.matches(format, &root), Some(candidate == native));
+            assert!(!root.node().written_call_has_native_output());
+            assert!(
+                !matcher.sources[&format]
+                    .node()
+                    .written_call_has_native_output()
+            );
+        }
+        let retained = &matcher.sources[&format];
+        let (_, slots) = MachineOperandView::Shared(retained).word_call().unwrap();
+        let (format, _, nested) = slots.nested_call(1).unwrap();
+        assert_eq!(format, None);
+        assert!(nested.argument(0).unwrap().1.reads_written_cell(
+            &point,
+            cell.shared(),
+            LoadKind::UInt16
+        ));
+        assert!(!retained.node().written_call_has_native_output());
+        assert_eq!(KernelTermExport::machine(retained).unwrap(), native);
+    }
+
+    #[test]
+    fn mixed_call_observation_sources_select_the_retained_application_identity() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let observe = |amount| {
+            let input = OldMachineTerm::ClickFunctionApplication {
+                name: "observed_source".into(),
+                arguments: vec![PureFunctionArgument::Integer(
+                    IntegerTerm::constant_i64(amount).into(),
+                )],
+            };
+            let observation = SharedMachineIntegerTerm::intern(format, input);
+            let application = observation.captured_machine_application().unwrap().clone();
+            let integer: SharedIntegerTerm = IntegerTerm::Machine(observation).into();
+            (integer.root().children()[0].clone(), application)
+        };
+        let (source, source_application) = observe(17);
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Shared(&source));
+        for (amount, expected) in [(17, true), (8, false)] {
+            let (candidate, application) = observe(amount);
+            assert_eq!(matcher.matches(format, &candidate), Some(expected));
+            assert!(!application.has_native_call_output());
+        }
+        assert!(!source_application.has_native_call_output());
     }
 
     #[test]

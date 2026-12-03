@@ -6188,44 +6188,6 @@ mod machine_integer_substitution_tests {
     use super::*;
 
     #[test]
-    fn substitution_selects_the_new_cells_version_at_the_original_site() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let index = Variable(38_550);
-        let cell = Address::new(AddressBase::Temporary(1), AddressOffset::constant(0));
-        let other = Address::new(AddressBase::Temporary(2), AddressOffset::constant(0));
-        let store = ExecutionState::new().with_memory(
-            SymbolicMemory::new().store(cell.clone(), ProgramValue::Int32(7u32.into())),
-        );
-        // The intermediate snapshot has no point of its own. Substitution
-        // changes its contents even when the address is already literal.
-        let snapshot = store.memory().clone().store(
-            other.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(index)),
-        );
-        let site = store.clone().with_memory(
-            snapshot
-                .clone()
-                .store(other, ProgramValue::Int32(1u32.into())),
-        );
-        let original = ProgramPoint::walked(
-            &crate::kernel::intern_memory(snapshot),
-            &site.program_point(),
-        );
-        let indexed = cell.offset_by_int32_elements(OldMachineTerm::var(index));
-        for pointer in [indexed, cell.clone()] {
-            let read = crate::kernel::KernelMemoryRead::at(original.clone(), &pointer)
-                .written_scalar(LoadKind::Int32);
-            let result = substitute_bitvector_variable(&read, index, &OldMachineTerm::constant(0));
-            let (point, address, _) = MachineOperandView::Old(&result)
-                .written_read_parts()
-                .unwrap();
-            assert_eq!(address, &cell);
-            assert_eq!(point.read_version_id(), store.program_point().id());
-            assert_ne!(point.read_version_id(), site.program_point().id());
-        }
-    }
-
-    #[test]
     fn instantiating_an_exact_read_index_keeps_its_program_point() {
         let _session = crate::kernel::VerificationSession::enter();
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
@@ -6799,64 +6761,33 @@ fn substitute_through_load_variable(
         return None;
     }
     let (registered, pointer) = crate::kernel::eval::registered_load_point_for_variable(&variable)?;
-    let memory = registered.shared_memory().clone();
     let kind = crate::kernel::eval::registered_load_kind_for_variable(&variable)?;
     let substituted_pointer = pointer.with_offset(substitute_bitvector_variable_in_pointer_offset(
         &pointer.offset,
         from,
         to,
     ));
-    // Deciding that this load variable is untouched means rewriting the
-    // state it was minted against, whose own cells hold further load
-    // variables. Going through the interned-state memo makes the common
-    // "nothing changed" answer a lookup instead of a fresh rebuild of the
-    // whole reachable state DAG, and compares the result by arena identity
-    // rather than by deep structural equality.
-    let substituted_memory = substitute_bitvector_variable_in_shared_memory(&memory, from, to);
-    if substituted_pointer == pointer && substituted_memory == memory {
+    // A read is named by its program point and address. Rewriting a
+    // variable moves only the address; the read of the new address is made
+    // where the registered read was made, at the version the touch index
+    // names there.
+    if substituted_pointer == pointer {
         return None;
     }
-    // A load variable's state is the canonical projection of the state
-    // the load read, cut down to what that one address can observe. The
-    // projection is recorded per `(projected, address)`, and the history walk
-    // reaches the source through that record. A substituted address has none,
-    // so a load renamed or instantiated here would be stranded at a state
-    // with no history, where the same read lowered directly for the new
-    // address (an `intro`duced binder, say) crosses the steps back to the
-    // source. Substitute from the source instead and let `canonical_term`
-    // project it for the new address and record that projection, exactly as
-    // a direct lowering does. Sound: two states with one projection agree
-    // on every cell the address may observe for every value of its
-    // variables, and an instance observes no more of them than that.
-    // A renaming is a view of the registered read's state. A moved address
-    // is read where the registered read was made, at the version the touch
-    // index names there.
     let bytes = crate::kernel::registered_load_bytes_for_variable(&variable);
-    if substituted_pointer != pointer
-        && super::memory_resolution::canonical_load_projection_source(&memory, &pointer).is_some()
-    {
-        let point =
-            registered.reread_at_site(&substituted_pointer, bytes.or(Some(kind.byte_width())));
-        return Some(crate::kernel::eval::canonical_term(
-            &crate::kernel::KernelMemoryRead::at(point, &substituted_pointer).written_scalar(kind),
-        ));
-    }
     // Instantiation preserves the original read's byte dependency. Without
     // it, a four-byte scalar at the rewritten address falls back to the
     // eight-byte footprint also used by 32-bit (`Int32`) pointer coordinates.
     if let Some(bytes) = bytes {
         crate::kernel::eval::record_load_access_width(
-            substituted_memory.memory(),
+            registered.shared_memory().memory(),
             &substituted_pointer,
             bytes,
         );
     }
+    let point = registered.reread_at_site(&substituted_pointer, bytes.or(Some(kind.byte_width())));
     Some(crate::kernel::eval::canonical_term(
-        &crate::kernel::KernelMemoryRead::at(
-            ProgramPoint::viewing(&substituted_memory, &registered),
-            &substituted_pointer,
-        )
-        .written_scalar(kind),
+        &crate::kernel::KernelMemoryRead::at(point, &substituted_pointer).written_scalar(kind),
     ))
 }
 

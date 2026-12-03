@@ -4645,7 +4645,7 @@ impl PureFactContext {
             {
                 return None;
             }
-            crate::kernel::memory_history::complete_pointer_read_value(value.provenance(), self)
+            crate::kernel::memory_history::complete_pointer_read_value(value.provenance())
         };
         pointer_checks::complete_match(
             left,

@@ -1,6 +1,6 @@
 //! Normalize selected machine operands while keeping shared conditionals and folds.
 use super::*;
-use crate::kernel::{KernelTermImport, KernelType, MachineCastSpelling as Cast};
+use crate::kernel::{KernelTermImport, KernelType, MachineBinaryOp, MachineCastSpelling as Cast};
 
 fn format(root: &KernelTerm) -> MachineIntegerType {
     let KernelType::Program(carrier) = root.ty() else {
@@ -81,12 +81,30 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
             | N::BoolCast { .. }
             | N::Fold(_)
             | N::MachineWordCall { .. }
+            | N::MachineUnary {
+                format: MachineIntegerType::Int32,
+                ..
+            }
+            | N::MachineBinary {
+                format: MachineIntegerType::Int32,
+                operator: MachineBinaryOp::Divide
+                    | MachineBinaryOp::Remainder
+                    | MachineBinaryOp::Multiply
+                    | MachineBinaryOp::ShiftLeft
+                    | MachineBinaryOp::ShiftRight
+                    | MachineBinaryOp::BitwiseAnd
+                    | MachineBinaryOp::BitwiseOr
+                    | MachineBinaryOp::BitwiseXor,
+                ..
+            }
     ) {
         return None;
     }
     enum Work<'a> {
         Visit(&'a KernelTerm),
         Selected(&'a KernelTerm, &'a KernelTerm),
+        Complement(&'a KernelTerm, &'a KernelTerm),
+        Word32(&'a KernelTerm, MachineBinaryOp, &'a [KernelTerm; 2]),
         WordCall(&'a KernelTerm, &'a str, &'a [KernelTerm]),
         Both(&'a KernelTerm, &'a [KernelTerm; 3]),
         Fold(&'a KernelTerm, &'a crate::kernel::KernelFold),
@@ -108,6 +126,31 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 }
                 crate::instrumentation::record_deterministic_work(1);
                 let value = match term.node() {
+                    N::MachineUnary {
+                        format: MachineIntegerType::Int32,
+                        operand,
+                        ..
+                    } => {
+                        pending.extend([Work::Complement(term, operand), Work::Visit(operand)]);
+                        continue;
+                    }
+                    N::MachineBinary {
+                        format: MachineIntegerType::Int32,
+                        operator:
+                            operator @ (MachineBinaryOp::Divide
+                            | MachineBinaryOp::Remainder
+                            | MachineBinaryOp::Multiply
+                            | MachineBinaryOp::ShiftLeft
+                            | MachineBinaryOp::ShiftRight
+                            | MachineBinaryOp::BitwiseAnd
+                            | MachineBinaryOp::BitwiseOr
+                            | MachineBinaryOp::BitwiseXor),
+                        arguments,
+                    } => {
+                        pending.push(Work::Word32(term, *operator, arguments));
+                        pending.extend(arguments.iter().rev().map(Work::Visit));
+                        continue;
+                    }
                     N::MachineWordCall { name, arguments } => {
                         pending.push(Work::WordCall(term, name, arguments));
                         pending.extend(arguments.iter().rev().map(Work::Visit));
@@ -168,6 +211,34 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 };
                 (term, value)
             }
+            Work::Complement(term, operand) => {
+                let operand = &values[&operand.id()];
+                let value = match MachineOperandView::Shared(operand).written_literal_bits() {
+                    Some((MachineIntegerType::Int32 | MachineIntegerType::UInt32, bits))
+                        if let Ok(bits) = u32::try_from(bits) =>
+                    {
+                        KernelTerm::int32_literal(!bits)
+                    }
+                    _ => match operand.node() {
+                        N::MachineUnary {
+                            format: MachineIntegerType::Int32,
+                            operand: child,
+                            ..
+                        } => child.clone(),
+                        _ => KernelTerm::machine_unary_shared(
+                            MachineIntegerType::Int32,
+                            crate::kernel::MachineUnaryOp::BitwiseNot,
+                            operand.clone(),
+                        ),
+                    },
+                };
+                (term, value.with_machine_observation_type(format(term)))
+            }
+            Work::Word32(term, operator, [left, right]) => {
+                let (left, right) = (&values[&left.id()], &values[&right.id()]);
+                let value = normalize_word32_binary(operator, left, right);
+                (term, value.with_machine_observation_type(format(term)))
+            }
             Work::WordCall(term, name, arguments) => {
                 let normalized = if arguments.iter().all(|arg| &values[&arg.id()] == arg) {
                     term.clone()
@@ -226,6 +297,126 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
         values.insert(term.id(), value);
     }
     values.remove(&root.id())
+}
+
+/// Normalize literal pairs with the Surface arithmetic constructors. The
+/// identity cases select the written child, including the signed spelling
+/// required for a product's left factor.
+fn normalize_word32_binary(
+    operator: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> KernelTerm {
+    use MachineBinaryOp as Op;
+    use MachineIntegerType::{Int32, UInt32};
+
+    let literal = |term| match MachineOperandView::Shared(term).written_literal_bits()? {
+        (format @ (Int32 | UInt32), bits) => Some((format, u32::try_from(bits).ok()?)),
+        _ => None,
+    };
+    if matches!(operator, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor) {
+        return match reduce_bitwise(
+            operator,
+            MachineOperandView::Shared(left),
+            MachineOperandView::Shared(right),
+        ) {
+            Some(BitwiseReduction::Left) => left.clone(),
+            Some(BitwiseReduction::Right) => right.clone(),
+            Some(BitwiseReduction::Bits(bits)) => KernelTerm::int32_literal(bits),
+            None => {
+                KernelTerm::machine_binary_shared(Int32, operator, [left.clone(), right.clone()])
+            }
+        };
+    }
+    let a = literal(left);
+    let b = literal(right);
+    if let (Some((af, a)), Some((bf, b))) = (a, b) {
+        let a = OldMachineTerm::literal_word(af, u128::from(a));
+        let b = OldMachineTerm::literal_word(bf, u128::from(b));
+        let constant = match operator {
+            Op::Multiply => Some(bitvector32_multiply(a, b)),
+            Op::Divide => bitvector32_divide(a, b).ok(),
+            Op::Remainder => bitvector32_remainder(a, b).ok(),
+            Op::ShiftLeft => bitvector32_shift_left(a, b).ok(),
+            Op::ShiftRight => bitvector32_shift_right(a, b).ok(),
+            _ => unreachable!("selected Surface word operator"),
+        };
+        if let Some(bits) = constant.and_then(|word| word.written_word32_bits()) {
+            return KernelTerm::int32_literal(bits as u32);
+        }
+    }
+    match (operator, a, b) {
+        (Op::Multiply | Op::Divide, _, Some((_, 1))) | (Op::ShiftRight, _, Some((_, 0))) => {
+            left.clone()
+        }
+        (Op::Multiply, Some((Int32, 1)), _) => right.clone(),
+        (Op::Multiply, Some((Int32, 0)), _)
+        | (Op::Multiply, _, Some((_, 0)))
+        | (Op::Remainder, _, Some((_, 1))) => KernelTerm::int32_literal(0),
+        _ => KernelTerm::machine_binary_shared(Int32, operator, [left.clone(), right.clone()]),
+    }
+}
+
+enum BitwiseReduction {
+    Left,
+    Right,
+    Bits(u32),
+}
+
+fn reduce_bitwise(
+    operator: MachineBinaryOp,
+    left: MachineOperandView<'_>,
+    right: MachineOperandView<'_>,
+) -> Option<BitwiseReduction> {
+    use BitwiseReduction::{Bits, Left, Right};
+    use MachineBinaryOp::{BitwiseAnd, BitwiseOr, BitwiseXor};
+    use MachineIntegerType::{Int32, UInt32};
+    let literal = |word: MachineOperandView<'_>| match word.written_literal_bits()? {
+        (ty @ (Int32 | UInt32), bits) => Some((ty, u32::try_from(bits).ok()?)),
+        _ => None,
+    };
+    let a = literal(left);
+    let b = literal(right);
+    if let (Some((_, a)), Some((_, b))) = (a, b) {
+        return Some(Bits(match operator {
+            BitwiseAnd => a & b,
+            BitwiseOr => a | b,
+            BitwiseXor => a ^ b,
+            _ => unreachable!("bitwise operator"),
+        }));
+    }
+    // On the left, Surface identities require the signed literal spelling.
+    let a = a.and_then(|(format, bits)| (format == Int32).then_some(bits));
+    let b = b.map(|(_, bits)| bits);
+    match (operator, a, b) {
+        (BitwiseAnd, _, Some(u32::MAX)) | (BitwiseOr | BitwiseXor, _, Some(0)) => Some(Left),
+        (BitwiseAnd, Some(u32::MAX), _) | (BitwiseOr | BitwiseXor, Some(0), _) => Some(Right),
+        (BitwiseAnd, Some(0), _) | (BitwiseAnd, _, Some(0)) => Some(Bits(0)),
+        (BitwiseOr, Some(u32::MAX), _) | (BitwiseOr, _, Some(u32::MAX)) => Some(Bits(u32::MAX)),
+        _ if left.same_predicate_operand(right) => Some(if operator == BitwiseXor {
+            Bits(0)
+        } else {
+            Left
+        }),
+        _ => None,
+    }
+}
+
+pub(super) fn normalize_written_bitwise(
+    operator: MachineBinaryOp,
+    left: OldMachineTerm,
+    right: OldMachineTerm,
+) -> OldMachineTerm {
+    match reduce_bitwise(
+        operator,
+        MachineOperandView::Old(&left),
+        MachineOperandView::Old(&right),
+    ) {
+        Some(BitwiseReduction::Left) => left,
+        Some(BitwiseReduction::Right) => right,
+        Some(BitwiseReduction::Bits(bits)) => OldMachineTerm::constant(bits),
+        None => OldMachineTerm::written_binary(MachineIntegerType::Int32, operator, left, right),
+    }
 }
 
 fn cast(
