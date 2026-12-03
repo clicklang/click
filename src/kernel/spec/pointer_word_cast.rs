@@ -59,23 +59,30 @@ pub(in crate::kernel) fn checked_value(
         return None;
     }
     let origin = cast.provenance().as_loaded_value()?;
-    let bits = MachineOperandView::from(cast.address().integer_address_bits()?);
-    let (read, mask) = match bits.binary() {
+    let operand = cast.integer_cast_operand()?;
+    let root = operand.producer_root();
+    let bits = match &root {
+        Some(root) => MachineOperandView::Shared(root),
+        None => operand.value().written_machine()?.1,
+    };
+    let ((point, cell, kind), mask) = match bits.binary() {
         Some((
             format @ (MachineIntegerType::Int64 | MachineIntegerType::UInt64),
             MachineBinaryOp::BitwiseAnd,
             [left, right],
         )) => {
-            if let Some(mask) = right.literal() {
-                (left, Some((format, mask, false)))
+            if let Some(read) = left.written_read_point() {
+                (read, Some((format, right.literal()?, false)))
             } else {
-                (right, Some((format, left.literal()?, true)))
+                (
+                    right.written_read_point()?,
+                    Some((format, left.literal()?, true)),
+                )
             }
         }
-        None => (bits, None),
+        None => (bits.written_read_point()?, None),
         _ => return None,
     };
-    let (point, cell, kind) = read.written_read_point()?;
     if cell != origin.defining_address || Some(kind) != LoadKind::of_type(ProgramType::UInt64) {
         return None;
     }
@@ -134,6 +141,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pointer_cast_operands_keep_both_mask_orders_and_the_exact_read_version() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let cell = Address::symbolic(Variable(1_099_747));
+        let format = MachineIntegerType::UInt64;
+        let kind = LoadKind::of_type(format.program_type()).unwrap();
+        let points =
+            std::array::from_fn::<_, 2, _>(|_| ProgramPoint::starting_at(&memory).for_exact_read());
+        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+        for point in points {
+            let read = OldMachineTerm::read_named(point.clone(), cell.clone(), kind);
+            let mask = OldMachineTerm::uint64_constant(!7);
+            for mask_index in [0, 1] {
+                let [left, right] = if mask_index == 0 {
+                    [mask.clone(), read.clone()]
+                } else {
+                    [read.clone(), mask.clone()]
+                };
+                let bits = OldMachineTerm::written_binary(
+                    format,
+                    MachineBinaryOp::BitwiseAnd,
+                    left,
+                    right,
+                );
+                let cast = Pointer::from_read_at(
+                    Address::from_integer_address(bits),
+                    ProgramType::UInt64Pointer,
+                    &point,
+                    &cell,
+                );
+                let operand = cast.integer_cast_operand().unwrap();
+                let root = operand.producer_root().unwrap();
+                let (actual_format, op, children) =
+                    MachineOperandView::Shared(&root).binary().unwrap();
+                assert_eq!((actual_format, op), (format, MachineBinaryOp::BitwiseAnd));
+                assert_eq!(
+                    children[mask_index].written_literal_bits(),
+                    Some((format, u128::from(!7u64)))
+                );
+                let (selected, address, load_kind) =
+                    children[1 - mask_index].written_read_point().unwrap();
+                assert_eq!(selected.read_version_id(), point.read_version_id());
+                assert_eq!((address, load_kind), (cell.clone(), kind));
+                assert!(checked_value(&cast, &PureFactContext::new()).is_none());
+                assert!(!operand.has_written_machine_output());
+            }
+            let declared =
+                crate::kernel::eval::load_variable_for_exact_cell(&point, &cell, kind, 8);
+            let address = Address::from_integer_address(OldMachineTerm::var(declared));
+            let cast =
+                Pointer::from_read_at(address.clone(), ProgramType::UInt64Pointer, &point, &cell);
+            let root = cast
+                .integer_cast_operand()
+                .unwrap()
+                .producer_root()
+                .unwrap();
+            assert_eq!(
+                MachineOperandView::Shared(&root).variable(),
+                Some(&declared)
+            );
+            assert!(
+                MachineOperandView::Shared(&root)
+                    .written_read_point()
+                    .is_none()
+            );
+            assert!(
+                address
+                    .offset_by_bytes(1)
+                    .shared()
+                    .integer_address_operand()
+                    .is_none()
+            );
+        }
+    }
+
+    #[test]
     fn checked_pointer_word_cast_keeps_the_selected_cell_and_recovers_its_complete_pointer() {
         let _session = crate::kernel::VerificationSession::enter();
         let written = Address::symbolic(Variable(1_099_733));
@@ -159,10 +242,12 @@ mod tests {
                 &point,
                 &selected,
             );
-            let (read_point, cell, kind) =
-                MachineOperandView::from(cast.integer_cast_word().unwrap())
-                    .written_read_point()
-                    .unwrap();
+            let operand = cast.integer_cast_operand().unwrap();
+            assert!(!operand.has_written_machine_output());
+            let root = operand.producer_root().unwrap();
+            let (read_point, cell, kind) = MachineOperandView::Shared(&root)
+                .written_read_point()
+                .unwrap();
             assert_eq!(read_point.shared_memory(), point.shared_memory());
             assert_eq!(cell, selected);
             assert_eq!(kind, word_kind);
@@ -189,6 +274,12 @@ mod tests {
         );
         assert!(checked_value(&observe(&partial), &known).is_none());
         assert_eq!(checked_value(&cast, &known), Some(pointer));
+        assert!(
+            !cast
+                .integer_cast_operand()
+                .unwrap()
+                .has_written_machine_output()
+        );
     }
 }
 
