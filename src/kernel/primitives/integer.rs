@@ -1663,7 +1663,10 @@ impl SharedMachineIntegerTerm {
     /// through this. Computed once per interned observation: a bounded walk
     /// through at most three conversions, one interning of the operand.
     pub fn value_reading(&self) -> Option<&IntegerTerm> {
-        if self.has_written_address() || self.captured_machine_application().is_some() {
+        if self.has_written_address()
+            || self.captured_machine_application().is_some()
+            || self.written_call_slot().is_some()
+        {
             return None;
         }
         // Reading work is session-local even when the interned observation's
