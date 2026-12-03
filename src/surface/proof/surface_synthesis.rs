@@ -6283,11 +6283,11 @@ fn synthesize_spelled_point_read(
 }
 
 fn scalar_read_in_state(read: &OldMachineTerm, state: &ExecutionState) -> Option<OldMachineTerm> {
-    let (point, pointer, kind) =
-        crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
-    // The place at this state must lower to the version of the retained read.
-    let selected = state.program_point().point_for_read(pointer, kind)?;
-    (selected == *point).then(|| read.clone())
+    let (_, pointer, kind) = crate::kernel::MachineOperandView::Old(read).written_read_parts()?;
+    // The place at this state must lower back to the retained read.
+    let selected =
+        crate::kernel::canonical_form_of_load_at(&state.program_point(), pointer.clone(), kind);
+    (selected == *read).then(|| read.clone())
 }
 
 // Unsigned division and remainder use the usual C conversion of both
