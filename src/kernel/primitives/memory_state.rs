@@ -11649,10 +11649,10 @@ impl ExecutionState {
         match &mut self.at {
             Some(at) => at.memory = memory,
             None => {
-                let point = super::ProgramPoint::starting_at(&memory)
-                    .path_link()
-                    .clone();
-                self.at = Some(super::StateAt { memory, point })
+                self.at = Some(super::StateAt {
+                    memory,
+                    point: super::program_point::PathLink::default(),
+                })
             }
         }
     }

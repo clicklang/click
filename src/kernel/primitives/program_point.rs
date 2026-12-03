@@ -2156,7 +2156,7 @@ impl ProgramPoint {
 
     /// An exact read keeps the selected point even if another point has equal
     /// memory or supplies the cell's ordinary version.
-    pub(in crate::kernel) fn for_exact_read(mut self) -> Self {
+    pub(crate) fn for_exact_read(mut self) -> Self {
         // Only a test's detached point has no path, and so no point to keep.
         if self.id().is_none() {
             return self;
