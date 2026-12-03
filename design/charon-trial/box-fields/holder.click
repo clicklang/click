@@ -60,7 +60,6 @@ impl box_fields::Holder {
         step();
         step();
         step();
-        have load<uint32>(statement(1).region(13).result) == x by close();
         step();
         if at(region(42).entry, _old) != at(region(42).entry, 0) {
             step();
@@ -80,13 +79,6 @@ impl box_fields::Holder {
             step();
             step();
             step();
-            have self.slot != 0 by { close(); }
-            have self.slot == statement(1).region(13).result by close();
-            have load<uint32>(statement(1).region(13).result) == x by close();
-            have self.slot.value == x by {
-                rewrite(self.slot, statement(1).region(13).result);
-                close();
-            }
             close(); close(); close(); close();
         } else {
             step();
@@ -95,8 +87,6 @@ impl box_fields::Holder {
             step();
             step();
             step();
-            have self.slot != 0 by { close(); }
-            have self.slot.value == x by { close(); }
             close(); close(); close(); close();
         }
     }
