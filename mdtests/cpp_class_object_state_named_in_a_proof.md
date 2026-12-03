@@ -139,6 +139,7 @@ template<class T> bool Stack<T>::pop(T& out) {
                 },
                 List::Cons(next_value, next_items) => {
                     let { tail: next } = unfold(tail);
+                    have this->head == old(this->head->next) by close();
                     let state = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items), tail: next });
                     close();
                 },
