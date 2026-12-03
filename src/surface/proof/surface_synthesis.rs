@@ -4068,6 +4068,57 @@ fn synthesize_surface_integer(
     raise_kernel_term(&term, parameter_binding, state, bound_variables)
 }
 
+/// Bare machine syntax and explicit Integer observations can lower to
+/// different comparisons of the same read. Choose the source form for the
+/// stored guard before embedding it in the machine conditional.
+fn raise_machine_comparison_guard(
+    guard: &crate::kernel::KernelTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
+    let view = crate::kernel::BooleanOperandView::Shared(guard);
+    if let Some((operator, operands)) =
+        crate::kernel::machine_integer::comparison::written_integer_comparison(view)
+    {
+        return raise_integer_comparison(
+            operator,
+            &operands,
+            true,
+            parameter_binding,
+            state,
+            bound_variables,
+        );
+    }
+    let (format @ MachineIntegerType::Int32, relation, operands) = view.comparison()? else {
+        return None;
+    };
+    let operator = match relation {
+        CompareRelation::Equal => ComparisonOperator::Equal,
+        CompareRelation::LessThan => ComparisonOperator::LessThan,
+        CompareRelation::LessEqual => ComparisonOperator::LessEqual,
+        _ => return None,
+    };
+    if !machine_spelling_lowers_to_integer(
+        format,
+        relation,
+        operands
+            .map(|operand| crate::kernel::KernelTerm::retained_machine_operand(format, operand)),
+    ) {
+        return None;
+    }
+    let [left, right] = operands;
+    integer_observation_comparison(
+        &left.observe(format)?.into(),
+        operator,
+        &right.observe(format)?.into(),
+        true,
+        parameter_binding,
+        state,
+        bound_variables,
+    )
+}
+
 // The comparison renderer spells a proposition used as a Bool via
 // `if guard { true } else { false }`. An Integer or algebraic `if` expects a
 // proposition directly, so recover the comparison instead of wrapping it.
@@ -5013,8 +5064,19 @@ fn raise_kernel_term_dispatch(
                     Some(expression)
                 }
             };
+            let condition = if matches!(term.node(), Node::MachineIf { .. })
+                && let Some(condition) = raise_machine_comparison_guard(
+                    &arguments[0],
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                ) {
+                condition
+            } else {
+                bool_truth(recurse(&arguments[0])?)
+            };
             SyntaxTerm::If {
-                condition: Box::new(bool_truth(recurse(&arguments[0])?)),
+                condition: Box::new(condition),
                 then_branch: Box::new(arm(1)?),
                 else_branch: Box::new(arm(2)?),
             }

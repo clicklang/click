@@ -233,6 +233,51 @@ fn observed_and_bare_conditional_reads_keep_the_written_comparison_on_replay() {
     }
 }
 
+#[test]
+fn masked_cell_conditional_replays_the_selected_machine_or_integer_guard() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new()
+        .begin_function_entry_memory()
+        .with_local(
+            "p",
+            ProgramValue::typed_pointer(
+                Address::symbolic(Variable(1_099_917)),
+                ProgramType::Int32Pointer,
+            ),
+        )
+        .with_local(
+            "x",
+            ProgramValue::Int32(OldMachineTerm::var(Variable(1_099_918))),
+        );
+    let lower = |source: &str| {
+        let parsed = parser::parse(&format!(
+            "void probe(int32 *p, int32 x) {{ requires {source}; ensures true; }}"
+        ))
+        .unwrap();
+        let Requirement::Proposition(requirement) = &parsed.function_blocks()[0].requires()[0]
+        else {
+            panic!("conditional")
+        };
+        relower_written_proposition(requirement, &state).unwrap()
+    };
+    let conditional = |guard: &str| {
+        format!("to_integer(if {guard} {{ 0 as int32 }} else {{ 1 as int32 }}) <= to_integer(x)")
+    };
+    let machine = lower(&conditional(
+        "(to_integer(load<int32>(p) & 1) : Integer) == 0",
+    ));
+    let integer = lower(&conditional(
+        "((load<int32>(p) & 1) as int32) == (0 as int32)",
+    ));
+    assert_ne!(machine, integer);
+    for original in [machine, integer] {
+        let raised =
+            synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
+        let source = crate::surface::printing::source_click_proposition(&raised);
+        assert_eq!(lower(&source), original, "{source}");
+    }
+}
+
 /// Compare structural lowering separately from proving the use site's debts.
 /// Ordinary proof operations still check those debts before admitting a fact.
 fn relower_written_proposition(
