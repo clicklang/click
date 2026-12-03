@@ -3122,9 +3122,10 @@ impl Renderer<'_> {
                 self.push("memory(");
                 self.pointer(range.base());
                 self.fmt(format_args!("[{:?}:", range.kind()));
-                self.bitvector(range.bound_terms().0);
+                let (lower, upper) = range.retained_bounds();
+                self.bitvector_operand(lower.operand_view());
                 self.push("..");
-                self.bitvector(range.bound_terms().1);
+                self.bitvector_operand(upper.operand_view());
                 self.fmt(format_args!("], stride={})", range.element_width()));
                 if !self.truncated {
                     let suffix = self
