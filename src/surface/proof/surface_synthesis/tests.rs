@@ -2150,7 +2150,7 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
 
     let _session = crate::kernel::VerificationSession::enter();
     let _scope = SurfaceSynthesisScope::enter();
-    let format = MachineIntegerType::UInt64;
+    let format = MachineIntegerType::UInt32;
     let name = "observed_call";
     let state = ExecutionState::new();
     let bound = BTreeMap::new();
@@ -2177,10 +2177,56 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
     let application = observation.captured_machine_application().unwrap().clone();
     assert!(!application.has_native_call_output());
     let root = KernelTerm::machine_observation_leaf(format, observation);
-    assert_eq!(
-        raise_kernel_term(&root, ParameterBinding::default(), &state, &bound),
-        Some(expected),
+    let raised = raise_kernel_term(&root, ParameterBinding::default(), &state, &bound).unwrap();
+    assert_eq!(raised, expected);
+    assert!(!application.has_native_call_output());
+
+    let text = diagnostics::describe_contract_expression(&raised);
+    let source = format!(
+        "function observed_call(i: Integer, u: uint32, s: int32) -> uint32 {{ u }} \
+         function probe() -> uint32 {{ {text} }}"
     );
+    let parsed = parser::parse(&source).unwrap();
+    let definitions = parsed.click_function_definitions();
+    let expression = definitions.last().unwrap().body().unwrap();
+    let spec = crate::surface::lowering::elaborate_fixed_state_expression(
+        expression,
+        BTreeMap::new(),
+        &state,
+        ProgramValueBindings::default(),
+        ProgramValueBindings::default(),
+        None,
+        &RecordedStates::new(),
+        SpecDefinitions::new(
+            &PredicateEnvironment::new(&[]),
+            &ClickFunctionEnvironment::new(definitions),
+        ),
+        BTreeSet::new(),
+        BTreeMap::new(),
+    )
+    .unwrap();
+    let (restored, _) = crate::kernel::evaluate_checked_resource_value(
+        &state,
+        &spec,
+        Some(&state),
+        &PureFactContext::new(),
+    )
+    .unwrap();
+    assert_eq!(restored.program_type(), format.program_type());
+    let restored = raise_kernel_term(
+        restored.shared().expect("mixed call producer"),
+        ParameterBinding::default(),
+        &state,
+        &bound,
+    )
+    .unwrap();
+    // Lowering a program-valued call can carry the return conversion as a
+    // separate node. The restored call within it is the written producer.
+    let restored_call = match restored {
+        SyntaxTerm::CUnary { operand, .. } => *operand,
+        call => call,
+    };
+    assert_eq!(restored_call, raised);
     assert!(!application.has_native_call_output());
 }
 
