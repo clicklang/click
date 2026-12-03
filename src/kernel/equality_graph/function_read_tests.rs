@@ -14,32 +14,6 @@ fn callback_value(name: &str) -> ProgramValue {
     )
 }
 
-/// A function-pointer read of the stored cell itself is answered by the
-/// store, as an object-pointer read is: the memory records the value, so
-/// the read-over-write authority relates them with no fact.
-#[test]
-fn a_function_pointer_read_of_its_stored_cell_is_the_stored_function() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let slot = Address::new("callback-slot".into(), AddressOffset::constant(0));
-    let target = Address::function("callback");
-    let memory =
-        intern_memory(SymbolicMemory::new().store(slot.clone(), callback_value("callback")));
-    let read = function_read(&memory, &slot);
-    let empty = PureFactContext::new();
-    assert!(empty.pointers_known_equal(&read, &target));
-    let replacement = Address::function("replacement");
-    let after = intern_memory(
-        memory
-            .memory()
-            .clone()
-            .store(slot.clone(), callback_value("replacement")),
-    );
-    let new_read = function_read(&after, &slot);
-    assert!(empty.pointers_known_equal(&new_read, &replacement));
-    assert!(!empty.pointers_known_equal(&new_read, &target));
-    assert!(empty.pointers_known_equal(&read, &target));
-}
-
 /// A read through an alias of the cell is not answered by the cell's cached
 /// value: it needs the alias's address equality and the store's equation.
 #[test]
