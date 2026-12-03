@@ -7776,7 +7776,9 @@ fn check_equality_certificate(
         EqualityProducer::Address => pointer(&locals[0]).with_address(other),
         _ => pointer(&other),
     };
-    let state = ExecutionState::new().with_local("other", ProgramValue::Pointer(other.clone()));
+    let state = ExecutionState::new()
+        .begin_function_entry_memory()
+        .with_local("other", ProgramValue::Pointer(other.clone()));
     let equality = |i: usize, local: &Address| {
         let field = match producer {
             EqualityProducer::Address | EqualityProducer::Pointer => {
@@ -7860,21 +7862,21 @@ fn check_equality_certificate(
                 panic!("expected comparison: {raised:?}")
             };
             let operand = if i == 0 { left } else { right };
-            let SyntaxTerm::ProgramExpression(expression) = operand else {
-                panic!("expected a program expression: {operand:?}");
-            };
-            let address = if matches!(producer, EqualityProducer::Offset) {
-                let ProgramExpression::TypedLoad {
+            let address_term = if matches!(producer, EqualityProducer::Offset) {
+                let SyntaxTerm::MemoryLoad {
                     pointer,
                     value_type: ProgramType::Int32,
                     ..
-                } = expression
+                } = operand
                 else {
-                    panic!("expected an int32 index read: {expression:?}");
+                    panic!("expected an int32 index read: {operand:?}");
                 };
                 pointer.as_ref()
             } else {
-                expression
+                operand
+            };
+            let SyntaxTerm::ProgramExpression(address) = address_term else {
+                panic!("expected a program address: {address_term:?}");
             };
             let Some(local) = address.pointer_literal() else {
                 panic!("expected local address: {address:?}");
