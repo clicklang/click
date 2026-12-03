@@ -6,6 +6,7 @@ use crate::kernel::CompareRelation;
 use crate::kernel::MachineIntegerType;
 #[cfg(test)]
 use crate::kernel::binary_node;
+use crate::kernel::constant_u32;
 use crate::kernel::{ExecutionFactSource, ExecutionFacts, StoredExecutionValue};
 use crate::surface::proof::driver::DriveProof as _;
 use std::sync::Arc;
