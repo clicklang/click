@@ -4999,11 +4999,9 @@ pub(crate) fn wide_read_has_recorded_value(
             crate::kernel::MachineOperandView::Old(term),
         )
         .map(|read| {
-            crate::kernel::KernelMemoryRead::at(
-                read.origin.unwrap_or(read.point).for_legacy_read(),
-                &read.pointer,
-            )
-            .written_scalar(read.kind)
+            read.origin
+                .unwrap_or(read.point)
+                .symbolic_scalar_read(&read.pointer, read.kind)
         }),
         _ => None,
     };

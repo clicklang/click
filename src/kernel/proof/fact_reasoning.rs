@@ -3652,8 +3652,12 @@ impl<'a> OriginsUnchanged<'a> {
             let read = crate::kernel::eval::scalar_read_observation(
                 crate::kernel::MachineOperandView::Old(term),
             )?;
+            let origin = read.origin?;
+            let point = origin
+                .point_for_read(&read.pointer, read.kind)
+                .unwrap_or_else(|| origin.for_exact_read());
             Some((
-                crate::kernel::KernelMemoryRead::at(read.origin?.for_legacy_read(), &read.pointer),
+                crate::kernel::KernelMemoryRead::at(point, &read.pointer),
                 read.kind,
             ))
         };

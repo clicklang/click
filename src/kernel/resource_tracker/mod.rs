@@ -1823,13 +1823,17 @@ fn collect_bitvector_reads(term: &OldMachineTerm, reads: &mut Vec<ResourceRead>)
             if let Some(read) = crate::kernel::eval::scalar_read_observation(
                 crate::kernel::MachineOperandView::Old(term),
             ) {
+                let at = read.origin.unwrap_or(read.point);
+                let point = at
+                    .point_for_read(&read.pointer, read.kind)
+                    .unwrap_or_else(|| at.for_exact_read());
                 push_read(
                     reads,
                     OwnedResource::Cell {
                         pointer: read.pointer,
                         bytes: read.bytes.into(),
                     },
-                    read.origin.unwrap_or(read.point).for_legacy_read(),
+                    point,
                 );
             }
         }
