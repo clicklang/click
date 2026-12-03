@@ -4,8 +4,8 @@ use crate::kernel::MachineIntegerType;
 use crate::kernel::binary_node;
 use crate::kernel::binary_term;
 use crate::kernel::{
-    BitvectorComparisonOp, BooleanOperandView, CompareRelation, IntegerComparisonOperator,
-    KernelTerm, KernelTermNode, MachineOperandView, StoredConditionTerm, StoredMachineTerm,
+    BooleanOperandView, CompareRelation, IntegerComparisonOperator, KernelTerm, KernelTermNode,
+    MachineOperandView, StoredConditionTerm, StoredMachineTerm,
 };
 #[cfg(test)]
 #[cfg(not(feature = "fast-gate"))]
@@ -225,13 +225,11 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
                 return normalize_integer_comparison(BooleanOperandView::Shared(root));
             }
             KernelTermNode::BoolCompare { .. } => {
-                if let Some(value) =
-                    crate::kernel::machine_integer::comparison::closed_condition_value(
-                        BooleanOperandView::Shared(root),
-                    )
-                {
-                    return Some(value);
-                }
+                let (format, relation, operands) = view.comparison()?;
+                return crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
+                    format, relation, operands,
+                )
+                .or_else(|| normalize_machine_comparison(format, relation, operands));
             }
             KernelTermNode::BoolIf { .. }
             | KernelTermNode::BoolEqual { .. }
@@ -248,27 +246,6 @@ pub(in crate::surface) fn normalize_condition_without_assumptions(
             | KernelTermNode::FloatClassify { .. } => return None,
             _ => {}
         }
-    }
-    if let Some((format, relation, operands)) = condition.producer_view().comparison()
-        && operands.iter().any(|operand| matches!(operand, MachineOperandView::Shared(root)
-            if matches!(root.node(), KernelTermNode::MachineIf { .. } | KernelTermNode::MachineCast { .. } | KernelTermNode::IntegerToMachine { .. } | KernelTermNode::BoolCast { .. })))
-    {
-        return crate::kernel::machine_integer::comparison::literal_machine_comparison_value(format, relation, operands)
-            .or_else(|| normalize_machine_comparison(format, relation, operands));
-    }
-    if let Some((BitvectorComparisonOp::Compare(format, relation), operands)) =
-        condition.written_machine_predicate_operands()
-    {
-        // A closed predicate can expose more constant readings through its
-        // written operands than through its shared roots.
-        return crate::kernel::machine_integer::comparison::literal_machine_comparison_value(
-            format,
-            relation,
-            operands.map(MachineOperandView::Old),
-        )
-        .or_else(|| {
-            normalize_machine_comparison(format, relation, operands.map(MachineOperandView::Old))
-        });
     }
     None
 }
@@ -1302,6 +1279,50 @@ mod tests {
             let stored = StoredConditionTerm::from_root(root.clone()).unwrap();
             assert_eq!(normalize_condition_without_assumptions(&stored), None);
             assert!(!root.has_cached_native_argument());
+        }
+    }
+
+    #[test]
+    fn raw_comparison_normalization_keeps_both_selected_read_points_cold() {
+        use crate::kernel::{
+            ExecutionState, KernelMemoryRead, KernelTermExport, LoadKind, ProgramValue,
+            VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let cell = Address::symbolic(Variable(982831));
+        let state = ExecutionState::new();
+        let next = state.clone().with_memory(state.memory().clone().store(
+            cell.clone(),
+            ProgramValue::Int32(OldMachineTerm::constant(3)),
+        ));
+        let points = [
+            state.program_point().for_exact_read(),
+            next.program_point().for_exact_read(),
+        ];
+        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+        let reads = points.each_ref().map(|point| {
+            KernelMemoryRead::at(point.clone(), &cell).scalar_operand(format, LoadKind::Int32)
+        });
+        for (right, expected) in [(0, Some(true)), (1, None)] {
+            let condition = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [reads[0].clone(), reads[right].clone()],
+            );
+            let field = StoredConditionTerm::from_root(condition.clone()).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(normalize_condition_without_assumptions(&field), expected);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!condition.has_cached_machine_leaf());
+            let (_, _, operands) = field.producer_view().comparison().unwrap();
+            for (operand, i) in operands.into_iter().zip([0, right]) {
+                let (point, address, kind) = operand.written_read_parts().unwrap();
+                assert_eq!(point.read_version_id(), points[i].read_version_id());
+                assert_eq!(address, &cell);
+                assert_eq!(kind, LoadKind::Int32);
+                assert!(!reads[i].has_cached_machine_leaf());
+            }
         }
     }
 
