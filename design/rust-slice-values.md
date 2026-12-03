@@ -947,15 +947,19 @@ construct.
      `str_bytes::first_byte` in `charon_str_as_bytes_reads_the_same_bytes`,
      each with a refused `+ 1u8` variant.
 
-     Still open: a proof's logical read through the returned slice, `have
-     at(statement(0).exit, view[0]) == bytes[0];` in `first_of`, is not
-     proved. A logical read keeps the address it was written with (lowering
-     is fact-stable), so it reads the call result's data pointer, which has
-     no version point; it is a memory-named read at the entry memory, and
-     `bytes[0]` is point-named at the entry point. Joining those two forms
-     of an entry read is the memory-named/point-named read migration, not a
-     slice question. The contract claim above, over the program's read, is
-     proved.
+     A proof's logical read through the returned slice, `have
+     at(statement(0).exit, view[0]) == bytes[0];` in `first_of`, was not
+     proved: it was a memory-named read at the entry memory, beside
+     `bytes[0]` point-named at the entry point. Since the
+     memory-named/point-named read migration every read is point-named, and
+     the `have` is proved. Test: the `slice_returns::first` proof of
+     `charon_slice_returns_are_one_slice`, with a refused `+ 1u8` variant of
+     the `have`. Fixed with it: a clause holding that `have`, elaborated from
+     declarations alone (`DeclaredScope`), left `at(statement(0).exit,
+     view[0])` untyped, since that scope binds no value to `view` at the
+     point, and debug builds panicked when the closure search lowered the
+     fact. `slice_expression_type` now also takes the local the recorded
+     point's state declares (`point_local_type`).
 
      Also fixed in `slice-reads-b`: the diagnostic renderer named a slice
      local's data pointer at a recorded point by the local itself, so the
@@ -1125,10 +1129,6 @@ construct.
 
 ## Open questions
 
-- **Known limits from step 3c.** A proof's logical read through a returned
-  slice at a recorded point, `have at(statement(0).exit, view[0]) ==
-  bytes[0];`, is not proved: it waits on the memory-named/point-named read
-  migration, not on slices.
 - **Tuple parameters holding slices** (step 4a): `p.0` of `p: (&[u8],
   &[u8])`. Deferred until a program needs it.
 - **Layout facts.** When to state rustc's two-word layout for a program
