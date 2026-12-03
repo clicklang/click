@@ -3064,16 +3064,13 @@ impl Elaborator<'_> {
                     ProgramExpression::Variable(crate::kernel::BindingName::Named(name)),
                 )),
             },
-            // A generated binder the clause declares is read at the type
-            // its binder declares. One the clause does not declare has no
-            // declaration here: only a value lowering bound it to types it,
-            // so it stays `Untyped`.
+            // A generated binder bound to a native value, by the clause or
+            // an enclosing scope, is read at that value's type.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 name @ crate::kernel::BindingName::Generated(_),
-            )) if typing.declares(&name)
-                && typing
-                    .program_binding_click_type(&name)
-                    .is_some_and(|click_type| click_type.interface_type().is_some()) =>
+            )) if typing
+                .program_binding_click_type(&name)
+                .is_some_and(|click_type| click_type.interface_type().is_some()) =>
             {
                 SurfaceTerm::Program {
                     expression: ProgramExpression::Variable(name),
