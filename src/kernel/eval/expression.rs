@@ -1219,27 +1219,40 @@ pub(in crate::kernel) fn evaluate_program_condition_paths(
     assumptions: &PureFactContext,
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
-    let paths = evaluate_program_expression_paths(state, condition, assumptions, budget)?;
-    Ok(refuse_wide_pointer_conditions(
-        refuse_freed_pointer_value_paths(state, paths, assumptions),
-    ))
+    Ok(
+        evaluate_retained_condition_paths(state, condition, assumptions, budget)?
+            .into_iter()
+            .map(ExecutionValuePath::into_native)
+            .collect(),
+    )
 }
 
-/// A truth test reads a thin pointer's address: a wide pointer is refused,
-/// never tested by its data pointer alone (`design/rust-slice-values.md`).
-fn refuse_wide_pointer_conditions(paths: Vec<ExpressionPath>) -> Vec<ExpressionPath> {
-    paths
-        .into_iter()
-        .map(|mut path| {
-            if matches!(&path.outcome, ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) if pointer.is_wide())
-            {
-                path.outcome = ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
-                    operation: "a truth test",
-                });
-            }
-            path
-        })
-        .collect()
+pub(super) fn evaluate_retained_condition_paths(
+    state: &ExecutionState,
+    condition: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
+    let mut paths = evaluate_expression_value_paths(state, condition, assumptions, budget)?;
+    for path in &mut paths {
+        let ExpressionOutcome::Value(value) = &path.outcome else {
+            continue;
+        };
+        let Some(pointer) = value.pointer() else {
+            continue;
+        };
+        if !state.memory().heap_has_no_deallocations()
+            && let Some(error) =
+                retained_expression::freed_expression_value_pointer_use(state, value, assumptions)
+        {
+            path.outcome = ExpressionOutcome::UndefinedBehavior(error);
+        } else if pointer.is_wide() {
+            path.outcome = ExpressionOutcome::RuntimeError(RuntimeError::ThinPointerRequired {
+                operation: "a truth test",
+            });
+        }
+    }
+    Ok(paths)
 }
 
 pub(in crate::kernel) fn coerce_program_null_pointer_constant(
@@ -2445,19 +2458,15 @@ fn evaluate_program_float_classification_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     let mut paths = Vec::new();
-    for path in evaluate_program_expression_paths(state, expression, assumptions, budget)? {
+    for path in evaluate_expression_value_paths(state, expression, assumptions, budget)? {
         match path.outcome {
-            ExpressionOutcome::Value(ProgramValue::Float32(value)) => {
+            ExpressionOutcome::Value(ref value) if let Some(operand) = value.float() => {
+                let condition = StoredConditionTerm::from_root(
+                    operand.evaluated_classification(classification),
+                )
+                .expect("float classification is Boolean");
                 paths.extend(condition_as_program_int32_paths(
-                    crate::kernel::KernelFloatType::Float32.classification(value, classification),
-                    path.facts,
-                    path.obligations,
-                    assumptions,
-                ));
-            }
-            ExpressionOutcome::Value(ProgramValue::Float64(value)) => {
-                paths.extend(condition_as_program_int32_paths(
-                    crate::kernel::KernelFloatType::Float64.classification(value, classification),
+                    condition,
                     path.facts,
                     path.obligations,
                     assumptions,
@@ -2557,16 +2566,34 @@ fn retained_enum_field_value(
     declared: &AlgebraicValueType,
     value: crate::kernel::execution_value::ExecutionValue,
 ) -> Option<KernelTerm> {
+    use crate::kernel::execution_value::ExecutionValue;
+
     // A logical field holds the value's mathematical observation, never a C
     // representation record: a 64-bit C integer that may carry pointer
     // provenance is stored as the plain `int64` a Click expression writes,
     // so the constructor a C call builds is the one a proof writes.
-    if matches!(declared, AlgebraicValueType::Program(_))
-        && let ProgramValue::PointerInteger(_) = value.native().as_ref()
-    {
-        let numeric = value.native().numeric_value().clone();
-        return enum_field_value(declared, numeric)
-            .map(|field| KernelTermImport::default().match_field(&field));
+    if matches!(declared, AlgebraicValueType::Program(_)) {
+        let written = match &value {
+            ExecutionValue::Native(value) => Some(value),
+            ExecutionValue::Shared(root)
+                if matches!(
+                    root.node(),
+                    KernelTermNode::NativeDescriptor(_)
+                        | KernelTermNode::CallArgument(_)
+                        | KernelTermNode::ObservedArgument(_)
+                ) =>
+            {
+                match root.written_argument() {
+                    Some(PureFunctionArgument::Value(value)) => Some(value),
+                    _ => None,
+                }
+            }
+            ExecutionValue::Shared(_) => None,
+        };
+        if let Some(value @ ProgramValue::PointerInteger(_)) = written {
+            return enum_field_value(declared, value.numeric_value().clone())
+                .map(|field| KernelTermImport::default().match_field(&field));
+        }
     }
     if let Some(root) = value.shared() {
         if matches!(declared, AlgebraicValueType::Algebraic { .. })
@@ -4558,6 +4585,45 @@ pub(in crate::kernel) struct TruthinessPath {
     pub(in crate::kernel) obligations: Vec<ProofObligation>,
 }
 
+pub(super) fn retained_program_truthiness_paths(
+    value: ExecutionValue,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+) -> Vec<TruthinessPath> {
+    if let Some(is_zero) = retained_word_match_zero_test(&value) {
+        return truthiness_from_zero(is_zero, facts, obligations, assumptions);
+    }
+    program_truthiness_paths(value.into_native(), facts, obligations, assumptions)
+}
+
+pub(super) fn retained_program_nonzero_test(value: &ExecutionValue) -> Option<StoredConditionTerm> {
+    if let Some(is_zero) = retained_word_match_zero_test(value) {
+        return Some(is_zero.negated());
+    }
+    StoredConditionTerm::nonzero_test(&value.clone().into_native())
+}
+
+fn retained_word_match_zero_test(value: &ExecutionValue) -> Option<StoredConditionTerm> {
+    let (
+        MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+        operand @ MachineOperandView::Shared(root),
+    ) = value.machine()?
+    else {
+        return None;
+    };
+    if !matches!(root.node(), KernelTermNode::Match(_)) {
+        return None;
+    }
+    // C's 32-bit truth test uses the signed word equality with zero.
+    let zero = OldMachineTerm::constant(0);
+    Some(StoredConditionTerm::machine_compare_views(
+        MachineIntegerType::Int32,
+        CompareRelation::Equal,
+        [operand, MachineOperandView::Old(&zero)],
+    ))
+}
+
 pub(in crate::kernel) fn program_truthiness_paths(
     value: ProgramValue,
     facts: ExecutionFacts,
@@ -4792,13 +4858,13 @@ pub(in crate::kernel) fn program_truthiness_paths(
                 }
             }
         }
-        ProgramValue::Float32(bits) => program_float_truthiness_paths(
+        ProgramValue::Float32(bits) => truthiness_from_zero(
             crate::kernel::KernelFloatType::Float32.classification(bits, FloatClassification::Zero),
             facts,
             obligations,
             assumptions,
         ),
-        ProgramValue::Float64(bits) => program_float_truthiness_paths(
+        ProgramValue::Float64(bits) => truthiness_from_zero(
             crate::kernel::KernelFloatType::Float64.classification(bits, FloatClassification::Zero),
             facts,
             obligations,
@@ -4855,7 +4921,7 @@ pub(in crate::kernel) fn program_truthiness_paths(
     }
 }
 
-fn program_float_truthiness_paths(
+fn truthiness_from_zero(
     is_zero: StoredConditionTerm,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
@@ -4870,10 +4936,10 @@ fn program_float_truthiness_paths(
         None => {
             let mut true_facts = facts.clone();
             add_condition_path_fact(&mut true_facts, assumptions, is_zero.clone(), false)
-                .expect("unknown floating truthiness fact should be consistent");
+                .expect("unknown truthiness fact should be consistent");
             let mut false_facts = facts;
             add_condition_path_fact(&mut false_facts, assumptions, is_zero, true)
-                .expect("unknown floating truthiness fact should be consistent");
+                .expect("unknown truthiness fact should be consistent");
             vec![
                 TruthinessPath {
                     is_true: true,
@@ -4890,13 +4956,13 @@ fn program_float_truthiness_paths(
     }
 }
 
-pub(in crate::kernel) fn program_truthiness_as_program_int32_paths(
-    value: ProgramValue,
+pub(super) fn retained_truthiness_as_program_int32_paths(
+    value: ExecutionValue,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
     assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
-    program_truthiness_paths(value, facts, obligations, assumptions)
+    retained_program_truthiness_paths(value, facts, obligations, assumptions)
         .into_iter()
         .map(|path| ExpressionPath {
             outcome: ExpressionOutcome::Value(int32(if path.is_true { 1 } else { 0 })),

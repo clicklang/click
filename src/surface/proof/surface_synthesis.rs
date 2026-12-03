@@ -4867,6 +4867,16 @@ fn raise_machine_word_arguments(
                     bound_variables,
                 );
             }
+            if let Some(mixed) = words.retained_untyped_mixed_call(index) {
+                return synthesize_surface_call_with_inputs(
+                    mixed.name(),
+                    0..mixed.arity(),
+                    |import, index| mixed.argument(index, import),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                );
+            }
             match words.get(index)? {
                 MachineOperandView::Shared(root) => {
                     raise_kernel_term(root, parameter_binding, state, bound_variables)
@@ -5236,9 +5246,22 @@ fn raise_kernel_term_dispatch(
                 return None;
             }
             if let Some(application) = observation.captured_machine_application() {
-                synthesize_surface_call(
+                synthesize_surface_call_with_inputs(
                     application.name(),
-                    (0..application.arity()).map(|index| application.argument(index)),
+                    0..application.arity(),
+                    |import, index| {
+                        application
+                            .retained_match_argument(index)
+                            .cloned()
+                            .unwrap_or_else(|| import.argument(application.argument(index)))
+                    },
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )?
+            } else if observation.written_call_parts().is_some() {
+                raise_machine_word_call(
+                    MachineOperandView::Shared(term),
                     parameter_binding,
                     state,
                     bound_variables,
@@ -7492,10 +7515,28 @@ fn synthesize_surface_bitvector(
 /// can be opened by ordinary `unfold`. Array states are named only when
 /// they are exactly the current or function-entry state; no frame search
 /// or memory-content comparison is used to choose the spelling.
-#[inline(never)]
 fn synthesize_surface_call<'a>(
     name: &str,
     values: impl IntoIterator<Item = &'a crate::kernel::PureFunctionArgument>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    synthesize_surface_call_with_inputs(
+        name,
+        values,
+        crate::kernel::KernelTermImport::argument,
+        parameter_binding,
+        state,
+        bound_variables,
+    )
+}
+
+#[inline(never)]
+fn synthesize_surface_call_with_inputs<T>(
+    name: &str,
+    values: impl IntoIterator<Item = T>,
+    mut argument: impl FnMut(&mut crate::kernel::KernelTermImport, T) -> crate::kernel::KernelTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
@@ -7509,7 +7550,7 @@ fn synthesize_surface_call<'a>(
                 return None;
             }
             raise_call_argument(
-                &importer.argument(value),
+                &argument(&mut importer, value),
                 parameter_binding,
                 state,
                 bound_variables,

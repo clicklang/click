@@ -2877,6 +2877,9 @@ fn execute_step_from_frontier_position_selecting_path(
             }
             let path_case_split = statement_successors_are_path_cases(&transitions);
             let split_condition = if path_case_split {
+                let _points = super::surface_synthesis::SynthesisRecordedPointsScope::enter(
+                    &execution.presentation.recorded_states,
+                );
                 let cases = transitions
                     .iter()
                     .map(PathCase::of_statement)
@@ -2887,12 +2890,14 @@ fn execute_step_from_frontier_position_selecting_path(
                     &current_state,
                     proof_context,
                 )
-                .map(|(_, condition)| condition)
             } else {
                 None
             };
             let case_split_guidance = if path_case_split {
-                describe_path_case_split_guidance(split_condition.as_ref(), transitions.len())
+                describe_path_case_split_guidance(
+                    split_condition.as_ref().map(|(_, surface)| surface),
+                    transitions.len(),
+                )
             } else {
                 String::new()
             };
@@ -2901,7 +2906,19 @@ fn execute_step_from_frontier_position_selecting_path(
                 describe_execution_statement_head(&step_statement),
                 transitions.len(),
                 crate::surface::diagnostics::describe_execution_statement_site(),
-                describe_undecided_statement_successors(&transitions, parameter_binding),
+                describe_undecided_statement_successors(&transitions, |fact| {
+                    if let Proposition::ConditionIs(condition, truth) = fact
+                        && let Some((selected, surface)) = &split_condition
+                        && condition.root() == selected.root()
+                    {
+                        return if *truth {
+                            describe_click_proposition(surface)
+                        } else {
+                            describe_click_proposition(&negate_click_proposition(surface))
+                        };
+                    }
+                    describe_stated_fact(fact, parameter_binding)
+                }),
                 case_split_guidance,
                 describe_multiple_statement_successors_guidance(
                     &step_statement,
@@ -2923,7 +2940,7 @@ fn execute_step_from_frontier_position_selecting_path(
                 )
             ));
             return Err(match (path_case_split, split_condition) {
-                (true, Some(condition)) => error.with_path_case_condition(condition),
+                (true, Some((_, condition))) => error.with_path_case_condition(condition),
                 (true, None) => error.with_path_case_split(),
                 (false, _) => error,
             });

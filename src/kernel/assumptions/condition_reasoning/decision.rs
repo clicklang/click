@@ -544,6 +544,17 @@ impl PureFactContext {
         {
             return Some(value);
         }
+        if let FloatCondition::Classification {
+            value: crate::kernel::FloatOperandView::Shared(root),
+            ..
+        } = predicate
+            && matches!(root.node(), crate::kernel::KernelTermNode::Match(_))
+            && self.equality_graph.admitted.scalar_evidence_keys.is_empty()
+        {
+            // The written scalar simplifier treats matches as opaque once
+            // it has ruled out a direct equality to a literal.
+            return None;
+        }
         let simplified =
             predicate.map_evaluated(|term| self.simplify_bitvector_under_assumptions(term));
         simplified
@@ -1121,12 +1132,20 @@ impl PureFactContext {
             let field = view.stored_field();
             // The graph and decision memo can both inspect a retained match.
             // Other predicates still use the written reader's fuel boundary.
-            let operands = if format.format().bits() == 32
-                && *relation == CompareRelation::Equal
+            let retained_match = format.format().bits() == 32
                 && arguments
                     .iter()
                     .any(|argument| matches!(argument.node(), KernelTermNode::Match(_)))
-            {
+                && (*relation == CompareRelation::Equal
+                    || literal_machine_match_operand(
+                        *format,
+                        CompareRelation::Equal,
+                        arguments.each_ref().map(MachineOperandView::Shared),
+                    )
+                    .is_some_and(|matched| {
+                        matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
+                    }));
+            let operands = if retained_match {
                 view.comparison()?.2
             } else {
                 field
@@ -1340,6 +1359,15 @@ impl PureFactContext {
         &self,
         condition: &StoredConditionTerm,
     ) -> Option<bool> {
+        if condition
+            .producer_view()
+            .comparison()
+            .is_some_and(|(format, relation, operands)| {
+                literal_machine_match_operand(format, relation, operands).is_some()
+            })
+        {
+            return None;
+        }
         let (
             MachineIntegerType::Int32 | MachineIntegerType::UInt32,
             CompareRelation::Equal,

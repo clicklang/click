@@ -7684,6 +7684,13 @@ impl PureFactContext {
         if view.overflow().is_some() {
             return self.fast_overflow_decision(view);
         }
+        if let Some((format, relation, operands)) = view.comparison()
+            && literal_machine_match_operand(format, relation, operands).is_some()
+        {
+            // The literal and the opaque match are unchanged by native read
+            // canonicalization. The graph accepts their retained endpoints.
+            return graph().decide_comparison_operands(format, relation, operands);
+        }
         if let Some((format, relation, operands)) = condition.written_comparison_operands() {
             return self
                 .fast_machine_comparison(view, format, relation, operands, graph)

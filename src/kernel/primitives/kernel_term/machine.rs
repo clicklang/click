@@ -281,7 +281,7 @@ impl KernelTerm {
             node if node.written_word_slots().is_some() => None,
             _ => {
                 let word = self
-                    .retained_machine_input()
+                    .retained_non_call_input()
                     .or_else(|| self.written_machine_input())?;
                 MachineOperandView::from(word).written_literal()
             }
@@ -291,6 +291,18 @@ impl KernelTerm {
     /// Borrow a selected operand already owned by its machine input.
     pub(crate) fn retained_machine_input(&self) -> Option<&OldMachineTerm> {
         retained_machine_input(self.node())
+    }
+
+    /// Inspect an operand whose shape cannot be a retained call. Call readers
+    /// borrow the application or its written slots separately.
+    pub(crate) fn retained_non_call_input(&self) -> Option<&OldMachineTerm> {
+        if self.node().written_word_slots().is_some()
+            || matches!(self.node(), KernelTermNode::MachineObservationInput { observation, .. }
+                if observation.captured_machine_application().is_some())
+        {
+            return None;
+        }
+        self.retained_machine_input()
     }
 
     /// Borrow a machine operand inside a generic scalar or argument descriptor.
@@ -915,7 +927,8 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
                 .or_else(|| value.signed64().map(KernelMachineLiteral::Int64))
         }
         KernelTermNode::MachineObservationInput { observation, .. }
-            if observation.captured_machine_application().is_some() =>
+            if observation.captured_machine_application().is_some()
+                || observation.written_call_parts().is_some() =>
         {
             None
         }
@@ -1240,6 +1253,11 @@ impl KernelTermImport {
     ) -> KernelTerm {
         let arguments = (0..application.arity())
             .map(|index| {
+                if let Some(root) = application.retained_match_argument(index) {
+                    // A stored match already owns its written scrutinee, arm
+                    // declarations, and scalar bodies at the argument's type.
+                    return root.clone();
+                }
                 if self.exact_field_inputs {
                     let argument = application.argument(index);
                     if matches!(argument, PureFunctionArgument::SharedMachine(_)) {

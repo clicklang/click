@@ -6784,6 +6784,181 @@ fn retained_unsized_word_calls_raise_without_building_the_native_call() {
 }
 
 #[test]
+fn retained_pure_call_observations_raise_the_written_slots() {
+    use crate::kernel::{KernelTermExport, SharedMachineIntegerTerm};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let x = Variable(997_622);
+    let y = Variable(997_623);
+    let written = OldMachineTerm::PureFunctionApplication {
+        name: "f".into(),
+        arguments: vec![OldMachineTerm::PureFunctionApplication {
+            name: "g".into(),
+            arguments: vec![OldMachineTerm::var(x), OldMachineTerm::var(y)],
+        }],
+    };
+    let format = MachineIntegerType::Int32;
+    let observation = SharedMachineIntegerTerm::intern(format, written.clone());
+    assert!(observation.value_reading().is_none());
+    let root = crate::kernel::KernelTerm::machine_observation_leaf(format, observation);
+    let exports = KernelTermExport::machine_export_count();
+    let (name, words) = MachineOperandView::Shared(&root).word_call().unwrap();
+    assert_eq!(name, "f");
+    let (nested, children) = words.retained_untyped_call(0).unwrap();
+    assert_eq!((nested, children.len()), ("g", 2));
+    let selected = children.get(0).unwrap();
+    assert_eq!(selected.variable(), Some(&x));
+    assert!(!root.node().written_call_has_native_output());
+
+    let raised = raise_kernel_term(
+        &root,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &BTreeMap::from([(x, SurfaceBinder::from("x")), (y, SurfaceBinder::from("y"))]),
+    )
+    .unwrap();
+    assert_eq!(
+        diagnostics::describe_contract_expression(&raised),
+        "f(g(x, y))"
+    );
+    assert!(!root.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelTermExport::machine(&root).unwrap(), written);
+}
+
+#[test]
+fn mixed_observations_raise_retained_match_slots_without_exporting_their_arms() {
+    use crate::kernel::{
+        IntegerTerm, KernelMatch, KernelTerm, KernelTermExport, PureFunctionArgument,
+        SharedMachineIntegerTerm,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+        let scrutinee = KernelMatch::test_scrutinee(vec![]);
+        let crate::kernel::AlgebraicTermNode::Variable(selector) = scrutinee.node else {
+            unreachable!();
+        };
+        let x = Variable(996_111);
+        let word = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::var(x),
+            }],
+        };
+        let result = MachineIntegerType::Int32;
+        let observation = SharedMachineIntegerTerm::intern(
+            result,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "inspect".into(),
+                arguments: vec![
+                    PureFunctionArgument::Value(format.value_from_term(word)),
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
+                ],
+            },
+        );
+        let application = observation.captured_machine_application().unwrap().clone();
+        let root = KernelTerm::machine_observation_leaf(result, observation);
+        let exports = KernelTermExport::machine_export_count();
+        let syntax = raise_kernel_term(
+            &root,
+            ParameterBinding::default(),
+            &ExecutionState::new(),
+            &BTreeMap::from([
+                (selector, SurfaceBinder::from("selector")),
+                (x, SurfaceBinder::from("x")),
+            ]),
+        )
+        .unwrap();
+        let SyntaxTerm::Call { name, arguments } = syntax else {
+            panic!("mixed call")
+        };
+        assert_eq!(name, "inspect");
+        let [SyntaxTerm::AlgebraicMatch { arms, .. }, sibling] = arguments.as_slice() else {
+            panic!("typed match and Integer argument")
+        };
+        assert_eq!(arms.len(), 1);
+        assert_eq!(arms[0].variant, "Arm");
+        assert_eq!(diagnostics::describe_contract_expression(sibling), "7");
+        assert!(!application.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn unsized_mixed_arguments_raise_without_building_the_nested_call() {
+    use crate::kernel::{IntegerTerm, KernelMatch, KernelTermExport, KernelTermImport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let scrutinee = KernelMatch::test_scrutinee(vec![]);
+    let crate::kernel::AlgebraicTermNode::Variable(selector) = scrutinee.node else {
+        unreachable!();
+    };
+    let argument = OldMachineTerm::AlgebraicMatch {
+        scrutinee: Box::new(scrutinee),
+        arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+            variant: "Arm".into(),
+            bindings: vec![],
+            binding_names: Default::default(),
+            body: OldMachineTerm::var(Variable(996_112)),
+        }],
+    };
+    let written = OldMachineTerm::PureFunctionApplication {
+        name: "outer".into(),
+        arguments: vec![OldMachineTerm::ClickFunctionApplication {
+            name: "inner".into(),
+            arguments: vec![
+                crate::kernel::PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
+                crate::kernel::PureFunctionArgument::Value(ProgramValue::Int128(argument)),
+            ],
+        }],
+    };
+    let mut import = KernelTermImport::default();
+    let root = import.machine(MachineIntegerType::Int32, &written);
+    let (_, words) = MachineOperandView::Shared(&root).word_call().unwrap();
+    let mixed = words.retained_untyped_mixed_call(0).unwrap();
+    let exports = KernelTermExport::machine_export_count();
+    assert_eq!(
+        mixed.argument(0, &mut import).ty(),
+        &crate::kernel::KernelType::Integer
+    );
+    assert!(!mixed.has_native_output());
+    assert!(!root.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+    let syntax = raise_kernel_term(
+        &root,
+        ParameterBinding::default(),
+        &ExecutionState::new(),
+        &BTreeMap::from([
+            (selector, SurfaceBinder::from("selector")),
+            (Variable(996_112), SurfaceBinder::from("x")),
+        ]),
+    )
+    .unwrap();
+    let SyntaxTerm::Call { name, arguments } = syntax else {
+        panic!("outer call");
+    };
+    assert_eq!(name, "outer");
+    let [SyntaxTerm::Call { name, arguments }] = arguments.as_slice() else {
+        panic!("nested mixed call");
+    };
+    assert_eq!(name, "inner");
+    let [integer, SyntaxTerm::AlgebraicMatch { arms, .. }] = arguments.as_slice() else {
+        panic!("ordered Integer and match arguments");
+    };
+    assert_eq!(diagnostics::describe_contract_expression(integer), "7");
+    assert_eq!(arms[0].variant, "Arm");
+    assert!(!mixed.has_native_output());
+    assert!(!root.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelTermExport::machine(&root).unwrap(), written);
+}
+
+#[test]
 fn pure_machine_layout_calls_raise_to_the_written_query() {
     let _session = crate::kernel::VerificationSession::enter();
     let parameter = crate::kernel::TypeParameterName::intern("T");

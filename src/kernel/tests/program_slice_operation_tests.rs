@@ -87,6 +87,59 @@ fn a_constructed_slice_has_its_parts_as_components() {
     );
 }
 
+#[test]
+fn slice_construction_and_length_keep_the_written_match_count() {
+    use crate::kernel::execution_value::ExecutionValue;
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+    let _session = VerificationSession::enter();
+    for program_type in [ProgramType::UInt64, ProgramType::Int64] {
+        let ty = KernelType::Program(program_type);
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let matched = KernelMatch::new(
+            ty.clone(),
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                KernelTerm::variable(ty, Variable(975_031)),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let length = ProgramExpression::SliceLength(Box::new(from_raw_parts(
+            pointer(&thin(975_030)),
+            Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                matched.clone(),
+            ))),
+        )));
+        let machine_outputs = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let paths = crate::kernel::eval::evaluate_expression_value_paths(
+            &ExecutionState::new(),
+            &length,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::for_program_expression(&length),
+        )
+        .unwrap();
+        assert_eq!(paths.len(), 1);
+        assert!(paths[0].facts.is_empty() && paths[0].obligations.is_empty());
+        if program_type == ProgramType::UInt64 {
+            assert_eq!(paths[0].outcome, ExpressionOutcome::Value(matched.into()));
+        } else {
+            assert_eq!(
+                paths[0].outcome,
+                ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+            );
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), machine_outputs);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    }
+}
+
 /// Every slice equals `from_raw_parts(s.as_ptr(), s.len())` by construction
 /// (requirement 7's eta), here for a slice a call returned, named by its
 /// counted variable.

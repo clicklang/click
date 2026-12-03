@@ -5018,6 +5018,12 @@ impl<'a> TermRewrite<'a> {
         &mut self,
         application: &SharedPureApplication,
     ) -> Option<SharedPureApplication> {
+        enum Argument {
+            Unchanged,
+            Written(PureFunctionArgument),
+            MachineMatch(KernelTerm, MachineIntegerType),
+        }
+
         let key = (
             application.payload_id(),
             self.scope_id,
@@ -5028,21 +5034,55 @@ impl<'a> TermRewrite<'a> {
             self.changed |= cached.changed;
             return Some(cached.result.clone());
         }
-        let mut arguments = Vec::with_capacity(application.arguments().len());
+        let mut arguments = Vec::new();
+        let mut slots_changed = false;
         let previously_changed = std::mem::take(&mut self.changed);
-        for argument in application.arguments() {
-            arguments.push(self.argument(argument));
-            if self.checked_work_exhausted() {
+        for index in 0..application.arity() {
+            let argument = if let Some(producer) = application.written_machine_argument(index)
+                && let Some(root) = producer.root()
+                && matches!(root.node(), KernelTermNode::Match(_))
+            {
+                let format = MachineIntegerType::from_program_type(producer.program_type())
+                    .expect("machine application argument");
+                self.shared_machine_operand(root).map(|rewritten| {
+                    if rewritten.id() == root.id() {
+                        Argument::Unchanged
+                    } else {
+                        slots_changed = true;
+                        Argument::MachineMatch(rewritten, format)
+                    }
+                })
+            } else {
+                let original = application.argument(index);
+                let rewritten = self.argument(original);
+                slots_changed |= &rewritten != original;
+                Some(Argument::Written(rewritten))
+            };
+            if self.checked_work_exhausted() || argument.is_none() {
                 self.changed |= previously_changed;
                 return None;
             }
+            arguments.push(argument.expect("rewritten application slot"));
         }
         let changed = self.changed;
         self.changed |= previously_changed;
-        let result = if !changed && arguments == application.arguments() {
-            application.clone()
+        let result = if changed || slots_changed {
+            let args = arguments
+                .into_iter()
+                .enumerate()
+                .map(|(index, argument)| match argument {
+                    Argument::Unchanged => Some(application.argument(index).clone()),
+                    Argument::Written(argument) => Some(argument),
+                    Argument::MachineMatch(root, format) => {
+                        let word = KernelTermExport::machine(&root).ok()?;
+                        let value = crate::kernel::wrap_exact_machine_value(format, word);
+                        Some(PureFunctionArgument::Value(value))
+                    }
+                })
+                .collect::<Option<_>>()?;
+            SharedPureApplication::intern(application.name().to_owned(), args)
         } else {
-            SharedPureApplication::intern(application.name().to_owned(), arguments)
+            application.clone()
         };
         self.application_rewrites.insert(
             key,
@@ -10649,6 +10689,32 @@ mod tests {
             })
         });
         result
+    }
+
+    #[test]
+    fn checked_mixed_call_rewrite_leaves_unvisited_arguments_cold() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let source = OldMachineTerm::var(Variable(996_095));
+        let target = OldMachineTerm::constant(1);
+        for arity in [2, 64, 256] {
+            let mut arguments = vec![PureFunctionArgument::Integer(
+                IntegerTerm::constant(num_bigint::BigInt::from(1) << 512usize).into(),
+            )];
+            arguments.extend(
+                (1..arity)
+                    .map(|_| PureFunctionArgument::Value(ProgramValue::Int32(source.clone()))),
+            );
+            let application = SharedPureApplication::intern("checked_call".into(), arguments);
+            let mut rewrite = TermRewrite::for_bits(&source, MachineOperandView::Old(&target));
+            rewrite.enforce_integer_work_limit = true;
+            let result =
+                with_checked_simple_budget(32, || rewrite.rewrite_application(&application));
+            assert!(result.is_none());
+            assert!(rewrite.checked_work_exhausted());
+            assert!(!application.has_written_scalar_argument_output(1));
+            assert!(!application.has_written_scalar_argument_output(arity - 1));
+            assert!(!application.has_native_call_output());
+        }
     }
 
     #[test]
