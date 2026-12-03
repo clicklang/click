@@ -290,11 +290,26 @@ nothing, exactly as memory ids do; retained state holds only captured ids.
 Ids are never written out (see serialization below), so they need not be
 unique across sessions. They still carry no order that a decision may read.
 
-The table owns nodes until the session ends or restores. Today a node drops
-with the last state on its path, so a search branch's nodes drop when it is
-abandoned. Under the table they stay for the rest of the session, as interned
-memories already do. That is the main cost of this design. PR 4a measures it
-before anything depends on it.
+The table owns nodes until the session ends or restores. Before 4a a node
+dropped with the last state on its path, so a search branch's nodes dropped
+when it was abandoned. Under the table they stay for the rest of the session,
+as interned memories already do. Decided 2026-12-03 from 4a's measurement:
+accept that growth, and release nothing early. A weak table was never an
+option, because a term's id must always resolve. The measurement used a
+release build, ran each of the 59 examples in its own process, and compared
+nodes dropping as before against every node kept until its outermost session
+ended:
+
+| | nodes as before | every node kept |
+| --- | --- | --- |
+| peak RSS, summed over examples | 9,902 MB | 9,936 MB (+0.3%) |
+| largest one-example increase | | `arena`, 341 → 359 MB (+5%) |
+| wall time, all examples | 198 s | 195 s |
+
+The examples built 173,710 nodes in all. The most built in one session was
+8,607 (`bounded-pool`), and at most 474 were alive at once in any session.
+`click audit raise-lower` over 1,000 mdtests in one process stayed between
+260 and 320 MB either way.
 
 **Reaching the context without a new parameter.** No parameter is threaded.
 The kernel already reaches the memory arena from anywhere through its
@@ -371,11 +386,6 @@ green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
 
 **Open questions.**
 
-- Retention (PR 4a). 4a measures the cost of keeping every node for the
-  session. If it is costly, the choices are: release a failed search
-  branch's nodes at its scope boundary, as `restore_state` does for a check,
-  or accept the growth as the arena does. A weak table is not one of them,
-  because a term's id must always resolve.
 - Follow-up: unselected points compare by memory (`PartialEq for
   ProgramPoint`), and step 4 keeps that. After 4f the comparison looks up
   both nodes, O(1) each. Comparing them by id instead would change which
