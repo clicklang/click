@@ -667,6 +667,8 @@ leaves an open claim to the report that names it
 decide, and never splits: an undecided branch before the target refuses it, as
 it refuses `step()`. Its only proof search is the ordinary closer for each
 step's obligations. State any index disequality a store needs before it runs.
+If the proof is already at the target, `step_until` succeeds with zero steps.
+This also applies at function exit and at the current loop’s back edge.
 The parser refuses the removed form `execute_until`
 and names `step_until`.
 

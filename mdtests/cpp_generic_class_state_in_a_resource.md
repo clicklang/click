@@ -232,6 +232,7 @@ template<class T> bool Stack<T>::pop(T& out) {
                 },
                 List::Cons(next_value, next_items) => {
                     let { tail: next } = unfold(tail);
+                    have this->head == old(this->head->next) by close();
                     let state = fold(nodes<T>(this->head), { items: List::Cons(next_value, next_items), tail: next });
                     have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
                     have to_integer(old(this->count) - 1u64) == length(List::Cons(next_value, next_items)) by deduce(

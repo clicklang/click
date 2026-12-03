@@ -1388,9 +1388,10 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
             Some(PostExecutionTactic::Apply(application.clone()))
         }
         ProofTactic::Have(have) => Some(PostExecutionTactic::Have(have.clone())),
-        ProofTactic::IntroBlock { .. } | ProofTactic::Close | ProofTactic::Finish => {
-            Some(PostExecutionTactic::Leaf(tactic.clone()))
-        }
+        ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT)
+        | ProofTactic::IntroBlock { .. }
+        | ProofTactic::Close
+        | ProofTactic::Finish => Some(PostExecutionTactic::Leaf(tactic.clone())),
         ProofTactic::Both(_) | ProofTactic::All(_) => {
             Some(PostExecutionTactic::Both(tactic.clone()))
         }
@@ -7687,6 +7688,11 @@ pub(in crate::surface::proof) fn post_exit_execution_tactic_error(
         ProofTactic::StepBind(name) => format!("let {{ result: {name} }} = step()"),
         ProofTactic::StepCall(transport) => transport.to_string(),
         ProofTactic::SmartExecute => "the implicit tail".to_string(),
+        ProofTactic::ExecuteUntil(ExecutionPoint::FUNCTION_EXIT) => {
+            return crate::surface::proof::implicit_solve_scope::checked_only().then(|| {
+                "checked-only verification forbids step_until; write its execution steps explicitly".to_owned()
+            });
+        }
         ProofTactic::ExecuteUntil(point) => format!(
             "step_until({})",
             crate::surface::diagnostics::describe_execution_point(point)

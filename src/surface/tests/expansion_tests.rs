@@ -1,6 +1,28 @@
 use super::*;
 
 #[test]
+fn step_until_at_function_exit_expands_to_zero_steps() {
+    let sources = [("id.c", "int32 id(int32 x) { return x; }")];
+    let source = r#"verifying "id.c";
+int32 id(int32 x) { ensures result == x; } by {
+    step();
+    step_until(function.exit);
+    close();
+}
+"#;
+    let at = expansion::position_at_offset(source, source.find("step_until").unwrap());
+    let expanded = expand_c_tactic_source_at(source, &sources, at.line, at.column).unwrap();
+    assert_eq!(
+        expanded,
+        source.replace("    step_until(function.exit);\n", "")
+    );
+    crate::surface::without_proof_search_for_claim("id.contract", || {
+        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 5.4s in the parallel gate"]
 fn field_copy_and_array_loop_expand_without_fact_transport() {
