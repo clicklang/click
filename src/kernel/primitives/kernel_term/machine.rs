@@ -914,6 +914,11 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
                 .or_else(|| value.unsigned64().map(KernelMachineLiteral::UInt64))
                 .or_else(|| value.signed64().map(KernelMachineLiteral::Int64))
         }
+        KernelTermNode::MachineObservationInput { observation, .. }
+            if observation.captured_machine_application().is_some() =>
+        {
+            None
+        }
         KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {
             // Read the selected native leaf once, on introduction. Shared
             // parents reuse this metadata, including a literal-conditioned
@@ -1233,12 +1238,10 @@ impl KernelTermImport {
         result: MachineIntegerType,
         application: &SharedPureApplication,
     ) -> KernelTerm {
-        let arguments = application
-            .arguments()
-            .iter()
-            .enumerate()
-            .map(|(index, argument)| {
+        let arguments = (0..application.arity())
+            .map(|index| {
                 if self.exact_field_inputs {
+                    let argument = application.argument(index);
                     if matches!(argument, PureFunctionArgument::SharedMachine(_)) {
                         // This is a typed input descriptor, not a boxed value
                         // argument. Keep its existing shared operand and exact
@@ -1265,12 +1268,7 @@ impl KernelTermImport {
         // Their compatibility reading must use those handles, even if a later
         // producer reuses this root with an already-shared argument. Opaque
         // descriptors and shared numeric inputs can borrow the original call.
-        crate::instrumentation::record_deterministic_work(application.arguments().len());
-        if application
-            .arguments()
-            .iter()
-            .all(|argument| !matches!(argument, PureFunctionArgument::Value(integer_c_value!(_))))
-        {
+        if !application.has_written_machine_arguments() {
             root.0.machine_leaf.retain_application(application);
         }
         root

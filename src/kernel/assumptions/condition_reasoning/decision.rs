@@ -567,6 +567,15 @@ impl PureFactContext {
             return Some(value);
         }
         if let WrittenPointerEquality::Pointer([left, right]) = pair {
+            for (cast, other) in [(left, right), (right, left)] {
+                if let Some(value) =
+                    crate::kernel::spec::pointer_word_cast::checked_value(cast, self)
+                    && self.pointer_provenance_match(&value, other)
+                    && self.pointers_known_equal(value.address(), other.address())
+                {
+                    return Some(true);
+                }
+            }
             // Below, equal addresses decide the equality only for values
             // whose metadata is known equal, which the provenance match
             // includes (`pointer_metadata_known_equal`).

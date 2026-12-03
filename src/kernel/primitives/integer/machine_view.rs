@@ -1600,6 +1600,7 @@ impl<'a> MachineOperandView<'a> {
                     Some(CarrierWidth::of_machine_type(literal.written_bits().0))
                 }
                 KernelTermNode::MachineWordCall { .. }
+                | KernelTermNode::Call { .. }
                 | KernelTermNode::Variable(_)
                 | KernelTermNode::FloatConvert { .. }
                 | KernelTermNode::MachineIf { .. }

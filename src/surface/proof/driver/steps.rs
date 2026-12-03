@@ -383,7 +383,6 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 Some(driver_proof.apply_fact_using(fact, premises))
             }
             ProofStep::Known => Some(driver_proof.apply_known()),
-            ProofStep::CloseBounds(premises) => Some(driver_proof.apply_close_bounds(premises)),
             ProofStep::ArithmeticUsing(_) => {
                 return Err(driver_proof
                     .step_error("arithmetic search must expand into ordinary proof steps"));

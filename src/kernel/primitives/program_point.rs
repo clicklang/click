@@ -2907,6 +2907,16 @@ impl ProgramPoint {
         Some(value)
     }
 
+    pub(in crate::kernel) fn indexed_stored_value_for_cell(
+        &self,
+        cell: &Address,
+    ) -> Option<&StoredMemoryValue> {
+        let MemoryDerivation::Store { pointer, value, .. } = self.indexed_write()? else {
+            return None;
+        };
+        (pointer == cell).then_some(value)
+    }
+
     fn indexed_write(&self) -> Option<&MemoryDerivation> {
         match &self.read {
             ReadSelection::IndexedWrite(store)

@@ -719,20 +719,6 @@ impl<'a> Proof<'a> {
             })
     }
 
-    #[inline(never)]
-    pub(super) fn apply_close_bounds(
-        &self,
-        surface_premises: &[SyntaxProposition],
-    ) -> Result<KernelProofHandle, ClickError> {
-        let premises = surface_premises
-            .iter()
-            .map(|premise| self.lower_cited_surface_proposition(premise, "selected bound"))
-            .collect::<Result<Vec<_>, _>>()?;
-        self.state
-            .apply_close_bounds(&premises)
-            .map_err(|message| self.step_error(message))
-    }
-
     pub(in crate::surface::proof) fn arithmetic_refusal(
         &self,
         surface_premises: &[SyntaxProposition],
@@ -1709,9 +1695,12 @@ impl<'a> Proof<'a> {
             PropositionCloseError::ExpectedFiniteUniversal => {
                 self.step_error("`enumerate` requires a universal goal with constant bounds")
             }
-            PropositionCloseError::MissingFiniteInstance => self.step_error(
-                "`enumerate` requires each in-range instance as an exact available fact",
-            ),
+            PropositionCloseError::MissingFiniteInstance(missing) => self
+                .step_error(format!(
+                    "`enumerate()` could not prove `{}`",
+                    self.render_diagnostic_proposition(&missing)
+                ))
+                .with_unresolved_requirement(&ProofObligation::verification_condition(missing)),
             _ => unreachable!("kernel returned an unrelated enumerate error"),
         })
     }
