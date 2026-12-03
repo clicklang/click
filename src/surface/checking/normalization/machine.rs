@@ -66,6 +66,24 @@ fn int32_identity_leaf(root: &KernelTerm) -> Option<&KernelTerm> {
     .then_some(selected)
 }
 
+// These Surface operations use the kernel's checked machine constructors.
+fn checked_operator_children(root: &KernelTerm) -> Option<&[KernelTerm]> {
+    use MachineIntegerType::{Int64, UInt32, UInt64};
+    match root.node() {
+        KernelTermNode::MachineBinary {
+            format: UInt32 | Int64 | UInt64,
+            arguments,
+            ..
+        } => Some(arguments),
+        KernelTermNode::MachineUnary {
+            format: UInt32 | Int64 | UInt64,
+            operand,
+            ..
+        } => Some(std::slice::from_ref(operand)),
+        _ => None,
+    }
+}
+
 pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     use KernelTermNode as N;
     if opaque_word(root) || matches!(root.node(), N::MachineLiteral(_)) {
@@ -89,7 +107,8 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 format: MachineIntegerType::Int32,
                 ..
             }
-    ) {
+    ) && checked_operator_children(root).is_none()
+    {
         return None;
     }
     enum Work<'a> {
@@ -98,6 +117,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
         Complement(&'a KernelTerm, &'a KernelTerm),
         Word32(&'a KernelTerm, MachineBinaryOp, &'a [KernelTerm; 2]),
         WordCall(&'a KernelTerm, &'a str, &'a [KernelTerm]),
+        CheckedOperator(&'a KernelTerm, &'a [KernelTerm]),
         Both(&'a KernelTerm, &'a [KernelTerm; 3]),
         Fold(&'a KernelTerm, &'a crate::kernel::KernelFold),
         Cast(
@@ -133,6 +153,11 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     } => {
                         pending.push(Work::Word32(term, *operator, arguments));
                         pending.extend(arguments.iter().rev().map(Work::Visit));
+                        continue;
+                    }
+                    _ if let Some(children) = checked_operator_children(term) => {
+                        pending.push(Work::CheckedOperator(term, children));
+                        pending.extend(children.iter().rev().map(Work::Visit));
                         continue;
                     }
                     N::MachineWordCall { name, arguments } => {
@@ -222,6 +247,18 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                 let (left, right) = (&values[&left.id()], &values[&right.id()]);
                 let value = normalize_word32_binary(operator, left, right);
                 (term, value.with_machine_observation_type(format(term)))
+            }
+            Work::CheckedOperator(term, operands) => {
+                let children: Vec<_> = operands
+                    .iter()
+                    .map(|child| values[&child.id()].clone())
+                    .collect();
+                let result =
+                    crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node(
+                        term, &children,
+                    )
+                    .expect("checked machine operator and its operands");
+                (term, result)
             }
             Work::WordCall(term, name, arguments) => {
                 let normalized = if arguments.iter().all(|arg| &values[&arg.id()] == arg) {

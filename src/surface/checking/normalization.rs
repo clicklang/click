@@ -688,6 +688,73 @@ mod tests {
     }
 
     #[test]
+    fn typed_operator_normalization_preserves_selected_reads_and_matches_written_reductions() {
+        use crate::kernel::{KernelTermExport, MachineBinaryOp as Op, MachineIntegerType as T};
+        let _session = crate::kernel::VerificationSession::enter();
+        let first = crate::kernel::ExecutionState::new();
+        let cell = Address::symbolic(Variable(985_693));
+        let last = first
+            .clone()
+            .with_memory(first.memory().clone().store(cell.clone(), int32(7)));
+        for ty in [T::UInt32, T::Int64, T::UInt64] {
+            let read = |state| {
+                StoredMachineTerm::read_at(state, &cell, ty)
+                    .root()
+                    .unwrap()
+                    .clone()
+            };
+            let (a, b) = (read(&first), read(&last));
+            let literal = |n| KernelTerm::written_machine_literal(ty, n);
+            let binary = |op, a: &KernelTerm, b: &KernelTerm| {
+                KernelTerm::machine_binary_shared(ty, op, [a.clone(), b.clone()])
+            };
+            let complement = |value| {
+                KernelTerm::machine_unary_shared(
+                    ty,
+                    crate::kernel::MachineUnaryOp::BitwiseNot,
+                    value,
+                )
+            };
+            let field = |root| StoredMachineTerm::from_root(root).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            assert_ne!(a, b);
+            for source in [&a, &b] {
+                let product = field(binary(Op::Multiply, source, &literal(1)));
+                assert_eq!(normalize_stored_bitvector(&product).root(), Some(source));
+                assert!(!product.has_written_output());
+            }
+            let both = field(binary(Op::Subtract, &a, &b));
+            let reduced = normalize_stored_bitvector(&both);
+            assert_eq!(reduced.root(), both.root());
+            assert!(!a.has_cached_machine_leaf() && !b.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            for raw in [
+                complement(complement(a.clone())),
+                binary(
+                    Op::BitwiseAnd,
+                    &binary(Op::BitwiseOr, &a, &literal(4)),
+                    &literal(7),
+                ),
+                binary(Op::Add, &a, &literal(0)),
+                binary(Op::Subtract, &a, &a),
+                binary(Op::Divide, &literal(7), &literal(0)),
+                binary(Op::ShiftLeft, &literal(1), &KernelTerm::int32_literal(64)),
+                binary(Op::ShiftRight, &literal(13), &KernelTerm::int32_literal(1)),
+                complement(literal(0)),
+            ] {
+                let original = field(raw);
+                let result = normalize_stored_bitvector(&original);
+                assert!(result.root().is_some() && !original.has_written_output());
+                assert_eq!(
+                    result.old_form(),
+                    &normalize_bitvector(original.old_form()),
+                    "{ty:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn sum_cancellation_keeps_the_remaining_read_and_written_operand_order() {
         use crate::kernel::{KernelTermExport, MachineBinaryOp as Op, MachineIntegerType as T};
 

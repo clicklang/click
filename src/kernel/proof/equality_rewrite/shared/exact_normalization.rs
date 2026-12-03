@@ -1,7 +1,7 @@
 //! Smart constructors used by exact-load normalization, preserving native syntax.
 use super::*;
 
-pub(in crate::kernel) fn normalize_node(
+pub(crate) fn normalize_node(
     node: &KernelTerm,
     children: &[KernelTerm],
 ) -> Option<KernelTerm> {
