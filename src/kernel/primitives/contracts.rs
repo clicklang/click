@@ -3539,6 +3539,40 @@ fn canonical_subtract(left: OldMachineTerm, right: OldMachineTerm) -> OldMachine
     }
 }
 
+/// The endpoint subtraction used in stated range guards. Cancel only the
+/// common left addend of two sums, as in the written range constructor.
+fn canonical_span_difference<'a>(
+    mut end: MachineOperandView<'a>,
+    mut start: MachineOperandView<'a>,
+) -> KernelTerm {
+    use MachineIntegerType::Int32;
+    loop {
+        if let (Some(a), Some(b)) = (end.written_word32(), start.written_word32()) {
+            return KernelTerm::int32_literal(a.wrapping_sub(b));
+        }
+        if start.written_word32_bits() == Some(0) {
+            return KernelTerm::retained_machine_operand(Int32, end);
+        }
+        if crate::kernel::machine_operand_syntax_cmp(end, start).is_eq() {
+            return KernelTerm::int32_literal(0);
+        }
+        if let (
+            Some((Int32, MachineBinaryOp::Add, [a, x])),
+            Some((Int32, MachineBinaryOp::Add, [b, y])),
+        ) = (end.binary(), start.binary())
+            && crate::kernel::machine_operand_syntax_cmp(a, b).is_eq()
+        {
+            (end, start) = (x, y);
+            continue;
+        }
+        return KernelTerm::machine_binary_shared(
+            Int32,
+            MachineBinaryOp::Subtract,
+            [end, start].map(|part| KernelTerm::retained_machine_operand(Int32, part)),
+        );
+    }
+}
+
 fn canonical_multiply(left: OldMachineTerm, right: OldMachineTerm) -> OldMachineTerm {
     match (&left, &right) {
         (left_word, right_word)
@@ -3608,19 +3642,29 @@ pub(crate) fn memory_range_element_count_guards(
     element_count: OldMachineTerm,
     element_width: u32,
 ) -> Vec<Proposition> {
+    memory_range_element_count_guard_views((&element_count).into(), element_width)
+}
+
+pub(in crate::kernel) fn memory_range_element_count_guard_views(
+    count: MachineOperandView<'_>,
+    element_width: u32,
+) -> Vec<Proposition> {
     assert!(element_width > 0, "memory element width must be positive");
-    let mut guards = vec![Proposition::condition_is(
-        StoredConditionTerm::signed_less_equal(OldMachineTerm::constant(0), element_count.clone()),
-        true,
-    )];
-    if element_count_limit_constrains_int32(element_width) {
-        guards.push(Proposition::condition_is(
-            StoredConditionTerm::signed_less_equal(
-                element_count,
-                OldMachineTerm::constant(memory_range_element_count_limit(element_width)),
+    let bound = |a, b| {
+        Proposition::condition_is(
+            StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::LessEqual,
+                [a, b],
             ),
             true,
-        ));
+        )
+    };
+    let zero = OldMachineTerm::constant(0);
+    let limit = OldMachineTerm::constant(memory_range_element_count_limit(element_width));
+    let mut guards = vec![bound((&zero).into(), count)];
+    if element_count_limit_constrains_int32(element_width) {
+        guards.push(bound(count, (&limit).into()));
     }
     guards
 }
@@ -3651,8 +3695,16 @@ pub(crate) fn memory_range_byte_count_span(
     end: OldMachineTerm,
     element_width: u32,
 ) -> MemoryRangeSpan {
+    memory_range_byte_count_span_views((&start).into(), (&end).into(), element_width)
+}
+
+pub(in crate::kernel) fn memory_range_byte_count_span_views(
+    start: MachineOperandView<'_>,
+    end: MachineOperandView<'_>,
+    element_width: u32,
+) -> MemoryRangeSpan {
     assert!(element_width > 0, "memory element width must be positive");
-    if let (Some(start), Some(end)) = (start.as_const(), end.as_const()) {
+    if let (Some(start), Some(end)) = (start.word32_constant(), end.word32_constant()) {
         // The endpoints are `int32` values held as `u32` bits. Take their true
         // difference in `i64`: subtracting the bit patterns underflows for a
         // negative start, which panicked here in debug and wrapped silently in
@@ -3670,21 +3722,25 @@ pub(crate) fn memory_range_byte_count_span(
             byte_limit: u32::MAX,
         };
     }
-    let forward = StoredConditionTerm::signed_less_equal(start.clone(), end.clone());
+    let forward = StoredConditionTerm::machine_compare_views(
+        MachineIntegerType::Int32,
+        CompareRelation::LessEqual,
+        [start, end],
+    );
     // The count is the `int32` difference of the endpoints; `fits` reads
     // its bits as a `uint32` count, which is σ of it. Given `start <= end`
     // the true difference lies in `[0, 2^32)`, and σ of the wrapped `int32`
     // difference is exactly it, so the unsigned comparison is the condition;
     // the count's own `int32` order is not (it wraps past `2^31 - 1`, which
     // the one-byte limit exceeds).
-    let element_count = canonical_subtract(end, start);
-    let fits = StoredConditionTerm::unsigned_less_equal(
-        OldMachineTerm::sign_cast32(
-            MachineIntegerType::Int32,
-            MachineIntegerType::UInt32,
-            element_count,
-        ),
-        OldMachineTerm::constant(memory_range_element_count_limit(element_width)),
+    let element_count = canonical_span_difference(end, start);
+    let unsigned = element_count
+        .checking_legacy_machine_conversion(MachineIntegerType::Int32, MachineIntegerType::UInt32);
+    let limit = OldMachineTerm::constant(memory_range_element_count_limit(element_width));
+    let fits = StoredConditionTerm::machine_compare_views(
+        MachineIntegerType::UInt32,
+        CompareRelation::LessEqual,
+        [MachineOperandView::Shared(&unsigned), (&limit).into()],
     );
     MemoryRangeSpan::Guards(vec![
         Proposition::condition_is(forward, true),

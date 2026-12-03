@@ -141,26 +141,23 @@ use crate::kernel::scaled_span_element_width;
 /// subtractive constants a range endpoint is written with. `hi - 1` is `hi`
 /// shifted by `-1`; anything else is itself shifted by `0`. One level, no
 /// facts, no recursion budget.
-fn endpoint_base_and_shift(term: &OldMachineTerm) -> (&OldMachineTerm, i64) {
-    match term {
-        binary_term!(Int32, Add, left, right) => match (left.as_ref(), right.as_ref()) {
-            (base, literal_word) if let Some(shift) = &literal_word.written_word32_bits() => {
-                (base, i64::from(constant_u32(*shift) as i32))
+fn endpoint_base_and_shift(term: MachineOperandView<'_>) -> (MachineOperandView<'_>, i64) {
+    let Some((MachineIntegerType::Int32, op, [left, right])) = term.binary() else {
+        return (term, 0);
+    };
+    match op {
+        MachineBinaryOp::Add => {
+            if let Some(shift) = right.written_word32() {
+                (left, i64::from(shift as i32))
+            } else if let Some((MachineIntegerType::Int32, shift)) = left.written_literal_bits() {
+                (right, i64::from(shift as u32 as i32))
+            } else {
+                (term, 0)
             }
-            (literal_word, base)
-                if let Some((crate::kernel::MachineIntegerType::Int32, shift)) =
-                    &literal_word.written_literal_bits() =>
-            {
-                (base, i64::from(constant_u32(*shift) as i32))
-            }
-            _ => (term, 0),
-        },
-        binary_term!(Int32, Subtract, left, right) => match right.as_ref() {
-            literal_word if let Some(shift) = &literal_word.written_word32_bits() => {
-                (left.as_ref(), -i64::from(constant_u32(*shift) as i32))
-            }
-            _ => (term, 0),
-        },
+        }
+        MachineBinaryOp::Subtract if let Some(shift) = right.written_word32() => {
+            (left, -i64::from(shift as i32))
+        }
         _ => (term, 0),
     }
 }
@@ -191,6 +188,37 @@ fn element_count_endpoints<'a>(
     }
 }
 
+/// Recover the selected 32-bit count. A width factor must have the signed
+/// literal spelling used when the byte product was constructed.
+fn element_count_operand(bytes: MachineOperandView<'_>, width: u32) -> Option<StoredMachineTerm> {
+    if width == 0 {
+        return None;
+    }
+    let count = if width == 1 {
+        bytes
+    } else if let Some((MachineIntegerType::Int32, MachineBinaryOp::Multiply, [left, right])) =
+        bytes.binary()
+    {
+        let factor = Some((MachineIntegerType::Int32, u128::from(width)));
+        if right.written_literal_bits() == factor {
+            left
+        } else if left.written_literal_bits() == factor {
+            right
+        } else {
+            return None;
+        }
+    } else {
+        let literal = bytes.written_word32()?;
+        return literal
+            .is_multiple_of(width)
+            .then(|| (literal / width).into());
+    };
+    match count {
+        MachineOperandView::Shared(root) => StoredMachineTerm::from_root(root.clone()),
+        MachineOperandView::Old(word) => Some(word.clone().into()),
+    }
+}
+
 /// The value of an element-count term that is a constant, including the
 /// structural case where the two endpoints are the same term shifted by
 /// constants: `hi - (hi - 1)` counts one element whatever `hi` is.
@@ -200,16 +228,20 @@ fn element_count_endpoints<'a>(
 /// reads the term and consults no facts, and the difference it reports is the
 /// term's own modular value: for a shared base the base cancels, so the count
 /// is exactly the shift difference.
-fn constant_element_count(element_count: &OldMachineTerm) -> Option<i64> {
-    if let Some(value) = signed_bitvector_constant(element_count) {
+fn constant_element_count(element_count: MachineOperandView<'_>) -> Option<i64> {
+    if let Some(value) = signed_index_constant(element_count) {
         return Some(value);
     }
-    let binary_term!(Int32, Subtract, end, start) = element_count else {
+    let (MachineIntegerType::Int32, MachineBinaryOp::Subtract, [end, start]) =
+        element_count.binary()?
+    else {
         return None;
     };
     let (end_base, end_shift) = endpoint_base_and_shift(end);
     let (start_base, start_shift) = endpoint_base_and_shift(start);
-    (end_base == start_base).then_some(end_shift - start_shift)
+    crate::kernel::machine_operand_syntax_cmp(end_base, start_base)
+        .is_eq()
+        .then_some(end_shift - start_shift)
 }
 
 /// A constant byte span still written as an endpoint difference, possibly
@@ -221,19 +253,19 @@ fn structural_constant_byte_span(bytes: &OldMachineTerm) -> Option<u32> {
     match bytes {
         binary_term!(Int32, Multiply, left, right) => match (left.as_ref(), right.as_ref()) {
             (count, literal_word) if let Some(width) = &literal_word.written_word32_bits() => {
-                constant_element_count(count)
+                constant_element_count(count.into())
                     .map(|count| (count as u32).wrapping_mul(constant_u32(*width)))
             }
             (literal_word, count)
                 if let Some((crate::kernel::MachineIntegerType::Int32, width)) =
                     &literal_word.written_literal_bits() =>
             {
-                constant_element_count(count)
+                constant_element_count(count.into())
                     .map(|count| (count as u32).wrapping_mul(constant_u32(*width)))
             }
             _ => None,
         },
-        _ => constant_element_count(bytes).map(|count| count as u32),
+        _ => constant_element_count(bytes.into()).map(|count| count as u32),
     }
 }
 
@@ -1126,8 +1158,9 @@ impl PureFactContext {
                     .zip(int32_element_count_from_bytes(suffix_bytes.old_form()))
                     .zip(int32_element_count_from_bytes(bytes))
                     .is_some_and(|((prefix_count, suffix_count), goal_count)| {
-                        if !self.assumed_span_covers_its_element_count(&prefix_count, 4)
-                            || !self.assumed_span_covers_its_element_count(&suffix_count, 4)
+                        if !self.assumed_span_covers_its_element_count((&prefix_count).into(), 4)
+                            || !self
+                                .assumed_span_covers_its_element_count((&suffix_count).into(), 4)
                         {
                             return false;
                         }
@@ -1223,7 +1256,8 @@ impl PureFactContext {
                 else {
                     return false;
                 };
-                if !self.assumed_span_covers_its_element_count(&element_count, byte_width) {
+                if !self.assumed_span_covers_its_element_count((&element_count).into(), byte_width)
+                {
                     return false;
                 }
                 pointer_in_range_for_memory_resolution(
@@ -1364,7 +1398,7 @@ impl PureFactContext {
             // That reading is the fact's meaning only while the span is a
             // valid byte span; a wrapped one covers fewer bytes than its
             // count claims, and the cell would come from nothing.
-            && self.assumed_span_covers_its_element_count(&element_count, byte_width)
+            && self.assumed_span_covers_its_element_count((&element_count).into(), byte_width)
         {
             let lower = index_comparison(
                 CompareRelation::LessEqual,
@@ -1557,7 +1591,11 @@ impl PureFactContext {
             && self.proves_element_endpoint_order(range_start, goal_start)
             && self.proves_element_endpoint_order(goal_start, goal_end)
             && self.proves_element_endpoint_order(goal_end, range_end)
-            && self.assumed_range_is_a_valid_byte_span(range_start, range_end, element_width)
+            && self.assumed_range_is_a_valid_byte_span(
+                range_start.into(),
+                range_end.into(),
+                element_width,
+            )
     }
 
     /// Whether the assumed range is established here to be a valid 32-bit byte
@@ -1581,8 +1619,8 @@ impl PureFactContext {
     /// really `-1` and the span has wrapped.
     fn assumed_range_is_a_valid_byte_span(
         &self,
-        start: &OldMachineTerm,
-        end: &OldMachineTerm,
+        start: MachineOperandView<'_>,
+        end: MachineOperandView<'_>,
         element_width: u32,
     ) -> bool {
         crate::instrumentation::record_deterministic_work(1);
@@ -1593,8 +1631,7 @@ impl PureFactContext {
         if element_width == 1 {
             return true;
         }
-        match crate::kernel::memory_range_byte_count_span(start.clone(), end.clone(), element_width)
-        {
+        match crate::kernel::memory_range_byte_count_span_views(start, end, element_width) {
             crate::kernel::MemoryRangeSpan::ConstantValid => true,
             crate::kernel::MemoryRangeSpan::ConstantInvalid { .. } => false,
             crate::kernel::MemoryRangeSpan::Guards(guards) => {
@@ -1607,11 +1644,11 @@ impl PureFactContext {
                 if guards.iter().all(|guard| self.proves_exact(guard)) {
                     return true;
                 }
-                let element_count = OldMachineTerm::subtract(end.clone(), start.clone());
+                let element_count = index_binary(MachineBinaryOp::Subtract, end, start);
                 // A count the term itself decides needs no facts: the shared
                 // definition above only sees two symbolic endpoints, while
                 // `hi - (hi - 1)` is one element for every `hi`.
-                if let Some(count) = constant_element_count(&element_count) {
+                if let Some(count) = constant_element_count(element_count.operand_view()) {
                     return (0..=i64::from(crate::kernel::memory_range_element_count_limit(
                         element_width,
                     )))
@@ -1620,9 +1657,12 @@ impl PureFactContext {
                 // The count spelling, which is both what a proof can write and
                 // what a stated range carries: each guard by the exact routes
                 // the loadability rules already use.
-                crate::kernel::memory_range_element_count_guards(element_count, element_width)
-                    .iter()
-                    .all(|guard| self.proves_element_count_guard(guard))
+                crate::kernel::memory_range_element_count_guard_views(
+                    element_count.operand_view(),
+                    element_width,
+                )
+                .iter()
+                .all(|guard| self.proves_element_count_guard(guard))
             }
         }
     }
@@ -1641,19 +1681,20 @@ impl PureFactContext {
     /// facts a proof must supply are spelled over the count the user wrote.
     fn assumed_span_covers_its_element_count(
         &self,
-        element_count: &OldMachineTerm,
+        element_count: MachineOperandView<'_>,
         element_width: u32,
     ) -> bool {
         // When the count still names both endpoints, ask about those: the
         // guards a contract states for `p[a..b]` are written over `a` and `b`,
         // and asking in the same spelling finds them.
-        if let binary_term!(Int32, Subtract, end, start) = element_count
+        if let Some((MachineIntegerType::Int32, MachineBinaryOp::Subtract, [end, start])) =
+            element_count.binary()
             && self.assumed_range_is_a_valid_byte_span(start, end, element_width)
         {
             return true;
         }
         self.assumed_range_is_a_valid_byte_span(
-            &OldMachineTerm::constant(0),
+            (&OldMachineTerm::constant(0)).into(),
             element_count,
             element_width,
         )
@@ -1836,7 +1877,7 @@ impl PureFactContext {
     pub(in crate::kernel) fn proves_loadable_cell_from_region_elements(
         &self,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
         pointer: &Address,
         byte_width: u32,
     ) -> bool {
@@ -1851,8 +1892,8 @@ impl PureFactContext {
         let pointer = &pointer;
         if let Some(index) =
             self.pointer_element_index_from_base_with_width(pointer, base, byte_width)
-            && let Some(element_count) = element_count_from_bytes(bytes, byte_width)
-            && self.assumed_span_covers_its_element_count(&element_count, byte_width)
+            && let Some(element_count) = element_count_operand(bytes, byte_width)
+            && self.assumed_span_covers_its_element_count(element_count.operand_view(), byte_width)
         {
             let lower_condition = index_comparison(
                 CompareRelation::LessEqual,
@@ -1862,7 +1903,7 @@ impl PureFactContext {
             let upper_condition = index_comparison(
                 CompareRelation::LessThan,
                 index.operand_view(),
-                MachineOperandView::Old(&element_count),
+                element_count.operand_view(),
             );
             let lower = self
                 .selected_stored_comparison_value(&lower_condition)
@@ -1916,7 +1957,7 @@ impl PureFactContext {
     fn proves_cell_within_strided_region(
         &self,
         base: &Address,
-        bytes: &OldMachineTerm,
+        bytes: MachineOperandView<'_>,
         pointer: &Address,
         byte_width: u32,
         holds: &dyn Fn(MachineOperandView<'_>, MachineOperandView<'_>, bool) -> bool,
@@ -1960,21 +2001,18 @@ impl PureFactContext {
         let (Some((position, index)), None) = (indices.next(), indices.next()) else {
             return false;
         };
-        let Some(element_count) = element_count_from_bytes(bytes, stride) else {
+        let Some(element_count) = element_count_operand(bytes, stride) else {
             return false;
         };
-        if !self.assumed_span_covers_its_element_count(&element_count, stride) {
+        if !self.assumed_span_covers_its_element_count(element_count.operand_view(), stride) {
             return false;
         }
         if !holds(
             MachineOperandView::Old(&OldMachineTerm::constant(0)),
             index.operand_view(),
             false,
-        ) || !holds(
-            index.operand_view(),
-            MachineOperandView::Old(&element_count),
-            true,
-        ) {
+        ) || !holds(index.operand_view(), element_count.operand_view(), true)
+        {
             return false;
         }
         let rest = summands
@@ -2011,7 +2049,7 @@ impl PureFactContext {
         };
         let pointer = &pointer;
 
-        if self.proves_loadable_cell_from_region_elements(base, bytes, pointer, byte_width) {
+        if self.proves_loadable_cell_from_region_elements(base, bytes.into(), pointer, byte_width) {
             return true;
         }
 
@@ -2539,7 +2577,8 @@ impl PureFactContext {
         range.constant_start() == Some(0)
             && self.proves_cell_within_strided_region(
                 range.base(),
-                &OldMachineTerm::multiply(range.end().clone(), OldMachineTerm::constant(width)),
+                (&OldMachineTerm::multiply(range.end().clone(), OldMachineTerm::constant(width)))
+                    .into(),
                 pointer,
                 bytes,
                 &|left, right, strict| {
@@ -5324,7 +5363,7 @@ impl PureFactContext {
         // element index and the field are bounded separately.
         if self.proves_cell_within_strided_region(
             &range_base,
-            &range_bytes,
+            (&range_bytes).into(),
             pointer,
             byte_width,
             &proves_order,
@@ -6795,6 +6834,55 @@ mod shared_range_index_tests {
     }
 
     #[test]
+    fn retained_cell_region_counts_require_the_fits_guard_in_both_product_orders() {
+        use crate::kernel::{KernelMemoryRead, KernelTermExport, LoadKind, VerificationSession};
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let state = ExecutionState::new();
+        let cell = Address::symbolic(Variable(1_031_844));
+        let at = state.program_point().for_exact_read();
+        let count = KernelMemoryRead::at(at.clone(), &cell).scalar_operand(format, LoadKind::Int32);
+        let base = Address::symbolic(Variable(1_031_845));
+        let zero = OldMachineTerm::constant(0);
+        let limit = OldMachineTerm::constant(crate::kernel::memory_range_element_count_limit(4));
+        let positive = PureFactContext::new().assume_condition_field(
+            index_comparison(
+                CompareRelation::LessThan,
+                (&zero).into(),
+                MachineOperandView::Shared(&count),
+            ),
+            true,
+        );
+        let fits = positive.clone().assume_condition_field(
+            index_comparison(
+                CompareRelation::LessEqual,
+                MachineOperandView::Shared(&count),
+                (&limit).into(),
+            ),
+            true,
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let factor = KernelTerm::int32_literal(4);
+        for operands in [[count.clone(), factor.clone()], [factor, count.clone()]] {
+            let product =
+                KernelTerm::machine_binary_shared(format, MachineBinaryOp::Multiply, operands);
+            let bytes = MachineOperandView::Shared(&product);
+            let selected = element_count_operand(bytes, 4).unwrap();
+            assert!(selected.operand_view().reads_written_cell(
+                &at,
+                cell.shared(),
+                LoadKind::Int32
+            ));
+            assert!(!positive.proves_loadable_cell_from_region_elements(&base, bytes, &base, 4));
+            assert!(fits.proves_loadable_cell_from_region_elements(&base, bytes, &base, 4));
+            assert!(!product.has_cached_native_argument());
+            assert!(!product.has_cached_machine_leaf());
+        }
+        assert!(element_count_operand(MachineOperandView::Shared(&count), 0).is_none());
+        assert_eq!(exports, KernelTermExport::machine_export_count());
+    }
+
+    #[test]
     fn retained_strided_fields_need_both_index_bounds_without_export() {
         let _session = VerificationSession::enter();
         let index = retained_index();
@@ -6820,7 +6908,7 @@ mod shared_range_index_tests {
             assert_eq!(
                 facts.proves_cell_within_strided_region(
                     &base,
-                    &OldMachineTerm::constant(128),
+                    (&OldMachineTerm::constant(128)).into(),
                     &pointer,
                     4,
                     &|a, b, strict| {

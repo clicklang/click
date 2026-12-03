@@ -642,7 +642,7 @@ pub fn loadable_covered_by_fact(assumptions: &PureFactContext, goal: &Propositio
                     .is_some_and(|byte_width| {
                         assumptions.proves_loadable_cell_from_region_elements(
                             fact_base,
-                            fact_bytes.old_form(),
+                            fact_bytes.operand_view(),
                             base,
                             byte_width,
                         )
