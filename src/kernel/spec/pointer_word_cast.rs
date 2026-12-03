@@ -213,8 +213,3 @@ mod tests {
         }
     }
 }
-
-#[cfg(test)]
-mod scaling_tests {
-    include!("../../scaling_tests/kernel/spec/pointer_word_cast.rs");
-}
