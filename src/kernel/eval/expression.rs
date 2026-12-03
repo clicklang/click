@@ -1941,7 +1941,7 @@ fn evaluate_bool_value_paths(
 ) -> ExecutionResult<Vec<ExpressionPath>> {
     let paths = {
         let _condition_values = ConditionValueScope::enter();
-        evaluate_program_expression_paths(state, expression, assumptions, budget)?
+        evaluate_expression_value_paths(state, expression, assumptions, budget)?
     };
     // A Rust comparison whose operands are written without a cast compares
     // values of one type; at 8 or 16 bits it is native at that type, so the
@@ -1963,23 +1963,22 @@ fn evaluate_bool_value_paths(
         .into_iter()
         .map(|path| ExpressionPath {
             outcome: match path.outcome {
-                ExpressionOutcome::Value(value) => {
-                    crate::kernel::StoredConditionTerm::nonzero_test(&value)
-                        .map(|condition| {
-                            if native_comparison
-                                && let Some(narrow) = condition.native_narrow_comparison()
-                            {
-                                return narrow;
-                            }
-                            condition
-                        })
-                        .map(ProgramValue::of_stored_bool)
-                        .map(ExpressionOutcome::Value)
-                        .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch))
-                }
-                outcome => outcome,
+                ExpressionOutcome::Value(value) => retained_program_nonzero_test(&value)
+                    .map(|condition| {
+                        if native_comparison
+                            && let Some(narrow) = condition.native_narrow_comparison()
+                        {
+                            return narrow;
+                        }
+                        condition
+                    })
+                    .map(ProgramValue::of_stored_bool)
+                    .map(ExpressionOutcome::Value)
+                    .unwrap_or(ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)),
+                outcome => outcome.map_value(|_| unreachable!("handled value path")),
             },
-            ..path
+            facts: path.facts,
+            obligations: path.obligations,
         })
         .collect())
 }

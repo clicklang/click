@@ -1210,7 +1210,9 @@ mod tests {
             )
             .unwrap()
             .into_term();
-            let condition = Box::new(ProgramExpression::value(ExecutionValue::Shared(matched)));
+            let condition = Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                matched.clone(),
+            )));
             let expression = ProgramExpression::Ternary {
                 condition: condition.clone(),
                 then_branch: Box::new(ProgramExpression::value(crate::kernel::int32(5))),
@@ -1218,6 +1220,31 @@ mod tests {
             };
             let exports = KernelTermExport::machine_export_count();
             let arm_outputs = KernelMatch::scalar_output_count();
+            let rust_bool = crate::kernel::program_expression::bool_value(*condition.clone());
+            let bool_paths = evaluate(&rust_bool);
+            let [
+                ExecutionValuePath {
+                    outcome: ExpressionOutcome::Value(value),
+                    ..
+                },
+            ] = bool_paths.as_slice()
+            else {
+                panic!("Rust Bool value");
+            };
+            let zero = OldMachineTerm::constant(0);
+            let expected = StoredConditionTerm::machine_compare_views(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(&matched),
+                    MachineOperandView::Old(&zero),
+                ],
+            )
+            .negated();
+            assert_eq!(
+                value.boolean().unwrap(),
+                KernelTermImport::default().stored_condition(&expected)
+            );
             let paths = evaluate(&expression);
             assert_eq!(paths.len(), 2);
             for (path, expected) in paths.iter().zip([5, 8]) {
