@@ -1695,9 +1695,12 @@ impl<'a> Proof<'a> {
             PropositionCloseError::ExpectedFiniteUniversal => {
                 self.step_error("`enumerate` requires a universal goal with constant bounds")
             }
-            PropositionCloseError::MissingFiniteInstance => self.step_error(
-                "`enumerate` requires each in-range instance as an exact available fact",
-            ),
+            PropositionCloseError::MissingFiniteInstance(missing) => self
+                .step_error(format!(
+                    "`enumerate()` could not prove `{}`",
+                    self.render_diagnostic_proposition(&missing)
+                ))
+                .with_unresolved_requirement(&ProofObligation::verification_condition(missing)),
             _ => unreachable!("kernel returned an unrelated enumerate error"),
         })
     }

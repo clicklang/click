@@ -6188,6 +6188,44 @@ mod machine_integer_substitution_tests {
     use super::*;
 
     #[test]
+    fn substitution_selects_the_new_cells_version_at_the_original_site() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let index = Variable(38_550);
+        let cell = Address::new(AddressBase::Temporary(1), AddressOffset::constant(0));
+        let other = Address::new(AddressBase::Temporary(2), AddressOffset::constant(0));
+        let store = ExecutionState::new().with_memory(
+            SymbolicMemory::new().store(cell.clone(), ProgramValue::Int32(7u32.into())),
+        );
+        // The intermediate snapshot has no point of its own. Substitution
+        // changes its contents even when the address is already literal.
+        let snapshot = store.memory().clone().store(
+            other.clone(),
+            ProgramValue::Int32(OldMachineTerm::var(index)),
+        );
+        let site = store.clone().with_memory(
+            snapshot
+                .clone()
+                .store(other, ProgramValue::Int32(1u32.into())),
+        );
+        let original = ProgramPoint::walked(
+            &crate::kernel::intern_memory(snapshot),
+            &site.program_point(),
+        );
+        let indexed = cell.offset_by_int32_elements(OldMachineTerm::var(index));
+        for pointer in [indexed, cell.clone()] {
+            let read = crate::kernel::KernelMemoryRead::at(original.clone(), &pointer)
+                .written_scalar(LoadKind::Int32);
+            let result = substitute_bitvector_variable(&read, index, &OldMachineTerm::constant(0));
+            let (point, address, _) = MachineOperandView::Old(&result)
+                .written_read_parts()
+                .unwrap();
+            assert_eq!(address, &cell);
+            assert_eq!(point.read_version_id(), store.program_point().id());
+            assert_ne!(point.read_version_id(), site.program_point().id());
+        }
+    }
+
+    #[test]
     fn instantiating_an_exact_read_index_keeps_its_program_point() {
         let _session = crate::kernel::VerificationSession::enter();
         let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
@@ -6863,52 +6901,16 @@ fn substitute_read<'r>(
         );
         return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
     }
-    let rewritten_memory =
-        substitute_bitvector_variable_in_shared_memory(memory.shared_memory(), from, to);
-    if rewritten_memory == *memory.shared_memory() && same_producer {
+    if same_producer
+        && substitute_bitvector_variable_in_shared_memory(memory.shared_memory(), from, to)
+            == *memory.shared_memory()
+    {
         return None;
     }
+    // The substitution changes the read, but it was still made at its original site.
     let read = crate::kernel::eval::scalar_read_observation(operand).expect("structural read");
-    // A projected state is indexed by the address it was selected
-    // for. Renaming that address must project the original source
-    // again, just as direct lowering at the new binder does.
-    if rewritten_pointer != *pointer
-        && let Some(source) = super::memory_resolution::canonical_load_projection_source(
-            memory.shared_memory(),
-            pointer,
-        )
-    {
-        let source = substitute_bitvector_variable_in_shared_memory(&source, from, to);
-        crate::kernel::eval::record_load_access_width(
-            source.memory(),
-            &rewritten_pointer,
-            read.bytes,
-        );
-        let selected = crate::kernel::KernelMemoryRead::new(
-            ProgramPoint::read_at(&source, memory),
-            rewritten_pointer.shared().clone(),
-        );
-        return Some(RewrittenScalarRead::Value(
-            crate::kernel::eval::canonical_term(&selected.written_scalar(kind)),
-        ));
-    }
-    // Opening a quantifier renames its bound variable in the reads
-    // of its body. Record the access at the renamed address, as a
-    // read lowered there would, so a walk from it frames with this
-    // read's width rather than the widest one.
-    if rewritten_pointer != *pointer {
-        crate::kernel::eval::record_load_access_width(
-            rewritten_memory.memory(),
-            &rewritten_pointer,
-            read.bytes,
-        );
-    }
-    Some(exact(
-        &ProgramPoint::read_at(&rewritten_memory, memory),
-        &rewritten_pointer,
-        kind,
-        read.bytes,
-    ))
+    let point = memory.reread_at_site(&rewritten_pointer, Some(read.bytes));
+    Some(exact(&point, &rewritten_pointer, kind, read.bytes))
 }
 
 pub(crate) fn substitute_bitvector_variable<'a>(

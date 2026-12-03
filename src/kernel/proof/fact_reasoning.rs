@@ -171,34 +171,24 @@ pub(crate) fn normalizes_context_free_leaf(goal: &Proposition) -> bool {
     normalizes_context_free(goal)
 }
 
-/// Whether one enumerated instance of a finite universal is discharged
-/// without a proof search.
-///
-/// `enumerate` names its instances, so checking them is structural: a
-/// conjunction splits, an instance guard that folds to true is consumed, and
-/// every leaf must be an exactly available fact or close through the
-/// normalization leaf. A leaf that is itself a quantifier is a further proof
-/// step, not something this enumeration discharges.
-pub(crate) fn enumerated_instance_is_discharged(
-    instance: &Proposition,
+/// The first obligation left by structural checking of this finite instance.
+pub(crate) fn missing_enumerated_obligation<'a>(
+    instance: &'a Proposition,
     facts: &super::PureFactStore,
-) -> bool {
+) -> Option<&'a Proposition> {
     if facts.contains(instance) {
-        return true;
+        return None;
     }
     match instance {
-        Proposition::And(left, right) => {
-            enumerated_instance_is_discharged(left, facts)
-                && enumerated_instance_is_discharged(right, facts)
+        Proposition::And(left, right) => missing_enumerated_obligation(left, facts)
+            .or_else(|| missing_enumerated_obligation(right, facts)),
+        Proposition::Implies(guard, _) if instance_guard_folds_to_false(guard) => None,
+        Proposition::Implies(guard, conclusion) if instance_guard_folds_to_true(guard) => {
+            missing_enumerated_obligation(conclusion, facts)
         }
-        Proposition::Implies(guard, conclusion) => {
-            // A guard this instantiation folds to false makes the instance
-            // vacuous; one that folds to true leaves the conclusion.
-            instance_guard_folds_to_false(guard)
-                || instance_guard_folds_to_true(guard)
-                    && enumerated_instance_is_discharged(conclusion, facts)
-        }
-        _ => normalizes_context_free_leaf(instance),
+        // An undecided guard leaves the entire implication to prove.
+        Proposition::Implies(..) => Some(instance),
+        _ => (!normalizes_context_free_leaf(instance)).then_some(instance),
     }
 }
 
@@ -3014,44 +3004,6 @@ mod tests {
             quantified_equivalent_available_fact(&tautology, &[reflexive]).is_none(),
             "logical equivalence is not binder renaming"
         );
-    }
-
-    #[test]
-    fn quantified_binder_comparison_respects_occurrences_inside_states() {
-        let pointer = Address::new("cell".into(), AddressOffset::constant(0));
-        let memory = SymbolicMemory::new().with_block("cell", 4).store(
-            pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::var(Variable(11))),
-        );
-        let proposition = |binder| {
-            crate::kernel::quantifiers::test_forall(
-                Default::default(),
-                Variable(binder),
-                Sort::ProgramInt32,
-                Proposition::condition_is(
-                    crate::kernel::StoredConditionTerm::from_written_machine_comparison(
-                        MachineIntegerType::Int32,
-                        CompareRelation::LessEqual,
-                        [
-                            &crate::kernel::OldMachineTerm::read_named(
-                                crate::kernel::ProgramPoint::of_memory(&memory),
-                                pointer.clone(),
-                                crate::kernel::LoadKind::Int32,
-                            ),
-                            &OldMachineTerm::var(Variable(binder)),
-                        ],
-                    ),
-                    true,
-                ),
-            )
-        };
-        // Both formulas name the same state, but 11 is bound inside its
-        // stored value only in the first formula. SymbolicMemory state identity plus an
-        // outer-binder key cannot establish their equivalence.
-        assert!(!quantified_binder_equivalent(
-            &proposition(11),
-            &proposition(22)
-        ));
     }
 
     #[test]

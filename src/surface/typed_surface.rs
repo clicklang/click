@@ -146,6 +146,17 @@ pub(crate) enum SurfaceTerm {
     /// A resource's field whose declared type is a C scalar: the access the
     /// parser resolved, which carries that type, read as a native value.
     ResourceField { access: super::ResourceFieldAccess },
+    /// A generated Integer binder the clause declares, read where it is
+    /// bound.
+    GeneratedInteger {
+        binder: crate::kernel::GeneratedBinderId,
+    },
+    /// A generated algebraic binder the clause declares, of
+    /// `algebraic_type`, read where it is bound.
+    GeneratedAlgebraic {
+        binder: crate::kernel::GeneratedBinderId,
+        algebraic_type: super::AlgebraicTypeApplication,
+    },
     /// `R.result`: the value the region's call returned, recorded in the
     /// function's execution, at that value's type.
     RegionResult {

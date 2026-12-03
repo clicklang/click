@@ -281,6 +281,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     step();
                                                     let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), { word: tmp->__rb_parent_color });
                                                     step();
+                                                    have parent->__rb_parent_color == p->__rb_parent_color by { rewrite(parent, p); close(); }
                                                     let parent_word = fold(sized_context_flip_black_word(parent, gparent), { word: parent->__rb_parent_color });
                                                     step();
                                                     let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
@@ -453,6 +454,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     step();
                                                     let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), { word: tmp->__rb_parent_color });
                                                     step();
+                                                    have parent->__rb_parent_color == p->__rb_parent_color by { rewrite(parent, p); close(); }
                                                     let parent_word = fold(sized_context_flip_black_word(parent, gparent), { word: parent->__rb_parent_color });
                                                     step();
                                                     let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
@@ -631,6 +633,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     step();
                                                     let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), { word: tmp->__rb_parent_color });
                                                     step();
+                                                    have parent->__rb_parent_color == p->__rb_parent_color by { rewrite(parent, p); close(); }
                                                     let parent_word = fold(sized_context_flip_black_word(parent, gparent), { word: parent->__rb_parent_color });
                                                     step();
                                                     let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
@@ -809,6 +812,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                                     step();
                                                     let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), { word: tmp->__rb_parent_color });
                                                     step();
+                                                    have parent->__rb_parent_color == p->__rb_parent_color by { rewrite(parent, p); close(); }
                                                     let parent_word = fold(sized_context_flip_black_word(parent, gparent), { word: parent->__rb_parent_color });
                                                     step();
                                                     let { kept: grand_word } = step(insert::rb_parent, { word: grand_word });
