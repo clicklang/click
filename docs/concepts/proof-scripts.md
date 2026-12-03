@@ -11,7 +11,7 @@ A one-tactic proof can be written as `by close();` or `by { close(); }`. Use a
 `by { ... }` block for a sequence of tactics.
 
 Prefer smart tactics while authoring unless profiling identifies a hotspot.
-Exact `using` blocks are ordinary Click and may be committed after expansion,
+Explicit `deduce` calls are ordinary Click and may be committed after expansion,
 but manually listing every premise is not the normal starting workflow.
 
 An omitted proof closes the statement where it holds:
@@ -46,7 +46,7 @@ Before that, `by close();` is
 refused: execution has not reached function exit. Omit the proof, or step to
 exit first:
 
-<!-- verified-example: mdtests/proof_script_execute_and_solve_using.md -->
+<!-- verified-example: mdtests/proof_script_step_until_and_deduce.md -->
 ```click
 ensures result == x by {
     step_until(function.exit);
@@ -79,35 +79,32 @@ that returned state (`mdtests/resource_instance_fold_after_return_in_open.md`).
 this section shows how they appear in scripts.
 
 Smart tactics plan or search. `close()` checks the goal directly before
-searching and `close() using { ... }` searches from listed premises. The implicit tail, which runs the C a
+searching and `deduce(...)` searches from listed premises. The implicit tail, which runs the C a
 script leaves and closes what is open, is smart work too, including the
 `close()` closure of each loop-bundle member at a back edge. The closer
 can search for frame evidence when using facts from an earlier point.
 `click expand` emits ordinary steps when it finds a replayable proof.
 
 Simple tactics request one deterministic checked operation without planning or
-search, and their checkers must be fast and output-sensitive. Paired operations
-use `using` to mark that boundary:
+search, and their checkers must be fast and output-sensitive. Pass propositions to `deduce` to select the premises for search.
 
-<!-- verified-example: mdtests/proof_script_execute_and_solve_using.md -->
+<!-- verified-example: mdtests/proof_script_step_until_and_deduce.md -->
 ```click
-close() using {
-    i >= 0;
-    i < n;
-};
+deduce(
+    i >= 0,
+    i < n
+);
 ```
 
-An empty `using {}` block is valid on every tactic that takes a list. It means
-the tactic uses no pure premises, which is not the same as leaving `using`
-off: `close()` can use the context while `close() using {}` uses no premises.
+With zero arguments, `deduce()` searches without ambient premises.
 `step()` is simple and executes the next statement with the whole proof
 context visible to the kernel. `step_until(...)` and the implicit tail's
 execution are its repetitions; expansion replaces them with the corresponding
 sequence of `step();` tactics, with the tail's splits written as `branch` or
 proof `if`.
 
-`close() using { ... }` is still smart: the listed facts restrict its search,
-it tries arithmetic over them last, and expansion replaces it with named
+`deduce(...)` is still smart: the listed facts restrict its search,
+it tries arithmetic and indexed theorem discovery, and expansion replaces it with named
 simple rules. A miss adds arithmetic's reason. Common proposition tactics
 include `close()`, `rewrite(...)`, and `intro()`. `close()` also closes a conjunction whose sides
 are facts and a disjunction with one side a fact. A successful
@@ -220,8 +217,8 @@ at unchanged function entry, after executed statements, and inside a loop's
 `maintain` body.
 
 An arm's bindings are in scope in every term the arm writes: `have` goals,
-theorem arguments and `using` premises, `instantiate`, `rewrite`,
-and the premises of a `close() using` inside a `have` body (`mdtests/have_body_solve_using_names_an_arm_binding.md`),
+theorem arguments and `deduce` premises, `instantiate`, `rewrite`,
+and the premises of a `deduce` inside a `have` body (`mdtests/have_body_deduce_names_an_arm_binding.md`),
 the clauses of a `loop` written inside the arm
 (`mdtests/loop_clause_reads_arm_bindings.md`), and that loop's `initialize` and
 `maintain` bodies (`mdtests/loop_phase_body_reads_arm_bindings.md`). A name that a `have` goal can see is a theorem
@@ -300,7 +297,7 @@ result form names the call's value:
 let { result: r } = step(classify);
 ```
 
-`r` is then an ordinary value name in `have`, `rewrite`, and `close() using`
+`r` is then an ordinary value name in `have`, `rewrite`, and `deduce`
 premises, on both sides of the `branch` written at the C `if`. It
 denotes the value the call returned, so it keeps its meaning after later
 statements. Naming the result of a call whose result the C discards is an

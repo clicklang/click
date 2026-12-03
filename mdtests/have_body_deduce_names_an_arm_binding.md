@@ -1,7 +1,7 @@
-# A `close() using` premise inside a `have` body names an arm binding
+# A `deduce` premise inside a `have` body names an arm binding
 
 The uniform-scoping slices resolve a proof `match` arm's bindings the way a
-`have` goal resolves them: in theorem arguments and `apply ... using` premises,
+`have` goal resolves them: in theorem arguments,
 in `instantiate`, in `have`
 ([`theorem_argument_arm_binding.md`](theorem_argument_arm_binding.md)), in a
 `loop` written inside the arm
@@ -9,7 +9,7 @@ in `instantiate`, in `have`
 and in the `initialize` and `maintain` bodies of that loop
 ([`loop_phase_body_reads_arm_bindings.md`](loop_phase_body_reads_arm_bindings.md)).
 
-One site was missed: the premises of `close() using { ... }` inside a
+One site was missed: the premises of `deduce(...)` inside a
 `have` body that the smart planner discharges. The goal of that `have` was materialized against the enclosing
 proof's lexical bindings before planning, but the body's premises were lowered
 without them, so the arm's name was read as an unbound C variable and the
@@ -19,7 +19,7 @@ bindings the goal is materialized with. The written spellings stay what the
 certificate records and expansion prints, and `click audit` agrees with
 `click verify` at every site here.
 
-`peek` closes two `have` goals in the arm with `close() using`. Each premise
+`peek` closes two `have` goals in the arm with `deduce`. Each premise
 cites a fact about the arm's colour from the unfolded resource.
 `spin` puts the same `have` inside the `maintain` body of a loop
 written in the arm, where the phase planner lowers it from a fresh root
@@ -29,7 +29,7 @@ A premise must still be an exactly available fact. Naming the binding does
 not make a premise true: `color_bit(color) == color_bit(color)` is refused as
 not available.
 
-```c filename=solve_using_binding.c
+```c filename=deduce_binding.c
 struct node { unsigned long word; struct node *left; };
 
 unsigned long peek(struct node *p) {
@@ -47,7 +47,7 @@ unsigned long spin(struct node *p, int n) {
 ```
 
 ```click
-verifying "solve_using_binding.c";
+verifying "deduce_binding.c";
 
 spec enum Color { Red, Black }
 
@@ -89,10 +89,10 @@ unsigned long peek(struct node* p) {
         Tree::Node(id, color, left_model) => {
             let { left: l } = unfold(t);
             have color_bit(color) == (p->word & 1) by {
-                close() using { (p->word & 1) == color_bit(color); };
+                deduce((p->word & 1) == color_bit(color));
             }
             have (p->word & 1) == color_bit(color) by {
-                close() using { (p->word & 1) == color_bit(color); };
+                deduce((p->word & 1) == color_bit(color));
             }
             step();
             let t = fold(tree_at(p), {
@@ -124,7 +124,7 @@ unsigned long spin(struct node* p, int n) {
                 initialize by close();
                 maintain by {
                     have color_bit(color) == color_bit(color) by {
-                        close() using { t.model == Tree::Node(id, color, left_model); };
+                        deduce(t.model == Tree::Node(id, color, left_model));
                     }
                     step();
                 }

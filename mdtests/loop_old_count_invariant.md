@@ -52,10 +52,10 @@ int32 loop_old_count_invariant(int32 p[3]) {
                 all {
                     i >= 0 => {
                         have at(region(3).entry, i) >= at(region(3).entry, 0);
-                        close() using { at(region(3).entry, i) >= at(region(3).entry, 0); at(region(3).entry, i) < at(region(3).entry, 3); };
+                        deduce(at(region(3).entry, i) >= at(region(3).entry, 0), at(region(3).entry, i) < at(region(3).entry, 3));
                     }
                     i <= 3 => {
-                        close() using { at(region(3).entry, i) < at(region(3).entry, 3); };
+                        deduce(at(region(3).entry, i) < at(region(3).entry, 3));
                     }
                 }
             }
@@ -63,10 +63,10 @@ int32 loop_old_count_invariant(int32 p[3]) {
     }
     step();
     have result == 3 by {
-        close() using {
-            at(loop(0).exit, i) <= at(loop(0).exit, 3);
-            not at(loop(0).exit, i) < at(loop(0).exit, 3);
-        };
+        deduce(
+            at(loop(0).exit, i) <= at(loop(0).exit, 3),
+            not at(loop(0).exit, i) < at(loop(0).exit, 3)
+        );
     }
     close();
 }

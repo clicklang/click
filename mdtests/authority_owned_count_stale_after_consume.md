@@ -9,7 +9,7 @@ void consume(int32* p) {
     consumes token(p);
     ensures 1 <= count(token(p));
 } by {
-    have 0 < count(token(p)) by { close() using { 1 <= count(token(p)); }; }
+    have 0 < count(token(p)) by { deduce(1 <= count(token(p))); }
     have 0 <= count(token(p)) - 1;
     unfold(token(p));
 }

@@ -19,7 +19,7 @@ theorem vector_nonnegative_as_uint32_bound(value: int32, limit: uint32) {
     ensures (value as uint32) <= limit by {
         have to_integer(value) <= 2147483647;
         have to_integer(value as uint32) == to_integer(value) by {
-            close() using { 0 <= to_integer(value); to_integer(value) <= 2147483647; };
+            deduce(0 <= to_integer(value), to_integer(value) <= 2147483647);
         }
         have to_integer(value as uint32) <= to_integer(limit) by {
             rewrite(to_integer(value as uint32), to_integer(value));
@@ -174,7 +174,7 @@ int32 vector_copy(
                         have at(region(3).entry, 0) <= at(region(3).entry, k) and at(region(3).entry, k) < at(region(3).entry, length);
                         instantiate(forall (k: int32) { at(region(3).entry, 0) <= at(region(3).entry, k) and at(region(3).entry, k) < at(region(3).entry, length) implies at(region(3).entry, src[k]) == old(src[k]) }, k);
                         have at(region(3).entry, src[k]) == src[k] by {
-                            have k < src_capacity by { close() using { k < length; length <= src_capacity; }; }
+                            have k < src_capacity by { deduce(k < length, length <= src_capacity); }
                             have contains(memory(dst[i]), memory(dst[i])) by { apply(click::separation::contains_refl(memory(dst[i]))); }
                             have contains(memory(src[0..src_capacity]), memory(src[k])) by {
                                 apply(separation::contains_element(src, 0, src_capacity, k));
@@ -183,7 +183,7 @@ int32 vector_copy(
                                 apply(separation::separate_restrict(memory(dst[i]), memory(src[0..src_capacity]), memory(dst[i]), memory(src[k])));
                             }
                             have separate(loop(0).statement(0).footprint, memory(src[k])) by {
-                                close() using { separate(memory(dst[i]), memory(src[k])); };
+                                deduce(separate(memory(dst[i]), memory(src[k])));
                             }
                             have at(loop(0).statement(0).exit, src[k]) == at(loop(0).statement(0).entry, src[k]) by {
                                 preserve(memory(src[k]), loop(0).statement(0));
@@ -201,10 +201,10 @@ int32 vector_copy(
             }
             step();
             have 0 <= i by {
-                close() using { (at(region(3).entry, 0) as int32) <= (at(region(3).entry, i) as int32); (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as int32); };
+                deduce((at(region(3).entry, 0) as int32) <= (at(region(3).entry, i) as int32), (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as int32));
             }
             have i <= length by {
-                close() using { (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as int32); };
+                deduce((at(region(3).entry, i) as int32) < (at(region(3).entry, length) as int32));
             }
             have forall (k: int32) { 0 <= k and k < i implies dst[k] == old(src[k]) } by {
                 intro() {
@@ -218,7 +218,7 @@ int32 vector_copy(
                                 }
                                 if at(region(4).entry, k) == at(region(4).entry, (i as int32)) {
                                     have false by {
-                                        close() using { at(region(4).entry, k) < at(region(4).entry, (i as int32)); at(region(4).entry, k) == at(region(4).entry, (i as int32)); };
+                                        deduce(at(region(4).entry, k) < at(region(4).entry, (i as int32)), at(region(4).entry, k) == at(region(4).entry, (i as int32)));
                                     }
                                     close();
                                 } else {
@@ -231,7 +231,7 @@ int32 vector_copy(
                                 apply(separation::separate_elements(dst, k, at(region(3).entry, i)));
                             }
                             have separate(loop(0).statement(0).footprint, memory(dst[k])) by {
-                                close() using { at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))); };
+                                deduce(at(region(3).entry, separate(memory(dst[k]), memory(dst[i]))));
                             }
                             have at(loop(0).statement(0).exit, dst[k]) == at(loop(0).statement(0).entry, dst[k]) by {
                                 preserve(memory(dst[k]), loop(0).statement(0));
@@ -240,14 +240,14 @@ int32 vector_copy(
                         } else {
                             have at(region(4).entry, k) == at(region(4).entry, (i as int32)) by {
                                 have at(region(4).entry, k) <= at(region(4).entry, (i as int32)) by {
-                                    close() using { (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as
-                                            int32); (k as int32) < (i as int32); (at(region(3).entry, 0) as int32) <= (at(region(3).entry, i) as
-                                            int32); (at(function.entry, length) as int32) <= (at(function.entry,
-                                            dst_capacity) as int32); (at(function.entry, dst_capacity) as int32) <= (at(function.entry,
-                                            1073741823) as int32); (at(function.entry, i) as int32) <= (at(function.entry, length) as
-                                            int32); };
+                                    deduce( (at(region(3).entry, i) as int32) < (at(region(3).entry, length) as
+                                            int32), (k as int32) < (i as int32), (at(region(3).entry, 0) as int32) <= (at(region(3).entry, i) as
+                                            int32), (at(function.entry, length) as int32) <= (at(function.entry,
+                                            dst_capacity) as int32), (at(function.entry, dst_capacity) as int32) <= (at(function.entry,
+                                            1073741823) as int32), (at(function.entry, i) as int32) <= (at(function.entry, length) as
+                                            int32) );
                                 }
-                                close() using { at(region(4).entry, k) <= at(region(4).entry, (i as int32)); not k < at(region(3).entry, i); };
+                                deduce(at(region(4).entry, k) <= at(region(4).entry, (i as int32)), not k < at(region(3).entry, i));
                             }
                             rewrite(at(region(4).entry, k), at(region(4).entry, (i as int32)));
                             have 0 <= k and k < length;
@@ -281,20 +281,20 @@ int32 vector_copy(
                 }
             }
             have (let integer_value: Integer = 0; integer_value) <= (to_integer((length as int32)) - to_integer((i as int32))) by {
-                close() using { to_integer((i as int32)) <= to_integer((length as int32)); };
+                deduce(to_integer((i as int32)) <= to_integer((length as int32)));
             }
             have (let integer_value: Integer = (to_integer((length as int32)) - to_integer((i as int32))); integer_value) < (to_integer((length as int32)) - to_integer(at(region(3).entry, (i as int32)))) by {
                 have -2147483648 <= (to_integer(at(region(3).entry, (i as int32))) + 1) by {
-                    close() using { 0 <= to_integer(at(region(3).entry, (i as int32))); };
+                    deduce(0 <= to_integer(at(region(3).entry, (i as int32))));
                 }
                 have (to_integer(at(region(3).entry, (i as int32))) + 1) <= 2147483647 by {
-                    close() using { to_integer(at(region(3).entry, (i as int32))) <
-                            to_integer(at(region(3).entry, length)); to_integer(at(region(3).entry, length)) <= 1073741823; };
+                    deduce( to_integer(at(region(3).entry, (i as int32))) <
+                            to_integer(at(region(3).entry, length)), to_integer(at(region(3).entry, length)) <= 1073741823 );
                 }
                 have to_integer((i as int32)) == (to_integer(at(region(3).entry, (i as int32))) + 1) by {
-                    close() using { -2147483648 <= (to_integer(at(region(3).entry, (i as int32))) + 1); (to_integer(at(region(3).entry, (i as int32))) + 1) <= 2147483647; };
+                    deduce(-2147483648 <= (to_integer(at(region(3).entry, (i as int32))) + 1), (to_integer(at(region(3).entry, (i as int32))) + 1) <= 2147483647);
                 }
-                close() using { to_integer((i as int32)) == (to_integer(at(region(3).entry, (i as int32))) + 1); };
+                deduce(to_integer((i as int32)) == (to_integer(at(region(3).entry, (i as int32))) + 1));
             }
         }
     }
@@ -422,10 +422,10 @@ int32 vector_grow(struct vector* owner) {
         close();
     }
     have (new_capacity as uint32) <= 1073741823u32 by {
-        close() using {
-            0 <= new_capacity;
-            new_capacity <= 536870911;
-        };
+        deduce(
+            0 <= new_capacity,
+            new_capacity <= 536870911
+        );
     }
     have (old_capacity as uint32) <= 1073741823u32 by {
         have old_capacity == owner->cap by {
@@ -544,19 +544,19 @@ int32 vector_grow(struct vector* owner) {
                     }
                     // Keep the copied cell across the two field writes and old-buffer release.
                     have separate(statement(11).footprint, memory(new_data[k])) by {
-                        close() using { separate(memory(owner->data), memory(new_data[k])); };
+                        deduce(separate(memory(owner->data), memory(new_data[k])));
                     }
                     have at(statement(11).exit, new_data[k]) == at(statement(11).entry, new_data[k]) by {
                         preserve(memory(new_data[k]), statement(11));
                     }
                     have separate(statement(12).footprint, memory(new_data[k])) by {
-                        close() using { separate(memory(owner->cap), memory(new_data[k])); };
+                        deduce(separate(memory(owner->cap), memory(new_data[k])));
                     }
                     have at(statement(12).exit, new_data[k]) == at(statement(12).entry, new_data[k]) by {
                         preserve(memory(new_data[k]), statement(12));
                     }
                     have separate(statement(13).footprint, memory(new_data[k])) by {
-                        close() using { separate(memory(owner->data[k]), memory(old(owner->data)[0..old(owner->cap)])); owner->data == new_data; };
+                        deduce(separate(memory(owner->data[k]), memory(old(owner->data)[0..old(owner->cap)])), owner->data == new_data);
                     }
                     have at(statement(13).exit, new_data[k]) == at(statement(13).entry, new_data[k]) by {
                         preserve(memory(new_data[k]), statement(13));
@@ -915,18 +915,18 @@ int32 allocated_vector_push(struct vector* owner, int32 value) {
                         }
                         instantiate(forall (j: int32) { 0 <= j and j < at(statement(3).entry, owner->len) implies at(statement(3).exit, owner->data[j]) == at(statement(3).entry, owner->data[j]) }, k);
                         have owner->data[k] == at(statement(3).entry, owner->data[k]) by {
-                            close() using {
-                                at(statement(3).exit, owner->data[k]) == at(statement(3).entry, owner->data[k]);
-                                0 <= k;
-                                k < at(statement(3).entry, owner->len);
-                            };
+                            deduce(
+                                at(statement(3).exit, owner->data[k]) == at(statement(3).entry, owner->data[k]),
+                                0 <= k,
+                                k < at(statement(3).entry, owner->len)
+                            );
                         }
                         have at(statement(3).entry, owner->data[k]) == old(owner->data[k]) by {
-                            close() using {
-                                at(region(4).entry, owner->data[k]) == old(owner->data[k]);
-                                0 <= k;
-                                k < old(owner->len);
-                            };
+                            deduce(
+                                at(region(4).entry, owner->data[k]) == old(owner->data[k]),
+                                0 <= k,
+                                k < old(owner->len)
+                            );
                         }
                         rewrite(owner->data[k], at(statement(3).entry, owner->data[k]));
                         close();
@@ -1129,12 +1129,12 @@ void* producer(void* argument) {
     have 1 <= slack;
     unfold(credit(log));
     have to_integer(1) <= to_integer(slack) by apply(integer::int32_less_equal_to_integer(1, slack));
-    have to_integer(cap) <= to_integer(536870909) by close() using {
-        to_integer(cap) + to_integer(slack) <= 536870910;
-        to_integer(1) <= to_integer(slack);
-        to_integer(1) == 1;
-        to_integer(536870909) == 536870909;
-    };
+    have to_integer(cap) <= to_integer(536870909) by deduce(
+        to_integer(cap) + to_integer(slack) <= 536870910,
+        to_integer(1) <= to_integer(slack),
+        to_integer(1) == 1,
+        to_integer(536870909) == 536870909
+    );
     have cap <= 536870909 by apply(integer::int32_to_integer_less_equal_implies_less_equal(cap, 536870909));
     have items.cap == cap;
     let { cap: items_cap } = unfold(items);
@@ -1159,12 +1159,12 @@ void* producer(void* argument) {
     have to_integer(cap + 1) == to_integer(cap) + to_integer(1) by apply(integer::int32_add_to_integer(cap, 1));
     have to_integer(slack - 1) == to_integer(slack) - to_integer(1) by apply(integer::int32_subtract_to_integer(slack, 1));
     have to_integer(pushed_cap) <= to_integer(cap + 1) by apply(integer::int32_less_equal_to_integer(pushed_cap, cap + 1));
-    have to_integer(pushed_cap) + to_integer(slack - 1) <= 536870910 by close() using {
-        to_integer(pushed_cap) <= to_integer(cap + 1);
-        to_integer(cap + 1) == to_integer(cap) + to_integer(1);
-        to_integer(slack - 1) == to_integer(slack) - to_integer(1);
-        to_integer(cap) + to_integer(slack) <= 536870910;
-    };
+    have to_integer(pushed_cap) + to_integer(slack - 1) <= 536870910 by deduce(
+        to_integer(pushed_cap) <= to_integer(cap + 1),
+        to_integer(cap + 1) == to_integer(cap) + to_integer(1),
+        to_integer(slack - 1) == to_integer(slack) - to_integer(1),
+        to_integer(cap) + to_integer(slack) <= 536870910
+    );
     let pushed = fold(allocated_vector(log->items), { cap: log->items->cap });
     let restored = fold(log_state(log), { cap: pushed_cap, slack: slack - 1, items: pushed });
     step(pthread_mutex_unlock, {
@@ -1190,11 +1190,11 @@ int32 run_two_producers(struct shared_log* log) {
     fold(credit(log));
     fold(credit(log));
     have to_integer(before.cap) <= to_integer(536870908) by apply(integer::int32_less_equal_to_integer(before.cap, 536870908));
-    have to_integer(before.cap) + to_integer(2) <= 536870910 by close() using {
-        to_integer(before.cap) <= to_integer(536870908);
-        to_integer(536870908) == 536870908;
-        to_integer(2) == 2;
-    };
+    have to_integer(before.cap) + to_integer(2) <= 536870910 by deduce(
+        to_integer(before.cap) <= to_integer(536870908),
+        to_integer(536870908) == 536870908,
+        to_integer(2) == 2
+    );
     let state = fold(log_state(log), { cap: before.cap, slack: 2, items: before });
     let { lifetime: lifetime } = step(pthread_mutex_init, { state: state });
     branch {

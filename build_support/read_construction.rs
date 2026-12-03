@@ -91,8 +91,8 @@ impl Form {
 /// Direct constructions per file and form. Lower an entry when converting
 /// sites; never raise one.
 const BASELINE: &[(&str, Form, usize)] = &[
-    // `OldMachineTerm::read_named` itself, which builds the read's operands
-    // with `read_operands`.
+    // `WrittenMachineRead::named` builds the operands of a named read.
+    // `into_word` produces its native output.
     (
         "src/kernel/primitives/machine_integer.rs",
         Form::MemoryLoad,
@@ -146,16 +146,8 @@ const BASELINE: &[(&str, Form, usize)] = &[
         Form::Bits64,
         2,
     ),
-    // The two consumers that still ask the integer read machinery about a
-    // pointer cell (`legacy_pointer_word_read`'s documentation).
+    // Each operand of the scalar load-atom comparison decodes its existing pointer load.
     ("src/kernel/assumptions.rs", Form::PointerWordRead, 2),
-    (
-        "src/kernel/primitives/term_operations.rs",
-        Form::PointerWordRead,
-        2,
-    ), // Points built from a bare memory, with no place (`ProgramPoint::unplaced`).
-    // Each conversion to `viewing` or `walked` lowers its file's entry; the
-    // constructor goes when the table has none.
     // Point-creating installs in proof and lowering code. Only C execution
     // creates program points; these are the exceptions, each a state that
     // stands where the code does: function-entry setup (`proof.rs`), a call's

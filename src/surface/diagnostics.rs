@@ -1122,13 +1122,19 @@ successor and close its contract claims.
 ///
 /// A fact over none of the goal's atoms cannot have been the missing
 /// premise of a closure that failed on it, so listing it only pushes the
-/// relevant ones past the item limit. The walk is over a atom-to-fact
+/// relevant ones past the item limit. The walk is over an atom-to-fact
 /// index, so it reads each fact's atoms once.
 pub(super) fn pure_facts_relevant_to(
     goal: &Proposition,
     facts: &[Proposition],
 ) -> Vec<Proposition> {
     use std::collections::{BTreeMap, BTreeSet};
+    #[derive(Clone, Eq, PartialEq, Ord, PartialOrd)]
+    enum Atom {
+        Variable(Variable),
+        Read((crate::kernel::Load, crate::kernel::LoadKind)),
+    }
+
     let atoms_of = |proposition: &Proposition| {
         let mut collector =
             crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector::uncharged();
@@ -1138,8 +1144,12 @@ pub(super) fn pure_facts_relevant_to(
         collector.extend_into(&mut variables);
         variables
             .into_iter()
-            .map(OldMachineTerm::var)
-            .chain(collector.take_read_terms())
+            .map(Atom::Variable)
+            .chain(
+                collector
+                    .take_read_inputs()
+                    .map(|(read, kind)| Atom::Read(read.written_read(kind).identity())),
+            )
             .collect::<BTreeSet<_>>()
     };
     let mut conjuncts = Vec::new();
@@ -1155,7 +1165,7 @@ pub(super) fn pure_facts_relevant_to(
     }
     let facts = conjuncts;
     let fact_atoms = facts.iter().map(|fact| atoms_of(fact)).collect::<Vec<_>>();
-    let mut facts_by_atom = BTreeMap::<OldMachineTerm, Vec<usize>>::new();
+    let mut facts_by_atom = BTreeMap::<Atom, Vec<usize>>::new();
     for (index, variables) in fact_atoms.iter().enumerate() {
         for variable in variables {
             facts_by_atom
@@ -6154,13 +6164,64 @@ fn describe_wide_range_no_wrap(
     )
 }
 
+/// A Boolean may have its own declaration or be carried by a byte parameter.
+fn describe_retained_bool(
+    root: &crate::kernel::KernelTerm,
+    names: ParameterBinding<'_>,
+) -> Option<String> {
+    use crate::kernel::{BooleanOperandView, KernelTermNode, KernelType};
+    let variable = match (root.ty(), root.node()) {
+        (_, KernelTermNode::BoolLiteral(truth)) => return Some(truth.to_string()),
+        (KernelType::Bool, _) => None,
+        (KernelType::Program(ProgramType::Bool), KernelTermNode::Variable(var)) => Some(*var),
+        _ => return None,
+    };
+    let mut byte_name = None;
+    for (parameter, argument) in names.parameters.iter().zip(names.arguments) {
+        let ProgramExpression::Value(value) = argument else {
+            continue;
+        };
+        match parameter.interface_type().to_kernel_type() {
+            ProgramType::Bool if value.root() == Some(root) => {
+                return Some(parameter.name().to_owned());
+            }
+            ProgramType::UInt8
+                if byte_name.is_none()
+                    && let Some(byte) = value.machine_word(MachineIntegerType::UInt8) =>
+            {
+                let same = match variable {
+                    Some(var) => byte.variable() == Some(&var),
+                    None => byte.boolean_conversion().is_some_and(|(to, held)| {
+                        to == MachineIntegerType::UInt8 && held.root() == Some(root)
+                    }),
+                };
+                if same {
+                    byte_name = Some(parameter.name());
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(byte_name.map(str::to_owned).unwrap_or_else(|| {
+        let spelling = match variable {
+            Some(var) => describe_machine_variable(var, names),
+            None => describe_condition_with_context(BooleanOperandView::Shared(root), names),
+        };
+        typed_literal_spelling(spelling, "bool")
+    }))
+}
+
 pub(super) fn describe_execution_value(
     value: &crate::kernel::ExecutionValue,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    use crate::kernel::MachineIntegerType as T;
-    if let crate::kernel::ExecutionValue::Native(value) = value {
-        return describe_program_value(value, parameter_binding);
+    use crate::kernel::{ExecutionValue, MachineIntegerType as T};
+    let root = match value {
+        ExecutionValue::Native(value) => return describe_program_value(value, parameter_binding),
+        ExecutionValue::Shared(root) => root,
+    };
+    if let Some(spelling) = describe_retained_bool(root, parameter_binding) {
+        return spelling;
     }
     if let Some(float) = value.float() {
         if let Some(spelling) = exact_float_operand_spelling(float) {
@@ -9374,6 +9435,143 @@ fn describe_float_diagnostic_operand(
 }
 
 #[cfg(test)]
+mod boolean_value_diagnostic_tests {
+    use super::*;
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelType, StoredConditionTerm};
+    use crate::languages::interface::{ImportedParameter, InterfaceType};
+
+    #[test]
+    fn retained_boolean_diagnostics_keep_the_declared_byte_and_guard_name() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(985_402);
+        let declared = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(985_403));
+        let held = StoredConditionTerm::from_root(guard.clone()).unwrap();
+        let parameters = [
+            ("wide_flag", InterfaceType::UInt32),
+            ("flag", InterfaceType::UInt8),
+            ("wrong_width", InterfaceType::UInt32),
+            ("ready", InterfaceType::UInt8),
+        ]
+        .map(|(name, ty)| ImportedParameter::new(ty, name.into(), None));
+        let arguments = [
+            ProgramValue::UInt32(OldMachineTerm::var(variable)),
+            ProgramValue::UInt8(OldMachineTerm::var(variable)),
+            ProgramValue::UInt32(OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt32,
+                held.clone(),
+            )),
+            ProgramValue::UInt8(OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt8,
+                held.clone(),
+            )),
+        ]
+        .map(ProgramExpression::value);
+        let binding = ParameterBinding::new(&parameters, &arguments);
+        for (root, expected) in [(&declared, "flag"), (&guard, "ready")] {
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(
+                describe_execution_value(&ExecutionValue::Shared(root.clone()), binding),
+                expected
+            );
+            assert!(!root.has_cached_native_argument());
+        }
+        let mut declared_names = parameters.to_vec();
+        declared_names.push(ImportedParameter::new(
+            InterfaceType::Bool,
+            "selected".into(),
+            None,
+        ));
+        let mut declared_arguments = arguments.to_vec();
+        declared_arguments.push(ProgramExpression::value(ExecutionValue::Shared(
+            guard.clone(),
+        )));
+        assert_eq!(
+            describe_execution_value(
+                &ExecutionValue::Shared(guard.clone()),
+                ParameterBinding::new(&declared_names, &declared_arguments)
+            ),
+            "selected"
+        );
+        let unnamed = ParameterBinding::new(&parameters[..3], &arguments[..3]);
+        assert_eq!(
+            describe_execution_value(&ExecutionValue::Shared(guard), unnamed),
+            describe_program_value(
+                &ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    held
+                )),
+                unnamed
+            )
+        );
+        for truth in [false, true] {
+            assert_eq!(
+                describe_execution_value(&KernelTerm::boolean_literal(truth).into(), binding),
+                truth.to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn retained_boolean_diagnostics_distinguish_equal_reads_with_different_declarations() {
+        use crate::kernel::{
+            CompareRelation, LoadKind, LocalBindingId, LocalFunctionId, LocalStorageInstance,
+            ProgramPoint, SymbolicMemory,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let guards = ["left_slot", "right_slot"].map(|name| {
+            let binding = LocalBindingId::new(
+                LocalFunctionId::new(None, "read_flag".into()),
+                false,
+                0,
+                Some(name.into()),
+            );
+            binding.initialize_program_type(ProgramType::Int32);
+            let cell = Address::new(
+                AddressBase::AutomaticLocal {
+                    binding,
+                    instance: LocalStorageInstance::Implicit,
+                },
+                AddressOffset::constant(0),
+            );
+            let read = KernelTerm::shared_scalar_read_descriptor(
+                MachineIntegerType::Int32,
+                &point,
+                cell.shared(),
+                LoadKind::Int32,
+            );
+            let root = KernelTerm::boolean_comparison_raw(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [read, KernelTerm::int32_literal(1)],
+            );
+            StoredConditionTerm::from_root(root).unwrap()
+        });
+        assert_ne!(guards[0].root(), guards[1].root());
+        assert_eq!(guards[0], guards[1]);
+        let names = ["left_flag", "right_flag"]
+            .map(|name| ImportedParameter::new(InterfaceType::UInt8, name.into(), None));
+        let arguments = guards.each_ref().map(|guard| {
+            ProgramExpression::value(ProgramValue::UInt8(OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt8,
+                guard.clone(),
+            )))
+        });
+        let binding = ParameterBinding::new(&names, &arguments);
+        for (guard, name) in guards.iter().zip(&names) {
+            let root = guard.root().unwrap();
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(
+                describe_execution_value(&ExecutionValue::Shared(root.clone()), binding),
+                name.name()
+            );
+            assert!(!root.has_cached_native_argument());
+        }
+    }
+}
+
+#[cfg(test)]
 mod float_diagnostic_tests {
     use super::*;
     use crate::kernel::{
@@ -9514,6 +9712,54 @@ mod wide_range_reader_tests {
             describe_missing_range_end_note(&error, &[resource], None, ParameterBinding::default())
                 .is_empty()
         );
+    }
+}
+
+#[cfg(test)]
+mod relevant_fact_tests {
+    use super::*;
+    use crate::kernel::{
+        KernelTerm, LoadKind, ProgramPoint, SymbolicMemory, Term, VerificationSession,
+        intern_memory,
+    };
+
+    #[test]
+    fn structural_read_relevance_keeps_the_cell_version_and_decoding() {
+        let _session = VerificationSession::enter();
+        let cell = Address::new(
+            AddressBase::Concrete("slot".into()),
+            AddressOffset::constant(0),
+        );
+        let neighbor = cell.clone().with_offset(AddressOffset::constant(4));
+        let memory = SymbolicMemory::new().with_block("slot", 8);
+        let point = ProgramPoint::at(&intern_memory(memory.clone()));
+        let other_point = ProgramPoint::at(&intern_memory(memory.with_block("other", 1)));
+        let read = |point, cell: &Address, format, kind| {
+            KernelTerm::shared_scalar_read_descriptor(format, point, cell.shared(), kind)
+        };
+        let signed = MachineIntegerType::Int32;
+        let selected = read(&point, &cell, signed, LoadKind::Int32);
+        let different_cell = read(&point, &neighbor, signed, LoadKind::Int32);
+        let different_version = read(&other_point, &cell, signed, LoadKind::Int32);
+        let different_kind = read(&point, &cell, MachineIntegerType::UInt32, LoadKind::UInt32);
+        let predicate = |name: &str, root: &KernelTerm| Proposition::Predicate {
+            name: name.into(),
+            arguments: vec![Term::Bitvector32(
+                StoredMachineTerm::from_root(root.clone()).unwrap(),
+            )],
+        };
+        let goal = predicate("goal", &selected);
+        let relevant = predicate("stored", &selected);
+        let facts = [
+            predicate("other_cell", &different_cell),
+            predicate("other_version", &different_version),
+            relevant.clone(),
+            predicate("other_kind", &different_kind),
+        ];
+        assert_eq!(pure_facts_relevant_to(&goal, &facts), [relevant]);
+        for root in [selected, different_cell, different_version, different_kind] {
+            assert!(!root.has_cached_machine_leaf());
+        }
     }
 }
 

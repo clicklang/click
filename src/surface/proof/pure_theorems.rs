@@ -3444,11 +3444,11 @@ mod tests {
             assert!(!verified.proof_certificate().unwrap().steps().is_empty());
         }
         let error = verify_instantiation_theorem(
-            "theorem bad(x: int32) { ensures x == 0 by { close() using {}; close(); } }",
+            "theorem bad(x: int32) { ensures x == 0 by { deduce(); close(); } }",
         )
         .unwrap_err();
         assert!(
-            error.message().contains("`close() using` could not prove"),
+            error.message().contains("`deduce` could not prove"),
             "{}",
             error.message()
         );

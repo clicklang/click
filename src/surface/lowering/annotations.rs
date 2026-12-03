@@ -928,6 +928,63 @@ pub(in crate::surface) fn register_kernel_fold_read_definitions(
     }
 }
 
+/// A native range fold's lowered endpoints, each a nonnegative `int32`
+/// literal read as a `uint64` when either endpoint is a `uint64`, and
+/// whether both then are: the fold ranges over `uint64` values. An argument
+/// bound to a `uint64` parameter arrives as a cast to that type.
+pub(super) fn range_fold_native_endpoints(
+    start: SpecExpression,
+    end: SpecExpression,
+) -> (SpecExpression, SpecExpression, bool) {
+    let is_uint64 = |expression: &SpecExpression| {
+        matches!(expression, SpecExpression::Cast(_, ProgramType::UInt64))
+            || matches!(
+                spec_expression_click_type(expression),
+                Some(ClickType::Program(
+                    crate::languages::interface::InterfaceType::UInt64(_)
+                ))
+            )
+    };
+    let as_uint64 = |expression: SpecExpression| match &expression {
+        SpecExpression::Value(value)
+            if let Some(bits) = value
+                .int32_word()
+                .and_then(|word| word.written_input_view().written_word32())
+                && bits <= i32::MAX as u32 =>
+        {
+            SpecExpression::uint64_literal(u64::from(bits))
+        }
+        _ => expression,
+    };
+    if is_uint64(&start) || is_uint64(&end) {
+        let (start, end) = (as_uint64(start), as_uint64(end));
+        let unsigned64 = is_uint64(&start) && is_uint64(&end);
+        (start, end, unsigned64)
+    } else {
+        (start, end, false)
+    }
+}
+
+/// A `uint64` range fold's lowered endpoints, each a nonnegative `int32`
+/// literal read as a `uint64`.
+pub(super) fn range_fold_uint64_endpoints(
+    start: SpecExpression,
+    end: SpecExpression,
+) -> (SpecExpression, SpecExpression, bool) {
+    let as_uint64 = |expression: SpecExpression| match &expression {
+        SpecExpression::Value(value)
+            if let Some(bits) = value
+                .int32_word()
+                .and_then(|word| word.written_input_view().written_word32())
+                && bits <= i32::MAX as u32 =>
+        {
+            SpecExpression::uint64_literal(u64::from(bits))
+        }
+        _ => expression,
+    };
+    (as_uint64(start), as_uint64(end), true)
+}
+
 /// Whether `count(R(arguments))` names a population lowering counts:
 /// `R(anchor)`, `R(anchor, _, ...)`, or an exact member.
 pub(super) fn resource_count_pattern_is_valid(arguments: &[SyntaxTerm]) -> bool {
@@ -6273,6 +6330,17 @@ impl AnnotationLowerer<'_> {
                 })
             }
             SyntaxProposition::Defined { expression } => {
+                // `defined(e)` claims `e`'s root operation reaches a value.
+                // An Integer operation always does, so the claim says
+                // nothing: refuse it rather than read it as C arithmetic.
+                if self
+                    .contract_expression_is_integer(expression, &TypingEnvironment::of(environment))
+                {
+                    return Err(format!(
+                        "`defined` of the Integer expression `{}` states nothing: an Integer operation is always defined; `defined` applies to a C operation",
+                        diagnostics::describe_contract_expression(expression)
+                    ));
+                }
                 let mut checked_environment = environment.clone();
                 checked_environment.checking_definedness = true;
                 Ok(SpecProposition::OperationDefined(
@@ -6725,35 +6793,7 @@ impl AnnotationLowerer<'_> {
                 // values, and its item has that type: the index type of the
                 // code a model function describes. A nonnegative literal at
                 // the other endpoint is that number.
-                // An argument bound to a `uint64` parameter arrives as a
-                // cast to the parameter's type.
-                let is_uint64 = |expression: &SpecExpression| {
-                    matches!(expression, SpecExpression::Cast(_, ProgramType::UInt64))
-                        || matches!(
-                            spec_expression_click_type(expression),
-                            Some(ClickType::Program(
-                                crate::languages::interface::InterfaceType::UInt64(_)
-                            ))
-                        )
-                };
-                let as_uint64 = |expression: SpecExpression| match &expression {
-                    SpecExpression::Value(value)
-                        if let Some(bits) = value
-                            .int32_word()
-                            .and_then(|word| word.written_input_view().written_word32())
-                            && bits <= i32::MAX as u32 =>
-                    {
-                        SpecExpression::uint64_literal(u64::from(bits))
-                    }
-                    _ => expression,
-                };
-                let (start, end, unsigned64) = if is_uint64(&start) || is_uint64(&end) {
-                    let (start, end) = (as_uint64(start), as_uint64(end));
-                    let unsigned64 = is_uint64(&start) && is_uint64(&end);
-                    (start, end, unsigned64)
-                } else {
-                    (start, end, false)
-                };
+                let (start, end, unsigned64) = range_fold_native_endpoints(start, end);
                 let item_term = OldMachineTerm::var(item_variable);
                 body_environment.values.insert(
                     item.clone(),

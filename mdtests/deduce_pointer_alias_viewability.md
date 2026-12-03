@@ -1,4 +1,4 @@
-# restricted solve pointer alias viewability
+# `deduce` proves viewability through a pointer alias
 
 An explicit equality rewrite may mention an element through a pointer alias.
 The surrounding array ownership makes the expression viewable; the restricted
@@ -6,7 +6,7 @@ simplifier must use only its listed equalities to prove the value claim, and
 its expanded certificate must check without requiring a redundant
 element-viewability premise.
 
-```c filename=restricted_solve_pointer_alias_loadability.c
+```c filename=deduce_pointer_alias_loadability.c
 int32 alias_value(
     int32 original[],
     int32 alias[],
@@ -19,7 +19,7 @@ int32 alias_value(
 ```
 
 ```click
-verifying "restricted_solve_pointer_alias_loadability.c";
+verifying "deduce_pointer_alias_loadability.c";
 
 resource valued_array(data: int32*, length: int32, value: int32) {
     owns data[0..length];
@@ -42,11 +42,11 @@ int32 alias_value(
     unfold(valued_array(original, length, value));
     step();
     have alias[index] == value by {
-        close() using {
-            original[0] == value;
-            alias == original;
-            index == 0;
-        };
+        deduce(
+            original[0] == value,
+            alias == original,
+            index == 0
+        );
     }
     fold(valued_array(original, length, value));
     close();

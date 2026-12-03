@@ -35,13 +35,13 @@ fn shifted_one_replays_through_each_expansion_entry_point() {
         theorem shifted_one(d: uint32) {
             requires d < 32u32;
             ensures (1u32 << d) != 0u32 by {
-                close() using { d < 32u32; };
+                deduce(d < 32u32);
             }
         }
     "#;
     let sources = [];
     verify_c_sources(source, &sources).unwrap();
-    let offset = source.find("close() using").unwrap();
+    let offset = source.find("deduce").unwrap();
     let position = expansion::position_at_offset(source, offset);
     let claim = "shifted_one.ensures_0";
     let expansions = [
@@ -1491,7 +1491,7 @@ fn wide_viewable_element_needs_containment_and_initializedness() {
                 "                    have defined(old(bytes[k])) by { close(); }\n",
                 "                    have separate(memory(x), memory(bytes[k])) by { close(); }\n",
                 "                    have separate(statement(0).footprint, memory(bytes[k])) by {\n",
-                "                        close() using { separate(memory(x), memory(bytes[k])); };\n",
+                "                        deduce(separate(memory(x), memory(bytes[k])));\n",
                 "                    }\n",
                 "                    preserve(memory(bytes[k]), statement(0));\n                }",
             ),
@@ -1577,7 +1577,7 @@ fn viewable_requirement_supports_a_narrower_span_without_transport() {
             concat!(
                 "        have viewable(v[lo..hi]);\n",
                 "        have 0 <= to_integer(hi - lo) by {\n",
-                "            close() using { lo == 0; hi == 1073741824; };\n",
+                "            deduce(lo == 0, hi == 1073741824);\n",
                 "        }\n",
                 "        have 0 < hi",
             ),
@@ -1865,7 +1865,7 @@ fn negated_resource_fields_expand_and_cold_replay() {
 fn computational_solve_expansions_use_known_without_implicit_search() {
     for (parameters, requirement, goal, tactic) in [
         ("x: Integer", "", "x + 1 > x", "close()"),
-        ("x: Integer", "", "x + 1 > x", "close() using {}"),
+        ("x: Integer", "", "x + 1 > x", "deduce()"),
         ("x: Integer, y: Integer", "", "x + y - y == x", "close()"),
         ("x: uint32", "", "x - x == 0u32", "close()"),
         (
@@ -2540,7 +2540,7 @@ fn selected_interval_exclusion_expands_and_rechecks() {
         })
         .unwrap();
     }
-    let omitted = source.replace("close() using { x <= -1; }", "close() using {}");
+    let omitted = source.replace("deduce(x <= -1)", "deduce()");
     assert!(verify_click_theorems(&omitted).is_err());
 }
 
@@ -2798,7 +2798,7 @@ fn established_false_expands_to_checked_close() {
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn arithmetic_after_fold_rewrites_expands_and_rechecks() {
     let (source, _) = mdtest_sources("mdtests/pure_arithmetic_retains_a_rewritten_fold_goal.md");
-    let position = expansion::position_at_offset(&source, source.rfind("close() using").unwrap());
+    let position = expansion::position_at_offset(&source, source.rfind("deduce").unwrap());
     let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column).unwrap();
     assert!(expanded.contains("close();"), "{expanded}");
     verify_click_theorems(&expanded).unwrap();
@@ -2824,10 +2824,10 @@ theorem append_one(bytes: uint8[], n: int32, m: int32) {
     requires to_integer(m) == to_integer(n);
     requires sum(bytes, n + 1) == sum(bytes, m) + to_integer(bytes[m] as int32);
     ensures sum(bytes, n + 1) == sum(bytes, n) + to_integer(bytes[n] as int32) by {
-        close() using {
-            sum(bytes, n + 1) == sum(bytes, m) + to_integer(bytes[m] as int32);
-            to_integer(m) == to_integer(n);
-        };
+        deduce(
+            sum(bytes, n + 1) == sum(bytes, m) + to_integer(bytes[m] as int32),
+            to_integer(m) == to_integer(n)
+        );
     }
 }
 "#;
@@ -2840,7 +2840,7 @@ theorem append_one(bytes: uint8[], n: int32, m: int32) {
     })
     .unwrap();
 
-    let without_cited_index = source.replace("            to_integer(m) == to_integer(n);\n", "");
+    let without_cited_index = source.replace("            to_integer(m) == to_integer(n)\n", "");
     assert_ne!(without_cited_index, source);
     assert!(verify_c_sources(&without_cited_index, &[]).is_err());
 }
@@ -2872,7 +2872,7 @@ fn pointer_word_certificates_keep_address_arithmetic_when_printed() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_03")]
 fn numeric_cast_certificates_keep_integer_default_arithmetic_when_printed() {
     let source = r#"theorem numeric_cast(word: uint64) {
-    ensures (word as uint64) + 1 > (word as uint64) by { close() using {}; }
+    ensures (word as uint64) + 1 > (word as uint64) by { deduce(); }
 }"#;
     let expanded = expand_c_claim_source_by_label(source, &[], "numeric_cast.ensures_0").unwrap();
     without_implicit_solve(|| verify_click_theorems(&expanded))
@@ -2957,11 +2957,11 @@ theorem mixed_observations(adler: uint64, seed: int64, value: uint64, specificat
     requires to_integer(adler) == to_integer(value);
     requires specification == to_integer(seed);
     ensures to_integer(value) == specification by {
-        close() using {
-            to_integer(adler) == to_integer(seed as uint64);
-            to_integer(adler) == to_integer(value);
-            specification == to_integer(seed);
-        };
+        deduce(
+            to_integer(adler) == to_integer(seed as uint64),
+            to_integer(adler) == to_integer(value),
+            specification == to_integer(seed)
+        );
     }
 }"#;
     assert!(verify_click_theorems(source).is_err());
@@ -3295,12 +3295,12 @@ fn execution_theorem_expansion_preserves_pointer_parameter_field_names() {
 fn long_flat_integer_sum_expands_and_rechecks_without_parenthesis_growth() {
     let sum = std::iter::repeat_n("a", 24).collect::<Vec<_>>().join(" + ");
     let source = format!(
-        "theorem sum(a: Integer) {{ ensures {sum} == 24 * a by {{ have {sum} == 24 * a by {{ close() using {{}}; }} close(); }} }}"
+        "theorem sum(a: Integer) {{ ensures {sum} == 24 * a by {{ have {sum} == 24 * a by {{ deduce(); }} close(); }} }}"
     );
     verify_click_theorems(&source).unwrap();
-    let position = expansion::position_at_offset(&source, source.find("close() using").unwrap());
+    let position = expansion::position_at_offset(&source, source.find("deduce").unwrap());
     let expanded = expand_c_tactic_source_at(&source, &[], position.line, position.column).unwrap();
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(expanded.contains("close();"), "{expanded}");
     verify_click_theorems(&expanded).unwrap();
 }
@@ -3466,7 +3466,7 @@ fn sequence_equality_children_retain_state_spellings() {
                         ));
                     }}
                     have separate(statement({i}).footprint, memory(src[{j}])) by {{
-                        close() using {{ separate(memory(dst[{i}]), memory(src[{j}])); }};
+                        deduce(separate(memory(dst[{i}]), memory(src[{j}])));
                     }}
                     have src[{j}] == at(statement({i}).entry, src[{j}]) by {{
                         preserve(memory(src[{j}]), statement({i}));
@@ -4654,7 +4654,7 @@ theorem bounded(flag: Bool, a: Integer, b: Integer) {
     requires 0 <= a;
     requires 0 <= b;
     ensures 0 <= (if flag { a } else { b }) by {
-        close() using { 0 <= a; 0 <= b; };
+        deduce(0 <= a, 0 <= b);
     }
 }
 "#;
@@ -5958,7 +5958,7 @@ theorem check_wrapped(lo: uint64, hi: uint64) {
             rewrite((if old(p[1]) == x {{ 1 }} else {{ 0 }}), {second});
             close();
         }}
-        close() using {{ to_integer(my_count(p, 0, 2, x)) == {total}; }};"#
+        deduce(to_integer(my_count(p, 0, 2, x)) == {total});"#
         )
     };
     let second = |first| {
@@ -6398,8 +6398,8 @@ int32 nested(int32 x) {
     ensures result == x;
 } by {
     step_until(function.exit);
-    have 0 <= to_integer(x) + 1 by close() using { 0 <= to_integer(x); };
-    have 0 <= to_integer(x) + 2 by close() using { 0 <= to_integer(x); };
+    have 0 <= to_integer(x) + 1 by deduce(0 <= to_integer(x));
+    have 0 <= to_integer(x) + 2 by deduce(0 <= to_integer(x));
     have x == x by close();
     close();
 }
@@ -6407,7 +6407,7 @@ int32 nested(int32 x) {
     let sources = [("short.c", c)];
     verify_c_sources(source, &sources).expect("the short arithmetic proofs verify");
     let positions = source
-        .match_indices("close() using")
+        .match_indices("deduce")
         .map(|(offset, _)| expansion::position_at_offset(source, offset))
         .collect::<Vec<_>>();
     let expanded = expansion::expand_tactics_source_at(
@@ -7258,10 +7258,10 @@ theorem unsigned_compound(n: int32) {
     requires 0 <= to_integer(n + 1);
     requires to_integer(n + 1) <= 536870911;
     ensures ((n + 1) as uint32) <= 1073741823u32 by {
-        close() using {
-            0 <= to_integer(n + 1);
-            to_integer(n + 1) <= 536870911;
-        }
+        deduce(
+            0 <= to_integer(n + 1),
+            to_integer(n + 1) <= 536870911
+        );
     }
 }
 "#;
@@ -7306,7 +7306,7 @@ fn arithmetic_producers_retain_only_structural_certificates() {
     let pure = r#"
 theorem pure_arithmetic_producer(n: int32) {
     requires n <= 10;
-    ensures n <= 10 by { close() using { n <= 10; } }
+    ensures n <= 10 by { deduce(n <= 10); }
 }
 "#;
     let verified = verify_click_theorems(pure).expect("pure arithmetic should verify");
@@ -7350,10 +7350,7 @@ theorem pure_arithmetic_producer(n: int32) {
         assert_no_legacy_c_arithmetic_leaves(&verified);
         let expanded = expand_function_proof_source(&click_source, &sources, claim)
             .unwrap_or_else(|error| panic!("{fixture_name}: {}", error.message()));
-        assert!(
-            !expanded.contains("close() using"),
-            "{fixture_name}: {expanded}"
-        );
+        assert!(!expanded.contains("deduce"), "{fixture_name}: {expanded}");
         verify_c_sources(&expanded, &sources)
             .unwrap_or_else(|error| panic!("{fixture_name}: {}", error.message()));
     }
@@ -8806,7 +8803,7 @@ fn grouped_post_execution_arithmetic_rejects_unavailable_irrelevant_extra() {
             ensures result <= 101;
         } by {
             step_until(function.exit);
-            close() using { 0 <= n; n <= 100; n <= 99; }
+            deduce(0 <= n, n <= 100, n <= 99);
         }
     "#;
     let error = verify_c_sources(click_source, &[("bump.c", c_source)])
@@ -10542,7 +10539,7 @@ fn pure_structural_solve_builds_recursive_conjunction_on_proof() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_34")]
-fn post_execution_restricted_solve_retains_selected_premises_and_expansion() {
+fn post_execution_deduce_retains_selected_premises_and_expansion() {
     let c_source = "int32 identity(int32 x) { return x; }";
     let click_source = r#"
         verifying "identity.c";
@@ -10552,28 +10549,28 @@ fn post_execution_restricted_solve_retains_selected_premises_and_expansion() {
         } by {
             step_until(function.exit);
             have 0 <= result by { close(); }
-            close() using { 0 <= result; }
+            deduce(0 <= result);
         }
     "#;
     let sources = [("identity.c", c_source)];
     verify_c_sources(click_source, &sources)
         .expect("restricted exit solve should see the preceding have");
     let position =
-        expansion::position_at_offset(click_source, click_source.find("close() using").unwrap());
+        expansion::position_at_offset(click_source, click_source.find("deduce").unwrap());
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
             .expect("restricted exit solve should retain its checked certificate");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     verify_c_sources(&expanded, &sources).expect("the expansion should check independently");
     for replacement in [
-        "close() using { x == x; }",
-        "close() using { result < 0; }",
-        "close() using { 0 <= result; x < 0; }",
+        "deduce(x == x)",
+        "deduce(result < 0)",
+        "deduce(0 <= result, x < 0)",
     ] {
-        let invalid = click_source.replace("close() using { 0 <= result; }", replacement);
+        let invalid = click_source.replace("deduce(0 <= result)", replacement);
         let error = verify_c_sources(&invalid, &sources)
             .expect_err("only listed, available premises may be used");
-        assert!(error.message().contains("close() using"), "{error:?}");
+        assert!(error.message().contains("deduce"), "{error:?}");
         assert!(
             error.message().contains("only the listed premises"),
             "{error:?}"
@@ -10584,7 +10581,7 @@ fn post_execution_restricted_solve_retains_selected_premises_and_expansion() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_34")]
-fn post_execution_restricted_solve_checks_each_return_path() {
+fn post_execution_deduce_checks_each_return_path() {
     let sources = [(
         "choose.c",
         "int32 choose(int32 flag, int32 x, int32 y) { if (flag) { return x; } else { return y; } }",
@@ -10599,11 +10596,11 @@ fn post_execution_restricted_solve_checks_each_return_path() {
             if flag != 0 {
                 step_until(function.exit);
                 have 0 <= result by { close(); }
-                close() using { 0 <= result; }
+                deduce(0 <= result);
             } else {
                 step_until(function.exit);
                 have 0 <= result by { close(); }
-                close() using { 0 <= result; }
+                deduce(0 <= result);
             }
         }
     "#;
@@ -10616,7 +10613,7 @@ fn post_execution_restricted_solve_checks_each_return_path() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_35")]
-fn post_execution_restricted_solve_continues_an_introduced_claim() {
+fn post_execution_deduce_continues_an_introduced_claim() {
     let sources = [("forall_scope.c", "int32 forall_scope(void) { return 0; }")];
     let click_source = r#"
         verifying "forall_scope.c";
@@ -10625,23 +10622,23 @@ fn post_execution_restricted_solve_continues_an_introduced_claim() {
                 step_until(function.exit);
                 intro() {
                     intro() {
-                        close() using { 0 <= k; }
+                        deduce(0 <= k);
                     }
                 }
             }
         }
     "#;
     verify_c_sources(click_source, &sources)
-        .expect("restricted solve must continue the claim's introduced binder");
+        .expect("deduce must continue the claim's introduced binder");
     let position =
-        expansion::position_at_offset(click_source, click_source.find("close() using").unwrap());
+        expansion::position_at_offset(click_source, click_source.find("deduce").unwrap());
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column).unwrap();
     verify_c_sources(&expanded, &sources)
         .expect("the closer's expansion must stay inside the introduced proof");
     assert!(
         verify_c_sources(
-            &click_source.replace("close() using { 0 <= k; }", "close() using { k == k; }"),
+            &click_source.replace("deduce(0 <= k)", "deduce(k == k)"),
             &sources
         )
         .is_err()
@@ -10650,7 +10647,7 @@ fn post_execution_restricted_solve_continues_an_introduced_claim() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_35")]
-fn post_execution_restricted_solve_checks_grouped_ownership_and_value_claims() {
+fn post_execution_deduce_checks_grouped_ownership_and_value_claims() {
     let sources = [("put.c", "void put(int32* p, int32 x) { *p = x; }")];
     let click_source = r#"
         verifying "put.c";
@@ -10663,13 +10660,13 @@ fn post_execution_restricted_solve_checks_grouped_ownership_and_value_claims() {
             step_until(function.exit);
             have *p == x by { close(); }
             have 0 <= *p by { close(); }
-            close() using { *p == x; 0 <= *p; }
+            deduce(*p == x, 0 <= *p);
         }
     "#;
     verify_c_sources(click_source, &sources)
         .expect("the checked resource transition and restricted propositions must agree");
     let position =
-        expansion::position_at_offset(click_source, click_source.find("close() using").unwrap());
+        expansion::position_at_offset(click_source, click_source.find("deduce").unwrap());
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column).unwrap();
     verify_c_sources(&expanded, &sources)
@@ -10685,24 +10682,24 @@ fn post_execution_restricted_solve_checks_grouped_ownership_and_value_claims() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_35")]
-fn restricted_solve_expands_to_graph_known() {
+fn deduce_expands_to_graph_known() {
     let click_source = r#"
             theorem equality_transitive(x: int32, y: int32, z: int32) {
                 requires x == y;
                 requires y == z;
                 ensures x == z by {
-                    close() using {
-                        x == y;
-                        y == z;
-                    }
+                    deduce(
+                        x == y,
+                        y == z
+                    );
                 }
             }
         "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("restricted equality solve should build its typed path through Proof");
     let offset = click_source
-        .find("close() using")
-        .expect("proof should contain restricted solve");
+        .find("deduce")
+        .expect("proof should contain deduce");
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -10715,11 +10712,11 @@ fn restricted_solve_expands_to_graph_known() {
             .unwrap_or(0)
         + 1;
 
-    let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
-        .expect("restricted solve should expand");
+    let expanded =
+        expand_c_tactic_source_at(click_source, &[], line, column).expect("deduce should expand");
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &[]))
         .expect("expanded equality should check");
@@ -10832,7 +10829,7 @@ fn pure_rewrite_retains_a_structural_surface_successor_for_solve() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_36")]
-fn restricted_solve_after_unfold_expands_explicit_conjunction_extraction() {
+fn deduce_after_unfold_expands_explicit_conjunction_extraction() {
     let click_source = r#"
             predicate equality_chain(x: int32, y: int32, z: int32) {
                 x == y and y == z
@@ -10842,14 +10839,14 @@ fn restricted_solve_after_unfold_expands_explicit_conjunction_extraction() {
                 requires equality_chain(x, y, z);
                 ensures x == z by {
                     unfold(equality_chain(x, y, z));
-                    close() using {
-                        x == y;
-                        y == z;
-                    }
+                    deduce(
+                        x == y,
+                        y == z
+                    );
                 }
             }
         "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -10869,7 +10866,7 @@ fn restricted_solve_after_unfold_expands_explicit_conjunction_extraction() {
     assert!(expanded.contains("have y == z by"), "{expanded}");
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &[]))
         .expect("explicit conjunction-elimination certificate should check");
@@ -10884,18 +10881,18 @@ fn restricted_solve_after_unfold_expands_explicit_conjunction_extraction() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_36")]
-fn restricted_solve_expands_strict_order_to_nonstrict_arithmetic() {
+fn deduce_expands_strict_order_to_nonstrict_arithmetic() {
     let click_source = r#"
             theorem strict_order_implies_nonstrict(x: int32, y: int32) {
                 requires x < y;
                 ensures x <= y by {
-                    close() using {
-                        x < y;
-                    }
+                    deduce(
+                        x < y
+                    );
                 }
             }
         "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -10915,7 +10912,7 @@ fn restricted_solve_expands_strict_order_to_nonstrict_arithmetic() {
         "{expanded}"
     );
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded strict-order proof should check");
 }
@@ -10967,18 +10964,18 @@ fn post_execution_solve_applies_strict_order_rule() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_37")]
-fn restricted_solve_expands_negated_strict_order_to_greater_equal() {
+fn deduce_expands_negated_strict_order_to_greater_equal() {
     let click_source = r#"
         theorem not_negative_is_nonnegative(x: int32) {
             requires not (x < 0);
             ensures x >= 0 by {
-                close() using {
-                    not (x < 0);
-                }
+                deduce(
+                    not (x < 0)
+                );
             }
         }
     "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -11180,7 +11177,7 @@ fn post_execution_solve_expands_order_equality_closure() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_38")]
-fn restricted_solve_expands_nonstrict_unequal_order() {
+fn deduce_expands_nonstrict_unequal_order() {
     let click_source = r#"
         theorem nonstrict_unequal_is_strict(left: int32, right: int32) {
             requires left <= right;
@@ -11550,20 +11547,20 @@ fn post_execution_solve_composes_negated_successor_bound() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_40")]
-fn restricted_solve_composes_negated_successor_bound() {
+fn deduce_composes_negated_successor_bound() {
     let click_source = r#"
         theorem not_below_two_is_at_least_one(value: int32) {
             requires not (value < 2);
             ensures value >= 1 by {
-                close() using {
-                    not (value < 2);
-                }
+                deduce(
+                    not (value < 2)
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the restricted successor-bound Proof should verify");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -11582,7 +11579,7 @@ fn restricted_solve_composes_negated_successor_bound() {
         (expanded.contains("click::integer::") || expanded.contains("normalize")),
         "{expanded}"
     );
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded restricted successor proof should check");
 }
@@ -11689,18 +11686,18 @@ fn pure_solve_retains_one_selected_equality_rewrite_before_known() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
-fn restricted_solve_expands_increment_upper_bound_to_ordinary_arithmetic() {
+fn deduce_expands_increment_upper_bound_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem increment_stays_bounded(value: int32, upper: int32) {
             requires value < upper;
             ensures to_integer(value + 1) <= to_integer(upper) by {
-                close() using {
-                    value < upper;
-                }
+                deduce(
+                    value < upper
+                );
             }
         }
     "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -11717,7 +11714,7 @@ fn restricted_solve_expands_increment_upper_bound_to_ordinary_arithmetic() {
         .expect("increment upper-bound solve should expand");
     assert!(expanded.contains("value < upper;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded theorem application should check");
 }
@@ -11726,7 +11723,7 @@ fn restricted_solve_expands_increment_upper_bound_to_ordinary_arithmetic() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_41")]
 fn restricted_field_increment_definedness_expands_with_discrete_order() {
     let (source, sources) =
-        mdtest_sources("mdtests/restricted_solve_of_field_sum_definedness_raises_its_conjuncts.md");
+        mdtest_sources("mdtests/deduce_of_field_sum_definedness_raises_its_conjuncts.md");
     let sources = crate::cli::source_refs(&sources);
     let claim = "bump.contract";
     let expanded = expand_c_claim_source_by_label(&source, &sources, claim)
@@ -11741,20 +11738,20 @@ fn restricted_field_increment_definedness_expands_with_discrete_order() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_41")]
-fn restricted_solve_expands_positive_to_nonnegative_arithmetic_steps() {
+fn deduce_expands_positive_to_nonnegative_arithmetic_steps() {
     let click_source = r#"
         theorem positive_is_nonnegative(value: int32) {
             requires 0 < value;
             ensures 0 <= value by {
-                close() using {
-                    0 < value;
-                }
+                deduce(
+                    0 < value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("positive-to-nonnegative solve should verify through Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -11775,7 +11772,7 @@ fn restricted_solve_expands_positive_to_nonnegative_arithmetic_steps() {
     );
     assert!(expanded.contains("0 < value;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded theorem application should check");
 }
@@ -11783,20 +11780,20 @@ fn restricted_solve_expands_positive_to_nonnegative_arithmetic_steps() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
-fn restricted_solve_expands_positive_predecessor_to_ordinary_arithmetic() {
+fn deduce_expands_positive_predecessor_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem positive_predecessor_is_nonnegative(value: int32) {
             requires 0 < value;
             ensures 0 <= to_integer(value - 1) by {
-                close() using {
-                    0 < value;
-                }
+                deduce(
+                    0 < value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the typed predecessor-nonnegative rule should verify through the pure Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -11813,7 +11810,7 @@ fn restricted_solve_expands_positive_predecessor_to_ordinary_arithmetic() {
         .expect("positive-predecessor solve should expand");
     assert!(expanded.contains("0 < value;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded theorem application should check");
 }
@@ -11821,20 +11818,20 @@ fn restricted_solve_expands_positive_predecessor_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
-fn restricted_solve_expands_positive_predecessor_decrease_to_ordinary_arithmetic() {
+fn deduce_expands_positive_predecessor_decrease_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem positive_predecessor_decreases(value: int32) {
             requires 0 < value;
             ensures to_integer(value - 1) < to_integer(value) by {
-                close() using {
-                    0 < value;
-                }
+                deduce(
+                    0 < value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the typed predecessor-decrease rule should verify through the pure Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -11851,36 +11848,36 @@ fn restricted_solve_expands_positive_predecessor_decrease_to_ordinary_arithmetic
         .expect("positive-predecessor decrease solve should expand");
     assert!(expanded.contains("0 < value;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded theorem application should check");
 }
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_42")]
-fn restricted_solve_expands_predecessor_upper_bound_to_ordinary_arithmetic() {
+fn deduce_expands_predecessor_upper_bound_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem predecessor_keeps_upper_bound(value: int32, bound: int32) {
             requires 0 <= value;
             requires value <= bound;
             ensures to_integer(value - 1) <= to_integer(bound) by {
-                close() using {
-                    0 <= value;
-                    value <= bound;
-                }
+                deduce(
+                    0 <= value,
+                    value <= bound
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the typed predecessor-upper-bound rule should verify through the pure Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("predecessor upper-bound solve should expand");
     assert!(expanded.contains("0 <= value;"), "{expanded}");
     assert!(expanded.contains("value <= bound;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded predecessor theorem should check");
 }
@@ -11888,24 +11885,24 @@ fn restricted_solve_expands_predecessor_upper_bound_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
-fn restricted_solve_retains_nested_one_le_predecessor_nonnegative_proof() {
+fn deduce_retains_nested_one_le_predecessor_nonnegative_proof() {
     let click_source = r#"
         theorem one_le_predecessor_is_nonnegative(value: int32) {
             requires 1 <= value;
             ensures 0 <= to_integer(value - 1) by {
-                close() using {
-                    1 <= value;
-                }
+                deduce(
+                    1 <= value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the nested predecessor proof should verify through the pure Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("one-le predecessor proof should expand");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded nested predecessor proof should check");
 }
@@ -11913,24 +11910,24 @@ fn restricted_solve_retains_nested_one_le_predecessor_nonnegative_proof() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn restricted_solve_retains_nested_one_le_predecessor_decrease_proof() {
+fn deduce_retains_nested_one_le_predecessor_decrease_proof() {
     let click_source = r#"
         theorem one_le_predecessor_decreases(value: int32) {
             requires 1 <= value;
             ensures to_integer(value - 1) < to_integer(value) by {
-                close() using {
-                    1 <= value;
-                }
+                deduce(
+                    1 <= value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the nested predecessor-decrease proof should verify through the pure Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("one-le predecessor-decrease proof should expand");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded)
         .expect("expanded nested predecessor-decrease proof should check");
@@ -11939,26 +11936,26 @@ fn restricted_solve_retains_nested_one_le_predecessor_decrease_proof() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
-fn restricted_solve_retains_equal_one_predecessor_path() {
+fn deduce_retains_equal_one_predecessor_path() {
     let click_source = r#"
         theorem equal_one_predecessor_is_nonnegative(value: int32) {
             requires 1 == value;
             ensures 0 <= to_integer(value - 1) by {
-                close() using {
-                    1 == value;
-                }
+                deduce(
+                    1 == value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the equal-one predecessor proof should verify through the pure Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("equal-one predecessor proof should expand");
     assert!(expanded.contains("1 == value"), "{expanded}");
     assert!(!expanded.contains("normalize("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded))
         .expect("expanded equal-one predecessor proof should check");
@@ -11966,27 +11963,27 @@ fn restricted_solve_retains_equal_one_predecessor_path() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_43")]
-fn restricted_solve_retains_equal_one_predecessor_zero_path() {
+fn deduce_retains_equal_one_predecessor_zero_path() {
     let click_source = r#"
         theorem equal_one_predecessor_is_zero(value: int32) {
             requires 1 == value;
             ensures to_integer(value - 1) == 0 by {
-                close() using {
-                    1 == value;
-                }
+                deduce(
+                    1 == value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the predecessor-zero proof should verify through the pure Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("equal-one predecessor-zero proof should expand");
     // The selected equality lets the graph close the goal directly.
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded))
         .expect("expanded predecessor-zero proof should check");
@@ -11995,18 +11992,18 @@ fn restricted_solve_retains_equal_one_predecessor_zero_path() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn restricted_solve_expands_strict_increment_to_ordinary_arithmetic() {
+fn deduce_expands_strict_increment_to_ordinary_arithmetic() {
     let click_source = r#"
             theorem increment_is_greater(value: int32, upper: int32) {
                 requires value < upper;
                 ensures to_integer(value) < to_integer(value + 1) by {
-                    close() using {
-                        value < upper;
-                    }
+                    deduce(
+                        value < upper
+                    );
                 }
             }
         "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -12022,7 +12019,7 @@ fn restricted_solve_expands_strict_increment_to_ordinary_arithmetic() {
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("strict increment should expand");
     assert!(expanded.contains("value < upper;"), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_c_sources(&expanded, &[]).expect("strict increment certificate should check");
 }
@@ -12051,7 +12048,7 @@ fn solve_expands_increment_definedness_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3.1s per case in a parallel fast-gate batch"]
-fn restricted_solve_expands_increment_lower_bound_to_ordinary_arithmetic() {
+fn deduce_expands_increment_lower_bound_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem increment_preserves_lower_bound(
             value: int32,
@@ -12061,14 +12058,14 @@ fn restricted_solve_expands_increment_lower_bound_to_ordinary_arithmetic() {
             requires lower <= value;
             requires value < upper;
             ensures to_integer(lower) <= to_integer(value + 1) by {
-                close() using {
-                    lower <= value;
-                    value < upper;
-                }
+                deduce(
+                    lower <= value,
+                    value < upper
+                );
             }
         }
     "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -12086,7 +12083,7 @@ fn restricted_solve_expands_increment_lower_bound_to_ordinary_arithmetic() {
     assert!(expanded.contains("lower <= value;"), "{expanded}");
     assert!(expanded.contains("value < upper;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded theorem application should check");
 }
@@ -12094,7 +12091,7 @@ fn restricted_solve_expands_increment_lower_bound_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4.9s per case in a parallel fast-gate batch"]
-fn restricted_solve_expands_increment_order_to_ordinary_arithmetic() {
+fn deduce_expands_increment_order_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem increment_preserves_order(
             value: int32,
@@ -12104,14 +12101,14 @@ fn restricted_solve_expands_increment_order_to_ordinary_arithmetic() {
             requires lower <= value;
             requires value < upper;
             ensures to_integer(lower + 1) <= to_integer(value + 1) by {
-                close() using {
-                    lower <= value;
-                    value < upper;
-                }
+                deduce(
+                    lower <= value,
+                    value < upper
+                );
             }
         }
     "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -12129,7 +12126,7 @@ fn restricted_solve_expands_increment_order_to_ordinary_arithmetic() {
     assert!(expanded.contains("lower <= value;"), "{expanded}");
     assert!(expanded.contains("value < upper;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded theorem application should check");
 }
@@ -12137,7 +12134,7 @@ fn restricted_solve_expands_increment_order_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
-fn restricted_solve_expands_named_successor_order() {
+fn deduce_expands_named_successor_order() {
     let c_source = r#"
         int32 named_successor(int32 value) {
             int32 successor;
@@ -12186,7 +12183,7 @@ fn restricted_solve_expands_named_successor_order() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.0s in the parallel gate"]
-fn restricted_solve_certifies_unchanged_prefix_after_indexed_store() {
+fn deduce_certifies_unchanged_prefix_after_indexed_store() {
     let c_source = r#"
         struct vector {
             int32 len;
@@ -12270,20 +12267,20 @@ fn restricted_solve_certifies_unchanged_prefix_after_indexed_store() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_44")]
-fn restricted_solve_expands_adjacent_order_to_ordinary_arithmetic() {
+fn deduce_expands_adjacent_order_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem two_at_most_implies_one_below(value: int32) {
             requires 2 <= value;
             ensures 1 < value by {
-                close() using {
-                    2 <= value;
-                }
+                deduce(
+                    2 <= value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the typed adjacent-order rule should verify through the pure Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -12304,7 +12301,7 @@ fn restricted_solve_expands_adjacent_order_to_ordinary_arithmetic() {
     );
     assert!(expanded.contains("2 <= value;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded theorem application should check");
 }
@@ -12450,7 +12447,7 @@ fn unsigned_remainder_dividend_bound_expands_to_known() {
     let source = "
 theorem unsigned_tail(n: uint64, d: uint64) {
     requires 0u64 < d;
-    ensures n % d <= n by { close() using { 0u64 < d; }; }
+    ensures n % d <= n by { deduce(0u64 < d); }
 }";
     let label = "unsigned_tail.ensures_0";
     let expanded = expand_c_claim_source_by_label(source, &[], label)
@@ -12459,7 +12456,7 @@ theorem unsigned_tail(n: uint64, d: uint64) {
     assert!(!expanded.contains("normalize()"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
 
-    let omitted = source.replace("using { 0u64 < d; }", "using {}");
+    let omitted = source.replace("deduce(0u64 < d)", "deduce()");
     assert!(verify_click_theorems(&omitted).is_err());
     let wrong_divisor = "theorem wrong_divisor(n: uint32, d: uint32, other: uint32) {
         requires other != 0u32;
@@ -12520,7 +12517,7 @@ fn signed_remainder_sign_expands_with_selected_domain() {
 theorem remainder_sign(n: int32, d: int32) {
     requires 0 <= n;
     requires d != 0;
-    ensures 0 <= n % d by { close() using { 0 <= n; d != 0; }; }
+    ensures 0 <= n % d by { deduce(0 <= n, d != 0); }
 }";
     let label = "remainder_sign.ensures_0";
     let expanded = expand_c_claim_source_by_label(source, &[], label)
@@ -12528,7 +12525,7 @@ theorem remainder_sign(n: int32, d: int32) {
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
-    let omitted = source.replace("using { 0 <= n; d != 0; }", "using { 0 <= n; }");
+    let omitted = source.replace("deduce(0 <= n, d != 0)", "deduce(0 <= n)");
     assert!(verify_click_theorems(&omitted).is_err());
 }
 
@@ -12548,7 +12545,7 @@ theorem exact_integer_sign(n: Integer, d: Integer) {
     requires d <= 0;
     requires d != 0;
     ensures truncating_quotient(n, d) >= 0 by {
-        close() using { n <= 0; d <= 0; d != 0; };
+        deduce(n <= 0, d <= 0, d != 0);
     }
     ensures truncating_remainder(n, d) <= 0 by close();
 }";
@@ -12556,13 +12553,10 @@ theorem exact_integer_sign(n: Integer, d: Integer) {
     let label = "exact_integer_sign.ensures_0";
     let expanded = expand_c_claim_source_by_label(source, &[], label)
         .unwrap_or_else(|error| panic!("{}", error.report()));
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded)).unwrap();
-    let omitted = source.replace(
-        "using { n <= 0; d <= 0; d != 0; }",
-        "using { n <= 0; d <= 0; }",
-    );
+    let omitted = source.replace("deduce(n <= 0, d <= 0, d != 0)", "deduce(n <= 0, d <= 0)");
     let error = verify_click_theorems(&omitted).unwrap_err().report();
     assert!(error.contains("from only its listed premises"), "{error}");
     let maybe_overflow = source.replace("requires n != -2147483648 or d != -1;", "");
@@ -12937,20 +12931,20 @@ fn outcome_solve_closes_its_recorded_order_path_by_arithmetic() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_46")]
-fn restricted_solve_expands_constant_order_weakening_to_ordinary_arithmetic() {
+fn deduce_expands_constant_order_weakening_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem three_at_least_implies_nonnegative(value: int32) {
             requires 3 <= value;
             ensures 0 <= value by {
-                close() using {
-                    3 <= value;
-                }
+                deduce(
+                    3 <= value
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the constant lower-bound weakening should verify");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -12971,27 +12965,27 @@ fn restricted_solve_expands_constant_order_weakening_to_ordinary_arithmetic() {
     );
     assert!(expanded.contains("3 <= value;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded theorem application should check");
 }
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_46")]
-fn restricted_solve_expands_constant_strict_upper_bound_to_ordinary_arithmetic() {
+fn deduce_expands_constant_strict_upper_bound_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem three_at_most_implies_below_five(value: int32) {
             requires value <= 3;
             ensures value < 5 by {
-                close() using {
-                    value <= 3;
-                }
+                deduce(
+                    value <= 3
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the constant strict upper-bound weakening should verify");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("constant strict upper-bound solve should expand");
@@ -13001,52 +12995,52 @@ fn restricted_solve_expands_constant_strict_upper_bound_to_ordinary_arithmetic()
     );
     assert!(expanded.contains("value <= 3;"), "{expanded}");
     assert!(!expanded.contains("solve("), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded strict upper-bound proof should check");
 }
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn restricted_solve_retains_increment_under_a_larger_constant() {
+fn deduce_retains_increment_under_a_larger_constant() {
     let click_source = r#"
         theorem increment_three_at_most_is_five_at_most(value: int32) {
             requires value <= 3;
             ensures to_integer(value + 1) <= 5 by {
-                close() using {
-                    value <= 3;
-                }
+                deduce(
+                    value <= 3
+                );
             }
         }
     "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("increment constant-bound solve should expand");
     assert!(expanded.contains("value <= 3;"), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded increment constant-bound proof should check");
 }
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn restricted_solve_retains_symbolic_add_definedness_theorem() {
+fn deduce_retains_symbolic_add_definedness_theorem() {
     let click_source = r#"
         theorem symbolic_add_is_defined(value: int32, amount: int32) {
             requires amount >= 0;
             requires to_integer(2147483647 - amount) >= to_integer(value);
             ensures defined(value + amount) by {
-                close() using {
-                    amount >= 0;
-                    to_integer(2147483647 - amount) >= to_integer(value);
-                }
+                deduce(
+                    amount >= 0,
+                    to_integer(2147483647 - amount) >= to_integer(value)
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the symbolic-add definedness rule should verify through Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("symbolic-add definedness solve should expand");
@@ -13057,35 +13051,35 @@ fn restricted_solve_retains_symbolic_add_definedness_theorem() {
         "{expanded}"
     );
     assert!(!expanded.contains("have "), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     without_implicit_solve(|| verify_click_theorems(&expanded))
         .expect("the bare application should reuse the known evaluation evidence");
 }
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_47")]
-fn restricted_solve_retains_symbolic_subtract_definedness_by_integer_bounds() {
+fn deduce_retains_symbolic_subtract_definedness_by_integer_bounds() {
     let click_source = r#"
         theorem symbolic_subtract_is_defined(value: int32, amount: int32) {
             requires amount >= 0;
             requires value >= amount;
             ensures defined(value - amount) by {
-                close() using {
-                    amount >= 0;
-                    value >= amount;
-                }
+                deduce(
+                    amount >= 0,
+                    value >= amount
+                );
             }
         }
     "#;
     let verified = verify_click_theorems(click_source);
     verified.expect("the symbolic-subtract definedness rule should verify through Proof");
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let position = expansion::position_at_offset(click_source, offset);
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("symbolic-subtract definedness solve should expand");
     assert!(expanded.contains("amount >= 0;"), "{expanded}");
     assert!(expanded.contains("value >= amount;"), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     verify_click_theorems(&expanded)
         .expect("expanded symbolic-subtract definedness proof should check");
 }
@@ -13093,14 +13087,14 @@ fn restricted_solve_retains_symbolic_subtract_definedness_by_integer_bounds() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
-fn restricted_solve_retains_one_plus_operand_specific_certificates() {
+fn deduce_retains_one_plus_operand_specific_certificates() {
     let cases = [
         (
             r#"
                 theorem one_plus_is_defined(value: int32) {
                     requires 2147483647 > value;
                     ensures defined(1 + value) by {
-                        close() using { 2147483647 > value; }
+                        deduce(2147483647 > value);
                     }
                 }
             "#,
@@ -13111,7 +13105,7 @@ fn restricted_solve_retains_one_plus_operand_specific_certificates() {
                 theorem one_plus_increases(value: int32) {
                     requires 2147483647 > value;
                     ensures to_integer(value) < to_integer(1 + value) by {
-                        close() using { 2147483647 > value; }
+                        deduce(2147483647 > value);
                     }
                 }
             "#,
@@ -13121,7 +13115,7 @@ fn restricted_solve_retains_one_plus_operand_specific_certificates() {
     for (click_source, application) in cases {
         let verified = verify_click_theorems(click_source);
         verified.expect("the operand-order-specific one-plus rule should verify through Proof");
-        let offset = click_source.find("close() using").unwrap();
+        let offset = click_source.find("deduce").unwrap();
         let position = expansion::position_at_offset(click_source, offset);
         let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
             .expect("one-plus solve should expand");
@@ -13130,7 +13124,7 @@ fn restricted_solve_retains_one_plus_operand_specific_certificates() {
         }
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(expanded.contains("2147483647 > value;"), "{expanded}");
-        assert!(!expanded.contains("close() using"), "{expanded}");
+        assert!(!expanded.contains("deduce"), "{expanded}");
         without_implicit_solve(|| verify_click_theorems(&expanded))
             .expect("expanded one-plus proof should check");
     }
@@ -13138,7 +13132,7 @@ fn restricted_solve_retains_one_plus_operand_specific_certificates() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_47")]
-fn restricted_solve_composes_equalities_with_adjacent_order() {
+fn deduce_composes_equalities_with_adjacent_order() {
     let click_source = r#"
         theorem aliased_positive_bound(
             position: int32,
@@ -13149,15 +13143,15 @@ fn restricted_solve_composes_equalities_with_adjacent_order() {
             requires bound == length;
             requires position == 0;
             ensures position < bound by {
-                close() using {
-                    1 <= length;
-                    bound == length;
-                    position == 0;
-                }
+                deduce(
+                    1 <= length,
+                    bound == length,
+                    position == 0
+                );
             }
         }
     "#;
-    let offset = click_source.find("close() using").unwrap();
+    let offset = click_source.find("deduce").unwrap();
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -13177,7 +13171,7 @@ fn restricted_solve_composes_equalities_with_adjacent_order() {
     for cited in ["bound == length;", "position == 0;", "1 <= length;"] {
         assert!(expanded.contains(cited), "{cited}\n{expanded}");
     }
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("composed explicit certificate should check");
 }
@@ -13185,7 +13179,7 @@ fn restricted_solve_composes_equalities_with_adjacent_order() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn restricted_solve_inside_have_expands_to_graph_known() {
+fn deduce_inside_have_expands_to_graph_known() {
     let c_source = r#"
             int32 identity(int32 x, int32 y, int32 z) {
                 return x;
@@ -13200,10 +13194,10 @@ fn restricted_solve_inside_have_expands_to_graph_known() {
                 ensures result == x;
             } by {
                 have x == z by {
-                    close() using {
-                        x == y;
-                        y == z;
-                    }
+                    deduce(
+                        x == y,
+                        y == z
+                    );
                 }
                 step_until(function.exit);
                 close();
@@ -13211,7 +13205,7 @@ fn restricted_solve_inside_have_expands_to_graph_known() {
         "#;
     let offset = click_source
         .find("have x == z")
-        .expect("proof should contain restricted solve have");
+        .expect("proof should contain deduce have");
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -13228,12 +13222,12 @@ fn restricted_solve_inside_have_expands_to_graph_known() {
         .expect("restricted have should verify");
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
-            .expect("restricted solve have should expand");
+            .expect("deduce have should expand");
     let expanded_have = &expanded[expanded.find("have x == z").unwrap()
         ..expanded.find("step_until(function.exit);").unwrap()];
     assert!(expanded_have.contains("close();"), "{expanded_have}");
     assert!(!expanded_have.contains("normalize("), "{expanded_have}");
-    assert!(!expanded_have.contains("close() using"), "{expanded_have}");
+    assert!(!expanded_have.contains("deduce"), "{expanded_have}");
     assert!(!expanded_have.contains("derive using"), "{expanded_have}");
     verify_c_sources(&expanded, &[("identity.c", c_source)])
         .expect("explicit equality have certificate should check");
@@ -13247,7 +13241,7 @@ fn restricted_solve_inside_have_expands_to_graph_known() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.0s in the parallel gate"]
-fn restricted_solve_expands_computed_subrange_to_ordinary_steps() {
+fn deduce_expands_computed_subrange_to_ordinary_steps() {
     let c_source = r#"
         int32 read_at(int32 data[], int32 index, int32 length) {
             return data[index];
@@ -13263,11 +13257,11 @@ fn restricted_solve_expands_computed_subrange_to_ordinary_steps() {
             ensures result == old(data[index]);
         } by {
             have viewable(data[index..index + 1]) by {
-                close() using {
-                    viewable(data[0..length]);
-                    0 <= index;
-                    index < length;
-                }
+                deduce(
+                    viewable(data[0..length]),
+                    0 <= index,
+                    index < length
+                );
             }
             step_until(function.exit);
             close();
@@ -13295,7 +13289,7 @@ fn restricted_solve_expands_computed_subrange_to_ordinary_steps() {
     assert_eq!(flat_units, 1, "the grouped proof should retain one Proof");
 
     let expanded = expand_c_tactic_source_at(click_source, &sources, line, column)
-        .expect("restricted solve viewability proof should expand");
+        .expect("deduce viewability proof should expand");
     let expanded_have_start = expanded.find("have viewable(").unwrap();
     let expanded_have_end = expanded[expanded_have_start..]
         .find("step_until(function.exit);")
@@ -13308,7 +13302,7 @@ fn restricted_solve_expands_computed_subrange_to_ordinary_steps() {
         expanded_have.contains("int32_add_to_integer"),
         "{expanded_have}"
     );
-    assert!(!expanded_have.contains("close() using"), "{expanded_have}");
+    assert!(!expanded_have.contains("deduce"), "{expanded_have}");
     assert!(!expanded_have.contains("derive using"), "{expanded_have}");
     verify_c_sources(&expanded, &sources).expect("ordinary view restriction should check");
     let fully_expanded = expand_function_proof_source(click_source, &sources, "read_at").unwrap();
@@ -13327,7 +13321,7 @@ fn restricted_solve_expands_computed_subrange_to_ordinary_steps() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
-fn restricted_solve_rewrites_pointer_aliases_inside_memory_loads() {
+fn deduce_rewrites_pointer_aliases_inside_memory_loads() {
     let c_source = r#"
         int32 alias_value(
             int32 original[],
@@ -13363,11 +13357,11 @@ fn restricted_solve_rewrites_pointer_aliases_inside_memory_loads() {
             unfold(valued_array(original, length, value));
             step();
             have alias[index] == value by {
-                close() using {
-                    original[0] == value;
-                    alias == original;
-                    index == 0;
-                }
+                deduce(
+                    original[0] == value,
+                    alias == original,
+                    index == 0
+                );
             }
             fold(valued_array(original, length, value));
             close();
@@ -13406,15 +13400,15 @@ fn restricted_solve_rewrites_pointer_aliases_inside_memory_loads() {
     assert!(!expanded_have.contains("solve("), "{expanded_have}");
     assert!(!expanded_have.contains("normalize("), "{expanded_have}");
     verify_c_sources(&expanded, &sources).unwrap();
-    let (before_using, after_using) = click_source.split_once("close() using").unwrap();
+    let (before_call, arguments_and_rest) = click_source.split_once("deduce").unwrap();
     for (premise, clause) in [
-        ("original[0] == value;", "fact data[0] == value;"),
-        ("alias == original;", "requires alias == original;"),
-        ("index == 0;", "requires index == 0;"),
+        ("original[0] == value,", "fact data[0] == value;"),
+        ("alias == original,", "requires alias == original;"),
+        ("index == 0", "requires index == 0;"),
     ] {
-        let omitted = after_using.replacen(premise, "", 1);
-        assert_ne!(omitted, after_using);
-        let restricted = format!("{before_using}close() using{omitted}");
+        let omitted = arguments_and_rest.replacen(premise, "", 1);
+        assert_ne!(omitted, arguments_and_rest);
+        let restricted = format!("{before_call}deduce{omitted}");
         assert!(
             verify_c_sources(&restricted, &sources).is_err(),
             "{premise}"
@@ -13428,7 +13422,7 @@ fn restricted_solve_rewrites_pointer_aliases_inside_memory_loads() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn post_execution_restricted_solve_expands_without_derive() {
+fn post_execution_deduce_expands_without_derive() {
     let c_source = r#"
         int32 identity(int32 x, int32 y, int32 z) {
             return x;
@@ -13445,10 +13439,10 @@ fn post_execution_restricted_solve_expands_without_derive() {
         } by {
             step_until(function.exit);
             have to_integer(x + 1) == to_integer(z) by {
-                close() using {
-                    to_integer(x + 1) == to_integer(y);
-                    y == z;
-                }
+                deduce(
+                    to_integer(x + 1) == to_integer(y),
+                    y == z
+                );
             }
             close();
         }
@@ -13468,7 +13462,7 @@ fn post_execution_restricted_solve_expands_without_derive() {
             .unwrap_or(0)
         + 1;
     let sources = [("identity.c", c_source)];
-    verify_c_sources(click_source, &sources).expect("restricted solve should verify");
+    verify_c_sources(click_source, &sources).expect("deduce should verify");
     let expanded = expand_c_tactic_source_at(click_source, &sources, line, column).unwrap();
     let selected = &expanded[offset..expanded.rfind("close();").unwrap()];
     assert!(selected.contains("close();"), "{selected}");
@@ -13554,7 +13548,7 @@ fn fixed_state_have_bare_apply_retains_and_checks_its_exact_premise() {
             theorem equality_symmetric(first: int32, second: int32) {
                 requires first == second;
                 ensures second == first by {
-                    close() using { first == second; }
+                    deduce(first == second);
                 }
             }
 
@@ -13622,7 +13616,7 @@ fn fixed_state_have_mixed_linear_smart_script_continues_on_checked_successors() 
             theorem equality_symmetric(first: int32, second: int32) {
                 requires first == second;
                 ensures second == first by {
-                    close() using { first == second; }
+                    deduce(first == second);
                 }
             }
 
@@ -18881,10 +18875,10 @@ fn source_expander_extracts_unfolded_conjuncts_inside_have() {
             } by {
                 have x == z by {
                     unfold(equality_chain(x, y, z));
-                    close() using {
-                        x == y;
-                        y == z;
-                    }
+                    deduce(
+                        x == y,
+                        y == z
+                    );
                 }
                 step_until(function.exit);
                 close();
@@ -18905,10 +18899,10 @@ fn source_expander_extracts_unfolded_conjuncts_inside_have() {
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
-            .expect("restricted solve should extract its unfolded conjunct premises");
+            .expect("deduce should extract its unfolded conjunct premises");
     assert!(expanded.contains("have x == y by"), "{expanded}");
     assert!(expanded.contains("have y == z by"), "{expanded}");
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_c_sources(&expanded, &[("identity.c", c_source)])
         .expect("expanded fixed-state proof conjunction extraction should check");
@@ -20413,17 +20407,17 @@ fn loop_entry_logical_read_expands_without_hidden_introductions() {
                                         }, k);
                                         close();
                                     }
-                                    have at(iteration, i) != k by { close() using { k < at(iteration, i); }; }
+                                    have at(iteration, i) != k by { deduce(k < at(iteration, i)); }
                                     have at(iteration, separate(memory(p[i]), memory(p[k]))) by {
                                         apply(separation::separate_elements(p, at(iteration, i), k));
                                     }
                                     have separate(loop(0).statement(0).footprint, memory(p[k])) by {
-                                        close() using { at(iteration, separate(memory(p[i]), memory(p[k]))); };
+                                        deduce(at(iteration, separate(memory(p[i]), memory(p[k]))));
                                     }
                                     have at(loop(0).statement(0).exit, p[k]) == at(iteration, p[k]) by {
                                         preserve(memory(p[k]), loop(0).statement(0));
                                     }
-                                    have separate(loop(0).statement(1).footprint, memory(p[k])) by { close() using {}; }
+                                    have separate(loop(0).statement(1).footprint, memory(p[k])) by { deduce(); }
                                     have p[k] == at(loop(0).statement(1).entry, p[k]) by {
                                         preserve(memory(p[k]), loop(0).statement(1));
                                     }
@@ -20883,10 +20877,10 @@ struct node* unpack(struct node* node) {
     step_until(function.exit);
     fold(packed(node));
     close();
-    close() using {
-        aligned(result, 8);
-        node->word == address(result) + (node->word & 1);
-    };
+    deduce(
+        aligned(result, 8),
+        node->word == address(result) + (node->word & 1)
+    );
 }
 "#;
 
@@ -20899,7 +20893,7 @@ fn expansion_names_a_resource_witness_through_the_checked_return_pointer() {
         .expect("the witness fold/unfold proof should verify");
 
     let closer = WITNESS_RESOURCE_CLICK
-        .rfind("close() using {")
+        .rfind("deduce(")
         .expect("proof should contain the closer");
     let position = expansion::position_at_offset(WITNESS_RESOURCE_CLICK, closer);
     let expanded = expand_c_tactic_source_at(
@@ -21194,7 +21188,7 @@ fn loop_initialization_duplicate_clauses_keep_distinct_bodies() {
         .replace("invariant i <= n;", "invariant i >= 0;")
         .replace(
             "            close();",
-            r#"            have i >= 0 by { close() using { n >= 0; } }
+            r#"            have i >= 0 by { deduce(n >= 0); }
             have i >= 0 by { close(); }"#,
         );
     let sources = [("spin.c", LOOP_INITIALIZE_PHASE_C)];
@@ -21231,7 +21225,7 @@ fn loop_initialization_duplicate_clauses_keep_distinct_bodies() {
         .next()
         .unwrap();
     assert_eq!(initialize.matches("have i >= 0").count(), 2, "{expanded}");
-    assert!(!initialize.contains("close() using"), "{expanded}");
+    assert!(!initialize.contains("deduce"), "{expanded}");
     let expanded_again = expand_function_proof_source(&expanded, &sources, "spin")
         .expect("explicit entry proof should remain checkable on a second expansion");
     assert_eq!(expanded_again, expanded);
@@ -21855,9 +21849,9 @@ fn c_pointer_equality_expands_and_rechecks() {
     }
     let reversed = source.replace("ensures a == c;", "ensures c == a;");
     verify_c_sources(&reversed, &c_sources).expect("symmetric transitivity should verify");
-    let derived = source.replacen("close();", "close() using { a == c; };", 1);
+    let derived = source.replacen("close();", "deduce(a == c);", 1);
     verify_c_sources(&derived, &c_sources).expect("a cited pointer congruence is known");
-    let unavailable = source.replacen("close();", "close() using { a != c; };", 1);
+    let unavailable = source.replacen("close();", "deduce(a != c);", 1);
     assert!(verify_c_sources(&unavailable, &c_sources).is_err());
     let false_goal = source.replace("ensures a == c;", "ensures a != c;");
     assert!(verify_c_sources(&false_goal, &c_sources).is_err());
@@ -21987,10 +21981,10 @@ fn int32_equality_expands_and_rechecks() {
         )
         .is_err()
     );
-    let derived = source.replacen("close();", "close() using { a == c; };", 1);
+    let derived = source.replacen("close();", "deduce(a == c);", 1);
     assert_ne!(derived, source);
     verify_c_sources(&derived, &c_sources).expect("a cited int32 congruence is known");
-    let unavailable = source.replacen("close();", "close() using { a != c; };", 1);
+    let unavailable = source.replacen("close();", "deduce(a != c);", 1);
     assert!(verify_c_sources(&unavailable, &c_sources).is_err());
     let (_, choose) = source.split_once("theorem choose").unwrap();
     let choose = format!("theorem choose{choose}");
@@ -22007,12 +22001,12 @@ fn int32_equality_expands_and_rechecks() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn restricted_solve_does_not_borrow_the_ambient_equality_graph() {
+fn deduce_does_not_borrow_the_ambient_equality_graph() {
     let source = r#"
         theorem restricted(a: int32, b: int32, c: int32) {
             requires a == b;
             requires b == c;
-            ensures a == c by { close() using { a == b; } }
+            ensures a == c by { deduce(a == b); }
         }
     "#;
     for source in [source.to_string(), source.replace("int32", "int32*")] {
@@ -22023,9 +22017,9 @@ fn restricted_solve_does_not_borrow_the_ambient_equality_graph() {
                 "{omitted}\n{}",
                 expand_c_claim_source_by_label(&omitted, &[], "restricted.ensures_0").unwrap()
             );
-            let selected = omitted.replace("using { a == b; }", "using { a == b; b == c; }");
+            let selected = omitted.replace("deduce(a == b)", "deduce(a == b, b == c)");
             verify_c_sources(&selected, &[]).expect("the selected graph establishes transitivity");
-            let ambient = omitted.replace("close() using { a == b; }", "close();");
+            let ambient = omitted.replace("deduce(a == b)", "close()");
             verify_c_sources(&ambient, &[]).expect("ordinary closure may use the ambient graph");
         }
     }
@@ -22063,7 +22057,7 @@ fn scaled_int32_expands_and_rechecks() {
     let false_goal = source.replace("ensures p + i == p + k;", "ensures p + i != p + k;");
     assert_ne!(false_goal, source);
     assert!(verify_c_sources(&false_goal, &c_sources).is_err());
-    let restricted = source.replacen("close()", "close() using { i == j; }", 1);
+    let restricted = source.replacen("close()", "deduce(i == j)", 1);
     assert_ne!(restricted, source);
     assert!(verify_c_sources(&restricted, &c_sources).is_err());
 }
@@ -22101,11 +22095,7 @@ fn int32_addition_expands_and_rechecks_without_proving_definedness() {
     );
     assert_ne!(false_goal, source);
     assert!(verify_c_sources(&false_goal, &c_sources).is_err());
-    let restricted = source.replacen(
-        "close()",
-        "close() using { defined(a + c); defined(b + c); }",
-        1,
-    );
+    let restricted = source.replacen("close()", "deduce(defined(a + c), defined(b + c))", 1);
     assert_ne!(restricted, source);
     assert!(verify_c_sources(&restricted, &c_sources).is_err());
     let overflow = r#"
@@ -22151,11 +22141,7 @@ fn int32_loads_expands_and_rechecks() {
     let false_goal = source.replace("ensures p[i] == p[j];", "ensures p[i] != p[j];");
     assert_ne!(false_goal, source);
     assert!(verify_c_sources(&false_goal, &c_sources).is_err());
-    let restricted = source.replacen(
-        "close()",
-        "close() using { 0 <= i; i < n; 0 <= j; j < n; }",
-        1,
-    );
+    let restricted = source.replacen("close()", "deduce(0 <= i, i < n, 0 <= j, j < n)", 1);
     assert_ne!(restricted, source);
     assert!(verify_c_sources(&restricted, &c_sources).is_err());
     let store_c = [("store.c", "void store(int32 p[]) { p[0] = 9; }")];
@@ -22224,7 +22210,7 @@ fn transported_int32_load_congruence_expands_and_rechecks() {
     assert!(verify_c_sources(&overlap, &c_sources).is_err());
     let missing_separation = source
         .replace("requires i != k;", "")
-        .replace("using { i != k; }", "using { }");
+        .replace("deduce(i != k)", "deduce()");
     assert_ne!(missing_separation, source);
     assert!(verify_c_sources(&missing_separation, &c_sources).is_err());
     let bridge_start = source
@@ -22919,11 +22905,11 @@ uint32 identity(uint32 a, uint32 b) {
 } by {
     have to_integer(a) * to_integer(b) == 0 by {
         rewrite(to_integer(b), 0);
-        close() using {};
+        deduce();
     }
     step_until(function.exit);
     rewrite(to_integer(b), 0);
-    close() using {};
+    deduce();
 }
 "#;
     let inputs = [("identity.c", c_source)];
@@ -23049,11 +23035,11 @@ fn check_symbolic_upper_expansion(name: &str, premise: &str, extra: &[&str]) {
     let listed = std::iter::once(premise)
         .chain(bounds)
         .collect::<Vec<_>>()
-        .join("; ");
+        .join(", ");
     let source = format!(
         "theorem {name}(a: int32, b: int32) {{
         {requirements}
-        ensures a <= 999 by {{ close() using {{ {listed}; }} }}
+        ensures a <= 999 by {{ deduce({listed}); }}
     }}"
     );
     // Expansion verifies this source's sole theorem and claim.
@@ -23689,7 +23675,7 @@ theorem empty_difference(end: int32, x: int32, y: int32) {
  ensures marks(end, x) - marks(end, y) == 0 by {
   unfold(marks(end, x));
   unfold(marks(end, y));
-  close() using { }
+  deduce();
  }
 }
 theorem empty_product(end: int32, x: int32, y: int32, z: int32) {
@@ -23698,7 +23684,7 @@ theorem empty_product(end: int32, x: int32, y: int32, z: int32) {
   unfold(marks(end, x));
   unfold(marks(end, y));
   unfold(marks(end, z));
-  close() using { }
+  deduce();
  }
 }
 "#
@@ -23739,11 +23725,11 @@ theorem empty_order(end: int32) {
  requires end <= 0;
  ensures 0 <= marks(end) by {
   unfold(marks(end));
-  close() using { marks(end) == 0; }
+  deduce(marks(end) == 0);
  }
  ensures marks(end) <= 0 by {
   unfold(marks(end));
-  close() using { }
+  deduce();
  }
 }
 "#
@@ -24366,14 +24352,14 @@ int32 caller(int32 a, int32 b) {
             requires is_positive(a) == 1 or is_positive(b) == 1 by {
                 have is_positive(a) == 1 by {
                     unfold(is_positive(a));
-                    close() using { a > 0; };
+                    deduce(a > 0);
                 }
                 close();
             }
             requires is_positive(b) == 1 or is_positive(a) == 1 by {
                 have is_positive(a) == 1 by {
                     unfold(is_positive(a));
-                    close() using { a > 0; };
+                    deduce(a > 0);
                 }
                 close();
             }
@@ -25366,18 +25352,18 @@ fn arithmetic_in_each_both_arm_is_selected_at_its_location() {
  ensures 0 <= a and 0 <= b by {
   all {
       0 <= a => {
-       close() using { 0 <= a; };
+       deduce(0 <= a);
       }
       0 <= b => {
-       close() using { 0 <= b; };
+       deduce(0 <= b);
       }
   }
  }
 }
 ";
     verify_click_theorems(source).unwrap();
-    for premise in ["0 <= a;", "0 <= b;"] {
-        let written = format!("close() using {{ {premise} }}");
+    for premise in ["0 <= a", "0 <= b"] {
+        let written = format!("deduce({premise})");
         let at = expansion::position_at_offset(source, source.find(&written).unwrap());
         let expanded = expand_c_tactic_source_at(source, &[], at.line, at.column)
             .unwrap_or_else(|error| panic!("{premise}: {}", error.message()));
@@ -26900,7 +26886,7 @@ fn field_viewability_expands_with_containment() {
             step();
         }
     "#;
-    for tactic in ["close();", "close() using { viewable(p[0..1]); };"] {
+    for tactic in ["close();", "deduce(viewable(p[0..1]));"] {
         let source = source.replace("CLOSE_VIEW", tactic);
         let expanded = expand_c_claim_source_by_label(&source, &sources, "f.contract").unwrap();
         assert!(
@@ -27365,50 +27351,50 @@ test_batches! {
     ],
     expansion_batch_34: [
         smart_tactic_selection_by_line_is_unique_or_lists_candidates,
-        post_execution_restricted_solve_retains_selected_premises_and_expansion,
-        post_execution_restricted_solve_checks_each_return_path,
+        post_execution_deduce_retains_selected_premises_and_expansion,
+        post_execution_deduce_checks_each_return_path,
     ],
     expansion_batch_35: [
-        post_execution_restricted_solve_continues_an_introduced_claim,
-        post_execution_restricted_solve_checks_grouped_ownership_and_value_claims,
-        restricted_solve_expands_to_graph_known,
+        post_execution_deduce_continues_an_introduced_claim,
+        post_execution_deduce_checks_grouped_ownership_and_value_claims,
+        deduce_expands_to_graph_known,
         uint64_bit_test_inequality_expands_to_rewrite_and_known,
     ],
     expansion_batch_36: [
         uint64_bit_test_inequality_rejects_missing_false_and_malformed_evidence,
         pure_rewrite_retains_a_structural_surface_successor_for_solve,
-        restricted_solve_after_unfold_expands_explicit_conjunction_extraction,
-        restricted_solve_expands_strict_order_to_nonstrict_arithmetic,
+        deduce_after_unfold_expands_explicit_conjunction_extraction,
+        deduce_expands_strict_order_to_nonstrict_arithmetic,
     ],
     expansion_batch_37: [
-        restricted_solve_expands_negated_strict_order_to_greater_equal,
+        deduce_expands_negated_strict_order_to_greater_equal,
         post_execution_solve_expands_increment_definedness,
     ],
     expansion_batch_38: [
         post_execution_solve_expands_order_equality_closure,
-        restricted_solve_expands_nonstrict_unequal_order,
+        deduce_expands_nonstrict_unequal_order,
     ],
     expansion_batch_39: [
         post_execution_solve_expands_greater_equal_transitivity,
     ],
     expansion_batch_40: [
         post_execution_solve_composes_negated_successor_bound,
-        restricted_solve_composes_negated_successor_bound,
+        deduce_composes_negated_successor_bound,
     ],
     expansion_batch_41: [
         pure_solve_retains_one_selected_equality_rewrite_before_known,
         restricted_field_increment_definedness_expands_with_discrete_order,
-        restricted_solve_expands_positive_to_nonnegative_arithmetic_steps,
+        deduce_expands_positive_to_nonnegative_arithmetic_steps,
     ],
     expansion_batch_42: [
-        restricted_solve_expands_predecessor_upper_bound_to_ordinary_arithmetic,
+        deduce_expands_predecessor_upper_bound_to_ordinary_arithmetic,
     ],
     expansion_batch_43: [
-        restricted_solve_retains_equal_one_predecessor_zero_path,
+        deduce_retains_equal_one_predecessor_zero_path,
         solve_expands_increment_definedness_to_ordinary_arithmetic,
     ],
     expansion_batch_44: [
-        restricted_solve_expands_adjacent_order_to_ordinary_arithmetic,
+        deduce_expands_adjacent_order_to_ordinary_arithmetic,
     ],
     expansion_batch_45: [
         smart_solve_transcribes_a_three_edge_bitvector_equality_path,
@@ -27416,12 +27402,12 @@ test_batches! {
         outcome_solve_consumes_its_recorded_bitvector_equality_path,
     ],
     expansion_batch_46: [
-        restricted_solve_expands_constant_order_weakening_to_ordinary_arithmetic,
-        restricted_solve_expands_constant_strict_upper_bound_to_ordinary_arithmetic,
+        deduce_expands_constant_order_weakening_to_ordinary_arithmetic,
+        deduce_expands_constant_strict_upper_bound_to_ordinary_arithmetic,
     ],
     expansion_batch_47: [
-        restricted_solve_retains_symbolic_subtract_definedness_by_integer_bounds,
-        restricted_solve_composes_equalities_with_adjacent_order,
+        deduce_retains_symbolic_subtract_definedness_by_integer_bounds,
+        deduce_composes_equalities_with_adjacent_order,
     ],
     expansion_batch_49: [
         source_expander_lowers_smart_apply_inside_have,
@@ -27728,7 +27714,7 @@ fn pure_apply_obligations_expand_to_explicit_have_and_bare_application() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn solve_discovered_theorem_expands_to_a_bare_application() {
-    let (source, _) = mdtest_sources("mdtests/solve_using_discovers_one_theorem.md");
+    let (source, _) = mdtest_sources("mdtests/deduce_discovers_one_theorem.md");
     let claim = "use_bound.ensures_0";
     let expanded = expand_c_claim_source_by_label(&source, &[], claim).unwrap();
     assert!(
@@ -27739,7 +27725,7 @@ fn solve_discovered_theorem_expands_to_a_bare_application() {
         verify_click_theorems(&expanded).map_err(|error| error.report())
     })
     .unwrap();
-    let unlisted = source.replace("close() using { 0 <= value; };", "close() using {};");
+    let unlisted = source.replace("deduce(0 <= value);", "deduce();");
     assert_ne!(unlisted, source);
     assert!(verify_click_theorems(&unlisted).is_err());
 }
@@ -28256,10 +28242,7 @@ fn rewritten_concrete_range_fold_expands_and_replays() {
 #[ignore = "nightly: native view expansion, cold replay, and missing-bound controls"]
 fn native_byte_count_view_restrictions_expand_to_resource_laws() {
     for (element, proof) in [
-        (
-            "uint8",
-            "close() using { viewable(p[0u64..length]); hi <= length; }",
-        ),
+        ("uint8", "deduce(viewable(p[0u64..length]), hi <= length)"),
         ("uint32", "close()"),
     ] {
         let source = format!(

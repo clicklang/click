@@ -91,11 +91,11 @@ int32 init_pair(
     have separate(memory(*right), memory(*left)) by close();
     step_until(statement(2).entry);
     have separate(memory(*right), memory(left->data[0..left->len])) by {
-        close() using {
-            left->len == length;
-            left->data == data;
-            separate(memory(*right), memory(data[0..length]));
-        };
+        deduce(
+            left->len == length,
+            left->data == data,
+            separate(memory(*right), memory(data[0..length]))
+        );
     }
     have left->pos == 0;
     step();

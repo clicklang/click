@@ -277,7 +277,7 @@ fn is_pointer_equation(goal: &Proposition) -> bool {
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Ambient discovery selects bounded connected premises; replay keeps the
-    /// identical selected-source emitter used by restricted solve.
+    /// identical selected-source emitter used by deduce.
     pub(in crate::surface::proof) fn try_pointer_translation_closure(
         input: &Proof<'a>,
     ) -> Result<Option<Proof<'a>>, ClickError> {
@@ -562,8 +562,9 @@ mod tests {
                     .filter(|p| !p.is_empty())
                     .map(|p| format!("requires {p};"))
                     .collect::<String>();
+                let arguments = bounds.trim_end_matches(';').replace(';', ",");
                 let source = format!(
-                    "theorem translated(p: {ty}*,i:{index},j:{index}) {{ {requires} ensures (p+i)+j==p+(i+j) by {{close() using {{{bounds}}};}} }}"
+                    "theorem translated(p: {ty}*,i:{index},j:{index}) {{ {requires} ensures (p+i)+j==p+(i+j) by {{deduce({arguments});}} }}"
                 );
                 if std::panic::catch_unwind(|| replay(&source)).is_err() {
                     failures.push(source);
@@ -598,7 +599,8 @@ mod tests {
                 .filter(|p| !p.is_empty())
                 .map(|p| format!("requires {p};"))
                 .collect::<String>();
-            for tactic in [format!("close() using {{{bounds}}};"), "close();".into()] {
+            let arguments = bounds.trim_end_matches(';').replace(';', ",");
+            for tactic in [format!("deduce({arguments});"), "close();".into()] {
                 let source = format!(
                     "theorem translated({parameters}) {{ {requires} ensures {goal} by {{ {tactic} }} }}"
                 );
@@ -614,10 +616,10 @@ mod tests {
     #[ignore = "nightly: pointer translation missing-premise and overflow controls"]
     fn pointer_offsets_do_not_borrow_relations_or_allow_wrapping() {
         for source in [
-            "theorem bad(p:int32*,q:int32*) {requires p==q+3;ensures p+1==q+4 by {close() using {};}}",
-            "theorem bad(p:int32*,q:int32*) {requires p==q+3;ensures p+1==q+5 by {close() using {p==q+3;};}}",
-            "theorem bad(p:int32*,i:uint64) {requires i==18446744073709551615u64;ensures (p+i)+1u64==p+(i+1u64) by {close() using {i==18446744073709551615u64;};}}",
-            "theorem bad(p:int32*,q:int32*) {requires address(p)==address(q);ensures p+1==q+2 by {close() using {address(p)==address(q);};}}",
+            "theorem bad(p:int32*,q:int32*) {requires p==q+3;ensures p+1==q+4 by {deduce();}}",
+            "theorem bad(p:int32*,q:int32*) {requires p==q+3;ensures p+1==q+5 by {deduce(p==q+3);}}",
+            "theorem bad(p:int32*,i:uint64) {requires i==18446744073709551615u64;ensures (p+i)+1u64==p+(i+1u64) by {deduce(i==18446744073709551615u64);}}",
+            "theorem bad(p:int32*,q:int32*) {requires address(p)==address(q);ensures p+1==q+2 by {deduce(address(p)==address(q));}}",
         ] {
             crate::surface::parse(source).unwrap();
             assert!(verify_c_sources(source, &[]).is_err(), "{source}");

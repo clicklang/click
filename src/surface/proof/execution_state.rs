@@ -1942,7 +1942,7 @@ pub(super) enum PostExecutionTactic {
     /// `solve`'s search on each claim `solve` leaves open.
     ImplicitSolve,
     Solve,
-    SolveUsing(ProofSolveUsing),
+    Deduce(ProofDeduce),
 }
 
 /// One arm of a deferred control tactic. A terminal join nests the arms it
@@ -2409,7 +2409,7 @@ pub(super) fn post_execution_tactic_timing(
             },
         ),
         PostExecutionTactic::Solve => ("solve", "smart"),
-        PostExecutionTactic::SolveUsing(_) => ("close", "smart"),
+        PostExecutionTactic::Deduce(_) => ("deduce", "smart"),
         PostExecutionTactic::ImplicitSolve => ("implicit tail", "smart"),
         // `arithmetic()` searches for its certificate.
         PostExecutionTactic::Leaf(tactic @ ProofTactic::ArithmeticUsing(_)) => {

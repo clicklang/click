@@ -55,7 +55,7 @@ int32 fill3_array_loop(int32 p[3]) {
                                 apply(click::separation::separate_elements(p, at(before_store, i), k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(p[k])) by {
-                                close() using { at(before_store, separate(memory(p[i]), memory(p[k]))); };
+                                deduce(at(before_store, separate(memory(p[i]), memory(p[k]))));
                             }
                             have at(loop(0).statement(0).exit, p[k]) == at(before_store, p[k]) by {
                                 preserve(memory(p[k]), loop(0).statement(0));

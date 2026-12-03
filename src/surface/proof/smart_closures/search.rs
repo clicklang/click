@@ -5740,7 +5740,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         // A Special fact such as `aligned(p + i, 8)` is not generally a
         // solve-derivation: the kernel's pointer rule consumes a matching
         // alignment/relation fact directly. Use the selected pairs when
-        // `close() using` supplied them; otherwise recover only typed Special
+        // `deduce` supplied them; otherwise recover only typed Special
         // candidates from the recorded Surface map for generic `close()`.
         if let Some(surface_goal) = search_input.surface_goal()
             && let Some(goal) = search_input.goal()
@@ -6065,7 +6065,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     let Ok(scope) = search_input.driver().open_have(equality) else {
                         continue;
                     };
-                    if let Some(closed) = scope.driver().try_restricted_solve_closure(&spelled)
+                    if let Some(closed) = scope.driver().try_deduce(&spelled)
                         && let Ok(joined) = closed.join()
                         && let Ok(closed) = joined.driver().apply_step(ProofStep::Known)
                     {
@@ -6373,7 +6373,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         crate::kernel::search::record_discovery("try_goal_conditional_closure");
         // Select guards by exact indexed lookup from the written expression.
         // After ordinary arm rewrites, ambient solve can select the arithmetic
-        // bounds of the newly exposed operands. Restricted solve instead keeps
+        // bounds of the newly exposed operands. `deduce` keeps
         // its original explicit source list throughout the same rewrite prefix.
         if let Some(SyntaxProposition::Comparison { left, right, .. }) = search_input
             .surface_goal()
@@ -10782,7 +10782,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         search_input.facts().contains(fact)
                     })
                     .is_some_and(|lowered| {
-                        lowered == kernel || condition_polarity_equivalent(lowered, kernel)
+                        lowered == kernel
+                            || condition_polarity_equivalent(lowered, kernel)
+                            || crate::kernel::fact_stability::same_integer_equality_alpha(
+                                lowered, kernel,
+                            )
                     })
             {
                 // A terminal path can retain a fact spelled through an
@@ -10836,12 +10840,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // The spelling lowers to some other fact, so it has stopped
                 // denoting this one: citing it would hand the rechecked proof
                 // the fact it now names instead.
-                return (lowered == *kernel || condition_polarity_equivalent(&lowered, kernel))
-                    .then_some(());
+                return (lowered == *kernel
+                    || condition_polarity_equivalent(&lowered, kernel)
+                    || crate::kernel::fact_stability::same_integer_equality_alpha(
+                        &lowered, kernel,
+                    ))
+                .then_some(());
             }
             let lowered = lower(candidate)?;
             (lowered == *kernel
                 || condition_polarity_equivalent(&lowered, kernel)
+                || crate::kernel::fact_stability::same_integer_equality_alpha(
+                    &lowered, kernel,
+                )
                 // A compound fact can quote cached cell values through their
                 // explicit state reads. Match at the same read-over-write
                 // boundary the exact fact index already checks. Atomic source
@@ -11832,7 +11843,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .iter()
             .filter_map(|surface| {
                 let kernel = search_input
-                    .lower_cited_surface_proposition(surface, "`close() using` premise")
+                    .lower_cited_surface_proposition(surface, "`deduce` premise")
                     .ok()?;
                 search_input
                     .facts()
@@ -12121,7 +12132,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 ];
                 let spelled = spell_signed_goal(goal, &pairs)?;
                 let scope = joined.driver().open_have(spelled).ok()?;
-                let Some(body) = scope.driver().try_restricted_solve_closure(&listed) else {
+                let Some(body) = scope.driver().try_deduce(&listed) else {
                     continue;
                 };
                 let Ok(applied) = body.join() else {
@@ -13460,25 +13471,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         Ok(extracted.then_some(proof))
     }
 
-    /// Searches from exactly the Surface premises named by `close() using`.
+    /// Searches from exactly the Surface premises named by `deduce`.
     /// This query cannot add facts or close the goal: it returns only the
     /// descendant obtained by checking the typed atomic decision through the
     /// ordinary Proof transitions.
-    pub(in crate::surface::proof) fn try_restricted_solve_closure(
+    pub(in crate::surface::proof) fn try_deduce(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("try_restricted_solve_closure");
+        crate::kernel::search::record_discovery("try_deduce");
         if crate::surface::proof::implicit_solve_scope::checked_only() {
-            crate::instrumentation::replay_forbids_discovery("close() using");
+            crate::instrumentation::replay_forbids_discovery("deduce");
             return None;
         }
         if let Some(closed) =
-            crate::kernel::search::ProofSearch::try_restricted_solve_closure_before_arithmetic(
-                search_input,
-                surfaces,
-            )
+            crate::kernel::search::ProofSearch::try_deduce_before_arithmetic(search_input, surfaces)
         {
             return Some(closed);
         }
@@ -14005,11 +14013,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         right: base.clone(),
                     };
                     let scope = current.driver().open_have(equality.clone()).ok()?;
-                    current = scope
-                        .driver()
-                        .try_restricted_solve_closure(surfaces)?
-                        .join()
-                        .ok()?;
+                    current = scope.driver().try_deduce(surfaces)?.join().ok()?;
                     Some(equality)
                 } else {
                     None
@@ -14022,11 +14026,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         right: observe(right),
                     };
                     let scope = current.driver().open_have(bound.clone()).ok()?;
-                    current = scope
-                        .driver()
-                        .try_restricted_solve_closure(surfaces)?
-                        .join()
-                        .ok()?;
+                    current = scope.driver().try_deduce(surfaces)?.join().ok()?;
                     bounds.push(bound);
                 }
                 let mut scope = current.driver().open_have(containment.clone()).ok()?;
@@ -14069,12 +14069,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         None
     }
 
-    pub(in crate::surface::proof) fn try_restricted_solve_closure_before_arithmetic(
+    pub(in crate::surface::proof) fn try_deduce_before_arithmetic(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
     ) -> Option<Proof<'a>> {
         #[cfg(test)]
-        crate::kernel::search::record_discovery("try_restricted_solve_closure_before_arithmetic");
+        crate::kernel::search::record_discovery("try_deduce_before_arithmetic");
         if let Ok(Some(closed)) = Self::try_pointer_translation_using(search_input, surfaces) {
             return Some(closed);
         }
@@ -14114,11 +14114,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let split = (|| {
                 let (proof, split, ids) = search_input.split_focused_both().ok()?;
                 let marker = proof.conjunction_checkpoint(ids).ok()?;
-                let left = crate::kernel::search::ProofSearch::try_restricted_solve_closure(
+                let left = crate::kernel::search::ProofSearch::try_deduce(
                     &(proof.focus_branch(ids[0]).ok()?),
                     surfaces,
                 )?;
-                let right = crate::kernel::search::ProofSearch::try_restricted_solve_closure(
+                let right = crate::kernel::search::ProofSearch::try_deduce(
                     &(left.focus_branch(ids[1]).ok()?),
                     surfaces,
                 )?;
@@ -14137,11 +14137,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let mut proof = search_input.clone();
             for conjunct in [left, right] {
                 let scope = proof.driver().open_have(conjunct.as_ref().clone()).ok()?;
-                proof = (scope)
-                    .driver()
-                    .try_restricted_solve_closure(surfaces)?
-                    .join()
-                    .ok()?;
+                proof = (scope).driver().try_deduce(surfaces)?.join().ok()?;
             }
             return proof
                 .driver()
@@ -14159,7 +14155,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut proof = search_input.clone();
         for surface in surfaces {
             let kernel = proof
-                .lower_surface_proposition(surface, "restricted solve premise")
+                .lower_surface_proposition(surface, "deduce premise")
                 .ok()?;
             proof = proof.materialize_selected_resource_separation(&kernel)?;
             if !proof.facts().contains_top_level(&kernel)
@@ -14187,7 +14183,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .iter()
             .map(|surface| {
                 let kernel = proof
-                    .lower_surface_proposition(surface, "restricted solve premise")
+                    .lower_surface_proposition(surface, "deduce premise")
                     .ok()?;
                 // A listed premise that lowers to a context-free truth needs
                 // no ambient fact authority. Retaining it lets the restricted
@@ -14658,7 +14654,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .iter()
                 .map(|(_, p)| p.clone())
                 .collect::<Vec<_>>();
-            let closed = scope.driver().try_restricted_solve_closure(&selected)?;
+            let closed = scope.driver().try_deduce(&selected)?;
             return closed
                 .join()
                 .ok()?
@@ -14984,7 +14980,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Some(surface_goal) = base.surface_goal() else {
                 let spelled = spell_signed_goal(goal, &pairs)?;
                 let scope = base.driver().open_have(spelled).ok()?;
-                let closed = scope.driver().try_restricted_solve_closure(listed)?;
+                let closed = scope.driver().try_deduce(listed)?;
                 return closed
                     .join()
                     .ok()?

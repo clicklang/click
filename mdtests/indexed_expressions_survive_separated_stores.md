@@ -62,11 +62,11 @@ void keep_positive_flag(int32 p[], int32 i, int32 j, int32 n) {
 } by {
     have contains(memory(p[i..i + 1]), memory((p + i)[0..1])) by {
         have 0 <= to_integer(i) by { close(); }
-        have i <= ((i + 1) as int32) by { close() using { 0 <= i; i < n; }; }
+        have i <= ((i + 1) as int32) by { deduce(0 <= i, i < n); }
         have contains(memory(p[i..i + 1]), memory((p + i)[0..(i + 1) - i])) by {
             apply(separation::contains_rebase(p, i, i + 1));
         }
-        have 1 <= ((i + 1) - i) by { close() using { 0 <= i; i < n; }; }
+        have 1 <= ((i + 1) - i) by { deduce(0 <= i, i < n); }
         have contains(memory((p + i)[0..(i + 1) - i]), memory((p + i)[0..1])) by {
             apply(separation::contains_subrange(p + i, 0, (i + 1) - i, 0, 1));
         }
@@ -80,6 +80,22 @@ void keep_positive_flag(int32 p[], int32 i, int32 j, int32 n) {
         apply(separation::separate_restrict(memory(p[i..i + 1]), memory(p[j..j + 1]), memory((p + i)[0..1]), memory(p[j..j + 1])));
     }
     step() by { close(); }
+    have separate(statement(0).footprint, memory(p[j..j + 1])) by {
+        deduce(at(statement(0).entry, separate(memory((p + i)[0..1]), memory(p[j..j + 1]))));
+    }
+    have contains(memory(p[j..j + 1]), memory(p[j])) by {
+        apply(separation::contains_element(p, j, j + 1, j));
+    }
+    have contains(statement(0).footprint, statement(0).footprint) by {
+        apply(separation::contains_refl(statement(0).footprint));
+    }
+    have separate(statement(0).footprint, memory(p[j])) by {
+        apply(separation::separate_restrict(statement(0).footprint, memory(p[j..j + 1]),
+            statement(0).footprint, memory(p[j])));
+    }
+    have p[j] == old(p[j]) by {
+        preserve(memory(p[j]), statement(0));
+    }
     have (if p[j] > 0 { 1 } else { 0 }) == 1 by close();
 }
 
@@ -124,11 +140,11 @@ void keep_reversed_condition(int32 p[], int32 i, int32 j, int32 n) {
 } by {
     have contains(memory(p[i..i + 1]), memory((p + i)[0..1])) by {
         have 0 <= to_integer(i) by { close(); }
-        have i <= ((i + 1) as int32) by { close() using { 0 <= i; i < n; }; }
+        have i <= ((i + 1) as int32) by { deduce(0 <= i, i < n); }
         have contains(memory(p[i..i + 1]), memory((p + i)[0..(i + 1) - i])) by {
             apply(separation::contains_rebase(p, i, i + 1));
         }
-        have 1 <= ((i + 1) - i) by { close() using { 0 <= i; i < n; }; }
+        have 1 <= ((i + 1) - i) by { deduce(0 <= i, i < n); }
         have contains(memory((p + i)[0..(i + 1) - i]), memory((p + i)[0..1])) by {
             apply(separation::contains_subrange(p + i, 0, (i + 1) - i, 0, 1));
         }
@@ -142,6 +158,22 @@ void keep_reversed_condition(int32 p[], int32 i, int32 j, int32 n) {
         apply(separation::separate_restrict(memory(p[i..i + 1]), memory(p[j..j + 1]), memory((p + i)[0..1]), memory(p[j..j + 1])));
     }
     step() by { close(); }
+    have separate(statement(0).footprint, memory(p[j..j + 1])) by {
+        deduce(at(statement(0).entry, separate(memory((p + i)[0..1]), memory(p[j..j + 1]))));
+    }
+    have contains(memory(p[j..j + 1]), memory(p[j])) by {
+        apply(separation::contains_element(p, j, j + 1, j));
+    }
+    have contains(statement(0).footprint, statement(0).footprint) by {
+        apply(separation::contains_refl(statement(0).footprint));
+    }
+    have separate(statement(0).footprint, memory(p[j])) by {
+        apply(separation::separate_restrict(statement(0).footprint, memory(p[j..j + 1]),
+            statement(0).footprint, memory(p[j])));
+    }
+    have p[j] == old(p[j]) by {
+        preserve(memory(p[j]), statement(0));
+    }
     have (if 0 < p[j] { 1 } else { 0 }) == 1 by close();
 }
 ```

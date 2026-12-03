@@ -982,6 +982,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicVariable { .. }
             | SurfaceTerm::GeneratedInteger { .. }
             | SurfaceTerm::GeneratedAlgebraic { .. }
+            | SurfaceTerm::RangeFold { .. }
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
@@ -1099,6 +1100,17 @@ impl AnnotationLowerer<'_> {
             SurfaceTerm::ResourceField { access } => {
                 self.lower_native_resource_field(access, environment)
             }
+            // As the Syntax lowering reads an address: the operand
+            // lowered, then the address with `result` already resolved.
+            SurfaceTerm::AddressOf {
+                operand,
+                expression,
+            } => {
+                self.lower_surface_native(operand, environment)?;
+                let mut address_environment = environment.clone();
+                address_environment.contract_result_in_scope = false;
+                self.lower_program_expression_to_spec(expression, &address_environment)
+            }
             // As the Syntax lowering reads a resolved C expression.
             SurfaceTerm::Program { expression } => {
                 self.lower_program_expression_to_spec(expression, environment)
@@ -1198,6 +1210,92 @@ impl AnnotationLowerer<'_> {
                 ..
             } => unreachable!("a native operand is never Integer arithmetic: {term:?}"),
         }
+    }
+
+    /// Lower an elaborated range fold as the Syntax lowering does: the
+    /// initial value, then the accumulator and item variables, then the
+    /// endpoints and the body, at the index elaboration chose.
+    #[allow(clippy::too_many_arguments)]
+    fn lower_surface_range_fold(
+        &mut self,
+        index: crate::surface::typed_surface::RangeFoldIndex,
+        start: &SurfaceTerm,
+        end: &SurfaceTerm,
+        initial: &SurfaceTerm,
+        accumulator: &crate::surface::binders::SurfaceBinder,
+        item: &crate::surface::binders::SurfaceBinder,
+        body: &SurfaceTerm,
+        environment: &SpecElaborationContext,
+    ) -> Result<crate::kernel::SpecIntegerExpression, String> {
+        use crate::kernel::SpecIntegerExpression;
+        use crate::surface::typed_surface::RangeFoldIndex;
+        let initial = self.lower_surface_integer(initial, environment)?;
+        let accumulator_variable = super::allocate_quantifier_variable(
+            &mut self.next_quantifier_variable,
+            self.quantifier_producer,
+        )?;
+        let item_variable = super::allocate_quantifier_variable(
+            &mut self.next_quantifier_variable,
+            self.quantifier_producer,
+        )?;
+        let mut body_environment = environment.clone();
+        body_environment.integer_values.insert(
+            accumulator.clone(),
+            SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(accumulator_variable)),
+        );
+        let index = match index {
+            RangeFoldIndex::Integer => {
+                body_environment.integer_values.insert(
+                    item.clone(),
+                    SpecIntegerExpression::Term(crate::kernel::IntegerTerm::var(item_variable)),
+                );
+                crate::kernel::SpecIntegerRangeFoldIndex::Integer {
+                    start: Box::new(self.lower_surface_integer(start, environment)?),
+                    end: Box::new(self.lower_surface_integer(end, environment)?),
+                }
+            }
+            RangeFoldIndex::Int32 | RangeFoldIndex::UInt64 => {
+                let start = self.lower_surface_native(start, environment)?;
+                let end = self.lower_surface_native(end, environment)?;
+                // The index is the one declarations give the endpoints. A
+                // `uint64` range reads its literal endpoints as `uint64`
+                // values. Lowering's own rule recognizes `uint64` only from
+                // the lowered form, so it can miss a declared one; it never
+                // finds `uint64` where declarations do not.
+                let (start, end, unsigned64) = if index == RangeFoldIndex::UInt64 {
+                    super::range_fold_uint64_endpoints(start, end)
+                } else {
+                    super::range_fold_native_endpoints(start, end)
+                };
+                debug_assert!(
+                    !unsigned64 || index == RangeFoldIndex::UInt64,
+                    "a range fold's endpoints lower to `uint64` where elaboration found `int32`"
+                );
+                let item_term = OldMachineTerm::var(item_variable);
+                body_environment.values.insert(
+                    item.clone(),
+                    SpecExpression::value(if index == RangeFoldIndex::UInt64 {
+                        ProgramValue::UInt64(item_term)
+                    } else {
+                        ProgramValue::Int32(item_term)
+                    }),
+                );
+                let (start, end) = (Box::new(start), Box::new(end));
+                if index == RangeFoldIndex::UInt64 {
+                    crate::kernel::SpecIntegerRangeFoldIndex::UInt64 { start, end }
+                } else {
+                    crate::kernel::SpecIntegerRangeFoldIndex::Int32 { start, end }
+                }
+            }
+        };
+        let body = self.lower_surface_integer(body, &body_environment)?;
+        Ok(SpecIntegerExpression::RangeFold {
+            index,
+            initial: Box::new(initial),
+            accumulator: accumulator_variable,
+            item: item_variable,
+            body: Box::new(body),
+        })
     }
 
     /// Lower an Integer Surface term. Integer arithmetic is lowered as
@@ -1375,6 +1473,26 @@ impl AnnotationLowerer<'_> {
             }
             // As the Syntax lowering reads a written binder: one unit of
             // integer work, then the Integer binding or the same refusal.
+            // As the Syntax lowering folds over a range, at the index
+            // elaboration chose.
+            SurfaceTerm::RangeFold {
+                index,
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } => self.lower_surface_range_fold(
+                *index,
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+                environment,
+            ),
             // As the Syntax lowering reads a generated Integer binder.
             SurfaceTerm::GeneratedInteger { binder } => environment
                 .integer_values
@@ -1408,6 +1526,7 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::Element { .. }
             | SurfaceTerm::Field { .. }
             | SurfaceTerm::ResourceField { .. }
+            | SurfaceTerm::AddressOf { .. }
             | SurfaceTerm::ResourceCount { .. }
             | SurfaceTerm::ProgramBinding { .. }
             | SurfaceTerm::RegionResult { .. }
@@ -2300,7 +2419,150 @@ impl Elaborator<'_> {
                     operand: Box::new(operand),
                 }
             }
+            SyntaxTerm::RangeFold {
+                start,
+                end,
+                initial,
+                accumulator,
+                item,
+                body,
+            } if self.range_fold_index_is_known(&start, &end, typing) => {
+                self.range_fold(*start, *end, *initial, accumulator, item, *body, typing)
+            }
             term => SurfaceTerm::Untyped(term),
+        }
+    }
+
+    /// A range fold as lowering reads it: an Integer index when an endpoint
+    /// is Integer-valued here; otherwise native endpoints, ranging over
+    /// `uint64` when both are `uint64` or one is and the other a literal
+    /// that fits, and over `int32` otherwise. The body sees the accumulator
+    /// as an Integer and the item at the index's type.
+    #[allow(clippy::too_many_arguments)]
+    fn range_fold(
+        &self,
+        start: SyntaxTerm,
+        end: SyntaxTerm,
+        initial: SyntaxTerm,
+        accumulator: crate::surface::binders::SurfaceBinder,
+        item: crate::surface::binders::SurfaceBinder,
+        body: SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> SurfaceTerm {
+        use crate::surface::typed_surface::RangeFoldIndex;
+        let integer_index = [&start, &end]
+            .into_iter()
+            .any(|endpoint| self.integer_index_endpoint(endpoint, typing));
+        let initial = self.integer_surface_term(initial, typing);
+        let (index, start, end, item_type) = if integer_index {
+            (
+                RangeFoldIndex::Integer,
+                self.integer_surface_term(start, typing),
+                self.integer_surface_term(end, typing),
+                ClickType::Integer,
+            )
+        } else {
+            let uint64 =
+                |endpoint: &SyntaxTerm| self.range_bounds_are_uint64(endpoint, endpoint, typing);
+            let fits = |endpoint: &SyntaxTerm| match endpoint {
+                SyntaxTerm::IntegerLiteral(text) => text
+                    .parse::<u64>()
+                    .is_ok_and(|value| value <= i32::MAX as u64),
+                SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => value
+                    .int32_word()
+                    .and_then(|word| word.written_input_view().written_word32())
+                    .is_some_and(|bits| bits <= i32::MAX as u32),
+                _ => false,
+            };
+            let unsigned64 = (uint64(&start) || uint64(&end))
+                && [&start, &end]
+                    .into_iter()
+                    .all(|endpoint| uint64(endpoint) || fits(endpoint));
+            let (index, item_type) = if unsigned64 {
+                (RangeFoldIndex::UInt64, ProgramType::UInt64)
+            } else {
+                (RangeFoldIndex::Int32, ProgramType::Int32)
+            };
+            (
+                index,
+                self.native_surface_term(start, typing),
+                self.native_surface_term(end, typing),
+                ClickType::Program(generics::interface_type_from_program_type(item_type)),
+            )
+        };
+        let body_typing = typing
+            .with_declared(accumulator.clone(), ClickType::Integer)
+            .with_declared(item.clone(), item_type);
+        SurfaceTerm::RangeFold {
+            index,
+            start: Box::new(start),
+            end: Box::new(end),
+            initial: Box::new(initial),
+            body: Box::new(self.integer_surface_term(body, &body_typing)),
+            accumulator,
+            item,
+        }
+    }
+
+    /// Whether declarations decide a range fold's index here: an Integer
+    /// endpoint does, and otherwise each endpoint must be a literal or have
+    /// a declared type. An endpoint typed only by the value lowering binds
+    /// it to, such as a pure function's parameter, leaves the fold
+    /// `Untyped`, so lowering decides its index as before.
+    fn range_fold_index_is_known(
+        &self,
+        start: &SyntaxTerm,
+        end: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> bool {
+        [start, end]
+            .into_iter()
+            .any(|endpoint| self.integer_index_endpoint(endpoint, typing))
+            || [start, end].into_iter().all(|endpoint| {
+                matches!(
+                    endpoint,
+                    SyntaxTerm::IntegerLiteral(_)
+                        | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+                ) || self
+                    .contract_expression_click_type(endpoint, typing)
+                    .is_some()
+            })
+    }
+
+    /// Whether a range fold's endpoint makes its index an Integer, as
+    /// lowering decides: an Integer binding, an Integer-valued call, or
+    /// arithmetic over one.
+    fn integer_index_endpoint(
+        &self,
+        endpoint: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> bool {
+        if let Some(binder) = endpoint.generated_binder() {
+            return typing
+                .is_integer_binding(&crate::surface::binders::SurfaceBinder::Generated(binder));
+        }
+        match endpoint {
+            SyntaxTerm::IntegerContext(_) => true,
+            SyntaxTerm::Binding(name)
+            | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                crate::kernel::BindingName::Named(name),
+            )) => typing.is_integer_binding(name.as_str()),
+            SyntaxTerm::ResourceField(access) => access.click_type == Some(ClickType::Integer),
+            SyntaxTerm::Call { name, .. } => {
+                super::is_integer_truncation(name)
+                    || self
+                        .definitions
+                        .functions
+                        .get(name)
+                        .is_some_and(|function| function.return_type() == &ClickType::Integer)
+            }
+            SyntaxTerm::Add(left, right)
+            | SyntaxTerm::Subtract(left, right)
+            | SyntaxTerm::Multiply(left, right) => {
+                self.integer_index_endpoint(left, typing)
+                    || self.integer_index_endpoint(right, typing)
+            }
+            _ => false,
         }
     }
 }
@@ -2443,6 +2705,36 @@ impl Elaborator<'_> {
                 operand: Box::new(operand),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
+            };
+        }
+        // `&operand` reads the address the front end resolved, with
+        // `result` naming the contract result where it is in scope.
+        if let SyntaxTerm::CUnary {
+            operand,
+            lowered:
+                lowered @ (ProgramExpression::AddressOf(_) | ProgramExpression::CheckedObjectAddress(_)),
+        } = &term
+            && self.refuse_untyped_pointer_access(&term, typing).is_ok()
+            && let Ok(expression) = {
+                let values = if typing.contract_result_in_scope() {
+                    BTreeMap::from([(
+                        "result".to_string(),
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            crate::kernel::CONTRACT_RESULT,
+                        )),
+                    )])
+                } else {
+                    BTreeMap::new()
+                };
+                super::substitute_program_expression_in(
+                    lowered,
+                    &super::ContractSubstitutions::for_contract_result(&values),
+                )
+            }
+        {
+            return SurfaceTerm::AddressOf {
+                operand: Box::new(self.native_surface_term((**operand).clone(), typing)),
+                expression,
             };
         }
         // A typed read the front end built reads its native pointer

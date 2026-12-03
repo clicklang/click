@@ -97,17 +97,17 @@ void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
                                 close();
                             }
                             have 0 <= k by close();
-                            have k != at(opened, i) by { close() using { k < at(opened, i); }; }
+                            have k != at(opened, i) by { deduce(k < at(opened, i)); }
                             have at(opened, separate(memory(occupied[i]), memory(occupied[k]))) by {
                                 apply(click::separation::separate_elements(occupied, at(opened, i), k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(occupied[k])) by {
-                                close() using { at(opened, separate(memory(occupied[i]), memory(occupied[k]))); };
+                                deduce(at(opened, separate(memory(occupied[i]), memory(occupied[k]))));
                             }
                             have at(loop(0).statement(0).exit, occupied[k]) == at(opened, occupied[k]) by {
                                 preserve(memory(occupied[k]), loop(0).statement(0));
                             }
-                            have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { close() using { }; }
+                            have separate(loop(0).statement(1).footprint, memory(occupied[k])) by { deduce(); }
                             have occupied[k] == at(loop(0).statement(1).entry, occupied[k]) by {
                                 preserve(memory(occupied[k]), loop(0).statement(1));
                             }
@@ -131,18 +131,18 @@ void mark_run(int32* occupied, int32 capacity, int32 start, int32 end) {
                 next: at(opened, i) + 1
             });
             have 0 <= to_integer(end - at(opened, i) - 1) by {
-                close() using {
-                    at(opened, i) < end;
-                    0 <= at(opened, i);
-                    end <= capacity;
-                };
+                deduce(
+                    at(opened, i) < end,
+                    0 <= at(opened, i),
+                    end <= capacity
+                );
             }
             have to_integer(end - at(opened, i) - 1) < to_integer(end - at(opened, i)) by {
-                close() using {
-                    at(opened, i) < end;
-                    0 <= at(opened, i);
-                    end <= capacity;
-                };
+                deduce(
+                    at(opened, i) < end,
+                    0 <= at(opened, i),
+                    end <= capacity
+                );
             }
         }
     }

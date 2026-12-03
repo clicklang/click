@@ -68,12 +68,13 @@ fn an_exact_pointer_read_has_its_own_read_as_provenance() {
     let _session = crate::kernel::VerificationSession::enter();
     let cell = Address::new("exact-pointer-cell".into(), AddressOffset::constant(0));
     let other = Address::new("exact-pointer-other".into(), AddressOffset::constant(0));
-    let after = SymbolicMemory::new()
+    let before = SymbolicMemory::new()
         .with_block("exact-pointer-cell", 8)
-        .with_block("exact-pointer-other", 4)
-        .store(other, int32(9));
-    let after = ExecutionState::new().with_memory(after);
-    let state = intern_memory_ref(after.memory());
+        .with_block("exact-pointer-other", 4);
+    let before = ExecutionState::new().with_memory(before);
+    let after = before
+        .clone()
+        .with_memory(before.memory().clone().store(other, int32(9)));
     let ProgramValue::Pointer(exact) = evaluate(
         &after,
         &read("exact-pointer-cell", ProgramType::Int32Pointer, true),
@@ -100,7 +101,7 @@ fn an_exact_pointer_read_has_its_own_read_as_provenance() {
     };
     assert_eq!(
         ordinary.address(),
-        &Address::canonical_read(&state, &after.program_point(), &cell)
+        &Address::loaded_value_at(&after.program_point(), &cell)
     );
     assert_ne!(ordinary.address(), exact.address());
 }

@@ -12,12 +12,12 @@ theorem bounded_product(x: int32, y: int32) {
     requires y <= 10;
 
     ensures to_integer(x * y) <= 100 by {
-        close() using {
-            0 <= x;
-            x <= 10;
-            0 <= y;
-            y <= 10;
-        };
+        deduce(
+            0 <= x,
+            x <= 10,
+            0 <= y,
+            y <= 10
+        );
     }
 }
 
@@ -30,7 +30,7 @@ theorem bounded_remainder(x: int32) {
 
 theorem bounded_mask(x: int32) {
     ensures (x & 255) <= 255 by {
-        close() using {};
+        deduce();
     }
 }
 
@@ -38,9 +38,9 @@ theorem nonnegative_right_shift(x: int32) {
     requires 0 <= x;
 
     ensures (x >> 1) <= x by {
-        close() using {
-            0 <= x;
-        };
+        deduce(
+            0 <= x
+        );
     }
 }
 
@@ -49,10 +49,10 @@ theorem bounded_left_shift(x: int32) {
     requires x <= 10;
 
     ensures (x << 2) <= 40 by {
-        close() using {
-            0 <= x;
-            x <= 10;
-        };
+        deduce(
+            0 <= x,
+            x <= 10
+        );
     }
 }
 ```

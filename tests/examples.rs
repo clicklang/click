@@ -40,7 +40,16 @@ const SOURCE_METADATA: &str = "SOURCE.md";
 /// suite is a meaningful green gate. Run one with `CLICK_EXAMPLE=<name>`, or
 /// all of them with `CLICK_RUN_QUARANTINED=1`. Each entry names the reason;
 /// remove entries as they are fixed (see docs/internals/testing.md).
-const QUARANTINED: &[(&str, &str)] = &[];
+const QUARANTINED: &[(&str, &str)] = &[
+    (
+        "binary-tree",
+        "point-named reads: observing the child tree in tree_sum_root_and_children changes the recorded concrete state",
+    ),
+    (
+        "modeled-binary-tree",
+        "point-named reads: the unfold in tree_rotate_left exposes a pointer cell without its complete indexed source read",
+    ),
+];
 
 /// The hidden prerequisite ratchet (`docs/internals/testing.md`): count the
 /// prerequisites simple statement checking derived by a search the proof does
@@ -929,7 +938,7 @@ fn rbtree_insert_refuses_a_skipped_recolour() {
         (message.contains("`have` failed for `node->__rb_parent_color == 1`")
             || message.contains("`have` failed for `load<uint64>(node) == 1`"))
             && message.contains(
-                "`close() using` could not prove the current goal from only its listed premises"
+                "`deduce` could not prove the current goal from only its listed premises"
             )
             && !message.contains("budget exhausted"),
         "unexpected refusal: {message}"

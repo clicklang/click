@@ -1,6 +1,6 @@
 # Full-width pointer association requires its own bound
 
-Regrouping `(b + d) + 4u64` through `close() using` requires the available
+Regrouping `(b + d) + 4u64` through `deduce` requires the available
 fact `to_integer(d) + 4 <= 18446744073709551615`.
 
 ```c filename=assoc.c
@@ -16,7 +16,7 @@ int32 assoc(const uint8* b, uint64 n, uint64 d) {
     ensures result == 0;
 } by {
     have (b + d) + 4u64 == b + (d + 4u64) by {
-        close() using { to_integer(d) + 4 <= 18446744073709551615; };
+        deduce(to_integer(d) + 4 <= 18446744073709551615);
     }
     step_until(function.exit);
 }

@@ -821,13 +821,13 @@ fn removed_tactic_refusal(name: &str) -> Option<&'static str> {
         "both" => "`both` is retired: write `all { P => { ... } Q => { ... } }`",
         "open" => "`open` is now `with`; write `with(resource) { ... }`",
         "known" | "solve" | "assumption" => {
-            "this tactic is retired: write `close()`, or `close() using { ... }` to list premises"
+            "this tactic is retired: write `close()`, or `deduce(...)` to list premises"
         }
         "auto" => {
             "`auto()` is removed: a `by auto();` proof is the omitted proof, so delete it, and a written `auto();` is `close();`"
         }
         "arithmetic" => {
-            "`arithmetic()` is now `close() using { ... }`, which closes the goal from only the listed premises; `arithmetic()` with no list is `close() using {}`"
+            "`arithmetic()` is now `deduce(...)`, which closes the goal from only the listed premises; `arithmetic()` with no list is `deduce()`"
         }
         "execute_until" => "`execute_until` is now `step_until`",
         "execute" => {
@@ -12511,13 +12511,24 @@ impl Parser {
                 self.expect_empty_tactic_args(&name)?;
                 ProofTactic::Finish
             }
+            "deduce" => {
+                self.expect(Token::LParen)?;
+                let mut premises = Vec::new();
+                while self.peek() != Some(&Token::RParen) {
+                    premises.push(self.parse_proposition()?);
+                    if self.peek() != Some(&Token::Comma) {
+                        break;
+                    }
+                    self.position += 1;
+                }
+                self.expect(Token::RParen)?;
+                ProofTactic::Deduce(ProofDeduce { premises })
+            }
             "close" => {
                 let start = self.position - 1;
                 self.expect_empty_tactic_args(&name)?;
                 if self.peek_ident() == Some("using") {
-                    let premises = self.parse_exact_premises()?;
-                    self.skip_redundant_semicolon();
-                    return Ok(ProofTactic::SolveUsing(ProofSolveUsing { premises }));
+                    return Err(self.error("write `deduce(P, Q)` to close from selected premises"));
                 }
                 if self.checked_expansion_closers.contains(&self.positions[start]) {
                     ProofTactic::Known
@@ -12536,7 +12547,7 @@ impl Parser {
             }
             "normalize" => {
                 return Err(self.error(
-                    "`normalize()` was removed. Use `close()` or `close() using { ... }`",
+                    "`normalize()` was removed. Use `close()` or `deduce(...)`",
                 ));
             }
             "preserve" => {
@@ -13123,27 +13134,6 @@ impl Parser {
             return Err(self.error(format!("`{name}` expects no arguments")));
         }
         self.expect(Token::RParen)
-    }
-
-    fn parse_exact_premises(&mut self) -> Result<Vec<SyntaxProposition>, ClickError> {
-        self.expect_ident_spelling("using")?;
-        self.parse_premise_block()
-    }
-
-    fn parse_premise_block(&mut self) -> Result<Vec<SyntaxProposition>, ClickError> {
-        self.expect(Token::LBrace)?;
-        let mut premises = Vec::new();
-        while self.peek() != Some(&Token::RBrace) {
-            if self.peek_ident() == Some("fact") {
-                return Err(self.error(
-                    "`fact` is redundant in a tactic `using` block; list the proposition directly",
-                ));
-            }
-            premises.push(self.parse_proposition()?);
-            self.expect(Token::Semicolon)?;
-        }
-        self.expect(Token::RBrace)?;
-        Ok(premises)
     }
 
     /// Whether `.step(` continues a path through the statements as written,
@@ -20273,10 +20263,7 @@ mod tactic_classification_tests {
                 error.message().contains("`normalize()` was removed"),
                 "{source}: {error}"
             );
-            assert!(
-                error.message().contains("`close() using { ... }`"),
-                "{error}"
-            );
+            assert!(error.message().contains("`deduce(...)`"), "{error}");
         }
     }
 
@@ -20352,7 +20339,7 @@ mod tactic_classification_tests {
         ("enumerate", "enumerate();"),
         ("rewrite", "rewrite(x, 1);"),
         ("instantiate", "instantiate(F, 1);"),
-        ("close-using", "close() using { x == 1; };"),
+        ("deduce", "deduce(x == 1);"),
         ("check-termination-local", "check_termination_local(\"f\");"),
         (
             "check-termination-component",
@@ -20365,7 +20352,8 @@ mod tactic_classification_tests {
     ];
 
     #[test]
-    fn rejects_retired_bounds_selector() {
+    fn rejects_retired_premise_blocks() {
+        assert!(parse("theorem f() { ensures true by { close() using {}; } }").is_err());
         assert!(parse("theorem f() { ensures true by { close() using bounds {}; } }").is_err());
     }
 

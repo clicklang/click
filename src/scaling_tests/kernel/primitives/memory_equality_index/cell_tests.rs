@@ -1619,7 +1619,7 @@ fn framed_pointer_fragments_rejoin_through_their_checked_read_endpoint() {
         );
         let current = read(&context, &after);
         assert_eq!(
-            crate::kernel::memory_history::checked_pointer_read_endpoint(
+            crate::kernel::memory_history::checked_pointer_read_stored_value(
                 current.address(),
                 &context
             ),
@@ -1740,7 +1740,7 @@ fn framed_pointer_read_selects_interior_writes_under_live_authority() {
         );
         let current = read(&context, &after);
         assert_eq!(
-            crate::kernel::memory_history::checked_pointer_read_endpoint(&current, &context),
+            crate::kernel::memory_history::checked_pointer_read_stored_value(&current, &context),
             Some(source.clone())
         );
         let owner = ResourceFact::own_memory(range(source.clone(), 0, 8));

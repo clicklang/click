@@ -2029,7 +2029,7 @@ fn begin_outcome_claim_proof<'a>(
 enum ClaimClosureSearch<'p> {
     /// Explain why the claim is open without searching.
     None,
-    /// `close() using`: only the listed premises.
+    /// `deduce`: only the listed premises.
     Restricted(&'p [SyntaxProposition]),
     /// The direct logical closure, then `solve`.
     Solve,
@@ -2133,8 +2133,7 @@ fn close_claim_directly_from_outcome<'a>(
     }
     let mut search = super::attempt::search_scope("claim outcome closure");
     if let ClaimClosureSearch::Restricted(premises) = closure_search {
-        let selected =
-            crate::kernel::search::ProofSearch::try_restricted_solve_closure(&(proof), premises);
+        let selected = crate::kernel::search::ProofSearch::try_deduce(&(proof), premises);
         check_verification_deadline()?;
         if let Some(completed) = selected
             && completed.is_complete()
@@ -2574,7 +2573,7 @@ fn apply_post_execution_arithmetic_using<'a>(
             .listed_premise_available(premise, &[], false)
         {
             return Err(focused.step_error(format!(
-                "post-execution `close() using` premise {premise_index} is not exactly available"
+                "post-execution `deduce` premise {premise_index} is not exactly available"
             )));
         }
     }
@@ -2827,7 +2826,7 @@ fn fold_produced_resources<'a>(
 }
 
 /// Closes claims after execution with written or implicit `solve`, or
-/// with `close() using`: a claim proof the
+/// with `deduce`: a claim proof the
 /// earlier tactics opened, a divergent path's claims, the claims of a
 /// grouped proof together, and then each claim on its own. `Ok(())` means
 /// the path's tactics continue after this closer; a closer that leaves a
@@ -2868,11 +2867,11 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     path_deferred_capture_tactics: &mut Vec<ProofTactic>,
 ) -> Result<(), ClickError> {
     let restricted_premises = match post_tactic {
-        PostExecutionTactic::SolveUsing(solve) => Some(solve.premises.as_slice()),
+        PostExecutionTactic::Deduce(deduce) => Some(deduce.premises.as_slice()),
         _ => None,
     };
     let closer_name = if restricted_premises.is_some() {
-        "close() using"
+        "deduce"
     } else if matches!(post_tactic, PostExecutionTactic::ImplicitSolve) {
         "implicit tail"
     } else if matches!(post_tactic, PostExecutionTactic::Leaf(ProofTactic::Close)) {
@@ -3052,10 +3051,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
             // only what follows them.
             let before_solve = proof.checkpoint();
             let selected = if let Some(premises) = restricted_premises {
-                let selected = crate::kernel::search::ProofSearch::try_restricted_solve_closure(
-                    &(proof),
-                    premises,
-                );
+                let selected = crate::kernel::search::ProofSearch::try_deduce(&(proof), premises);
                 check_verification_deadline()?;
                 selected
             } else if let Some(completed) =
@@ -3367,7 +3363,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                 let mut search = attempt::search_scope("checked outcome closure");
                 let (selected_scope, checks) = crate::surface::proof_diagnostics::capture_check_observations(|| -> Result<_, ClickError> {
                     Ok(if let Some(premises) = restricted_premises {
-                    let selected = (scope).driver().try_restricted_solve_closure(premises);
+                    let selected = (scope).driver().try_deduce(premises);
                     check_verification_deadline()?;
                     selected
                 } else if let Some(scope) = (scope).driver().try_direct_logical_closure()? {
@@ -4566,7 +4562,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::Match { .. }
                                 | PostExecutionTactic::Solve
                                 | PostExecutionTactic::ImplicitSolve
-                                | PostExecutionTactic::SolveUsing(_)
+                                | PostExecutionTactic::Deduce(_)
                                 | PostExecutionTactic::Leaf(
                                     ProofTactic::FoldResource(_)
                                         | ProofTactic::Iterated(_)
@@ -4801,7 +4797,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             closing_input = None;
                         }
                         let proposition_closer = match post_tactic {
-                            PostExecutionTactic::SolveUsing(_) => Some("close() using"),
+                            PostExecutionTactic::Deduce(_) => Some("deduce"),
                             PostExecutionTactic::Leaf(
                                 tactic @ (ProofTactic::ArithmeticUsing(_)
                                 | ProofTactic::Preserve(_)),
@@ -5550,7 +5546,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                         // a return state this path does not have.
                                         if matches!(closer_step, ProofStep::ArithmeticUsing(_)) {
                                             return Err(ClickError::new(
-                                                "`arithmetic using` requires a return-state proposition; use `close()` for a divergent path",
+                                                "`deduce` requires a return-state proposition; use `close()` for a divergent path",
                                             ));
                                         }
                                         record_claim_closure(
@@ -5861,7 +5857,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             ),
                             PostExecutionTactic::Solve
                             | PostExecutionTactic::ImplicitSolve
-                            | PostExecutionTactic::SolveUsing(_) => {
+                            | PostExecutionTactic::Deduce(_) => {
                                 solve_outcome!();
                                 continue;
                             }

@@ -4,11 +4,11 @@
 theorem rounded(x: float) {
     requires x > float32_from_bits(0);
     ensures x + float32_from_bits(0x3f800000) > float32_from_bits(0x3f800000) by {
-        close() using { x > float32_from_bits(0); };
+        deduce(x > float32_from_bits(0));
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

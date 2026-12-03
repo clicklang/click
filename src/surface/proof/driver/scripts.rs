@@ -1095,12 +1095,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     .map_or("an earlier tactic".to_string(), |closer| {
                         format!("`{}`", tactic_name(closer))
                     });
-                // `close() using` is refused here where a bare `close()`
-                // is not, so it is named by its whole spelling.
-                let name = match tactic {
-                    ProofTactic::SolveUsing(_) => "close() using",
-                    tactic => tactic_name(tactic),
-                };
+                let name = tactic_name(tactic);
                 return Err(proof.step_error(format!(
                     "`{name}` follows a goal-closing tactic: {closer} already closed this goal, so only `close()` may follow it",
                 )));
@@ -1174,13 +1169,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     search.succeed();
                     proof = closed;
                 }
-                ProofTactic::SolveUsing(solve) => {
-                    let mut search = attempt::search_scope("written close using");
+                ProofTactic::Deduce(deduce) => {
+                    let mut search = attempt::search_scope("written deduce");
                     let (selected, checks) =
                         crate::surface::proof_diagnostics::capture_check_observations(|| {
-                            crate::kernel::search::ProofSearch::try_restricted_solve_closure(
+                            crate::kernel::search::ProofSearch::try_deduce(
                                 &(proof),
-                                &solve.premises,
+                                &deduce.premises,
                             )
                         });
                     check_verification_deadline()?;
@@ -1189,7 +1184,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             matches!(previous, ProofTactic::Witness(_) | ProofTactic::Choose(_))
                         }) {
                             return Err(proof.step_error(
-                                "checked `close() using` after witness/choose could not close the remaining witness obligations; split conjunctions and discharge each definedness condition explicitly",
+                                "checked `deduce` after witness/choose could not close the remaining witness obligations; split conjunctions and discharge each definedness condition explicitly",
                             ).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_search_failures(search.finish()));
                         }
                         // Preserve arithmetic's own refusal alongside theorem
@@ -1198,7 +1193,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         // reported it.
                         let arithmetic = match proof
                             .driver()
-                            .apply_step(ProofStep::ArithmeticUsing(solve.premises.clone()))
+                            .apply_step(ProofStep::ArithmeticUsing(deduce.premises.clone()))
                         {
                             Err(error) => {
                                 // The reason without its location prefix,
@@ -1219,7 +1214,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                             Ok(_) => String::new(),
                         };
                         check_verification_deadline()?;
-                        return Err(proof.step_error(format!("`close() using` could not prove the current goal from only its listed premises{arithmetic}")).with_check_observations(checks).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_search_failures(search.finish()));
+                        return Err(proof.step_error(format!("`deduce` could not prove the current goal from only its listed premises{arithmetic}")).with_check_observations(checks).with_proof_refusal(crate::surface::ProofRefusal::UnsuccessfulSearch).with_search_failures(search.finish()));
                     };
                     search.succeed();
                     proof = closed;

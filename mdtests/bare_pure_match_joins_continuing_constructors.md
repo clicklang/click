@@ -35,7 +35,7 @@ theorem via_match(item: Item) {
                 }
             },
         }
-        close() using { value(item) == 0; };
+        deduce(value(item) == 0);
     }
 }
 theorem sole_constructor(item: Item) {
@@ -45,7 +45,7 @@ theorem sole_constructor(item: Item) {
             Item::Scalar(field) => { finish(); close(); }
             Item::Empty => { }
         }
-        close() using { item == Item::Empty; };
+        deduce(item == Item::Empty);
     }
 }
 ```

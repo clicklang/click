@@ -314,7 +314,6 @@ mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::held_term_fingerprint;
 mod statement_sequence;
-pub(in crate::kernel) use memory_state::ArrayCopyRead;
 pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
 pub(crate) use memory_state::{
@@ -2514,8 +2513,7 @@ impl Pointer {
         Self::from_read_at(
             pointer,
             program_type,
-            memory,
-            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            &crate::kernel::ProgramPoint::at(memory),
             cell,
         )
     }
@@ -2568,13 +2566,10 @@ impl Pointer {
         .then_some(load)
     }
 
-    /// [`Self::from_read`] of a read made at `site`, when the caller has one:
-    /// the domain's origin records it as its read site
-    /// (`Address::loaded_value_read_at`). The value is the same.
+    /// The complete pointer domain is the whole cell read at its producer.
     pub(in crate::kernel) fn from_read_at(
         pointer: Address,
         program_type: ProgramType,
-        memory: &SharedMemory,
         site: &ProgramPoint,
         cell: &Address,
     ) -> Self {
@@ -2584,12 +2579,7 @@ impl Pointer {
         {
             return value;
         }
-        // Cache observations retain their unchanged-byte source directly.
-        // This lookup crosses no writes: preservation across program states
-        // needs explicit evidence, not a search for an older cell version.
-        crate::instrumentation::record_deterministic_work(1);
-        let source = memory.unchanged_bytes_source();
-        let origin = Address::loaded_value_read_at(&source, site, cell);
+        let origin = Address::loaded_value_at(site, cell);
         value
             .with_array_object(ArrayObject::opaque(Some(origin.clone())))
             .with_provenance(origin)
@@ -2602,10 +2592,6 @@ impl Pointer {
         program_type: ProgramType,
         cell: &Address,
     ) -> Self {
-        if point.read_version_id().is_none() {
-            let address = Address::loaded_source_value_at(&point, cell);
-            return Self::from_read_at(address, program_type, point.shared_memory(), &point, cell);
-        }
         // One load per cell at one version point, whatever type decodes
         // it: the category and pointee type are the term's.
         let address = Load::at(point, cell).address();

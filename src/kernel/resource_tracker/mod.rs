@@ -662,16 +662,13 @@ fn arm_leaves_cell_back_to(
     }
 }
 
-/// The point a resource read at `at` is named by: the oldest point it is
-/// known to be the same at. This is the naming path — memoized, and the only
-/// tracker call on the hot path.
+/// The point a resource read at `at` is named by: [`last_same`]'s point.
 #[track_caller]
 pub(crate) fn last_same_version_point(
     resource: TrackedResource<'_>,
     at: &ProgramPoint,
 ) -> Option<ProgramPoint> {
-    last_same_version_memory(resource, at.shared_memory())
-        .map(|memory| ProgramPoint::walked(&memory, at))
+    last_same(resource, at).map(|last| last.point)
 }
 
 /// [`last_same_version_point`] for a caller that asks about a memory, not a
@@ -704,20 +701,16 @@ pub(crate) fn last_same_version_memory(
     }
 }
 
-/// [`last_same_version_point`] with the reason the resource walk stopped.
-/// Cell naming retains that decision alongside its endpoint; querying it
-/// must not re-run the effect check that produced it.
+/// The point a resource read at `at` is named by, and why it is not older:
+/// the touch index's last change of the resource's bytes, with the step
+/// recorded there classified by [`Stop::at_point`]. One lookup and one step,
+/// whatever the history's length.
 #[track_caller]
 pub(crate) fn last_same(resource: TrackedResource<'_>, at: &ProgramPoint) -> Option<LastSame> {
     match resource {
         TrackedResource::Cell { pointer, bytes } => last_same_named_cell(pointer, bytes, at),
         TrackedResource::Block(block) => {
-            let point = legacy_walk_audit::counted(&resource, || {
-                ProgramPoint::walked(
-                    &block_last_same_version_point(at.shared_memory(), block),
-                    at,
-                )
-            });
+            let point = at.block_unchanged_since(block)?;
             let stopped_by = Stop::at_point(&point, resource);
             Some(LastSame { point, stopped_by })
         }
@@ -727,21 +720,19 @@ pub(crate) fn last_same(resource: TrackedResource<'_>, at: &ProgramPoint) -> Opt
     }
 }
 
-/// [`last_same`] for a cell, from the memoized naming walk
-/// ([`last_same_version_point`]): the point a read there is named at, and why the
-/// walk stopped there. A caller asking about a cell a read was just named
-/// for pays no second walk.
+/// [`last_same`] for a cell: the point a read there is named at, and why
+/// it is not older. `None` for a cell of no fixed width.
 #[track_caller]
 pub(crate) fn last_same_named_cell(
     pointer: &Address,
     bytes: AccessExtent,
     at: &ProgramPoint,
 ) -> Option<LastSame> {
-    let (memory, stopped_by) = last_same_cell_memory(at.shared_memory(), pointer, bytes)?;
-    Some(LastSame {
-        point: ProgramPoint::walked(&memory, at),
-        stopped_by,
-    })
+    // The touch index names the point after which nothing could have changed
+    // these bytes; the step recorded there is why it is not older.
+    let point = at.unchanged_since(pointer, bytes.bytes()?)?;
+    let stopped_by = Stop::at_point(&point, TrackedResource::Cell { pointer, bytes });
+    Some(LastSame { point, stopped_by })
 }
 
 /// [`last_same_named_cell`] for a caller that asks about a memory, not a

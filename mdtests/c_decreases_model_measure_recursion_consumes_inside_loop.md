@@ -50,10 +50,10 @@ theorem tree_size_is_nonnegative(m: Tree) {
                 apply(ih(child));
                 apply(ih(sibling));
                 unfold(tree_size(Tree::Node(child, sibling)));
-                close() using {
-                    0 <= tree_size(child);
-                    0 <= tree_size(sibling);
-                };
+                deduce(
+                    0 <= tree_size(child),
+                    0 <= tree_size(sibling)
+                );
             }
         }
     }
@@ -97,23 +97,23 @@ void destroy(struct tree* t) {
                         close();
                     }
                     have tree_size(child_model) < tree_size(old(x.model)) by {
-                        close() using {
-                            tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1;
-                            tree_size(x.model) <= tree_size(old(x.model));
-                            0 <= tree_size(sibling_model);
-                        };
+                        deduce(
+                            tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1,
+                            tree_size(x.model) <= tree_size(old(x.model)),
+                            0 <= tree_size(sibling_model)
+                        );
                     }
                     have tree_size(sibling_model) < tree_size(x.model) by {
-                        close() using {
-                            tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1;
-                            0 <= tree_size(child_model);
-                        };
+                        deduce(
+                            tree_size(x.model) == tree_size(child_model) + tree_size(sibling_model) + 1,
+                            0 <= tree_size(child_model)
+                        );
                     }
                     have tree_size(sibling_model) <= tree_size(old(x.model)) by {
-                        close() using {
-                            tree_size(sibling_model) < tree_size(x.model);
-                            tree_size(x.model) <= tree_size(old(x.model));
-                        };
+                        deduce(
+                            tree_size(sibling_model) < tree_size(x.model),
+                            tree_size(x.model) <= tree_size(old(x.model))
+                        );
                     }
                     let { child: c, sibling: s } = unfold(x);
                     have 0 <= tree_size(c.model) by {

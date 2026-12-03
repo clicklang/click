@@ -70,17 +70,17 @@ int32 probe_fill(int32 p[], int32 lo, int32 hi, int32 v) {
                                 }, k);
                                 close();
                             }
-                            have at(iteration, i) != k by { close() using { k < at(iteration, i); }; }
+                            have at(iteration, i) != k by { deduce(k < at(iteration, i)); }
                             have at(iteration, separate(memory(p[i]), memory(p[k]))) by {
                                 apply(separation::separate_elements(p, at(iteration, i), k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(p[k])) by {
-                                close() using { at(iteration, separate(memory(p[i]), memory(p[k]))); };
+                                deduce(at(iteration, separate(memory(p[i]), memory(p[k]))));
                             }
                             have at(loop(0).statement(0).exit, p[k]) == at(iteration, p[k]) by {
                                 preserve(memory(p[k]), loop(0).statement(0));
                             }
-                            have separate(loop(0).statement(1).footprint, memory(p[k])) by { close() using {}; }
+                            have separate(loop(0).statement(1).footprint, memory(p[k])) by { deduce(); }
                             have p[k] == at(loop(0).statement(1).entry, p[k]) by {
                                 preserve(memory(p[k]), loop(0).statement(1));
                             }
@@ -96,7 +96,7 @@ int32 probe_fill(int32 p[], int32 lo, int32 hi, int32 v) {
             close();
         }
     }
-    have i == hi by { close() using { i <= hi; hi <= i; }; }
+    have i == hi by { deduce(i <= hi, hi <= i); }
     step();
     have forall (k: int32) { lo <= k and k < hi implies p[k] == v } by {
         rewrite(hi, i);

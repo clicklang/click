@@ -57,21 +57,18 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
         let parameters = [function.parameters()[0].clone()];
         let base = Address::symbolic(Variable(997101));
         let memory = SymbolicMemory::new();
-        let loaded = Address::canonical_loaded_value(
-            &crate::kernel::ProgramPoint::starting_at(&memory),
-            &base,
-        );
         let other = Address::symbolic(Variable(997102));
         let arguments = [ProgramExpression::value(ProgramValue::pointer(
             base.clone(),
         ))];
         let state = ExecutionState::new()
             .with_memory(memory)
-            .with_local("cursor", ProgramValue::pointer(base))
+            .with_local("cursor", ProgramValue::pointer(base.clone()))
             .with_local(
                 "other",
                 ProgramValue::typed_pointer(other.clone(), ProgramType::UInt8Pointer),
             );
+        let loaded = Address::canonical_loaded_value(&state.program_point(), &base);
         let range = |pointer| {
             Resource::Memory(MemoryRange::from_pointer_value(
                 &Pointer::new(pointer, ProgramType::UInt8Pointer),
@@ -581,6 +578,7 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
                 .unchecked_with_fact(ResourceFact::own_composite("cell".into(), vec![value])),
         );
     let current = historical.clone().with_memory(historical.memory().clone());
+    assert_eq!(historical.memory(), current.memory());
     let unfold = |state: ExecutionState| {
         let point = state.observation_point_id().unwrap();
         assert!(!matches!(
@@ -618,7 +616,8 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
     };
     let (historical, historical_fact) = unfold(historical);
     let (current, current_fact) = unfold(current);
-    assert_eq!(historical.memory(), current.memory());
+    // Each materialized run retains the point where its resource was unfolded.
+    assert_ne!(historical.memory(), current.memory());
     assert_ne!(
         historical.observation_point_id(),
         current.observation_point_id()
@@ -4878,9 +4877,8 @@ fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
     ];
     for order in [[0, 1], [1, 0]] {
         let _session = crate::kernel::VerificationSession::enter();
-        let state = ExecutionState::new();
-        let point =
-            crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory_ref(state.memory()));
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point();
         let branches = order.map(|i| {
             let (name, pointer_name) = declarations[i];
             let binding = LocalBindingId::new(
@@ -4910,6 +4908,23 @@ fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
             )
         });
         assert_eq!(branches[0].0, branches[1].0);
+        // The diagnostic can relate branches by the common load identity while
+        // each fact still raises with its own written declaration below.
+        let [left, right] = branches
+            .each_ref()
+            .map(|(value, _, name)| Proposition::Predicate {
+                name: (*name).into(),
+                arguments: vec![crate::kernel::Term::Integer(
+                    crate::kernel::IntegerTerm::Machine(value.clone()).into(),
+                )],
+            });
+        assert_eq!(
+            crate::surface::diagnostics::pure_facts_relevant_to(
+                &left,
+                std::slice::from_ref(&right)
+            ),
+            [right]
+        );
         for (value, branch, name) in branches.into_iter().rev() {
             let base = Address::symbolic(Variable(1_008_521));
             let indexed = Address::new(
@@ -7760,7 +7775,9 @@ fn check_equality_certificate(
         EqualityProducer::Address => pointer(&locals[0]).with_address(other),
         _ => pointer(&other),
     };
-    let state = ExecutionState::new().with_local("other", ProgramValue::Pointer(other.clone()));
+    let state = ExecutionState::new()
+        .begin_function_entry_memory()
+        .with_local("other", ProgramValue::Pointer(other.clone()));
     let equality = |i: usize, local: &Address| {
         let field = match producer {
             EqualityProducer::Address | EqualityProducer::Pointer => {
@@ -7844,21 +7861,21 @@ fn check_equality_certificate(
                 panic!("expected comparison: {raised:?}")
             };
             let operand = if i == 0 { left } else { right };
-            let SyntaxTerm::ProgramExpression(expression) = operand else {
-                panic!("expected a program expression: {operand:?}");
-            };
-            let address = if matches!(producer, EqualityProducer::Offset) {
-                let ProgramExpression::TypedLoad {
+            let address_term = if matches!(producer, EqualityProducer::Offset) {
+                let SyntaxTerm::MemoryLoad {
                     pointer,
                     value_type: ProgramType::Int32,
                     ..
-                } = expression
+                } = operand
                 else {
-                    panic!("expected an int32 index read: {expression:?}");
+                    panic!("expected an int32 index read: {operand:?}");
                 };
                 pointer.as_ref()
             } else {
-                expression
+                operand
+            };
+            let SyntaxTerm::ProgramExpression(address) = address_term else {
+                panic!("expected a program address: {address_term:?}");
             };
             let Some(local) = address.pointer_literal() else {
                 panic!("expected local address: {address:?}");
@@ -10423,6 +10440,55 @@ fn recorded_machine_names_keep_the_selected_call_and_read_event_without_export()
     );
     assert!(!root.has_cached_native_argument());
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn integer_observations_of_pointer_words_round_trip_under_a_mask() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().with_local(
+        "target",
+        ProgramValue::typed_pointer(
+            Address::symbolic(Variable(999_964)),
+            ProgramType::UInt64Pointer,
+        ),
+    );
+    for (text, integer_comparison) in [
+        (
+            "(address(target) & 18446744073709551612u64) as uint64 == address(target)",
+            true,
+        ),
+        (
+            "to_integer(address(target) & 18446744073709551612u64) == to_integer(address(target))",
+            false,
+        ),
+    ] {
+        let file = parser::parse(&format!(
+            "theorem probe() {{ requires {text}; ensures true; }}"
+        ))
+        .unwrap();
+        let Requirement::Proposition(written) = &file.theorem_definitions()[0].requires()[0] else {
+            panic!("word comparison");
+        };
+        let original = relower_written_proposition(written, &state).unwrap();
+        assert_eq!(
+            original.written_integer_comparison().is_some(),
+            integer_comparison,
+            "{text}"
+        );
+        let Proposition::ConditionIs(condition, _) = &original else {
+            panic!("expected the retained condition for {text}");
+        };
+        let root = condition.root().unwrap();
+        assert!(!root.has_cached_native_argument());
+        let raised =
+            synthesize_surface_proposition(&original, ParameterBinding::default(), &state).unwrap();
+        assert!(!root.has_cached_native_argument());
+        assert_eq!(
+            relower_written_proposition(&raised, &state).unwrap(),
+            original,
+            "{raised:?}"
+        );
+    }
 }
 
 /// Lowering keeps a comparison of two identical or literal machine words,

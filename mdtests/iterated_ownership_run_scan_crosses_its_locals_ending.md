@@ -88,19 +88,19 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
                 close();
             }
             have lo <= i by {
-                close() using {
-                    lo <= hi;
-                    hi == i;
-                };
+                deduce(
+                    lo <= hi,
+                    hi == i
+                );
             }
             have 0 <= i;
             have to_integer(i + 1) <= to_integer(capacity);
             if occupied[i] == 0 {
                 have run_length < capacity by {
-                    close() using {
-                        run_length <= i;
-                        i < capacity;
-                    };
+                    deduce(
+                        run_length <= i,
+                        i < capacity
+                    );
                 }
                 branch {
                     true => {
@@ -142,15 +142,15 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
                     apply(click::integer::int32_add_to_integer(at(iteration, run_length), 1));
                     apply(click::integer::int32_add_to_integer(at(iteration, i), 1));
                     apply(click::integer::int32_add_to_integer(lo, at(iteration, run_length)));
-                    close() using {
-                        to_integer(lo + run_length) == to_integer(lo) + to_integer(run_length);
-                        to_integer(run_length) == to_integer(at(iteration, run_length) + 1);
-                        to_integer(at(iteration, run_length) + 1) == to_integer(at(iteration, run_length)) + 1;
-                        to_integer(lo + at(iteration, run_length)) == to_integer(lo) + to_integer(at(iteration, run_length));
-                        to_integer(lo + at(iteration, run_length)) == to_integer(at(iteration, i));
-                        to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1;
-                        to_integer(i) == to_integer(at(iteration, i) + 1);
-                    };
+                    deduce(
+                        to_integer(lo + run_length) == to_integer(lo) + to_integer(run_length),
+                        to_integer(run_length) == to_integer(at(iteration, run_length) + 1),
+                        to_integer(at(iteration, run_length) + 1) == to_integer(at(iteration, run_length)) + 1,
+                        to_integer(lo + at(iteration, run_length)) == to_integer(lo) + to_integer(at(iteration, run_length)),
+                        to_integer(lo + at(iteration, run_length)) == to_integer(at(iteration, i)),
+                        to_integer(at(iteration, i) + 1) == to_integer(at(iteration, i)) + 1,
+                        to_integer(i) == to_integer(at(iteration, i) + 1)
+                    );
                 }
                 have 0 <= run_length and run_length <= i by {
                     close();
@@ -173,19 +173,19 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
                     close();
                 }
                 have 0 <= to_integer(capacity - at(iteration, i) - 1) by {
-                    close() using {
-                        0 <= at(iteration, i);
-                        at(iteration, i) < at(iteration, capacity);
-                        0 <= capacity;
-                    };
+                    deduce(
+                        0 <= at(iteration, i),
+                        at(iteration, i) < at(iteration, capacity),
+                        0 <= capacity
+                    );
                 }
                 have to_integer(capacity - at(iteration, i) - 1)
                     < to_integer(capacity - at(iteration, i)) by {
-                    close() using {
-                        0 <= at(iteration, i);
-                        at(iteration, i) < at(iteration, capacity);
-                        0 <= capacity;
-                    };
+                    deduce(
+                        0 <= at(iteration, i),
+                        at(iteration, i) < at(iteration, capacity),
+                        0 <= capacity
+                    );
                 }
             } else {
                 branch {
@@ -211,19 +211,19 @@ int32 scan_run(int32* data, int32* occupied, int32 capacity) {
                     close();
                 }
                 have 0 <= to_integer(capacity - at(iteration, i) - 1) by {
-                    close() using {
-                        0 <= at(iteration, i);
-                        at(iteration, i) < at(iteration, capacity);
-                        0 <= capacity;
-                    };
+                    deduce(
+                        0 <= at(iteration, i),
+                        at(iteration, i) < at(iteration, capacity),
+                        0 <= capacity
+                    );
                 }
                 have to_integer(capacity - at(iteration, i) - 1)
                     < to_integer(capacity - at(iteration, i)) by {
-                    close() using {
-                        0 <= at(iteration, i);
-                        at(iteration, i) < at(iteration, capacity);
-                        0 <= capacity;
-                    };
+                    deduce(
+                        0 <= at(iteration, i),
+                        at(iteration, i) < at(iteration, capacity),
+                        0 <= capacity
+                    );
                 }
             }
         }

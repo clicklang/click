@@ -838,7 +838,6 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
     entry: &crate::kernel::ProgramPoint,
     loadable_ranges: &BTreeMap<String, ConcreteMemoryRangeSeed>,
 ) -> SymbolicMemory {
-    let legacy = crate::kernel::ProgramPoint::read_at(entry.shared_memory(), entry);
     for range in loadable_ranges.values() {
         if let Some(layout) = &range.struct_layout {
             let mut offset: u32 = 0;
@@ -862,7 +861,6 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
                             {
                                 return memory;
                             }
-                            let source = entry_cell_source(entry, &legacy, &pointer, element_type);
                             // A value of an abstract type is a cell of its
                             // own, seeded as a field owned alone is.
                             if let ProgramType::Parameter(_) = element_type {
@@ -872,10 +870,10 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
                                     element_type,
                                     0,
                                     1,
-                                    source.clone(),
+                                    entry.clone(),
                                 );
                             }
-                            memory.materialize_cell_at(pointer, element_type, source)
+                            memory.materialize_cell_at(pointer, element_type, entry)
                         },
                     );
                 }
@@ -898,7 +896,7 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
             element_type,
             0,
             count,
-            entry_cell_source(entry, &legacy, &range.base, element_type).clone(),
+            entry.clone(),
         );
     }
     memory

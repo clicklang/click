@@ -19,8 +19,8 @@ int64 FeeFrac::EvaluateFee<@INSTANCE@>(int32 at_size) const {
         apply(integer::lt_step_le(0, to_integer(this->size)));
         close();
     }
-    have at_size <= 2147483647 by { close() using { at_size <= this->size; this->size <= 2147483647; } }
-    have -2147483648 <= to_integer(at_size) by { close() using { 0 <= to_integer(at_size); } }
+    have at_size <= 2147483647 by { deduce(at_size <= this->size, this->size <= 2147483647); }
+    have -2147483648 <= to_integer(at_size) by { deduce(0 <= to_integer(at_size)); }
     apply(integer::scaled_product_bounds(to_integer(this->fee), to_integer(at_size), to_integer(this->size), -9223372036854775808, 9223372036854775807));
     step_until(call(0).entry);
     mark denominator;

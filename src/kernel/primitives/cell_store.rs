@@ -434,7 +434,7 @@ impl CellRun {
     /// Exact source of an entire footprint supplied by this materialization
     /// edge. This says nothing about subsequent writes or other retained runs.
     /// The egraph is trusted kernel state; admission checks only these slots.
-    pub(crate) fn read_source(&self, pointer: &Address, bytes: u32) -> Option<SharedMemory> {
+    pub(crate) fn read_source(&self, pointer: &Address, bytes: u32) -> Option<ProgramPoint> {
         let width = self.element_width();
         if bytes == 0
             || width == 0
@@ -451,7 +451,7 @@ impl CellRun {
                 return None;
             }
         }
-        self.source().cloned()
+        self.source.clone()
     }
 
     /// How the run spells each element's value.
@@ -919,16 +919,10 @@ pub(crate) fn cell_run_value(element_type: ProgramType, load: OldMachineTerm) ->
                 definition
             {
                 crate::kernel::equality_graph::EqualityGraph::default()
-                    .register_pointer_read_definition_at(
-                        &value,
-                        retained_state.shared_memory(),
-                        &retained_state,
-                        &address,
-                    );
+                    .register_pointer_read_definition_at(&value, &retained_state, &address);
                 return ProgramValue::Pointer(crate::kernel::Pointer::from_read_at(
                     value,
                     program_type,
-                    retained_state.shared_memory(),
                     &retained_state,
                     &address,
                 ));

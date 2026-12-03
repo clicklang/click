@@ -1,4 +1,4 @@
-# `normalize using` refuses a wrapping index sum for an address
+# `deduce` refuses a wrapping index sum for an address
 
 A native `uint64` sum wraps. The premise
 `to_integer(total) == to_integer(prefix + suffix)` is the native comparison
@@ -9,11 +9,11 @@ A native `uint64` sum wraps. The premise
 theorem native_offset_sum(bytes: uint8[], prefix: uint64, suffix: uint64, total: uint64) {
     requires to_integer(total) == to_integer(prefix + suffix);
     ensures (bytes + prefix) + suffix == bytes + total by {
-        close() using { to_integer(total) == to_integer(prefix + suffix); };
+        deduce(to_integer(total) == to_integer(prefix + suffix));
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

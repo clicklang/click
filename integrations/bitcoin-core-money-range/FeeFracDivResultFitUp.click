@@ -16,50 +16,50 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
     ensures to_integer(n) <= to_integer(result) * to_integer(d);
     ensures (to_integer(result) + -1) * to_integer(d) < to_integer(n);
 } by {
-    have 1 <= d by { close() using { d > 0; }; }
-    have -19807040619342712363678695422 <= to_integer(n) by { close() using {
-        -9223372036854775809 * to_integer(d) < to_integer(n); to_integer(d) <= 2147483647;
-    }; }
-    have to_integer(n) <= 19807040619342712359383728129 by { close() using {
-        to_integer(n) <= 9223372036854775807 * to_integer(d); to_integer(d) <= 2147483647;
-    }; }
-    have to_integer(d) != 0 by { close() using { 1 <= to_integer(d); }; }
-    have to_integer(d) != -1 by { close() using { 1 <= to_integer(d); }; }
+    have 1 <= d by { deduce(d > 0); }
+    have -19807040619342712363678695422 <= to_integer(n) by { deduce(
+        -9223372036854775809 * to_integer(d) < to_integer(n), to_integer(d) <= 2147483647
+    ); }
+    have to_integer(n) <= 19807040619342712359383728129 by { deduce(
+        to_integer(n) <= 9223372036854775807 * to_integer(d), to_integer(d) <= 2147483647
+    ); }
+    have to_integer(d) != 0 by { deduce(1 <= to_integer(d)); }
+    have to_integer(d) != -1 by { deduce(1 <= to_integer(d)); }
     step();
     step();
     have -9223372036854775808 <= truncating_quotient(to_integer(n), to_integer(d)) by {
         apply(integer::positive_divisor_quotient_strict_lower(to_integer(n), to_integer(d), -9223372036854775809));
-        close() using { -9223372036854775809 < truncating_quotient(to_integer(n), to_integer(d)); };
+        deduce(-9223372036854775809 < truncating_quotient(to_integer(n), to_integer(d)));
     }
     have truncating_quotient(to_integer(n), to_integer(d)) <= 9223372036854775807 by {
         apply(integer::positive_divisor_quotient_upper(to_integer(n), to_integer(d), 9223372036854775807));
     }
     have -9223372036854775808 <= to_integer(n / d as int128) by {
         rewrite(to_integer(n / d as int128), truncating_quotient(to_integer(n), to_integer(d)));
-        close() using { -9223372036854775808 <= truncating_quotient(to_integer(n), to_integer(d)); };
+        deduce(-9223372036854775808 <= truncating_quotient(to_integer(n), to_integer(d)));
     }
     have to_integer(n / d as int128) <= 9223372036854775807 by {
         rewrite(to_integer(n / d as int128), truncating_quotient(to_integer(n), to_integer(d)));
-        close() using { truncating_quotient(to_integer(n), to_integer(d)) <= 9223372036854775807; };
+        deduce(truncating_quotient(to_integer(n), to_integer(d)) <= 9223372036854775807);
     }
-    have to_integer(quot) == to_integer(n / d as int128) by { close() using { -9223372036854775808 <= to_integer(n / d as int128); to_integer(n / d as int128) <= 9223372036854775807; }; }
-    have -9223372036854775808 <= to_integer(quot) by { close() using { to_integer(quot) == to_integer(n / d as int128); -9223372036854775808 <= to_integer(n / d as int128); }; }
-    have to_integer(quot) <= 9223372036854775807 by { close() using { to_integer(quot) == to_integer(n / d as int128); to_integer(n / d as int128) <= 9223372036854775807; }; }
+    have to_integer(quot) == to_integer(n / d as int128) by { deduce(-9223372036854775808 <= to_integer(n / d as int128), to_integer(n / d as int128) <= 9223372036854775807); }
+    have -9223372036854775808 <= to_integer(quot) by { deduce(to_integer(quot) == to_integer(n / d as int128), -9223372036854775808 <= to_integer(n / d as int128)); }
+    have to_integer(quot) <= 9223372036854775807 by { deduce(to_integer(quot) == to_integer(n / d as int128), to_integer(n / d as int128) <= 9223372036854775807); }
     step();
-    have -2147483646 <= truncating_remainder(to_integer(n), to_integer(d)) by { close() using { -19807040619342712363678695422 <= to_integer(n); to_integer(n) <= 19807040619342712359383728129; 1 <= to_integer(d); to_integer(d) <= 2147483647; }; }
-    have truncating_remainder(to_integer(n), to_integer(d)) <= 2147483646 by { close() using { -19807040619342712363678695422 <= to_integer(n); to_integer(n) <= 19807040619342712359383728129; 1 <= to_integer(d); to_integer(d) <= 2147483647; }; }
+    have -2147483646 <= truncating_remainder(to_integer(n), to_integer(d)) by { deduce(-19807040619342712363678695422 <= to_integer(n), to_integer(n) <= 19807040619342712359383728129, 1 <= to_integer(d), to_integer(d) <= 2147483647); }
+    have truncating_remainder(to_integer(n), to_integer(d)) <= 2147483646 by { deduce(-19807040619342712363678695422 <= to_integer(n), to_integer(n) <= 19807040619342712359383728129, 1 <= to_integer(d), to_integer(d) <= 2147483647); }
     have -2147483646 <= to_integer(n % d as int128) by {
         rewrite(to_integer(n % d as int128), truncating_remainder(to_integer(n), to_integer(d)));
-        close() using { -2147483646 <= truncating_remainder(to_integer(n), to_integer(d)); };
+        deduce(-2147483646 <= truncating_remainder(to_integer(n), to_integer(d)));
     }
     have to_integer(n % d as int128) <= 2147483646 by {
         rewrite(to_integer(n % d as int128), truncating_remainder(to_integer(n), to_integer(d)));
-        close() using { truncating_remainder(to_integer(n), to_integer(d)) <= 2147483646; };
+        deduce(truncating_remainder(to_integer(n), to_integer(d)) <= 2147483646);
     }
-    have to_integer(mod) == to_integer(n % d as int128) by { close() using { -2147483646 <= to_integer(n % d as int128); to_integer(n % d as int128) <= 2147483646; }; }
-    have -2147483646 <= to_integer(mod) by { close() using { to_integer(mod) == to_integer(n % d as int128); -2147483646 <= to_integer(n % d as int128); }; }
-    have to_integer(mod) <= 2147483646 by { close() using { to_integer(mod) == to_integer(n % d as int128); to_integer(n % d as int128) <= 2147483646; }; }
-    have 0 < to_integer(d) by { close() using { 1 <= to_integer(d); }; }
+    have to_integer(mod) == to_integer(n % d as int128) by { deduce(-2147483646 <= to_integer(n % d as int128), to_integer(n % d as int128) <= 2147483646); }
+    have -2147483646 <= to_integer(mod) by { deduce(to_integer(mod) == to_integer(n % d as int128), -2147483646 <= to_integer(n % d as int128)); }
+    have to_integer(mod) <= 2147483646 by { deduce(to_integer(mod) == to_integer(n % d as int128), to_integer(n % d as int128) <= 2147483646); }
+    have 0 < to_integer(d) by { deduce(1 <= to_integer(d)); }
     apply(integer::positive_divisor_remainder_lower(to_integer(n), to_integer(d)));
     apply(integer::positive_divisor_remainder_upper(to_integer(n), to_integer(d)));
     apply(integer::truncation_identity(to_integer(n), to_integer(d)));
@@ -79,14 +79,14 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
 
     have defined(quot + 0i64);
     have to_integer(quot + 0i64) == to_integer(quot) + 0;
-    have -9223372036854775808 <= to_integer(quot + 0i64) by { close() using {
-        to_integer(quot + 0i64) == to_integer(quot) + 0;
-        -9223372036854775808 <= to_integer(quot); to_integer(quot) <= 9223372036854775807;
-    }; }
-    have to_integer(quot + 0i64) <= 9223372036854775807 by { close() using {
-        to_integer(quot + 0i64) == to_integer(quot) + 0;
-        -9223372036854775808 <= to_integer(quot); to_integer(quot) <= 9223372036854775807;
-    }; }
+    have -9223372036854775808 <= to_integer(quot + 0i64) by { deduce(
+        to_integer(quot + 0i64) == to_integer(quot) + 0,
+        -9223372036854775808 <= to_integer(quot), to_integer(quot) <= 9223372036854775807
+    ); }
+    have to_integer(quot + 0i64) <= 9223372036854775807 by { deduce(
+        to_integer(quot + 0i64) == to_integer(quot) + 0,
+        -9223372036854775808 <= to_integer(quot), to_integer(quot) <= 9223372036854775807
+    ); }
     have to_integer(quot + 0i64) == truncating_quotient(to_integer(n), to_integer(d)) by {
         rewrite(to_integer(quot + 0i64), to_integer(quot) + 0);
         close();
@@ -94,13 +94,13 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
     if 0 < mod {
         apply(integer::upper_correction_bound(to_integer(n), to_integer(d), to_integer(quot), to_integer(mod), 9223372036854775807));
         have quot <= 9223372036854775806i64 by {
-            close() using { to_integer(quot) <= 9223372036854775806; };
+            deduce(to_integer(quot) <= 9223372036854775806);
         }
         have to_integer(quot) + 1 <= 9223372036854775807 by {
-            close() using { to_integer(quot) <= 9223372036854775806; };
+            deduce(to_integer(quot) <= 9223372036854775806);
         }
         have -9223372036854775808 <= to_integer(quot) + 1 by {
-            close() using { -9223372036854775808 <= to_integer(quot); };
+            deduce(-9223372036854775808 <= to_integer(quot));
         }
         have defined(quot + 1i64) by {
             all {
@@ -109,14 +109,14 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
             }
         }
         have to_integer(quot + 1i64) == to_integer(quot) + to_integer(1i64);
-        have -9223372036854775808 <= to_integer(quot + 1i64) by { close() using {
-            to_integer(quot + 1i64) == to_integer(quot) + 1;
-            -9223372036854775808 <= to_integer(quot); to_integer(quot) <= 9223372036854775806;
-        }; }
-        have to_integer(quot + 1i64) <= 9223372036854775807 by { close() using {
-            to_integer(quot + 1i64) == to_integer(quot) + 1;
-            -9223372036854775808 <= to_integer(quot); to_integer(quot) <= 9223372036854775806;
-        }; }
+        have -9223372036854775808 <= to_integer(quot + 1i64) by { deduce(
+            to_integer(quot + 1i64) == to_integer(quot) + 1,
+            -9223372036854775808 <= to_integer(quot), to_integer(quot) <= 9223372036854775806
+        ); }
+        have to_integer(quot + 1i64) <= 9223372036854775807 by { deduce(
+            to_integer(quot + 1i64) == to_integer(quot) + 1,
+            -9223372036854775808 <= to_integer(quot), to_integer(quot) <= 9223372036854775806
+        ); }
         have to_integer(quot + 1i64) == truncating_quotient(to_integer(n), to_integer(d)) + 1 by {
             rewrite(to_integer(quot + 1i64), to_integer(quot) + 1);
             rewrite(to_integer(quot), truncating_quotient(to_integer(n), to_integer(d)));
@@ -125,19 +125,19 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
 
         have not (truncating_remainder(to_integer(n), to_integer(d)) < 0) by {
             rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-            close() using { 0 < to_integer(mod); };
+            deduce(0 < to_integer(mod));
         }
         have 0 <= truncating_remainder(to_integer(n), to_integer(d)) by {
             rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-            close() using { 0 < to_integer(mod); };
+            deduce(0 < to_integer(mod));
         }
         have 0 < truncating_remainder(to_integer(n), to_integer(d)) by {
             rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-            close() using { 0 < to_integer(mod); };
+            deduce(0 < to_integer(mod));
         }
         have not (truncating_remainder(to_integer(n), to_integer(d)) <= 0) by {
             rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-            close() using { 0 < to_integer(mod); };
+            deduce(0 < to_integer(mod));
         }
         step_until(function.exit);
         have -9223372036854775808 <= to_integer(result);
@@ -160,19 +160,19 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
 
             have truncating_remainder(to_integer(n), to_integer(d)) < 0 by {
                 rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-                close() using { to_integer(mod) < 0; };
+                deduce(to_integer(mod) < 0);
             }
             have not (0 <= truncating_remainder(to_integer(n), to_integer(d))) by {
                 rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-                close() using { to_integer(mod) < 0; };
+                deduce(to_integer(mod) < 0);
             }
             have not (0 < truncating_remainder(to_integer(n), to_integer(d))) by {
                 rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-                close() using { to_integer(mod) < 0; };
+                deduce(to_integer(mod) < 0);
             }
             have truncating_remainder(to_integer(n), to_integer(d)) <= 0 by {
                 rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-                close() using { to_integer(mod) < 0; };
+                deduce(to_integer(mod) < 0);
             }
             step_until(function.exit);
             have -9223372036854775808 <= to_integer(result);
@@ -193,19 +193,19 @@ static int64 FeeFrac::Div(int128 n, int32 d, bool round_down) {
         } else {
             have not (truncating_remainder(to_integer(n), to_integer(d)) < 0) by {
                 rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-                close() using { 0 <= to_integer(mod); to_integer(mod) <= 0; };
+                deduce(0 <= to_integer(mod), to_integer(mod) <= 0);
             }
             have 0 <= truncating_remainder(to_integer(n), to_integer(d)) by {
                 rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-                close() using { 0 <= to_integer(mod); to_integer(mod) <= 0; };
+                deduce(0 <= to_integer(mod), to_integer(mod) <= 0);
             }
             have not (0 < truncating_remainder(to_integer(n), to_integer(d))) by {
                 rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-                close() using { 0 <= to_integer(mod); to_integer(mod) <= 0; };
+                deduce(0 <= to_integer(mod), to_integer(mod) <= 0);
             }
             have truncating_remainder(to_integer(n), to_integer(d)) <= 0 by {
                 rewrite(truncating_remainder(to_integer(n), to_integer(d)), to_integer(mod));
-                close() using { 0 <= to_integer(mod); to_integer(mod) <= 0; };
+                deduce(0 <= to_integer(mod), to_integer(mod) <= 0);
             }
             step_until(function.exit);
             have -9223372036854775808 <= to_integer(result);

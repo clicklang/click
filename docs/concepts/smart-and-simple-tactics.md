@@ -26,7 +26,7 @@ work expands into simple tactics:
 - `close()` closes the first open goal using available facts and bounded
   rules. It first checks the whole goal through its index. An exact hit
   closes immediately and expands to `close()`.
-  `close() using { P; ... }` closes it from only the listed premises, trying
+  `deduce(P, ...)` closes it from only the listed premises, trying
   arithmetic over them before a final indexed one-theorem search; a miss
   adds arithmetic's reason. Theorem discovery infers arguments from a
   structurally matching conclusion and checks prerequisites against only the

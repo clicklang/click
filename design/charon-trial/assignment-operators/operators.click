@@ -76,16 +76,16 @@ theorem lane_add_fits(left: uint32, right: uint32) {
     requires left <= 1000u32;
     requires right <= 1000u32;
     ensures to_integer(left) <= to_integer(4294967295u32 - right) by {
-        have to_integer(left) + to_integer(right) <= 4294967295 by close() using {
-            to_integer(left) <= 1000;
-            to_integer(right) <= 1000;
-        };
+        have to_integer(left) + to_integer(right) <= 4294967295 by deduce(
+            to_integer(left) <= 1000,
+            to_integer(right) <= 1000
+        );
         have to_integer(right) <= 4294967295;
         apply(integer::uint32_subtract_to_integer(4294967295u32, right));
-        close() using {
-            to_integer(left) + to_integer(right) <= 4294967295;
-            to_integer(4294967295u32 - right) == 4294967295 - to_integer(right);
-        };
+        deduce(
+            to_integer(left) + to_integer(right) <= 4294967295,
+            to_integer(4294967295u32 - right) == 4294967295 - to_integer(right)
+        );
     }
 }
 
@@ -93,10 +93,10 @@ theorem lane_add_value(left: uint32, right: uint32) {
     requires left <= 1000u32;
     requires right <= 1000u32;
     ensures to_integer(left + right) == to_integer(left) + to_integer(right) by {
-        have to_integer(left) + to_integer(right) <= 4294967295 by close() using {
-            to_integer(left) <= 1000;
-            to_integer(right) <= 1000;
-        };
+        have to_integer(left) + to_integer(right) <= 4294967295 by deduce(
+            to_integer(left) <= 1000,
+            to_integer(right) <= 1000
+        );
         apply(integer::uint32_add_to_integer(left, right));
     }
 }
@@ -131,14 +131,14 @@ impl AddAssign<&U32X4> for U32X4 {
         step_until(statement(0).region(8).entry);
         have statement(0).region(3).result == old(self.0[0]);
         have statement(0).region(7).result == old(other.0[0]);
-        have statement(0).region(3).result <= 1000u32 by close() using {
-            statement(0).region(3).result == old(self.0[0]);
-            old(self.0[0]) <= 1000u32;
-        };
-        have statement(0).region(7).result <= 1000u32 by close() using {
-            statement(0).region(7).result == old(other.0[0]);
-            old(other.0[0]) <= 1000u32;
-        };
+        have statement(0).region(3).result <= 1000u32 by deduce(
+            statement(0).region(3).result == old(self.0[0]),
+            old(self.0[0]) <= 1000u32
+        );
+        have statement(0).region(7).result <= 1000u32 by deduce(
+            statement(0).region(7).result == old(other.0[0]),
+            old(other.0[0]) <= 1000u32
+        );
         apply(lane_add_fits(statement(0).region(3).result, statement(0).region(7).result));
         step_until(statement(0).region(13).entry);
         step();
@@ -162,14 +162,14 @@ impl AddAssign<&U32X4> for U32X4 {
         step_until(statement(1).region(8).entry);
         have statement(1).region(3).result == old(self.0[1]);
         have statement(1).region(7).result == old(other.0[1]);
-        have statement(1).region(3).result <= 1000u32 by close() using {
-            statement(1).region(3).result == old(self.0[1]);
-            old(self.0[1]) <= 1000u32;
-        };
-        have statement(1).region(7).result <= 1000u32 by close() using {
-            statement(1).region(7).result == old(other.0[1]);
-            old(other.0[1]) <= 1000u32;
-        };
+        have statement(1).region(3).result <= 1000u32 by deduce(
+            statement(1).region(3).result == old(self.0[1]),
+            old(self.0[1]) <= 1000u32
+        );
+        have statement(1).region(7).result <= 1000u32 by deduce(
+            statement(1).region(7).result == old(other.0[1]),
+            old(other.0[1]) <= 1000u32
+        );
         apply(lane_add_fits(statement(1).region(3).result, statement(1).region(7).result));
         step_until(statement(1).region(13).entry);
         step();
@@ -193,14 +193,14 @@ impl AddAssign<&U32X4> for U32X4 {
         step_until(statement(2).region(8).entry);
         have statement(2).region(3).result == old(self.0[2]);
         have statement(2).region(7).result == old(other.0[2]);
-        have statement(2).region(3).result <= 1000u32 by close() using {
-            statement(2).region(3).result == old(self.0[2]);
-            old(self.0[2]) <= 1000u32;
-        };
-        have statement(2).region(7).result <= 1000u32 by close() using {
-            statement(2).region(7).result == old(other.0[2]);
-            old(other.0[2]) <= 1000u32;
-        };
+        have statement(2).region(3).result <= 1000u32 by deduce(
+            statement(2).region(3).result == old(self.0[2]),
+            old(self.0[2]) <= 1000u32
+        );
+        have statement(2).region(7).result <= 1000u32 by deduce(
+            statement(2).region(7).result == old(other.0[2]),
+            old(other.0[2]) <= 1000u32
+        );
         apply(lane_add_fits(statement(2).region(3).result, statement(2).region(7).result));
         step_until(statement(2).region(13).entry);
         step();
@@ -224,14 +224,14 @@ impl AddAssign<&U32X4> for U32X4 {
         step_until(statement(3).region(8).entry);
         have statement(3).region(3).result == old(self.0[3]);
         have statement(3).region(7).result == old(other.0[3]);
-        have statement(3).region(3).result <= 1000u32 by close() using {
-            statement(3).region(3).result == old(self.0[3]);
-            old(self.0[3]) <= 1000u32;
-        };
-        have statement(3).region(7).result <= 1000u32 by close() using {
-            statement(3).region(7).result == old(other.0[3]);
-            old(other.0[3]) <= 1000u32;
-        };
+        have statement(3).region(3).result <= 1000u32 by deduce(
+            statement(3).region(3).result == old(self.0[3]),
+            old(self.0[3]) <= 1000u32
+        );
+        have statement(3).region(7).result <= 1000u32 by deduce(
+            statement(3).region(7).result == old(other.0[3]),
+            old(other.0[3]) <= 1000u32
+        );
         apply(lane_add_fits(statement(3).region(3).result, statement(3).region(7).result));
         step_until(statement(3).region(13).entry);
         step();

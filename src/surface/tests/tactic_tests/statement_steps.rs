@@ -93,7 +93,7 @@ fn explicit_preservation_can_use_a_derived_source() {
                 unfold(ordered(p));
                 step();
                 have 0 <= old(p[1]) by {
-                    close() using { 0 <= old(p[0]); old(p[0]) <= old(p[1]); };
+                    deduce(0 <= old(p[0]), old(p[0]) <= old(p[1]));
                 }
                 have separate(statement(0).footprint, memory(p[1])) by { close(); }
                 have p[1] == old(p[1]) by { preserve(memory(p[1]), statement(0)); }
@@ -248,7 +248,7 @@ fn clone_field_stores_with_observed_source_resource_verify() {
             mark before_data;
             step();
             have separate(statement(2).footprint, memory(source->pos)) by {
-                close() using { separate(memory(target->data), memory(source->pos)); };
+                deduce(separate(memory(target->data), memory(source->pos)));
             }
             have source->pos == at(before_data, source->pos) by {
                 preserve(memory(source->pos), statement(2));
@@ -1349,7 +1349,7 @@ void change(struct node *g, struct node *source, struct node *t) {
     have separate(memory(g->right), memory(p->tag)) by { close(); }
     step();
     have separate(statement(2).footprint, memory(g->right)) by {
-        close() using { separate(memory(g->right), memory(p->tag)); };
+        deduce(separate(memory(g->right), memory(p->tag)));
     }
     have g->right == at(before_tag, g->right) by {
         preserve(memory(g->right), statement(2));
@@ -1391,8 +1391,8 @@ void change(struct node *g, struct node *source, struct node *t) {
     );
 
     let absent_premise = click_source.replace(
-        "close() using { separate(memory(g->right), memory(p->tag)); };",
-        "close() using { false; };",
+        "deduce(separate(memory(g->right), memory(p->tag)));",
+        "deduce(false);",
     );
     let error = verify_c_sources(&absent_premise, &[("join.c", c_source)])
         .expect_err("an available target must not bypass an unavailable premise");
@@ -1471,7 +1471,7 @@ int32 caller(int32 a, int32 b) {
 } by {
     step() {
         requires positive(a) == 1 by {
-            unfold(positive(a)); close() using { a > 0; };
+            unfold(positive(a)); deduce(a > 0);
         }
     }
     step(); close();

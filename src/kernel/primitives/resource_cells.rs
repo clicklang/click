@@ -125,34 +125,13 @@ impl ResourceCellLayout {
             return memory.materialize_entry_integer_cell_at(range.base().clone(), naming_point);
         }
         if run_type.byte_width() <= element_width {
-            let indexed_pointer_field = run_type.is_object_pointer()
-                && start == 0
-                && end == 1
-                && naming_point
-                    .indexed_typed_version(range.base(), run_type)
-                    .is_some();
-            let point_named_float = crate::kernel::KernelFloatType::from_program_type(run_type)
-                .is_some()
-                && naming_point.has_certified_read_view();
-            let source = if point_named_float
-                || indexed_pointer_field
-                || naming_point
-                    .entry_cell_version(range.base(), run_type)
-                    .is_some()
-            {
-                naming_point.clone()
-            } else {
-                // Named by the memory, as a legacy read is, and recording the
-                // point the cells are read at.
-                crate::kernel::ProgramPoint::read_at(naming_point.shared_memory(), naming_point)
-            };
             match memory.with_named_cell_run(
                 range.base().clone(),
                 element_width,
                 run_type,
                 start,
                 end,
-                source,
+                naming_point.clone(),
             ) {
                 Ok(seeded) => return seeded,
                 Err(unchanged) => memory = unchanged,

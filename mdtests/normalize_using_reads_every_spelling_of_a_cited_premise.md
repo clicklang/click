@@ -16,14 +16,14 @@ theorem spellings(x: int32, y: int32, a: uint64, b: uint64, n: int32) {
     requires x < y;
     requires a < b;
     requires n == 0;
-    ensures not (x >= y) by { close() using { x < y; }; }
-    ensures b > a by { close() using { a < b; }; }
+    ensures not (x >= y) by { deduce(x < y); }
+    ensures b > a by { deduce(a < b); }
     ensures n != 1 by { rewrite(n, 0); close(); }
 }
 
 theorem integer_mirror(i: Integer, j: Integer) {
     requires i < j;
-    ensures (if j > i { 1 } else { 2 }) == 1 by { close() using { i < j; }; }
+    ensures (if j > i { 1 } else { 2 }) == 1 by { deduce(i < j); }
 }
 
 theorem ambient_wide(a: uint64, b: uint64) {

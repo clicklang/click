@@ -2174,6 +2174,12 @@ impl ProgramPoint {
             .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
     }
 
+    /// The version of the complete pointer cell, including its upper bytes.
+    pub(crate) fn pointer_read_point(&self, pointer: &Address) -> Self {
+        self.unchanged_since(pointer, crate::kernel::C_POINTER_BYTE_WIDTH)
+            .unwrap_or_else(|| self.clone().for_exact_read())
+    }
+
     /// A read of `bytes` at `pointer` made at the site this read was made at:
     /// the version the touch index names there, or this read's own version
     /// when the site or the width is unknown. Rewriting a read's address
@@ -2211,6 +2217,21 @@ impl ProgramPoint {
         let version = node
             .touch_index
             .last_change(stored.as_ref().unwrap_or(pointer), bytes)
+            .node()?;
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(version), IndexedView::Recorded),
+            read: ReadSelection::CellVersion,
+        })
+    }
+
+    /// [`Self::unchanged_since`] for every byte of the object `block`: the
+    /// newest point after which nothing could have changed any of them.
+    pub(crate) fn block_unchanged_since(&self, block: &AddressBase) -> Option<Self> {
+        let version = self
+            .memory_node()?
+            .touch_index
+            .last_block_change(block)
             .node()?;
         Some(Self {
             memory: PointMemory::OfPoint,

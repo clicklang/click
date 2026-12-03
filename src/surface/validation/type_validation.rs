@@ -3327,7 +3327,7 @@ fn validate_pure_theorem_tactics(
             | ProofTactic::Solve
             | ProofTactic::ImplicitSolve
             | ProofTactic::Finish
-            | ProofTactic::SolveUsing(_) => {}
+            | ProofTactic::Deduce(_) => {}
             ProofTactic::IntroBlock { body, .. } => {
                 validate_pure_theorem_tactics(theorem_name, body)?;
             }
@@ -3451,7 +3451,7 @@ pub(in crate::surface) fn tactic_name(tactic: &ProofTactic) -> &'static str {
         ProofTactic::Instantiate { .. } => "instantiate",
         ProofTactic::Solve => "solve",
         ProofTactic::ImplicitSolve => "implicit tail",
-        ProofTactic::SolveUsing(_) => "close",
+        ProofTactic::Deduce(_) => "deduce",
     }
 }
 

@@ -366,12 +366,12 @@ theorem ctx_depth_is_nonnegative(ctx: Context) {
             Context::Left(identity, grandparent, color, sibling_model, up_model) => {
                 apply(ih(up_model));
                 unfold(ctx_depth(Context::Left(identity, grandparent, color, sibling_model, up_model)));
-                close() using { 0 <= ctx_depth(up_model); };
+                deduce(0 <= ctx_depth(up_model));
             }
             Context::Right(identity, grandparent, color, sibling_model, up_model) => {
                 apply(ih(up_model));
                 unfold(ctx_depth(Context::Right(identity, grandparent, color, sibling_model, up_model)));
-                close() using { 0 <= ctx_depth(up_model); };
+                deduce(0 <= ctx_depth(up_model));
             }
         }
     }
@@ -657,9 +657,9 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                         let { left: l, right: r } = unfold(t);
                                         step();
                                         step();
-                                        have node->__rb_parent_color == 1 by close() using {
-                                            node->__rb_parent_color == address(0) + 1;
-                                        };
+                                        have node->__rb_parent_color == 1 by deduce(
+                                            node->__rb_parent_color == address(0) + 1
+                                        );
                                         have (node->__rb_parent_color & 1)
                                             == color_bit(Color::Black) by {
                                             rewrite(node->__rb_parent_color, 1);
@@ -1119,7 +1119,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have tmp->rb_left == sx->rb_left by { rewrite(tmp, sx); close(); }
                                                                     have tmp->rb_right == sx->rb_right by { rewrite(tmp, sx); close(); }
                                                                     have aligned(gparent, 8) by { rewrite(gparent, uid); close(); }
-                                                                    have (address(gparent) | 1) == address(gparent) + 1 by { close() using { aligned(gparent, 8); }; }
+                                                                    have (address(gparent) | 1) == address(gparent) + 1 by { deduce(aligned(gparent, 8)); }
                                                                 let sn = fold(rb_at(tmp), { model: RbTree::Node(sx, gparent, scol, sl, sr), left: sl_at, right: sr_at });
                                                                 have sn.model == rb_reparent(csib, gparent) by {
                                                                     rewrite(rb_reparent(csib, gparent), RbTree::Node(sx, gparent, scol, sl, sr));
@@ -1167,7 +1167,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             have gparent->__rb_parent_color == address(cid) by { rewrite(cid, parent); close(); }
                                                             have (gparent->__rb_parent_color & 1) == 0 by {
                                                                 rewrite(gparent->__rb_parent_color, address(cid));
-                                                                close() using { aligned(cid, 8); };
+                                                                deduce(aligned(cid, 8));
                                                             }
                                                             have gparent->__rb_parent_color == address(cid) + (gparent->__rb_parent_color & 1) by { rewrite((gparent->__rb_parent_color & 1), 0); close(); }
                                                             have ((gparent->__rb_parent_color & ~3) as (struct rb_node *)) == cid by { rewrite(cid, parent); close(); }
@@ -1297,7 +1297,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             unfold(flip_tmp_rb_right);
                                                                             have aligned(gparent, 8) by { rewrite(gparent, uid); close(); }
                                                                             have (address(gparent) | 1) == address(gparent) + 1 by {
-                                                                                close() using { aligned(gparent, 8); };
+                                                                                deduce(aligned(gparent, 8));
                                                                             }
                                                                         let un = fold(rb_at(tmp), { model: RbTree::Node(unid, gparent, Color::Black, unl, unr), left: ul, right: ur });
                                                                             step();
@@ -1333,7 +1333,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have gparent->__rb_parent_color == address(ugp) by close();
                                                                             have (gparent->__rb_parent_color & 1) == 0 by {
                                                                                 rewrite(gparent->__rb_parent_color, address(ugp));
-                                                                                close() using { aligned(ugp, 8); };
+                                                                                deduce(aligned(ugp, 8));
                                                                             }
                                                                             have gparent->__rb_parent_color == address(ugp) + (gparent->__rb_parent_color & 1) by close();
                                                                         let gn = fold(rb_at(gparent), { model: RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib), RbTree::Node(unid, gparent, Color::Black, unl, unr)), left: pn, right: un });
@@ -1907,7 +1907,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have gparent->__rb_parent_color == address(nid) by { rewrite(nid, parent); close(); }
                                                                     have (gparent->__rb_parent_color & 1) == 0 by {
                                                                         rewrite(gparent->__rb_parent_color, address(nid));
-                                                                        close() using { aligned(nid, 8); };
+                                                                        deduce(aligned(nid, 8));
                                                                     }
                                                                     have gparent->__rb_parent_color == address(nid) + (gparent->__rb_parent_color & 1) by { rewrite((gparent->__rb_parent_color & 1), 0); close(); }
                                                                     have ((gparent->__rb_parent_color & ~3) as (struct rb_node *)) == nid by { rewrite(nid, parent); close(); }
@@ -2055,7 +2055,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             unfold(flip_tmp_rb_right);
                                                                             have aligned(gparent, 8) by { rewrite(gparent, uid); close(); }
                                                                             have (address(gparent) | 1) == address(gparent) + 1 by {
-                                                                                close() using { aligned(gparent, 8); };
+                                                                                deduce(aligned(gparent, 8));
                                                                             }
                                                                         let un = fold(rb_at(tmp), { model: RbTree::Node(unid, gparent, Color::Black, unl, unr), left: ul, right: ur });
                                                                             step();
@@ -2091,7 +2091,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have gparent->__rb_parent_color == address(ugp) by close();
                                                                             have (gparent->__rb_parent_color & 1) == 0 by {
                                                                                 rewrite(gparent->__rb_parent_color, address(ugp));
-                                                                                close() using { aligned(ugp, 8); };
+                                                                                deduce(aligned(ugp, 8));
                                                                             }
                                                                             have gparent->__rb_parent_color == address(ugp) + (gparent->__rb_parent_color & 1) by close();
                                                                         let gn = fold(rb_at(gparent), { model: RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, RbTree::Node(nid, nparent, ncolor, nleft, nright), csib)), left: un, right: pn });
@@ -2810,7 +2810,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have gparent->__rb_parent_color == address(nid) by { rewrite(nid, parent); close(); }
                                                                     have (gparent->__rb_parent_color & 1) == 0 by {
                                                                         rewrite(gparent->__rb_parent_color, address(nid));
-                                                                        close() using { aligned(nid, 8); };
+                                                                        deduce(aligned(nid, 8));
                                                                     }
                                                                     have gparent->__rb_parent_color == address(nid) + (gparent->__rb_parent_color & 1) by { rewrite((gparent->__rb_parent_color & 1), 0); close(); }
                                                                     have ((gparent->__rb_parent_color & ~3) as (struct rb_node *)) == nid by { rewrite(nid, parent); close(); }
@@ -2959,7 +2959,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             unfold(flip_tmp_rb_right);
                                                                             have aligned(gparent, 8) by { rewrite(gparent, uid); close(); }
                                                                             have (address(gparent) | 1) == address(gparent) + 1 by {
-                                                                                close() using { aligned(gparent, 8); };
+                                                                                deduce(aligned(gparent, 8));
                                                                             }
                                                                         let un = fold(rb_at(tmp), { model: RbTree::Node(unid, gparent, Color::Black, unl, unr), left: ul, right: ur });
                                                                             step();
@@ -2995,7 +2995,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have gparent->__rb_parent_color == address(ugp) by close();
                                                                             have (gparent->__rb_parent_color & 1) == 0 by {
                                                                                 rewrite(gparent->__rb_parent_color, address(ugp));
-                                                                                close() using { aligned(ugp, 8); };
+                                                                                deduce(aligned(ugp, 8));
                                                                             }
                                                                             have gparent->__rb_parent_color == address(ugp) + (gparent->__rb_parent_color & 1) by close();
                                                                         let gn = fold(rb_at(gparent), { model: RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright)), RbTree::Node(unid, gparent, Color::Black, unl, unr)), left: pn, right: un });
@@ -3328,7 +3328,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                     have tmp->rb_left == sx->rb_left by { rewrite(tmp, sx); close(); }
                                                                     have tmp->rb_right == sx->rb_right by { rewrite(tmp, sx); close(); }
                                                                     have aligned(gparent, 8) by { rewrite(gparent, uid); close(); }
-                                                                    have (address(gparent) | 1) == address(gparent) + 1 by { close() using { aligned(gparent, 8); }; }
+                                                                    have (address(gparent) | 1) == address(gparent) + 1 by { deduce(aligned(gparent, 8)); }
                                                                 let sn = fold(rb_at(tmp), { model: RbTree::Node(sx, gparent, scol, sl, sr), left: sl_at, right: sr_at });
                                                                 have sn.model == rb_reparent(csib, gparent) by {
                                                                     rewrite(rb_reparent(csib, gparent), RbTree::Node(sx, gparent, scol, sl, sr));
@@ -3376,7 +3376,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                             have gparent->__rb_parent_color == address(cid) by { rewrite(cid, parent); close(); }
                                                             have (gparent->__rb_parent_color & 1) == 0 by {
                                                                 rewrite(gparent->__rb_parent_color, address(cid));
-                                                                close() using { aligned(cid, 8); };
+                                                                deduce(aligned(cid, 8));
                                                             }
                                                             have gparent->__rb_parent_color == address(cid) + (gparent->__rb_parent_color & 1) by { rewrite((gparent->__rb_parent_color & 1), 0); close(); }
                                                             have ((gparent->__rb_parent_color & ~3) as (struct rb_node *)) == cid by { rewrite(cid, parent); close(); }
@@ -3513,7 +3513,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             unfold(flip_tmp_rb_right);
                                                                             have aligned(gparent, 8) by { rewrite(gparent, uid); close(); }
                                                                             have (address(gparent) | 1) == address(gparent) + 1 by {
-                                                                                close() using { aligned(gparent, 8); };
+                                                                                deduce(aligned(gparent, 8));
                                                                             }
                                                                         let un = fold(rb_at(tmp), { model: RbTree::Node(unid, gparent, Color::Black, unl, unr), left: ul, right: ur });
                                                                             step();
@@ -3549,7 +3549,7 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                                                                             have gparent->__rb_parent_color == address(ugp) by close();
                                                                             have (gparent->__rb_parent_color & 1) == 0 by {
                                                                                 rewrite(gparent->__rb_parent_color, address(ugp));
-                                                                                close() using { aligned(ugp, 8); };
+                                                                                deduce(aligned(ugp, 8));
                                                                             }
                                                                             have gparent->__rb_parent_color == address(ugp) + (gparent->__rb_parent_color & 1) by close();
                                                                         let gn = fold(rb_at(gparent), { model: RbTree::Node(gparent, ugp, Color::Red, RbTree::Node(unid, gparent, Color::Black, unl, unr), RbTree::Node(cid, gparent, Color::Black, csib, RbTree::Node(nid, nparent, ncolor, nleft, nright))), left: un, right: pn });

@@ -4143,78 +4143,17 @@ impl Address {
         crate::kernel::Load::at(ProgramPoint::unplaced(memory), address).address()
     }
 
-    /// [`Self::loaded_value`] of `point`'s memory, recording `point` as the
-    /// read site (`ProgramPoint::at_read_site`). The selection is legacy and
-    /// the point has no path of its own, so the load's identity, the
-    /// memory's read key, is the one `loaded_value` gives
-    /// (`design/point-named-reads.md`, stage 1: a point everywhere).
+    /// The pointer in the whole cell at this program point.
     pub(crate) fn loaded_value_at(point: &ProgramPoint, address: &Address) -> Self {
-        Self::loaded_value_read_at(point.shared_memory(), point, address)
+        crate::kernel::Load::at(point.pointer_read_point(address), address).address()
     }
 
-    /// [`Self::loaded_value_at`] of the unchanged-bytes source of `point`'s
-    /// memory, the state a memory-named read is keyed by, read at `point`.
-    pub(crate) fn loaded_source_value_at(point: &ProgramPoint, address: &Address) -> Self {
-        let source = point.shared_memory().unchanged_bytes_source();
-        Self::loaded_value_read_at(&source, point, address)
-    }
-
-    /// [`Self::loaded_value`] of `memory`, recording `site` as the read site
-    /// when the caller knows where the read was made: a state the read's
-    /// bytes are unchanged from (a source, an earlier node of a walk) or a
-    /// working copy of the site's memory. The load is the one
-    /// `loaded_value(memory, address)` gives; only the record differs.
-    pub(crate) fn loaded_value_read_at(
-        memory: &SharedMemory,
-        site: &ProgramPoint,
-        address: &Address,
-    ) -> Self {
-        crate::kernel::Load::at(ProgramPoint::read_at(memory, site), address).address()
-    }
-
-    /// The read of the pointer cell at `address` in `memory`, identified by
-    /// its version point: the term a Click read of that place lowers to.
-    /// Two reads of an unchanged cell in different memories are this same
-    /// term. Unlike [`Self::canonical_loaded_value`], a stored pointer does
-    /// not replace the read. `site`, when the caller has one, is where the
-    /// read was made; the read records it and is the same term.
-    pub(crate) fn canonical_read(
-        memory: &SharedMemory,
-        site: &ProgramPoint,
-        address: &Address,
-    ) -> Self {
-        // A pointer read covers the whole pointer cell. Record that width
-        // before the walk, so a write to any of its bytes stops the walk even
-        // when an earlier narrower read of the cell recorded a smaller one.
-        crate::kernel::eval::record_load_access_width(
-            memory.memory(),
-            address,
-            crate::kernel::C_POINTER_BYTE_WIDTH,
-        );
-        let read = crate::kernel::legacy_pointer_word_read(memory, site, address);
-        named_pointer_read(
-            canonical_pointer_read(&read).expect("a memory load has a canonical read"),
-        )
-    }
-
-    /// The pointer read of `address` at `at`, named at the canonical read of
-    /// that cell, as a direct lowering of the same place names it.
+    /// The pointer read at this point, or the complete pointer already stored there.
     pub(crate) fn canonical_loaded_value(at: &ProgramPoint, address: &Address) -> Self {
-        let memory = at.shared_memory();
-        // A cell holding a complete stored pointer reads as that pointer.
-        if let Some(ProgramValue::Pointer(stored)) = memory.memory().known_value(address) {
+        if let Some(ProgramValue::Pointer(stored)) = at.memory().known_value(address) {
             return stored.address().clone();
         }
-        crate::kernel::eval::record_load_access_width(
-            memory.memory(),
-            address,
-            crate::kernel::C_POINTER_BYTE_WIDTH,
-        );
-        let read = crate::kernel::legacy_pointer_word_read(memory, at, address);
-        match canonical_pointer_read(&read) {
-            Some(named) => named_pointer_read(named),
-            None => Self::loaded_value_at(at, address),
-        }
+        Self::loaded_value_at(at, address)
     }
 
     /// Recover the load definition and any subsequent pointer displacement.
@@ -4239,91 +4178,13 @@ impl Address {
     /// storage held it and whatever its pointee; `None` when `bits` is
     /// neither a load nor a registered load variable.
     pub(crate) fn loaded(bits: &OldMachineTerm) -> Option<Self> {
-        if let Some(named) = canonical_pointer_read(bits) {
-            return Some(named_pointer_read(named));
-        }
-        let OldMachineTerm::MemoryLoad(point, address, _) = bits else {
-            return None;
-        };
-        Some(Self::loaded_source_value_at(point, address))
-    }
-
-    /// The pointer a logical read of `address` in `memory` reads, named by
-    /// the cell's version as every logical read is
-    /// (`docs/internals/raise-lower-principle.md`): never by a pointer the cell
-    /// holds, which the read-over-write authority relates to the read
-    /// (`eval::pointer_read_over_write_value`). A cell holding its own read
-    /// is that read.
-    #[cfg(test)]
-    pub(crate) fn version_read(memory: &SharedMemory, address: &Address) -> Self {
-        Self::version_read_at(memory, &ProgramPoint::starting_at(memory.memory()), address)
-    }
-
-    /// [`Self::version_read`], recording `site` as where the read was made
-    /// when the caller has one. The term is the same.
-    pub(crate) fn version_read_at(
-        memory: &SharedMemory,
-        site: &ProgramPoint,
-        address: &Address,
-    ) -> Self {
-        match Self::version_read_value(memory, site, address) {
-            Ok(held) => held.address().clone(),
-            Err(read) => read,
-        }
-    }
-
-    /// A logical read with the whole pointer value when the read is a
-    /// value the memory already holds for the cell (its own materialized
-    /// read, or static storage's symbolic initial contents), provenance and
-    /// bounds included; otherwise the named read, as `Err`, recording `site`
-    /// as its read site when the caller has one.
-    pub(crate) fn version_read_value(
-        memory: &SharedMemory,
-        site: &ProgramPoint,
-        address: &Address,
-    ) -> Result<Pointer, Self> {
-        let source = memory.unchanged_bytes_source();
-        let canonical = crate::kernel::memory_history::canonical_value_load_memory(
-            &source,
-            address,
-            crate::kernel::C_POINTER_BYTE_WIDTH,
-        );
-        // A cell holding its own read (a materialization), as a named read or
-        // as the load variable of its word, reads as that read.
-        let own_read = |held: &SharedMemory| match held.memory().known_value(address) {
-            Some(ProgramValue::Pointer(stored))
-                if stored.address().as_loaded_value().is_some_and(|read| {
-                    read.defining_address == *address
-                        && matches!(read.displacement.view(), OffsetView::Constant(0))
-                }) || matches!(
-                    &**stored.address(),
-                    AddressParts {
-                        base: AddressBase::Symbolic(variable),
-                        offset,
-                     .. } if matches!(offset.view(), OffsetView::Constant(0))
-                        && crate::kernel::registered_load_for_variable(variable)
-                        .is_some_and(|(_, registered)| registered == *address)
-                ) =>
-            {
-                Some(stored)
-            }
+        match bits {
+            OldMachineTerm::MemoryLoad(..) => named_pointer_read(bits),
+            OldMachineTerm::RetainedVariable(variable) => named_pointer_read(
+                &crate::kernel::registered_load_term_for_variable(variable.variable())?,
+            ),
             _ => None,
-        };
-        // The selected state can restore a checked loop-frame observation
-        // without changing its byte identity. Inspect its cache before stripping
-        // observation edges; the byte source need not retain that knowledge.
-        if let Some(read) = own_read(memory)
-            .or_else(|| own_read(&source))
-            .or_else(|| own_read(&canonical))
-        {
-            return Ok(read);
         }
-        // Pointer values retain the selected read directly. Observation metadata
-        // records the live source independently of the term's identity.
-        let bits =
-            crate::kernel::KernelMemoryRead::at(ProgramPoint::read_at(memory, site), address)
-                .written_scalar(LoadKind::Int32);
-        Err(Self::loaded(&bits).expect("a pointer read has a structural descriptor"))
     }
 
     pub(crate) fn symbolic_function(variable: Variable) -> Self {
@@ -5704,28 +5565,14 @@ pub(crate) fn first_unavailable_connective_side<'a>(
     results.pop().expect("the root leaves one result")
 }
 
-/// Select a read structurally, retaining legacy variables only as input adapters.
-fn canonical_pointer_read(bits: &OldMachineTerm) -> Option<OldMachineTerm> {
-    let read = match bits {
-        OldMachineTerm::MemoryLoad(..) => crate::kernel::eval::canonical_scalar_read(bits),
-        OldMachineTerm::RetainedVariable(variable) => {
-            let variable = variable.variable();
-            crate::kernel::registered_load_term_for_variable(variable)?
-        }
-        _ => return None,
+/// Decode a scalar read as a load of the whole pointer cell at its producer.
+fn named_pointer_read(read: &OldMachineTerm) -> Option<Address> {
+    let OldMachineTerm::MemoryLoad(point, address, _) = read else {
+        return None;
     };
-    Some(read)
-}
-
-fn named_pointer_read(read: OldMachineTerm) -> Address {
-    let OldMachineTerm::MemoryLoad(point, address, _) = &read else {
-        unreachable!("selected pointer read");
-    };
-    let value = Address::loaded_source_value_at(point, address);
-    if let AddressBase::Load(load) = &value.base {
-        crate::kernel::eval::record_pointer_load_source(load, &read);
-    }
-    value
+    let load = crate::kernel::Load::at(point.pointer_read_point(address), address);
+    crate::kernel::eval::record_pointer_load_source(&load, read);
+    Some(load.address())
 }
 
 #[cfg(test)]

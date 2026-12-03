@@ -1,5 +1,5 @@
-//! Indexed, one-application theorem discovery for premise-restricted solve.
-//! Matching proposes source arguments only; ordinary `apply using` constructs
+//! Indexed, one-application theorem discovery for `deduce`.
+//! Matching proposes source arguments only; ordinary `apply` constructs
 //! the checked successor and enforces types, guards, and every requirement.
 use crate::surface::*;
 

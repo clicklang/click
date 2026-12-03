@@ -40,20 +40,20 @@ void caller(int32 a[], int32 n) {
         unfold(icount(a, 0, 0));
         close();
     }
-    have to_integer(a[0]) == 5 by { close() using { a[0] == 5; }; }
+    have to_integer(a[0]) == 5 by { deduce(a[0] == 5); }
     have icount(a, 0, 1) == 5 by {
         unfold(icount(a, 0, 1));
-        close() using { icount(a, 0, 0) == 0; to_integer(a[0]) == 5; };
+        deduce(icount(a, 0, 0) == 0, to_integer(a[0]) == 5);
     }
     step();
     have icount(a, 0, 1) == 5 by {
         unfold(icount(a, 0, 1));
         unfold(icount(a, 0, 0));
-        close() using { icount(a, 0, 0) == 0; to_integer(old(a[0])) == 5; };
+        deduce(icount(a, 0, 0) == 0, to_integer(old(a[0])) == 5);
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal
+fail: `deduce` could not prove the current goal
 ```

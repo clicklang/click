@@ -661,10 +661,6 @@ struct EqualityGraphState {
     terms: terms::TermClasses,
     input_history: Option<std::sync::Arc<inputs::History>>,
     logical_values: crate::persistent::PersistentSet<Address>,
-    /// Definitions consumed for this selected read. New observations may
-    /// name an existing version; seeing the value once does not freeze them.
-    logical_pointer_sources:
-        crate::persistent::PersistentMap<Address, [Option<crate::kernel::SharedMemory>; 3]>,
     /// Compound query dependencies already registered at this metadata
     /// generation. Later producer definitions invalidate a miss lazily.
     logical_query_dependencies: crate::persistent::PersistentMap<Address, u64>,
@@ -728,8 +724,7 @@ impl EqualityGraph {
     ) {
         self.register_pointer_read_definition_at(
             value,
-            memory,
-            &crate::kernel::ProgramPoint::starting_at((memory).memory()),
+            &crate::kernel::ProgramPoint::at(memory),
             address,
         );
     }
@@ -740,7 +735,6 @@ impl EqualityGraph {
     pub(in crate::kernel) fn register_pointer_read_definition_at(
         &self,
         value: &Address,
-        memory: &crate::kernel::SharedMemory,
         site: &crate::kernel::ProgramPoint,
         address: &Address,
     ) {
@@ -748,7 +742,7 @@ impl EqualityGraph {
         if value.as_loaded_value().is_some() {
             return;
         }
-        let application = Address::loaded_value_read_at(memory, site, address);
+        let application = Address::loaded_value_at(site, address);
         let mut reads = self.logical_reads.lock().expect("logical pointer reads");
         if let Some(existing) = reads.definitions.get(value) {
             assert_eq!(
@@ -880,37 +874,9 @@ impl EqualityGraph {
         let mut definitions = Vec::new();
         let mut stored_values = Vec::new();
         let mut stored_slices = Vec::new();
-        let mut read_domains = Vec::new();
         while let Some(value) = pending.pop() {
             let direct_read = value.as_loaded_value();
-            let sources = direct_read.as_ref().map(|load| {
-                // A selected point already names the read. Projection edges
-                // belong to the compatibility path for reads named by memory.
-                if load.point.read_version_id().is_some() {
-                    return [None, None, None];
-                }
-                [
-                    crate::kernel::prelude::canonical_load_projection_source(
-                        &load.defining_memory,
-                        &load.defining_address,
-                    ),
-                    crate::kernel::prelude::value_load_origin(
-                        &load.defining_memory,
-                        &load.defining_address,
-                        crate::kernel::C_POINTER_BYTE_WIDTH,
-                    ),
-                    crate::kernel::prelude::value_load_name(
-                        &load.defining_memory,
-                        &load.defining_address,
-                        crate::kernel::C_POINTER_BYTE_WIDTH,
-                    ),
-                ]
-            });
-            if state.logical_values.contains(&value)
-                && sources.as_ref().is_none_or(|sources| {
-                    state.logical_pointer_sources.get(&value) == Some(sources)
-                })
-            {
+            if state.logical_values.contains(&value) {
                 continue;
             }
             // A pointer read equals the pointer its state stores at the
@@ -958,25 +924,9 @@ impl EqualityGraph {
                     }
                 }
             }
-            // Direct pointer-read names carry their own definition instead
-            // of a scalar-load entry. Their projection edge is the same
-            // unconditional producer metadata used below for scalar names.
             if let Some(load) = direct_read {
                 state.logical_values = state.logical_values.with_value(value.clone());
-                pending.push(load.defining_address.clone());
-                let sources = sources.expect("a direct read has source metadata");
-                state.logical_pointer_sources = state
-                    .logical_pointer_sources
-                    .with_inserted(value.clone(), sources.clone());
-                for source in sources.into_iter().flatten() {
-                    // The same read, of the bytes' unchanged source.
-                    let source_read =
-                        Address::loaded_value_read_at(&source, &load.point, &load.defining_address);
-                    let application = source_read.with_offset(load.displacement.clone());
-                    pending.push(application.clone());
-                    read_domains.push((value.clone(), application.clone()));
-                    definitions.push((value.clone(), application));
-                }
+                pending.push(load.defining_address);
                 crate::instrumentation::record_deterministic_work(1);
             }
             if reads.definitions.is_empty() {
@@ -1012,21 +962,6 @@ impl EqualityGraph {
             if value != *application {
                 definitions.push((value, application.clone()));
             }
-            // Canonical projection is unconditional producer metadata. An
-            // exact registry lookup connects the application to its original
-            // state without searching history or inspecting other reads.
-            if let Some(load) = application.as_loaded_value()
-                && load.point.read_version_id().is_none()
-                && let Some(source) = crate::kernel::prelude::canonical_load_projection_source(
-                    &load.defining_memory,
-                    address,
-                )
-            {
-                definitions.push((
-                    application.clone(),
-                    Address::loaded_value_read_at(&source, &load.point, address),
-                ));
-            }
             crate::instrumentation::record_deterministic_work(1);
         }
         drop(reads);
@@ -1037,11 +972,6 @@ impl EqualityGraph {
             let value = state.register_pointer_address(value);
             let application = state.register_pointer_address(application);
             state.terms.add_address_equality(value, application);
-        }
-        // Projection and selected-width naming preserve the complete pointer
-        // read, including its object and bounds, not only its address.
-        for (read, source) in read_domains {
-            state.terms.merge_pointer_read_domains(&read, &source);
         }
         // A complete stored pointer supplies the read's object and bounds,
         // not merely its numeric address. Keep this producer definition in

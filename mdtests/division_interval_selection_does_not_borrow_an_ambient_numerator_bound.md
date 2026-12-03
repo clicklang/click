@@ -10,7 +10,7 @@ theorem rejected(n: Integer, d: Integer) {
     requires d <= 5;
     requires d != 0;
     ensures truncating_quotient(n, d) <= 4 by {
-        close() using { -8 <= n; 2 <= d; d <= 5; };
+        deduce(-8 <= n, 2 <= d, d <= 5);
     }
 }
 ```

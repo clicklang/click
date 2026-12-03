@@ -54,10 +54,10 @@ int32 sum(int32 a[], int32 n) {
         close();
     }
     have 0 <= (0..0).fold(0, |acc, k| { (acc + to_integer(a[k])) }) by {
-        close() using { (0..0).fold(0, |acc, k| { (acc + to_integer(a[k])) }) == 0; };
+        deduce((0..0).fold(0, |acc, k| { (acc + to_integer(a[k])) }) == 0);
     }
     have (0..0).fold(0, |acc, k| { (acc + to_integer(a[k])) }) <= 0 by {
-        close() using { (0..0).fold(0, |acc, k| { (acc + to_integer(a[k])) }) == 0; };
+        deduce((0..0).fold(0, |acc, k| { (acc + to_integer(a[k])) }) == 0);
     }
     have forall (j: int32) { 0 <= j and j < n implies defined(a[j]) } by {
         intro() {
@@ -65,26 +65,26 @@ int32 sum(int32 a[], int32 n) {
                 instantiate(forall (k: int32) { 0 <= k and k < n implies defined(old(a[k])) }, j);
                 have separate(memory(total), memory(a[j])) by { close(); }
                 have separate(statement(0).footprint, memory(a[j])) by {
-                    close() using { separate(memory(total), memory(a[j])); };
+                    deduce(separate(memory(total), memory(a[j])));
                 }
                 have at(statement(0).exit, defined(a[j])) by {
                     preserve(memory(a[j]), statement(0));
                 }
                 have separate(memory(i), memory(a[j])) by { close(); }
                 have separate(statement(1).footprint, memory(a[j])) by {
-                    close() using { separate(memory(i), memory(a[j])); };
+                    deduce(separate(memory(i), memory(a[j])));
                 }
                 have at(statement(1).exit, defined(a[j])) by {
                     preserve(memory(a[j]), statement(1));
                 }
                 have separate(statement(2).footprint, memory(a[j])) by {
-                    close() using { separate(memory(total), memory(a[j])); };
+                    deduce(separate(memory(total), memory(a[j])));
                 }
                 have at(statement(2).exit, defined(a[j])) by {
                     preserve(memory(a[j]), statement(2));
                 }
                 have separate(statement(3).footprint, memory(a[j])) by {
-                    close() using { separate(memory(i), memory(a[j])); };
+                    deduce(separate(memory(i), memory(a[j])));
                 }
                 have at(statement(3).exit, defined(a[j])) by {
                     preserve(memory(a[j]), statement(3));
@@ -149,7 +149,7 @@ int32 sum(int32 a[], int32 n) {
             have to_integer(i) <= 1000 by {
                 have to_integer(i) <= to_integer(n);
                 have to_integer(n) <= 1000;
-                close() using { to_integer(i) <= to_integer(n); to_integer(n) <= 1000; };
+                deduce(to_integer(i) <= to_integer(n), to_integer(n) <= 1000);
             }
             have (-1000 * to_integer(i)) <= to_integer(total) by {
                 have (-1000 * to_integer(i)) == (-1000 * to_integer(i)) by { close(); }
@@ -160,16 +160,16 @@ int32 sum(int32 a[], int32 n) {
                 apply(click::integer::le_substitute((0..i).fold(0, |acc, k| { (acc + to_integer(a[k])) }), (1000 * to_integer(i)), to_integer(total), (1000 * to_integer(i))));
             }
             have ((-1000 * to_integer(i)) - 1000) <= (to_integer(total) + to_integer(a[i])) by {
-                close() using { (-1000 * to_integer(i)) <= to_integer(total); -1000 <= to_integer(a[i]); };
+                deduce((-1000 * to_integer(i)) <= to_integer(total), -1000 <= to_integer(a[i]));
             }
             have (to_integer(total) + to_integer(a[i])) >= -2147483648 by {
-                close() using { ((-1000 * to_integer(i)) - 1000) <= (to_integer(total) + to_integer(a[i])); to_integer(i) <= 1000; };
+                deduce(((-1000 * to_integer(i)) - 1000) <= (to_integer(total) + to_integer(a[i])), to_integer(i) <= 1000);
             }
             have (to_integer(total) + to_integer(a[i])) <= ((1000 * to_integer(i)) + 1000) by {
-                close() using { to_integer(total) <= (1000 * to_integer(i)); to_integer(a[i]) <= 1000; };
+                deduce(to_integer(total) <= (1000 * to_integer(i)), to_integer(a[i]) <= 1000);
             }
             have (to_integer(total) + to_integer(a[i])) <= 2147483647 by {
-                close() using { (to_integer(total) + to_integer(a[i])) <= ((1000 * to_integer(i)) + 1000); to_integer(i) <= 1000; };
+                deduce((to_integer(total) + to_integer(a[i])) <= ((1000 * to_integer(i)) + 1000), to_integer(i) <= 1000);
             }
             have defined(a[i]) by {
                 instantiate(forall (j: int32) {
@@ -201,14 +201,14 @@ int32 sum(int32 a[], int32 n) {
             have defined((i + 1));
             have to_integer((i + 1)) == (to_integer(i) + to_integer(1));
             have (-1000 * to_integer((i + 1))) <= (to_integer(total) + to_integer(a[i])) by {
-                close() using { ((-1000 * to_integer(i)) - 1000) <= (to_integer(total) + to_integer(a[i])); to_integer((i + 1)) == (to_integer(i) + to_integer(1)); };
+                deduce(((-1000 * to_integer(i)) - 1000) <= (to_integer(total) + to_integer(a[i])), to_integer((i + 1)) == (to_integer(i) + to_integer(1)));
             }
             have (-1000 * to_integer((i + 1))) <= to_integer((total + a[i])) by {
                 rewrite(to_integer((total + a[i])), (to_integer(total) + to_integer(a[i])));
                 close();
             }
             have (to_integer(total) + to_integer(a[i])) <= (1000 * to_integer((i + 1))) by {
-                close() using { (to_integer(total) + to_integer(a[i])) <= ((1000 * to_integer(i)) + 1000); to_integer((i + 1)) == (to_integer(i) + to_integer(1)); };
+                deduce((to_integer(total) + to_integer(a[i])) <= ((1000 * to_integer(i)) + 1000), to_integer((i + 1)) == (to_integer(i) + to_integer(1)));
             }
             have to_integer((total + a[i])) <= (1000 * to_integer((i + 1))) by {
                 rewrite(to_integer((total + a[i])), (to_integer(total) + to_integer(a[i])));
@@ -222,14 +222,14 @@ int32 sum(int32 a[], int32 n) {
                         instantiate(at(iter, forall (j: int32) { 0 <= j and j < n implies defined(a[j]) }), j);
                         have separate(memory(total), memory(a[j])) by { close(); }
                         have separate(loop(0).statement(0).footprint, memory(a[j])) by {
-                            close() using { separate(memory(total), memory(a[j])); };
+                            deduce(separate(memory(total), memory(a[j])));
                         }
                         have at(loop(0).statement(0).exit, defined(a[j])) by {
                             preserve(memory(a[j]), loop(0).statement(0));
                         }
                         have separate(memory(i), memory(a[j])) by { close(); }
                         have separate(loop(0).statement(1).footprint, memory(a[j])) by {
-                            close() using { separate(memory(i), memory(a[j])); };
+                            deduce(separate(memory(i), memory(a[j])));
                         }
                         have at(loop(0).statement(1).exit, defined(a[j])) by {
                             preserve(memory(a[j]), loop(0).statement(1));
@@ -286,10 +286,10 @@ int32 sum(int32 a[], int32 n) {
             }
             have to_integer(i) <= to_integer(n);
             have to_integer(i) == (to_integer(at(iter, i)) + 1) by {
-                close() using {
-                    to_integer(i) == to_integer((at(iter, i) + 1));
-                    to_integer((at(iter, i) + 1)) == (to_integer(at(iter, i)) + to_integer(1));
-                };
+                deduce(
+                    to_integer(i) == to_integer((at(iter, i) + 1)),
+                    to_integer((at(iter, i) + 1)) == (to_integer(at(iter, i)) + to_integer(1))
+                );
             }
         }
         otherwise {

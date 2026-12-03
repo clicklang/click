@@ -385,7 +385,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             step();
                             have aligned(gparent, 8) by close();
                             have (address(gparent) | 1) == address(gparent) + 1 by {
-                                close() using { aligned(gparent, 8); };
+                                deduce(aligned(gparent, 8));
                             }
                             let uncle_word = fold(sized_context_flip_black_word(tmp, gparent), {
                                 word: tmp->__rb_parent_color
@@ -406,7 +406,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                             have x->__rb_parent_color == address(parent) by close();
                             have aligned(parent, 8) by close();
                             have (address(parent) & 7u64) == 0u64 by {
-                                close() using { aligned(parent, 8); };
+                                deduce(aligned(parent, 8));
                             }
                             have (7u64 & 1u64) == 1u64 by close();
                             apply(click::integer::uint64_mask_subset(address(parent), 7u64, 1u64));
@@ -460,7 +460,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                 rewrite(at(iteration,state.context), SizedContext::Left(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
                                 unfold(sized_context_depth(SizedContext::Left(y, x, Color::Red, old(state.parent_value), old(state.other), SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer)))));
                                 unfold(sized_context_depth(SizedContext::Left(x, sized_context_parent(at(iteration,state.outer),0), Color::Black, old(state.grand_value), old(state.uncle), at(iteration,state.outer))));
-                                close() using {};
+                                deduce();
                             }
                             unfold(sized_context_flip_focus(SizedContextFlipPhase::After(x, y, z),old(node)));
                             unfold(sized_context_flip_parent(SizedContextFlipPhase::After(x, y, z),state.outer));

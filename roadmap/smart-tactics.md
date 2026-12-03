@@ -183,8 +183,8 @@ constructor occurrence alone is not a surviving expansion.
 
 Not confirmed as further generated-output families: computed or nested range
 endpoints (`p[index + 1..length]`, `p[index..index + 1 + 1]`,
-`p[index..index + 1u64]`) whose reduced probes failed under both plain and
-restricted solve; bare same-state range `transport` missing its source-only
+`p[index..index + 1u64]`) whose reduced probes failed with both `close()` and
+`deduce`; bare same-state range `transport` missing its source-only
 premise search; and `bound_universal_outcome_retains_instantiation_and_transport`,
 which fails in `bubble_pass3` before expansion. Each needs a successful
 expansion that retains transport before it becomes a chunk.

@@ -123,14 +123,14 @@ void arena_write(struct region* region, int32 index, int32 value) {
     let { live: n, capacity: c } = unfold(st);
     let { start: s, end: e } = unfold(r);
     have defined(s + index) by {
-        close() using {
-            defined(s + index) and to_integer(s + index) < to_integer(e);
-        };
+        deduce(
+            defined(s + index) and to_integer(s + index) < to_integer(e)
+        );
     }
     have to_integer(s + index) < to_integer(e) by {
-        close() using {
-            defined(s + index) and to_integer(s + index) < to_integer(e);
-        };
+        deduce(
+            defined(s + index) and to_integer(s + index) < to_integer(e)
+        );
     }
     have to_integer(s) <= to_integer(s + index);
     have to_integer(s + index + 1) <= to_integer(e);
@@ -171,36 +171,36 @@ void arena_write(struct region* region, int32 index, int32 value) {
     }
     mark w;
     step();
-    have separate(statement(0).footprint, memory(region->arena)) by { close() using {}; }
+    have separate(statement(0).footprint, memory(region->arena)) by { deduce(); }
     have region->arena == at(statement(0).entry, region->arena) by {
         preserve(memory(region->arena), statement(0));
     }
-    have separate(statement(0).footprint, memory(region->arena->data)) by { close() using {}; }
+    have separate(statement(0).footprint, memory(region->arena->data)) by { deduce(); }
     have region->arena->data == at(statement(0).entry, region->arena->data) by {
         preserve(memory(region->arena->data), statement(0));
     }
-    have separate(statement(0).footprint, memory(region->arena->occupied)) by { close() using {}; }
+    have separate(statement(0).footprint, memory(region->arena->occupied)) by { deduce(); }
     have region->arena->occupied == at(statement(0).entry, region->arena->occupied) by {
         preserve(memory(region->arena->occupied), statement(0));
     }
-    have separate(statement(0).footprint, memory(region->arena->live_regions)) by { close() using {}; }
+    have separate(statement(0).footprint, memory(region->arena->live_regions)) by { deduce(); }
     have region->arena->live_regions == at(statement(0).entry, region->arena->live_regions) by {
         preserve(memory(region->arena->live_regions), statement(0));
     }
     step();
-    have separate(statement(1).footprint, memory(region->arena)) by { close() using {}; }
+    have separate(statement(1).footprint, memory(region->arena)) by { deduce(); }
     have region->arena == at(statement(1).entry, region->arena) by {
         preserve(memory(region->arena), statement(1));
     }
-    have separate(statement(1).footprint, memory(region->arena->data)) by { close() using {}; }
+    have separate(statement(1).footprint, memory(region->arena->data)) by { deduce(); }
     have region->arena->data == at(statement(1).entry, region->arena->data) by {
         preserve(memory(region->arena->data), statement(1));
     }
-    have separate(statement(1).footprint, memory(region->arena->occupied)) by { close() using {}; }
+    have separate(statement(1).footprint, memory(region->arena->occupied)) by { deduce(); }
     have region->arena->occupied == at(statement(1).entry, region->arena->occupied) by {
         preserve(memory(region->arena->occupied), statement(1));
     }
-    have separate(statement(1).footprint, memory(region->arena->live_regions)) by { close() using {}; }
+    have separate(statement(1).footprint, memory(region->arena->live_regions)) by { deduce(); }
     have region->arena->live_regions == at(statement(1).entry, region->arena->live_regions) by {
         preserve(memory(region->arena->live_regions), statement(1));
     }
@@ -212,26 +212,26 @@ void arena_write(struct region* region, int32 index, int32 value) {
     have at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->live_regions)));
     step();
     have separate(statement(2).footprint, memory(region->arena->capacity)) by {
-        close() using { at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->capacity))); };
+        deduce(at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->capacity))));
     }
     have region->arena->capacity == at(before_access, region->arena->capacity) by {
         preserve(memory(region->arena->capacity), statement(2));
     }
-    have separate(statement(2).footprint, memory(region->arena)) by { close() using { at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena))); }; }
+    have separate(statement(2).footprint, memory(region->arena)) by { deduce(at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena)))); }
     have region->arena == at(before_access, region->arena) by {
         preserve(memory(region->arena), statement(2));
     }
-    have separate(statement(2).footprint, memory(region->arena->data)) by { close() using { at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->data))); }; }
+    have separate(statement(2).footprint, memory(region->arena->data)) by { deduce(at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->data)))); }
     have region->arena->data == at(before_access, region->arena->data) by {
         preserve(memory(region->arena->data), statement(2));
     }
-    have separate(statement(2).footprint, memory(region->arena->occupied)) by { close() using { at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->occupied))); }; }
+    have separate(statement(2).footprint, memory(region->arena->occupied)) by { deduce(at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->occupied)))); }
     have region->arena->occupied == at(before_access, region->arena->occupied) by {
         preserve(memory(region->arena->occupied), statement(2));
     }
 
     have separate(statement(2).footprint, memory(region->arena->live_regions)) by {
-        close() using { at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->live_regions))); };
+        deduce(at(before_access, separate(memory(region->arena->data[region->start + index]), memory(region->arena->live_regions))));
     }
     have region->arena->live_regions == at(statement(2).entry, region->arena->live_regions) by {
         preserve(memory(region->arena->live_regions), statement(2));
@@ -270,15 +270,15 @@ void arena_write(struct region* region, int32 index, int32 value) {
                         memory(region->arena->occupied[k])
                     ));
                 }
-                have separate(statement(0).footprint, memory(region->arena->occupied[k])) by { close() using {}; }
+                have separate(statement(0).footprint, memory(region->arena->occupied[k])) by { deduce(); }
                 have at(statement(0).exit, region->arena->occupied[k]) == at(statement(0).entry, region->arena->occupied[k]) by {
                     preserve(memory(region->arena->occupied[k]), statement(0));
                 }
-                have separate(statement(1).footprint, memory(region->arena->occupied[k])) by { close() using {}; }
+                have separate(statement(1).footprint, memory(region->arena->occupied[k])) by { deduce(); }
                 have at(statement(1).exit, region->arena->occupied[k]) == at(statement(1).entry, region->arena->occupied[k]) by {
                     preserve(memory(region->arena->occupied[k]), statement(1));
                 }
-                have separate(statement(2).footprint, memory(region->arena->occupied[k])) by { close() using { separate(memory(at(before_access, region->arena->data)[at(before_access, region->start + index)]), memory(region->arena->occupied[k])); }; }
+                have separate(statement(2).footprint, memory(region->arena->occupied[k])) by { deduce(separate(memory(at(before_access, region->arena->data)[at(before_access, region->start + index)]), memory(region->arena->occupied[k]))); }
                 have at(statement(2).exit, region->arena->occupied[k]) == at(statement(2).entry, region->arena->occupied[k]) by {
                     preserve(memory(region->arena->occupied[k]), statement(2));
                 }

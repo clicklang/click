@@ -9,11 +9,11 @@ import click::rust::option;
 
 theorem unopened(m: uint64, d: uint64) {
     ensures option::unwrap_or(Option<uint64>::Some(m), d) == m by {
-        close() using {};
+        deduce();
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

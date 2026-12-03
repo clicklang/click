@@ -155,13 +155,13 @@ struct node* rotate_left(
             step_until(statement(1).entry);
             have separate(memory((&pivot)[0]), memory(node->left)) by close();
             have separate(statement(0).region(0).footprint, memory(node->left)) by {
-                close() using { separate(memory((&pivot)[0]), memory(node->left)); };
+                deduce(separate(memory((&pivot)[0]), memory(node->left)));
             }
             have at(statement(0).region(0).exit, defined(node->left)) by {
                 preserve(memory(node->left), statement(0).region(0));
             }
             have separate(statement(0).region(1).footprint, memory(node->left)) by {
-                close() using { separate(memory((&pivot)[0]), memory(node->left)); };
+                deduce(separate(memory((&pivot)[0]), memory(node->left)));
             }
             have defined(node->left) by {
                 preserve(memory(node->left), statement(0).region(1));
@@ -178,26 +178,26 @@ struct node* rotate_left(
             step_until(statement(2).entry);
             have separate(memory((&middle)[0]), memory(node->left)) by close();
             have separate(statement(1).region(0).footprint, memory(node->left)) by {
-                close() using { separate(memory((&middle)[0]), memory(node->left)); };
+                deduce(separate(memory((&middle)[0]), memory(node->left)));
             }
             have at(statement(1).region(0).exit, defined(node->left)) by {
                 preserve(memory(node->left), statement(1).region(0));
             }
             have separate(statement(1).region(1).footprint, memory(node->left)) by {
-                close() using { separate(memory((&middle)[0]), memory(node->left)); };
+                deduce(separate(memory((&middle)[0]), memory(node->left)));
             }
             have defined(node->left) by {
                 preserve(memory(node->left), statement(1).region(1));
             }
             have separate(memory((&middle)[0]), memory(pivot->right)) by close();
             have separate(statement(1).region(0).footprint, memory(pivot->right)) by {
-                close() using { separate(memory((&middle)[0]), memory(pivot->right)); };
+                deduce(separate(memory((&middle)[0]), memory(pivot->right)));
             }
             have at(statement(1).region(0).exit, defined(pivot->right)) by {
                 preserve(memory(pivot->right), statement(1).region(0));
             }
             have separate(statement(1).region(1).footprint, memory(pivot->right)) by {
-                close() using { separate(memory((&middle)[0]), memory(pivot->right)); };
+                deduce(separate(memory((&middle)[0]), memory(pivot->right)));
             }
             have defined(pivot->right) by {
                 preserve(memory(pivot->right), statement(1).region(1));
@@ -212,12 +212,12 @@ struct node* rotate_left(
             mark before_right;
             step_until(statement(3).entry);
             have separate(statement(2).footprint, memory(node->left)) by {
-                close() using { at(before_right, separate(memory(node->left), memory(node->right))); };
+                deduce(at(before_right, separate(memory(node->left), memory(node->right))));
             }
             have defined(node->left) by { preserve(memory(node->left), statement(2)); }
             have node->left == at(before_right, node->left) by { preserve(memory(node->left), statement(2)); }
             have separate(statement(2).footprint, memory(pivot->right)) by {
-                close() using { at(before_right, separate(memory(pivot->right), memory(node->right))); };
+                deduce(at(before_right, separate(memory(pivot->right), memory(node->right))));
             }
             have defined(pivot->right) by { preserve(memory(pivot->right), statement(2)); }
             have pivot->right == at(before_right, pivot->right) by { preserve(memory(pivot->right), statement(2)); }
@@ -230,7 +230,7 @@ struct node* rotate_left(
             have defined(pivot->right) by { close(); }
             have separate(memory(pivot->right), memory(pivot->left)) by { close(); }
             have separate(statement(2).footprint, memory(node->augmented)) by {
-                close() using { at(before_right, separate(memory(node->augmented), memory(node->right))); };
+                deduce(at(before_right, separate(memory(node->augmented), memory(node->right))));
             }
             have node->augmented == at(before_right, node->augmented) by {
                 close();
@@ -243,11 +243,11 @@ struct node* rotate_left(
             mark before_left;
             step_until(statement(4).entry);
             have separate(statement(3).footprint, memory(node->left)) by {
-                close() using { at(before_left, separate(memory(node->left), memory(pivot->left))); };
+                deduce(at(before_left, separate(memory(node->left), memory(pivot->left))));
             }
             have defined(node->left) by { preserve(memory(node->left), statement(3)); }
             have separate(statement(3).footprint, memory(node->right)) by {
-                close() using { at(before_left, separate(memory(node->right), memory(pivot->left))); };
+                deduce(at(before_left, separate(memory(node->right), memory(pivot->left))));
             }
             have defined(node->right) by { preserve(memory(node->right), statement(3)); }
             have node->right == at(before_left, node->right) by { preserve(memory(node->right), statement(3)); }
@@ -257,7 +257,7 @@ struct node* rotate_left(
             }
             have pivot->left == node by { close(); }
             have separate(statement(3).footprint, memory(pivot->right)) by {
-                close() using { at(before_left, separate(memory(pivot->right), memory(pivot->left))); };
+                deduce(at(before_left, separate(memory(pivot->right), memory(pivot->left))));
             }
             have defined(pivot->right) by { preserve(memory(pivot->right), statement(3)); }
             have defined(pivot->left) by { close(); }
@@ -278,7 +278,7 @@ struct node* rotate_left(
                 close();
             }
             have separate(statement(3).footprint, memory(node->augmented)) by {
-                close() using { at(before_left, separate(memory(node->augmented), memory(pivot->left))); };
+                deduce(at(before_left, separate(memory(node->augmented), memory(pivot->left))));
             }
             have node->augmented == at(before_left, node->augmented) by {
                 close();
