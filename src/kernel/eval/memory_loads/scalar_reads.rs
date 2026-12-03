@@ -181,22 +181,8 @@ impl ScalarReadComparisonIdentity {
 
     /// A cached comparison chooses the version. The current producer supplies
     /// the spelling of its cell, even when another declaration has its key.
-    pub(super) fn cell_at(
-        &self,
-        site: &ProgramPoint,
-        address: &Address,
-    ) -> crate::kernel::KernelMemoryRead {
-        let selected = self.cell.parts().0;
-        let point = if selected.read_version_id().is_some() {
-            selected.clone()
-        } else {
-            ProgramPoint::read_at(selected.shared_memory(), site).for_unchanged_cell(
-                site,
-                address,
-                self.kind.byte_width(),
-            )
-        };
-        crate::kernel::KernelMemoryRead::at(point, address)
+    pub(super) fn cell_at(&self, address: &Address) -> crate::kernel::KernelMemoryRead {
+        crate::kernel::KernelMemoryRead::at(self.cell.parts().0.clone(), address)
     }
 }
 
@@ -229,7 +215,7 @@ pub(super) fn select_comparison_identity(
     let bytes = recorded_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
     let version = memory
         .unchanged_since(pointer, bytes)
-        .unwrap_or_else(|| memory.clone());
+        .unwrap_or_else(|| memory.clone().for_exact_read());
     (
         ScalarReadComparisonIdentity::new(version, original_pointer, kind),
         recorded_bytes,

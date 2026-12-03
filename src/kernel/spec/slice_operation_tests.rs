@@ -84,6 +84,51 @@ fn a_constructed_slice_has_its_parts_as_components() {
     );
 }
 
+#[test]
+fn constructed_slice_length_keeps_the_written_conditional_count() {
+    use crate::kernel::{MachineCastSpelling as S, MachineIntegerType as M, MachineOperandView};
+    let _session = VerificationSession::enter();
+    let guard = KernelTerm::variable(KernelType::Bool, Variable(968_050));
+    let input = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(968_051));
+    let yes = KernelTerm::machine_cast_shared(S::UInt64From32, M::UInt32, M::UInt64, input.clone());
+    let no = KernelTerm::machine_cast_shared(S::Generic, M::UInt32, M::UInt64, input.clone());
+    let count = KernelTerm::machine_if_shared(M::UInt64, [guard.clone(), yes.clone(), no.clone()]);
+    let data = thin(968_052);
+    let built = SpecExpression::SliceFromRawParts {
+        data: value(data.clone()),
+        count: Box::new(SpecExpression::value(SpecValue::Shared(count.clone()))),
+    };
+
+    let exports = KernelTermExport::machine_export_count();
+    let slice = evaluated_value(&built).unwrap();
+    let pointer = slice.shared_pointer().expect("slice pointer");
+    assert_eq!(slice.program_type(), bytes());
+    let ProgramValue::Pointer(data) = data else {
+        panic!("thin pointer");
+    };
+    assert_eq!(pointer.as_ptr().export().unwrap(), data);
+    assert!(matches!(
+        pointer.element_count_operand(), Some(MachineOperandView::Shared(root)) if root == &count
+    ));
+
+    let length = evaluated_value(&SpecExpression::SliceLength(Box::new(built))).unwrap();
+    let root = length.shared().expect("shared length");
+    assert_eq!(root, &count);
+    let KernelTermNode::MachineIf { arguments } = root.node() else {
+        panic!("a machine conditional");
+    };
+    assert_eq!(arguments, &[guard, yes, no]);
+    for (arm, spelling) in arguments[1..].iter().zip([S::UInt64From32, S::Generic]) {
+        assert!(matches!(
+            MachineOperandView::Shared(arm).cast(),
+            Some((actual, M::UInt32, M::UInt64, MachineOperandView::Shared(source)))
+                if actual == spelling && source == &input
+        ));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!root.has_cached_machine_leaf());
+}
+
 /// The components of a named slice are its named thin part and the count
 /// its name gives (2b-iii-a); rebuilding the slice from them gives the same
 /// value, so every slice equals `from_raw_parts(s.as_ptr(), s.len())`.

@@ -7038,7 +7038,6 @@ impl SymbolicMemory {
         program_type: ProgramType,
     ) -> Self {
         let value = crate::kernel::eval::symbolic_storage_cell_value(
-            &self,
             &crate::kernel::ProgramPoint::starting_at(&self),
             &pointer,
             program_type,
@@ -9069,7 +9068,6 @@ impl ExecutionState {
             ));
         }
         Some(AlgebraicTermNode::parameter_load(
-            crate::kernel::intern_memory_ref(self.memory()),
             &point,
             slot.clone(),
             value_type,
@@ -9296,6 +9294,18 @@ impl ExecutionState {
             identity = *children.get(slot)?;
         }
         Some(identity)
+    }
+
+    pub(crate) fn opened_iterated_clause_at_path(
+        &self,
+        identity: InstanceId,
+        children: &[String],
+    ) -> Option<&IteratedMemory> {
+        let identity = self.resource_path_identity(identity, children)?;
+        match self.resources.instance_consumption(identity)? {
+            InstanceConsumption::Opened { iterated, .. } => iterated.as_deref(),
+            _ => None,
+        }
     }
 
     pub(crate) fn opened_resource_at_path(

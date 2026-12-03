@@ -29722,8 +29722,7 @@ fn indexed_iterated_ownership_expands_and_rechecks() {
     let expanded = expand_c_claim_source_by_label(&source, &sources, "update_slot.contract")
         .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(
-        expanded.contains("unfold(arena_slots(data, free_slots, capacity)[i]);")
-            && expanded.contains("fold(at(opened, arena_slots(data, free_slots, capacity))[i]);"),
+        expanded.contains("unfold(arena[i]);") && expanded.contains("fold(arena[i]);"),
         "{expanded}"
     );
     without_implicit_solve_for_claim("update_slot.contract", || {
@@ -29731,9 +29730,22 @@ fn indexed_iterated_ownership_expands_and_rechecks() {
     })
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
 
+    let folded = source.replace(
+        "    let { tag: retained_tag }",
+        "    unfold(arena[i]);\n    let { tag: retained_tag }",
+    );
+    let error = verify_c_sources(&folded, &sources).unwrap_err();
+    assert!(
+        error
+            .report()
+            .contains("`arena` has no open iterated ownership clause"),
+        "{}",
+        error.report()
+    );
+
     let wrong = source.replace(
-        "fold(at(opened, arena_slots(data, free_slots, capacity))[i]);",
-        "fold(arena_slots(data, free_slots, capacity)[i]);",
+        "    fold(arena[i]);",
+        "    fold(arena_slots(data, free_slots, capacity)[i]);",
     );
     assert_ne!(wrong, source);
     let error = verify_c_sources(&wrong, &sources).unwrap_err();
@@ -29745,10 +29757,7 @@ fn indexed_iterated_ownership_expands_and_rechecks() {
         error.report()
     );
 
-    let open_slot = source.replace(
-        "fold(at(opened, arena_slots(data, free_slots, capacity))[i]);",
-        "unfold(at(opened, arena_slots(data, free_slots, capacity))[..]);",
-    );
+    let open_slot = source.replace("    fold(arena[i]);", "    unfold(arena[..]);");
     assert_ne!(open_slot, source);
     let error = verify_c_sources(&open_slot, &sources).unwrap_err();
     assert!(

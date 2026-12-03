@@ -7087,12 +7087,7 @@ fn refresh_scalar_local_binding(
         let read = scalar_read_for_exact_cell_at(&version, &slot, kind, kind.byte_width());
         Some(format.value_from_term(read))
     } else {
-        crate::kernel::eval::symbolic_load_value(
-            &state.memory(),
-            &state.program_point(),
-            &slot,
-            program_type,
-        )
+        crate::kernel::eval::symbolic_load_value(&state.program_point(), &slot, program_type)
     };
     match refreshed {
         Some(refreshed) => state.locals.set_typed_with_all_qualifiers(

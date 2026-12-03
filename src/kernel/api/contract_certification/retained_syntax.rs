@@ -125,16 +125,37 @@ impl Comparison {
     }
     fn condition(&mut self, left: &StoredConditionTerm, right: &StoredConditionTerm) -> bool {
         crate::instrumentation::record_deterministic_work(1);
-        let (Some((a, ar, [al, av])), Some((b, br, [bl, bv]))) = (
-            left.written_comparison_operands(),
-            right.written_comparison_operands(),
+        let (Some((a, ar, lhs)), Some((b, br, rhs))) = (
+            left.producer_view().comparison(),
+            right.producer_view().comparison(),
         ) else {
             return false;
         };
         a == b
             && ar == br
-            && self.machine(Operand::Old(al), Operand::Old(bl))
-            && self.machine(Operand::Old(av), Operand::Old(bv))
+            && (0..2).all(|i| {
+                let (av, bv) = (lhs[i], rhs[i]);
+                if let (Operand::Old(a), Operand::Old(b)) = (av, bv) {
+                    return self.machine(Operand::Old(a), Operand::Old(b));
+                }
+                if let (Some(a), Some(b)) = (av.written_literal_bits(), bv.written_literal_bits()) {
+                    return a == b;
+                }
+                if let (Some(a), Some(b)) = (av.variable(), bv.variable()) {
+                    return a == b;
+                }
+                if let (Some(a), Some(b)) = (av.written_read_point(), bv.written_read_point()) {
+                    return self.same_read(a, b);
+                }
+                // Compound operands retain the written comparison's admission rules.
+                let (_, _, a) = left
+                    .written_comparison_operands()
+                    .expect("machine comparison");
+                let (_, _, b) = right
+                    .written_comparison_operands()
+                    .expect("machine comparison");
+                self.machine(Operand::Old(a[i]), Operand::Old(b[i]))
+            })
     }
 
     fn machine(&mut self, left: Operand<'_>, right: Operand<'_>) -> bool {
@@ -400,18 +421,25 @@ impl Comparison {
                 }
                 view.written_read_point()
             };
-            let (Some((am, ap, ak)), Some((bm, bp, bk))) = (descriptor(a), descriptor(b)) else {
+            let (Some(a), Some(b)) = (descriptor(a), descriptor(b)) else {
                 return false;
             };
-            if am.read_version_id() != bm.read_version_id()
-                || am.shared_memory().arena_id() != bm.shared_memory().arena_id()
-                || ak != bk
-                || !self.pointer(&ap, &bp)
-            {
+            if !self.same_read(a, b) {
                 return false;
             }
         }
         true
+    }
+
+    fn same_read(
+        &mut self,
+        (am, ap, ak): (&ProgramPoint, Address, crate::kernel::LoadKind),
+        (bm, bp, bk): (&ProgramPoint, Address, crate::kernel::LoadKind),
+    ) -> bool {
+        am.read_version_id() == bm.read_version_id()
+            && am.shared_memory().arena_id() == bm.shared_memory().arena_id()
+            && ak == bk
+            && self.pointer(&ap, &bp)
     }
 
     /// Call slots that would export as a program word compare under the same
@@ -984,6 +1012,55 @@ mod tests {
         assert!(!compare(&unsigned));
         assert!(!compare(&OldMachineTerm::constant(0)));
         assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn condition_certification_reads_the_selected_operands_without_exporting_the_guard() {
+        use crate::kernel::{Address, LoadKind, ProgramPoint, SymbolicMemory};
+        let _session = VerificationSession::enter();
+        let memory = SymbolicMemory::new();
+        let cell = Address::symbolic(Variable(999_762));
+        let other_cell = Address::symbolic(Variable(999_763));
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let other_point = ProgramPoint::starting_at(&memory).for_exact_read();
+        assert_ne!(point.read_version_id(), other_point.read_version_id());
+        let format = MachineIntegerType::Int32;
+        let guard = |word| {
+            StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [word, KernelTerm::int32_literal(3)],
+            ))
+            .unwrap()
+        };
+        let selected = KernelTerm::shared_scalar_read_descriptor(
+            format,
+            &point,
+            cell.shared(),
+            LoadKind::Int32,
+        );
+        let expected = guard(selected.clone());
+        let written = |point: &ProgramPoint, addr: &Address, kind| {
+            OldMachineTerm::read_named(point.clone(), addr.clone(), kind)
+        };
+        let reference = written(&point, &cell, LoadKind::Int32);
+        for (p, addr, kind, same) in [
+            (&point, &cell, LoadKind::Int32, true),
+            (&other_point, &cell, LoadKind::Int32, false),
+            (&point, &other_cell, LoadKind::Int32, false),
+            (&point, &cell, LoadKind::UInt32, false),
+        ] {
+            let input = written(p, addr, kind);
+            assert_eq!(
+                Comparison::default().machine(Operand::Old(&reference), Operand::Old(&input)),
+                same
+            );
+            let candidate = guard(KernelTerm::owned_written_machine_operand(format, input));
+            assert_eq!(conditions_equal(&expected, &candidate), same);
+            assert!(!expected.root().unwrap().has_cached_machine_leaf());
+            assert!(!candidate.root().unwrap().has_cached_machine_leaf());
+            assert!(!selected.has_cached_machine_leaf());
+        }
     }
 
     #[test]

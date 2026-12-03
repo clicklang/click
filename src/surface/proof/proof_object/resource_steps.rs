@@ -2374,27 +2374,39 @@ impl<'a> Proof<'a> {
             IteratedTactic::Unfold(target) => (target, true),
             IteratedTactic::Fold(target) => (target, false),
         };
-        let (selected, result) = match &target.point {
-            Some(point) => (
-                selected_program_state(point, frame.pre_state, frame.recorded_states)
-                    .map_err(|message| self.step_error(message))?,
-                None,
-            ),
-            None => (state, frame.result),
+        let template = if let ResourceClause::Named { binding, .. } = &target.resource {
+            state
+                .opened_iterated_clause_at_path(binding.instance()?, &binding.children)
+                .ok_or_else(|| {
+                    self.step_error(format!(
+                        "`{}` has no open iterated ownership clause",
+                        binding.name
+                    ))
+                })?
+                .clone()
+        } else {
+            let (selected, result) = match &target.point {
+                Some(point) => (
+                    selected_program_state(point, frame.pre_state, frame.recorded_states)
+                        .map_err(|message| self.step_error(message))?,
+                    None,
+                ),
+                None => (state, frame.result),
+            };
+            let resource =
+                self.substitute_fixed_state_locals_in_resource_arguments(&target.resource)?;
+            iterated_template_for_resource(
+                context.resource_environment,
+                &resource,
+                name,
+                context.parameter_binding(),
+                selected,
+                result,
+                context.claim_label,
+                context.tactic_index,
+                self.facts().assumptions(),
+            )?
         };
-        let resource =
-            self.substitute_fixed_state_locals_in_resource_arguments(&target.resource)?;
-        let template = iterated_template_for_resource(
-            context.resource_environment,
-            &resource,
-            name,
-            context.parameter_binding(),
-            selected,
-            result,
-            context.claim_label,
-            context.tactic_index,
-            self.facts().assumptions(),
-        )?;
         let step = if let Some(index) = &target.index {
             let value = evaluate(index)?;
             let Some((MachineIntegerType::Int32, word)) = value.written_machine() else {

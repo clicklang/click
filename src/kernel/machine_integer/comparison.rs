@@ -1285,7 +1285,7 @@ pub(in crate::kernel) fn stored_machine_spelling(
     operator: IntegerComparisonOperator,
     operands: [&KernelTerm; 2],
 ) -> Option<(crate::kernel::StoredConditionTerm, bool)> {
-    use crate::kernel::{KernelTermImport, StoredConditionTerm};
+    use crate::kernel::KernelTermImport;
 
     match operands.map(KernelTerm::node) {
         [
@@ -1303,12 +1303,37 @@ pub(in crate::kernel) fn stored_machine_spelling(
         _ => return None,
     }
     let (relation, left, right) = order_integer_operands(operator, operands, true);
-    let (native, truth) = structural_native_comparison_from_operands(
+    let view = structural_native_comparison_from_operands(
         relation,
         left.integer_native_compat()?,
         right.integer_native_compat()?,
-    )?
-    .boxed_condition()?;
+    )?;
+    if view.operands.iter().any(|operand| {
+        matches!(operand, ComparisonOperand::Observation(machine)
+            if machine.shared_operand().is_some_and(KernelTerm::has_machine_folds))
+    }) {
+        let words = view
+            .operands
+            .each_ref()
+            .map(ComparisonOperand::operand_view);
+        let comparison = match relation {
+            Relation::Equal | Relation::NotEqual => CompareRelation::Equal,
+            Relation::Less => CompareRelation::LessThan,
+            Relation::LessEqual => CompareRelation::LessEqual,
+        };
+        // Wide word equality shares one signed predicate carrier.
+        let format = match (view.format, comparison) {
+            (MachineIntegerType::UInt64, CompareRelation::Equal) => MachineIntegerType::Int64,
+            (format, _) => format,
+        };
+        let condition = StoredConditionTerm::machine_compare_views(format, comparison, words);
+        return condition
+            .producer_view()
+            .constant()
+            .is_none()
+            .then_some((condition, relation != Relation::NotEqual));
+    }
+    let (native, truth) = view.boxed_condition()?;
     if native.producer_view().constant().is_some() {
         return None;
     }
@@ -2083,5 +2108,113 @@ mod borrowed_comparison_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod stored_spelling_tests {
+    use super::*;
+    use crate::kernel::{
+        KernelFold, KernelFoldIndex, KernelType, MachineBinaryOp, ProgramType, Variable,
+        VerificationSession,
+    };
+
+    #[test]
+    fn stored_machine_spelling_retains_a_fold_under_arithmetic() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let accumulator = Variable(1_021_801);
+        let item = Variable(1_021_802);
+        let variable = |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), id);
+        let seed = variable(Variable(1_021_803));
+        let body = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [variable(accumulator), variable(item)],
+        );
+        let children = [
+            KernelTerm::int32_literal(1),
+            KernelTerm::int32_literal(2),
+            seed,
+            body,
+        ];
+        let fold = KernelFold::new(KernelFoldIndex::Int32, accumulator, item, children.clone())
+            .unwrap()
+            .into_term();
+        let sum = KernelTerm::machine_binary_shared(
+            format,
+            MachineBinaryOp::Add,
+            [fold.clone(), KernelTerm::int32_literal(1)],
+        );
+        let observation = SharedMachineIntegerTerm::from_shared(format, sum.clone()).unwrap();
+        let integer = SharedIntegerTerm::from(IntegerTerm::Machine(observation));
+        let bound = KernelTerm::integer_literal(9.into());
+        let exports = crate::kernel::KernelTermExport::machine_export_count();
+        for (operator, expected_relation, expected_truth, fold_side) in [
+            (
+                IntegerComparisonOperator::Equal,
+                CompareRelation::Equal,
+                true,
+                0,
+            ),
+            (
+                IntegerComparisonOperator::NotEqual,
+                CompareRelation::Equal,
+                false,
+                0,
+            ),
+            (
+                IntegerComparisonOperator::GreaterThan,
+                CompareRelation::LessThan,
+                true,
+                1,
+            ),
+        ] {
+            let (condition, truth) =
+                stored_machine_spelling(operator, [integer.root(), &bound]).unwrap();
+            let KernelTermNode::BoolCompare {
+                format: written_format,
+                relation,
+                arguments,
+            } = condition.root().unwrap().node()
+            else {
+                panic!("expected a written machine comparison");
+            };
+            assert_eq!(
+                (*written_format, *relation, truth),
+                (format, expected_relation, expected_truth)
+            );
+            assert_eq!(arguments[fold_side], sum);
+            assert_eq!(
+                MachineOperandView::Shared(&arguments[1 - fold_side]).written_word32(),
+                Some(9)
+            );
+            let KernelTermNode::Fold(retained) = arguments[fold_side].children()[0].node() else {
+                panic!("expected the original fold");
+            };
+            assert_eq!((retained.accumulator, retained.item), (accumulator, item));
+            assert_eq!(retained.arguments, children);
+        }
+        let widened = KernelTerm::machine_cast_shared(
+            crate::kernel::MachineCastSpelling::Generic,
+            format,
+            MachineIntegerType::UInt64,
+            fold,
+        );
+        let unsigned = SharedMachineIntegerTerm::from_shared(MachineIntegerType::UInt64, widened)
+            .expect("retained UInt64 fold observation");
+        let integer = SharedIntegerTerm::from(IntegerTerm::Machine(unsigned));
+        let zero = KernelTerm::integer_literal(0.into());
+        assert!(
+            stored_machine_spelling(
+                IntegerComparisonOperator::LessEqual,
+                [&zero, integer.root()]
+            )
+            .is_none()
+        );
+        assert_eq!(
+            crate::kernel::KernelTermExport::machine_export_count(),
+            exports
+        );
     }
 }

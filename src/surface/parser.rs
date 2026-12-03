@@ -1065,6 +1065,29 @@ pub(in crate::surface) fn saved_memory_base_reads_back(base: &SyntaxTerm) -> boo
         || Parser::is_recorded_pointer_source(base)
 }
 
+/// A plain call can name a definition to unfold or be used as a proposition.
+enum PropositionOrCall {
+    Proposition(SyntaxProposition),
+    Call(ClickFunctionApplication),
+}
+
+impl PropositionOrCall {
+    fn into_proposition(self, parser: &Parser) -> SyntaxProposition {
+        match self {
+            Self::Proposition(proposition) => proposition,
+            Self::Call(ClickFunctionApplication { name, arguments }) => {
+                if parser.proposition_function_names.contains(&name) {
+                    SyntaxProposition::Value(SyntaxTerm::Call { name, arguments })
+                } else if parser.symbols.is_pure_function(&name) {
+                    bool_truth(SyntaxTerm::Call { name, arguments })
+                } else {
+                    SyntaxProposition::PredicateCall { name, arguments }
+                }
+            }
+        }
+    }
+}
+
 struct Parser {
     reference_binding_functions: BTreeMap<String, crate::languages::interface::ImportedFunction>,
     reference_binding_layouts: BTreeMap<String, super::lowering::SourceExecutionLayout>,
@@ -9493,8 +9516,99 @@ impl Parser {
         named
     }
 
-    /// An application (or an `at` around one) followed by an iterated selector.
+    /// Find the first token inside any groups around the whole single argument.
+    /// A group around just its quantity, as in `(n + 1) of R(p)`, is part of the operand.
+    fn ungrouped_argument_start(&self) -> usize {
+        let mut start = self.position;
+        while self.tokens.get(start) == Some(&Token::LParen)
+            && let Some(close) = self.matching_parentheses[start]
+            && self.matching_parentheses[start - 1] == Some(close + 1)
+        {
+            start += 1;
+        }
+        start
+    }
+
+    fn parse_grouped_resource_argument<T>(
+        &mut self,
+        parse: impl FnOnce(&mut Self) -> Result<T, ClickError>,
+    ) -> Result<T, ClickError> {
+        let start = self.position;
+        self.position = self.ungrouped_argument_start();
+        let groups = self.position - start;
+        let argument = parse(self)?;
+        for _ in 0..groups {
+            self.expect(Token::RParen)?;
+        }
+        Ok(argument)
+    }
+
+    fn quantified_resource_target_follows(&self) -> bool {
+        let mut depth = 0usize;
+        for token in &self.tokens[self.position..] {
+            match token {
+                Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
+                Token::RParen | Token::RBracket | Token::RBrace if depth == 0 => break,
+                Token::RParen | Token::RBracket | Token::RBrace => depth -= 1,
+                Token::Ident(name) if depth == 0 && name == "of" => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn parse_unfold_target(&mut self) -> Result<ProofTactic, ClickError> {
+        // Ownership selectors and counted resource clauses have their own grammar.
+        let start = self.position;
+        self.position = self.ungrouped_argument_start();
+        let indexed = self.indexed_resource_target_follows();
+        let owned = self.starts_named_resource_target()
+            || self.peek_ident() == Some("authority")
+            || self.quantified_resource_target_follows();
+        if !owned
+            && !indexed
+            && self.peek_next() == Some(&Token::RParen)
+            && let Some(name) = self.peek_ident()
+            && !self.names.fact_names.contains_key(name)
+        {
+            if self.names.resource_bindings.contains_key(name) {
+                return Err(self.error(format!(
+                    "resource instance `{name}` is not available as an unfold target"
+                )));
+            }
+            return Err(self.error(
+                "unfold requires an application, such as `unfold(p(x))`, or an owned resource",
+            ));
+        }
+        self.position = start;
+        if indexed {
+            let target = self.parse_grouped_resource_argument(Self::parse_iterated_target)?;
+            return Ok(ProofTactic::Iterated(IteratedTactic::Unfold(target)));
+        }
+        if owned {
+            let resource =
+                self.parse_grouped_resource_argument(Self::parse_owned_resource_target)?;
+            return Ok(ProofTactic::UnfoldResource(resource));
+        }
+        Ok(match self.parse_proposition_or_call()? {
+            PropositionOrCall::Call(call) => ProofTactic::UnfoldFunction(call),
+            PropositionOrCall::Proposition(proposition) => {
+                ProofTactic::UnfoldProposition(proposition)
+            }
+        })
+    }
+
+    /// A resource path, application, or saved application followed by a selector.
     fn indexed_resource_target_follows(&self) -> bool {
+        if self.starts_named_resource_target() {
+            let mut end = self.position + 1;
+            while self.tokens.get(end) == Some(&Token::Dot)
+                && matches!(self.tokens.get(end + 1), Some(Token::Ident(_)))
+            {
+                end += 2;
+            }
+            return self.tokens.get(end) == Some(&Token::LBracket);
+        }
         self.peek_ident().is_some()
             && self.peek_next() == Some(&Token::LParen)
             && self.matching_parentheses[self.position + 1]
@@ -9502,7 +9616,7 @@ impl Parser {
     }
 
     fn parse_iterated_target(&mut self) -> Result<Box<IteratedTarget>, ClickError> {
-        let point = if self.peek_ident() == Some("at") {
+        let point = if self.peek_ident() == Some("at") && self.peek_next() == Some(&Token::LParen) {
             self.position += 1;
             self.expect(Token::LParen)?;
             let point = self.parse_program_point_selector()?;
@@ -9511,7 +9625,11 @@ impl Parser {
         } else {
             None
         };
-        let resource = self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?;
+        let resource = if point.is_none() && self.starts_named_resource_target() {
+            self.parse_owned_resource_target()?
+        } else {
+            self.parse_declared_resource_call_with_access(ResourceAccessMode::Own)?
+        };
         if point.is_some() {
             self.expect(Token::RParen)?;
         }
@@ -9523,7 +9641,6 @@ impl Parser {
             Some(self.parse_contract_expression()?)
         };
         self.expect(Token::RBracket)?;
-        self.expect(Token::RParen)?;
         Ok(Box::new(IteratedTarget {
             resource,
             point,
@@ -9805,6 +9922,10 @@ impl Parser {
     }
 
     fn parse_proposition(&mut self) -> Result<SyntaxProposition, ClickError> {
+        Ok(self.parse_proposition_or_call()?.into_proposition(self))
+    }
+
+    fn parse_proposition_or_call(&mut self) -> Result<PropositionOrCall, ClickError> {
         if self.proposition_nesting > STRUCTURAL_NESTING_LIMIT {
             return Err(self.error(format!(
                 "structural proposition nesting exceeds Click's supported depth of {STRUCTURAL_NESTING_LIMIT}"
@@ -9816,7 +9937,7 @@ impl Parser {
         result
     }
 
-    fn parse_proposition_implies(&mut self) -> Result<SyntaxProposition, ClickError> {
+    fn parse_proposition_implies(&mut self) -> Result<PropositionOrCall, ClickError> {
         // `implies` is right associative, but parsing it recursively makes a
         // short source-level chain consume one Rust frame per link. Collect
         // the operands iteratively and fold them from the right instead.
@@ -9835,12 +9956,15 @@ impl Parser {
             .next()
             .expect("an implication chain always has one operand");
         for left in propositions {
-            proposition = SyntaxProposition::Implies(Box::new(left), Box::new(proposition));
+            proposition = PropositionOrCall::Proposition(SyntaxProposition::Implies(
+                Box::new(left.into_proposition(self)),
+                Box::new(proposition.into_proposition(self)),
+            ));
         }
         Ok(proposition)
     }
 
-    fn parse_proposition_or(&mut self) -> Result<SyntaxProposition, ClickError> {
+    fn parse_proposition_or(&mut self) -> Result<PropositionOrCall, ClickError> {
         let mut proposition = self.parse_proposition_and()?;
         let mut operands = 1;
         while self.peek_ident() == Some("or") {
@@ -9851,13 +9975,16 @@ impl Parser {
             }
             self.position += 1;
             let right = self.parse_proposition_and()?;
-            proposition = SyntaxProposition::Or(Box::new(proposition), Box::new(right));
+            proposition = PropositionOrCall::Proposition(SyntaxProposition::Or(
+                Box::new(proposition.into_proposition(self)),
+                Box::new(right.into_proposition(self)),
+            ));
             operands += 1;
         }
         Ok(proposition)
     }
 
-    fn parse_proposition_and(&mut self) -> Result<SyntaxProposition, ClickError> {
+    fn parse_proposition_and(&mut self) -> Result<PropositionOrCall, ClickError> {
         let mut proposition = self.parse_proposition_not()?;
         let mut operands = 1;
         while self.peek_ident() == Some("and") {
@@ -9868,13 +9995,16 @@ impl Parser {
             }
             self.position += 1;
             let right = self.parse_proposition_not()?;
-            proposition = SyntaxProposition::And(Box::new(proposition), Box::new(right));
+            proposition = PropositionOrCall::Proposition(SyntaxProposition::And(
+                Box::new(proposition.into_proposition(self)),
+                Box::new(right.into_proposition(self)),
+            ));
             operands += 1;
         }
         Ok(proposition)
     }
 
-    fn parse_proposition_not(&mut self) -> Result<SyntaxProposition, ClickError> {
+    fn parse_proposition_not(&mut self) -> Result<PropositionOrCall, ClickError> {
         // Unlike `implies`, unary negation has no intervening delimiter that
         // the tokenizer preflight can use as a structural bound. Consume the
         // prefix iteratively and rebuild it after parsing the atom.
@@ -9890,7 +10020,9 @@ impl Parser {
         }
         let mut proposition = self.parse_proposition_atom()?;
         for _ in 0..negations {
-            proposition = SyntaxProposition::Not(Box::new(proposition));
+            proposition = PropositionOrCall::Proposition(SyntaxProposition::Not(Box::new(
+                proposition.into_proposition(self),
+            )));
         }
         Ok(proposition)
     }
@@ -9911,14 +10043,14 @@ impl Parser {
         standalone.then_some(name.as_str())
     }
 
-    fn parse_proposition_atom(&mut self) -> Result<SyntaxProposition, ClickError> {
+    fn parse_proposition_atom(&mut self) -> Result<PropositionOrCall, ClickError> {
         if let Some(name) = self.standalone_proposition_name()
             && !self.quantifier_binders.iter().any(|binder| binder == name)
         {
             if let Some(proposition) = self.names.fact_names.get(name) {
                 let proposition = proposition.clone();
                 self.position += 1;
-                return Ok(proposition);
+                return Ok(PropositionOrCall::Proposition(proposition));
             }
             if !self.names.is_bound(name) {
                 if self.names.fact_names_being_proved.contains(name) {
@@ -9938,7 +10070,9 @@ impl Parser {
             let binding = self.parse_contract_let_binding()?;
             let ContractLetBindingKind::Where(condition) = binding.kind else {
                 self.position = start;
-                return self.parse_proposition_comparison();
+                return self
+                    .parse_proposition_comparison()
+                    .map(PropositionOrCall::Proposition);
             };
             let Some(click_type) = binding.click_type else {
                 unreachable!("`let ... where` parser requires an explicit type")
@@ -9949,29 +10083,33 @@ impl Parser {
                 ));
             };
             let body = self.parse_proposition()?;
-            return Ok(SyntaxProposition::Exists {
+            return Ok(PropositionOrCall::Proposition(SyntaxProposition::Exists {
                 click_type: ClickType::Program(interface_type),
                 name: binding.name.into(),
                 written_name: None,
                 body: Box::new(SyntaxProposition::And(Box::new(condition), Box::new(body))),
-            });
+            }));
         }
 
         if matches!(self.peek_ident(), Some("forall" | "exists")) {
-            return self.parse_quantifier_chain();
+            return self
+                .parse_quantifier_chain()
+                .map(PropositionOrCall::Proposition);
         }
 
         if self.peek() == Some(&Token::LParen) && self.looks_like_range_proposition_method() {
-            return self.parse_range_proposition_method();
+            return self
+                .parse_range_proposition_method()
+                .map(PropositionOrCall::Proposition);
         }
 
         if self.peek() == Some(&Token::LParen)
             && !self.parenthesized_atom_continues_as_contract_expression()
         {
             self.position += 1;
-            let proposition = self.parse_proposition()?;
+            let target = self.parse_proposition_or_call()?;
             self.expect(Token::RParen)?;
-            return Ok(proposition);
+            return Ok(target);
         }
 
         if self.peek_ident() == Some("at") && self.peek_next() == Some(&Token::LParen) {
@@ -10024,27 +10162,35 @@ impl Parser {
                 {
                     self.refuse_result_in_program_point_proposition(selector, proposition)?;
                 }
-                return proposition_at_program_point;
+                return proposition_at_program_point.map(PropositionOrCall::Proposition);
             }
             self.position = start;
         }
 
         if self.peek_ident() == Some("separate") && self.peek_next() == Some(&Token::LParen) {
             let (left, right) = self.parse_resource_subject_pair("separate")?;
-            return Ok(SyntaxProposition::Separate { left, right });
+            return Ok(PropositionOrCall::Proposition(
+                SyntaxProposition::Separate { left, right },
+            ));
         }
 
         if self.peek_ident() == Some("contains") && self.peek_next() == Some(&Token::LParen) {
             let (parent, child) = self.parse_resource_subject_pair("contains")?;
-            return Ok(SyntaxProposition::Contains { parent, child });
+            return Ok(PropositionOrCall::Proposition(
+                SyntaxProposition::Contains { parent, child },
+            ));
         }
 
         if self.peek_ident() == Some("viewable") && self.peek_next() == Some(&Token::LParen) {
-            return self.parse_viewable_proposition();
+            return self
+                .parse_viewable_proposition()
+                .map(PropositionOrCall::Proposition);
         }
 
         if self.peek_ident() == Some("is_a") && self.peek_next() == Some(&Token::LessThan) {
-            return self.parse_is_a_proposition();
+            return self
+                .parse_is_a_proposition()
+                .map(PropositionOrCall::Proposition);
         }
 
         if self.peek_ident() == Some("aligned") && self.peek_next() == Some(&Token::LParen) {
@@ -10069,7 +10215,10 @@ impl Parser {
                         Alignment::Bytes(bytes) => bytes,
                         Alignment::Of(parameter) => {
                             self.expect(Token::RParen)?;
-                            return Ok(aligned_to_term(pointer, parameter.alignment_expression()));
+                            return Ok(PropositionOrCall::Proposition(aligned_to_term(
+                                pointer,
+                                parameter.alignment_expression(),
+                            )));
                         }
                     }
                 }
@@ -10085,7 +10234,10 @@ impl Parser {
                 }
             };
             self.expect(Token::RParen)?;
-            return Ok(aligned_proposition(pointer, u64::from(alignment)));
+            return Ok(PropositionOrCall::Proposition(aligned_proposition(
+                pointer,
+                u64::from(alignment),
+            )));
         }
 
         if self.peek_ident() == Some("defined") && self.peek_next() == Some(&Token::LParen) {
@@ -10093,7 +10245,9 @@ impl Parser {
             self.expect(Token::LParen)?;
             let expression = self.parse_contract_expression()?;
             self.expect(Token::RParen)?;
-            return Ok(SyntaxProposition::Defined { expression });
+            return Ok(PropositionOrCall::Proposition(SyntaxProposition::Defined {
+                expression,
+            }));
         }
 
         if self.peek_ident().is_some_and(|name| {
@@ -10104,7 +10258,9 @@ impl Parser {
                 )
         }) && self.peek_next() == Some(&Token::LParen)
         {
-            return self.parse_proposition_comparison();
+            return self
+                .parse_proposition_comparison()
+                .map(PropositionOrCall::Proposition);
         }
 
         if matches!(self.peek(), Some(Token::Ident(_)))
@@ -10138,7 +10294,9 @@ impl Parser {
                 && let Some(value_parameters) = self.contract_value_parameter_names.get(name)
                 && !value_parameters.is_empty()
             {
-                return self.parse_contract_value_application();
+                return self
+                    .parse_contract_value_application()
+                    .map(PropositionOrCall::Proposition);
             }
             if let Some(kind) = self
                 .peek_ident()
@@ -10154,7 +10312,9 @@ impl Parser {
                     )]
                 };
                 self.expect(Token::RParen)?;
-                return Ok(SyntaxProposition::PredicateCall { name, arguments });
+                return Ok(PropositionOrCall::Proposition(
+                    SyntaxProposition::PredicateCall { name, arguments },
+                ));
             }
             let start = self.position;
             let (name, arguments) = self.parse_call_arguments("predicate or function name")?;
@@ -10164,10 +10324,12 @@ impl Parser {
                         "floating-point classification `{name}` expects one argument"
                     )));
                 };
-                return Ok(SyntaxProposition::FloatClassification {
-                    expression: expression.clone(),
-                    classification,
-                });
+                return Ok(PropositionOrCall::Proposition(
+                    SyntaxProposition::FloatClassification {
+                        expression: expression.clone(),
+                        classification,
+                    },
+                ));
             }
             match self.peek() {
                 Some(
@@ -10180,10 +10342,12 @@ impl Parser {
                 ) => {
                     let operator = self.parse_comparison_operator("proposition")?;
                     let right = self.parse_comparison_operand()?;
-                    return Ok(self.specification_comparison(
-                        SyntaxTerm::Call { name, arguments },
-                        operator,
-                        right,
+                    return Ok(PropositionOrCall::Proposition(
+                        self.specification_comparison(
+                            SyntaxTerm::Call { name, arguments },
+                            operator,
+                            right,
+                        ),
                     ));
                 }
                 Some(
@@ -10201,22 +10365,21 @@ impl Parser {
                     | Token::LBracket,
                 ) => {
                     self.position = start;
-                    return self.parse_proposition_comparison();
+                    return self
+                        .parse_proposition_comparison()
+                        .map(PropositionOrCall::Proposition);
                 }
-                _ if self.proposition_function_names.contains(&name) => {
-                    return Ok(SyntaxProposition::Value(SyntaxTerm::Call {
+                _ => {
+                    return Ok(PropositionOrCall::Call(ClickFunctionApplication {
                         name,
                         arguments,
                     }));
                 }
-                _ if self.symbols.is_pure_function(&name) => {
-                    return Ok(bool_truth(SyntaxTerm::Call { name, arguments }));
-                }
-                _ => return Ok(SyntaxProposition::PredicateCall { name, arguments }),
             }
         }
 
         self.parse_proposition_comparison()
+            .map(PropositionOrCall::Proposition)
     }
 
     /// A named contract with value parameters attached to a function value,
@@ -10424,7 +10587,7 @@ impl Parser {
                     scope_groups.push(group_len);
                     continue;
                 }
-                let mut operand = self.parse_proposition_atom()?;
+                let mut operand = self.parse_proposition_atom()?.into_proposition(self);
                 for _ in 0..negations {
                     operand = SyntaxProposition::Not(Box::new(operand));
                 }
@@ -11325,9 +11488,9 @@ impl Parser {
             };
             self.position += 1;
             self.expect(Token::LParen)?;
-            let target = self.parse_owned_resource_target()?;
-            let target = self.hidden_binder(&target).unwrap_or(target);
+            let target = self.parse_grouped_resource_argument(Self::parse_owned_resource_target)?;
             self.expect(Token::RParen)?;
+            let target = self.hidden_binder(&target).unwrap_or(target);
             self.expect(Token::Semicolon)?;
             return self.bind_unfold_outputs(target, bindings);
         }
@@ -12290,66 +12453,7 @@ impl Parser {
             }
             "unfold" => {
                 self.expect(Token::LParen)?;
-                if self.indexed_resource_target_follows() {
-                    let target = self.parse_iterated_target()?;
-                    self.expect(Token::Semicolon)?;
-                    return Ok(ProofTactic::Iterated(IteratedTactic::Unfold(target)));
-                }
-                // Look ahead without parsing: parsing an expression may split
-                // generic `>>` tokens, so rewinding only the cursor is unsafe.
-                let mut depth = 0usize;
-                let mut quantified = false;
-                for token in &self.tokens[self.position..] {
-                    match token {
-                        Token::LParen | Token::LBracket | Token::LBrace => depth += 1,
-                        Token::RParen | Token::RBracket | Token::RBrace => {
-                            if depth == 0 {
-                                break;
-                            }
-                            depth -= 1;
-                        }
-                        Token::Ident(name) if depth == 0 && name == "of" => {
-                            quantified = true;
-                            break;
-                        }
-                        _ => {}
-                    }
-                }
-                // `unfold(f(args))` applies `f` even where a resource
-                // instance shares its name; the instance is unfolded bare.
-                let tactic = if quantified
-                    || self.peek_ident() == Some("authority")
-                    || self.starts_named_resource_target()
-                {
-                    ProofTactic::UnfoldResource(self.parse_owned_resource_target()?)
-                } else if self.peek_ident().is_some_and(|name| {
-                    self.contract_value_parameter_names
-                        .get(name)
-                        .is_some_and(|parameters| !parameters.is_empty())
-                }) || matches!(
-                    self.peek_ident(),
-                    Some("at" | "forall" | "exists" | "prop")
-                ) || self.peek() == Some(&Token::LParen)
-                    || self
-                        .peek_ident()
-                        .is_some_and(|name| self.names.fact_names.contains_key(name))
-                {
-                    ProofTactic::UnfoldProposition(self.parse_proposition()?)
-                } else if matches!(self.peek(), Some(Token::Ident(_)))
-                    && self.peek_next() == Some(&Token::LParen)
-                {
-                    let (name, arguments) =
-                        self.parse_call_arguments("function or resource name")?;
-                    ProofTactic::UnfoldFunction(ClickFunctionApplication { name, arguments })
-                } else if let Some(name) = self.peek_ident()
-                    && self.names.resource_bindings.contains_key(name)
-                {
-                    return Err(self.error(format!(
-                        "resource instance `{name}` is not available as an unfold target"
-                    )));
-                } else {
-                    return Err(self.error("unfold requires an application, such as `unfold(p(x))`, or an owned resource"));
-                };
+                let tactic = self.parse_unfold_target()?;
                 self.expect(Token::RParen)?;
                 if self.peek_ident() == Some("using") {
                     return Err(self.error(
@@ -12609,6 +12713,7 @@ impl Parser {
                 self.expect(Token::LParen)?;
                 if self.indexed_resource_target_follows() {
                     let target = self.parse_iterated_target()?;
+                    self.expect(Token::RParen)?;
                     self.expect(Token::Semicolon)?;
                     return Ok(ProofTactic::Iterated(IteratedTactic::Fold(target)));
                 }
@@ -19985,6 +20090,23 @@ mod authority_resource_parser_tests {
                 .parse_declared_resource_call()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn unfold_grouping_preserves_target_kind() {
+        for target in [
+            "pick(n, true)",
+            "at(saved, predicate(x))",
+            "predicate(x) and predicate(y)",
+            "authority(reference(p))",
+            "(n + 1) of reference(p)",
+            "reference(p)[i]",
+            "reference(p)[..]",
+        ] {
+            let parse = |source: &str| Parser::new(source).unwrap().parse_proof_tactic().unwrap();
+            let bare = parse(&format!("unfold({target});"));
+            assert_eq!(parse(&format!("unfold((({target})));")), bare, "{target}");
+        }
     }
 
     #[test]

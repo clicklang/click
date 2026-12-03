@@ -3535,12 +3535,16 @@ clause, which supplies the memory range at the current `int32` index `i`.
   indexed `unfold` or by a C store that made its guard true. Folding consumes
   the direct ownership and restores the slot to the clause.
 
+For an open instance named `r`, write `unfold(r[i]);` or `fold(r[i]);`.
+The name selects the clause exposed when that instance was opened, even if C
+has since reassigned one of its arguments. The index and guard are current.
+
 Write `at(point, resource(args))[i]` to select the clause using arguments
 at a recorded program point. The index, guard, and ownership transfer use
 the current state. These operations can run at the execution frontier
 or on the selected return outcome. Expansion retains the indexed form.
 
-**Checked examples:** [Strided slot and saved arguments](https://github.com/clicklang/click/blob/master/mdtests/indexed_iterated_ownership.md),
+**Checked examples:** [Strided slot on a named instance](https://github.com/clicklang/click/blob/master/mdtests/indexed_iterated_ownership.md),
 [Allocation](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_allocate_one.md),
 [Release](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_release_one.md),
 [Refolding after return](https://github.com/clicklang/click/blob/master/mdtests/iterated_ownership_after_return.md).
@@ -3560,7 +3564,8 @@ or on the selected return outcome. Expansion retains the indexed form.
   any open slots with indexed `fold`.
 
 Both forms can run at the execution frontier or on the selected return
-outcome. Write `at(point, resource(args))[..]` to select the clause using
+outcome. For an open instance, `unfold(r[..]);` and `fold(r[..]);`
+select its whole clause by name. Write `at(point, resource(args))[..]` to select the clause using
 saved arguments.
 The guards and ownership transfer use the current state. Expansion retains
 the whole-clause form.
