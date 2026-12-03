@@ -4379,7 +4379,7 @@ fn raise_pointer_comparison(
                         name.into(),
                     )));
                 }
-                if shared_address || value.node().address.integer_address_bits().is_some() {
+                if shared_address || value.node().address.integer_address_operand().is_some() {
                     return synthesize_pointer_equality_operand(
                         &value.export().ok()?,
                         parameter_binding,
@@ -5182,6 +5182,21 @@ fn raise_kernel_term_dispatch(
                 bound_variables,
             )?
         }
+        Node::WrittenMachine(_) | Node::MemoryLoad { .. }
+            if let KernelType::Program(value_type @ (ProgramType::Int64 | ProgramType::UInt64)) =
+                term.ty()
+                && let Some((point, cell, crate::kernel::LoadKind::Bits64)) =
+                    MachineOperandView::Shared(term).written_read_point() =>
+        {
+            synthesize_typed_word_read(
+                point,
+                &cell,
+                *value_type,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?
+        }
         Node::WrittenMachine(input) => {
             if input.format().format().bits() < 32 {
                 let (destination, guard) = term.node().written_word_boolean_cast()?;
@@ -5285,25 +5300,12 @@ fn raise_kernel_term_dispatch(
                 expression
             }
         }
-        Node::MemoryLoad { kind, .. } => match term.ty() {
-            KernelType::Program(value_type @ (ProgramType::Int64 | ProgramType::UInt64))
-                if *kind == crate::kernel::LoadKind::Bits64 =>
-            {
-                synthesize_typed_word_read(
-                    MachineOperandView::Shared(term),
-                    *value_type,
-                    parameter_binding,
-                    state,
-                    bound_variables,
-                )?
-            }
-            _ => synthesize_surface_bitvector(
-                term.machine_read_leaf()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?,
-        },
+        Node::MemoryLoad { .. } => synthesize_surface_bitvector(
+            term.machine_read_leaf()?,
+            parameter_binding,
+            state,
+            bound_variables,
+        )?,
         Node::Variable(variable)
             if let KernelType::Program(ty @ (ProgramType::Float32 | ProgramType::Float64)) =
                 term.ty() =>
@@ -5747,11 +5749,12 @@ pub(super) fn synthesize_surface_resource_subject(
     let wide = range.wide_bounds().is_some();
     let raise_bound = |bound: &OldMachineTerm| {
         if wide
-            && matches!(bound, OldMachineTerm::MemoryLoad(point, _, crate::kernel::LoadKind::Bits64)
-                if point.read_version_id().is_some())
+            && let OldMachineTerm::MemoryLoad(point, cell, crate::kernel::LoadKind::Bits64) = bound
+            && point.read_version_id().is_some()
         {
             return synthesize_typed_word_read(
-                MachineOperandView::Old(bound),
+                point,
+                cell,
                 ProgramType::UInt64,
                 parameter_binding,
                 state,
@@ -6513,13 +6516,13 @@ fn synthesize_named_integer_local<'a>(
 /// load, at the same selected state, instead of a signed load followed by
 /// an unsigned cast (which introduces a different observation node).
 fn synthesize_typed_word_read(
-    read: MachineOperandView<'_>,
+    memory: &crate::kernel::ProgramPoint,
+    pointer: &Address,
     value_type: ProgramType,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let (memory, pointer, kind) = read.written_read_parts()?;
     if memory.read_version_id().is_some() {
         return synthesize_point_read(
             memory,
@@ -6530,7 +6533,11 @@ fn synthesize_typed_word_read(
             bound_variables,
         );
     }
-    let read = crate::kernel::canonical_form_of_load_at(memory, pointer.clone(), kind);
+    let read = crate::kernel::canonical_form_of_load_at(
+        memory,
+        pointer.clone(),
+        crate::kernel::LoadKind::of_type(value_type)?,
+    );
     let at_state = |load: &OldMachineTerm, state: &ExecutionState| {
         let (_, pointer, _) = MachineOperandView::Old(load).written_read_parts()?;
         let address = synthesize_surface_pointer_expression(
@@ -8861,24 +8868,34 @@ fn synthesize_pointer_equality_operand(
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`. The pointer keeps no struct tag, so the conversion
     // names its pointer type.
-    if let Some(bits) = value.integer_cast_word() {
+    if let Some(operand) = value.integer_cast_operand() {
         use crate::surface::proof::raise_lower_audit::note_reason;
         // The word is unsigned; spelled from its bare bits, a 64-bit read
         // would default to `int64` and lower with a conversion.
-        let root =
-            crate::kernel::KernelTermImport::default().machine(MachineIntegerType::UInt64, bits);
+        let root = match operand.producer_root() {
+            Some(root) => root,
+            None => {
+                let ProgramValue::UInt64(bits) = operand.old_form() else {
+                    unreachable!("uint64 integer address");
+                };
+                crate::kernel::KernelTermImport::for_exact_field_inputs()
+                    .machine(MachineIntegerType::UInt64, bits)
+            }
+        };
         let Some(word) = raise_kernel_term(&root, parameter_binding, state, bound_variables) else {
             note_reason(|| "integer-converted pointer: its word has no spelling".into());
             return None;
         };
         let mask_on_left = match MachineOperandView::Shared(&root).binary() {
             Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
-                if left.literal().is_some() && right.written_read_point().is_some() =>
+                if left.written_literal_bits().is_some()
+                    && right.written_read_point().is_some() =>
             {
                 Some(true)
             }
             Some((_, MachineBinaryOp::BitwiseAnd, [left, right]))
-                if right.literal().is_some() && left.written_read_point().is_some() =>
+                if right.written_literal_bits().is_some()
+                    && left.written_read_point().is_some() =>
             {
                 Some(false)
             }

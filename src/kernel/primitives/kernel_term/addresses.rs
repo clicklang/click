@@ -399,14 +399,22 @@ impl SharedAddress {
             && matches!(self.offset().node(), KernelAddressOffset::Constant(0))
     }
 
-    pub(crate) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
+    fn undisplaced_application(&self) -> Option<&SharedPureApplication> {
         if matches!(self.offset().node(), KernelAddressOffset::Constant(0))
             && let AddressBase::PureFunctionApplication(application) = self.atom()
         {
-            application.integer_address_bits()
+            Some(application)
         } else {
             None
         }
+    }
+
+    pub(crate) fn integer_address_bits(&self) -> Option<&OldMachineTerm> {
+        self.undisplaced_application()?.integer_address_bits()
+    }
+
+    pub(crate) fn integer_address_operand(&self) -> Option<&crate::kernel::RetainedProgramValue> {
+        self.undisplaced_application()?.integer_address_operand()
     }
 
     fn from_parts(identity: BlockIdentity, base: AddressBase, offset: AddressOffset) -> Self {
