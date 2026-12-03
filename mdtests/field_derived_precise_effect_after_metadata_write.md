@@ -81,8 +81,26 @@ int32 buffer_push(struct buffer* owner, int32 value) {
     have at(statement(4).exit, owner->data[0]) == at(statement(4).entry, owner->data[0]) by {
         preserve(at(statement(4).entry, memory(owner->data[0])), statement(4));
     }
+    have separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len)])) by {
+        apply(click::separation::separate_elements(old(owner->data), 0, old(owner->len)));
+    }
+    have at(statement(2).entry, separate(statement(2).footprint, memory(owner->data[0]))) by {
+        deduce(separate(memory(old(owner->data)[0]), memory(old(owner->data)[old(owner->len)])));
+    }
+    have at(statement(2).exit, owner->data[0]) == at(statement(2).entry, owner->data[0]) by {
+        preserve(at(statement(2).entry, memory(owner->data[0])), statement(2));
+    }
+    have at(statement(3).entry, separate(memory(owner->len), memory(owner->data[0]))) by close();
+    have at(statement(3).entry, separate(statement(3).footprint, memory(owner->data[0]))) by {
+        deduce(at(statement(3).entry, separate(memory(owner->len), memory(owner->data[0]))));
+    }
+    have at(statement(3).exit, owner->data[0]) == at(statement(3).entry, owner->data[0]) by {
+        preserve(at(statement(3).entry, memory(owner->data[0])), statement(3));
+    }
     have owner->data[0] == old(owner->data[0]) by {
         rewrite(at(statement(4).exit, owner->data[0]), at(statement(4).entry, owner->data[0]));
+        rewrite(at(statement(3).exit, owner->data[0]), at(statement(3).entry, owner->data[0]));
+        rewrite(at(statement(2).exit, owner->data[0]), at(statement(2).entry, owner->data[0]));
         close();
     }
     have 0 <= owner->len by {
