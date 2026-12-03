@@ -224,6 +224,8 @@ fn switch_match_reaches_case_comparison_without_export() {
                 expression,
                 vec![returning_case(Some(u32::MAX), 1), returning_case(None, 0)],
             );
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
             let paths = execute_execution_statement_paths(
                 &state,
                 &statement,
@@ -232,6 +234,9 @@ fn switch_match_reaches_case_comparison_without_export() {
                 &mut ExecutionBudget::for_new_execution(),
             )
             .unwrap();
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+            assert!(guard.root().unwrap().cached_predicate_operands().is_none());
             assert_eq!(paths.len(), 2);
             let mut outcomes = Vec::new();
             for path in paths {
