@@ -1694,22 +1694,11 @@ pub(in crate::kernel) fn write_supplies_read(
                     == Some(0))
 }
 
-pub(in crate::kernel) fn memory_dag_cell_source(
-    memory: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-    cross_loop_havoc: bool,
-) -> Option<MemoryDagCell> {
-    memory_dag_cell_source_with_stop(memory, pointer, bytes, assumptions, cross_loop_havoc)
-        .map(|(cell, _)| cell)
-}
-
-/// [`memory_dag_cell_source`] with the reason the walk stopped, for the one
-/// caller that asks the history whether two loads can be one value at all.
-/// Like the ordinary lookup, it inspects at most one immediate transition.
-/// Reaching that limit is inconclusive, not evidence of preservation across
-/// any earlier transition.
+/// The cell a read's bytes come from, and the reason the walk stopped, for
+/// the one caller that asks the history whether two loads can be one value
+/// at all. It inspects at most one immediate transition. Reaching that limit
+/// is inconclusive, not evidence of preservation across any earlier
+/// transition.
 pub(in crate::kernel) fn memory_dag_cell_source_with_stop(
     memory: &SharedMemory,
     pointer: &Address,

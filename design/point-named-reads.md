@@ -127,7 +127,7 @@ footprint. The check is `step_effect::affects` with those facts, the rule the
 legacy walk already uses. On success the read at `S` equals the cell's version
 at `S`'s predecessor, selected by P1.
 
-It is one hop per question, like `memory_dag_cell_source`. A longer chain is
+It is one hop per question, like `memory_dag_cell_source_with_stop`. A longer chain is
 written as `have` links, as today. Nothing is recorded on the shared edge,
 which stays assumption-free. The hop is asked where R2 is asked now: candidate
 pairs from fact matching (`memory_loads_proven_equal`) and the

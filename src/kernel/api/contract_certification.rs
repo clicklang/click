@@ -3526,15 +3526,22 @@ mod shared_contract_operand_tests {
             OldMachineTerm::var(Variable(1017151)),
             OldMachineTerm::constant(7),
         );
+        // A stored value answers only a read of its own width, and an
+        // unrecorded width is the widest scalar access.
+        crate::kernel::eval::declare_load_access_width(&pointer, 4);
         let before = crate::kernel::SymbolicMemory::new().with_block("contract-expression-cell", 4);
         let after = before
             .clone()
             .store(pointer.clone(), ProgramValue::Int32(written.clone()));
+        // Each read is made at a point on a path, where the touch index names
+        // the step that last changed its cell.
         let load = |memory| {
             SharedMachineIntegerTerm::index(
                 MachineIntegerType::Int32,
                 crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                    crate::kernel::ExecutionState::new()
+                        .with_memory(memory)
+                        .program_point(),
                     pointer.clone(),
                     crate::kernel::LoadKind::Int32,
                 ),

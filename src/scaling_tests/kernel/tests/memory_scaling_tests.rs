@@ -2906,30 +2906,48 @@ fn pointer_frame_through_seeded_cells_ignores_run_length() {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(128));
         let source = crate::kernel::intern_memory(SymbolicMemory::new());
-        // The seed reads the original source, not its immediate parent.
-        let seeded = SymbolicMemory::new()
-            .store(
+        // Each later read is made at a point on a path, one state per step,
+        // where the touch index names the step that last changed its cell.
+        let step =
+            |state: &ExecutionState, memory: SymbolicMemory| state.clone().with_memory(memory);
+        let start = ExecutionState::new();
+        let stored = step(
+            &start,
+            start.memory().clone().store(
                 field.offset_by_bytes(count * 8 + 16),
                 ProgramValue::Int32(7u32.into()),
-            )
-            .with_seeded_cells(
+            ),
+        );
+        // The seed reads the original source, not its immediate parent.
+        let seeded = step(
+            &stored,
+            stored.memory().clone().with_seeded_cells(
                 field.clone(),
                 8,
                 ProgramType::Int32Pointer,
                 0,
                 count,
                 source.clone(),
-            );
+            ),
+        );
         let context = PureFactContext::new();
+        let seeded_read = Address::loaded_value_at(&seeded.program_point(), &field);
         // Prepare a partial write: discard the cached whole pointer, but
         // do not perform the write yet. This records cache-only forgetting.
-        let seed_state = crate::kernel::intern_memory(seeded.clone());
-        let seeded_read = Address::loaded_value(&seed_state, &field);
-        let forgotten = seeded.without_possible_aliasing_cells(&field, 4, &context);
-        assert!(!forgotten.has_known_cell_at(&field));
+        let forgotten = step(
+            &seeded,
+            seeded
+                .memory()
+                .clone()
+                .without_possible_aliasing_cells(&field, 4, &context),
+        );
+        assert!(!forgotten.memory().has_known_cell_at(&field));
         let before = Address::loaded_value(&source, &field);
-        let after_memory = crate::kernel::intern_memory(forgotten.clone());
-        let after = Address::loaded_value(&after_memory, &field);
+        let after = Address::loaded_value_at(&forgotten.program_point(), &field);
+        let read_after = |value: ProgramValue, address: Address| {
+            let changed = step(&forgotten, forgotten.memory().clone().store(address, value));
+            Address::loaded_value_at(&changed.program_point(), &field)
+        };
         let mut work = Vec::new();
         for _ in 0..3 {
             let (equal, units) = crate::instrumentation::measure_deterministic_work(|| {
@@ -2951,31 +2969,25 @@ fn pointer_frame_through_seeded_cells_ignores_run_length() {
         }
         samples.push((count, work));
         for address in [field.clone(), field.offset_by_bytes(4)] {
-            let changed = crate::kernel::intern_memory(
-                forgotten
-                    .clone()
-                    .store(address, ProgramValue::Int32(9u32.into())),
-            );
             assert!(
                 !crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(
                     &before,
-                    &Address::loaded_value(&changed, &field),
+                    &read_after(ProgramValue::Int32(9u32.into()), address),
                     &context,
                 ),
                 "overwriting either pointer half invalidates the frame"
             );
         }
-        let changed = crate::kernel::intern_memory(forgotten.store(
-            field.clone(),
-            ProgramValue::typed_pointer(
-                Address::symbolic(Variable(998_902)),
-                ProgramType::Int32Pointer,
-            ),
-        ));
         assert!(
             !crate::kernel::memory_history::complete_pointer_reads_equal_across_frame(
                 &before,
-                &Address::loaded_value(&changed, &field),
+                &read_after(
+                    ProgramValue::typed_pointer(
+                        Address::symbolic(Variable(998_902)),
+                        ProgramType::Int32Pointer,
+                    ),
+                    field.clone(),
+                ),
                 &context,
             )
         );
