@@ -2566,16 +2566,34 @@ fn retained_enum_field_value(
     declared: &AlgebraicValueType,
     value: crate::kernel::execution_value::ExecutionValue,
 ) -> Option<KernelTerm> {
+    use crate::kernel::execution_value::ExecutionValue;
+
     // A logical field holds the value's mathematical observation, never a C
     // representation record: a 64-bit C integer that may carry pointer
     // provenance is stored as the plain `int64` a Click expression writes,
     // so the constructor a C call builds is the one a proof writes.
-    if matches!(declared, AlgebraicValueType::Program(_))
-        && let ProgramValue::PointerInteger(_) = value.native().as_ref()
-    {
-        let numeric = value.native().numeric_value().clone();
-        return enum_field_value(declared, numeric)
-            .map(|field| KernelTermImport::default().match_field(&field));
+    if matches!(declared, AlgebraicValueType::Program(_)) {
+        let written = match &value {
+            ExecutionValue::Native(value) => Some(value),
+            ExecutionValue::Shared(root)
+                if matches!(
+                    root.node(),
+                    KernelTermNode::NativeDescriptor(_)
+                        | KernelTermNode::CallArgument(_)
+                        | KernelTermNode::ObservedArgument(_)
+                ) =>
+            {
+                match root.written_argument() {
+                    Some(PureFunctionArgument::Value(value)) => Some(value),
+                    _ => None,
+                }
+            }
+            ExecutionValue::Shared(_) => None,
+        };
+        if let Some(value @ ProgramValue::PointerInteger(_)) = written {
+            return enum_field_value(declared, value.numeric_value().clone())
+                .map(|field| KernelTermImport::default().match_field(&field));
+        }
     }
     if let Some(root) = value.shared() {
         if matches!(declared, AlgebraicValueType::Algebraic { .. })
