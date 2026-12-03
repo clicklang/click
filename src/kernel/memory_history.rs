@@ -934,8 +934,8 @@ enum CheckedLoadEqualityEvidence {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct OriginLoadEndpoint {
-    /// The read's origin memory, placed where the origin is; named, and
-    /// compared, by its memory.
+    /// The point the read's origin state stands at. A read made from this
+    /// endpoint is named there by the touch index.
     point: ProgramPoint,
     pointer: Address,
     kind: LoadKind,
@@ -955,7 +955,7 @@ impl OriginLoadEndpoint {
     fn for_term(term: &OldMachineTerm) -> Option<Self> {
         if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
             return Some(Self {
-                point: ProgramPoint::viewing(memory.shared_memory(), memory),
+                point: memory.clone(),
                 pointer: pointer.as_ref().clone(),
                 kind: *kind,
             });
@@ -968,9 +968,7 @@ impl OriginLoadEndpoint {
             crate::kernel::MachineOperandView::Old(term),
         )?;
         Some(Self {
-            point: read
-                .origin
-                .map(|origin| ProgramPoint::viewing(origin.shared_memory(), &origin))?,
+            point: read.origin?,
             pointer: read.pointer,
             kind: read.kind,
         })
@@ -982,7 +980,7 @@ impl OriginLoadEndpoint {
             crate::kernel::MachineOperandView::Old(term),
         )?;
         Some(Self {
-            point: ProgramPoint::viewing(read.point.shared_memory(), &read.point),
+            point: read.point,
             pointer: read.pointer,
             kind: read.kind,
         })
@@ -1005,7 +1003,7 @@ impl OriginLoadEndpoint {
     }
 
     fn read_at(&self, pointer: &Address) -> OldMachineTerm {
-        crate::kernel::KernelMemoryRead::at(self.point.clone(), pointer).written_scalar(self.kind)
+        self.point.symbolic_scalar_read(pointer, self.kind)
     }
 
     fn as_term(&self) -> OldMachineTerm {
@@ -6632,7 +6630,9 @@ fn transport_framed_atomic_bitvector(
             assumptions,
         )?);
         let cell = crate::kernel::KernelMemoryRead::at(
-            ProgramPoint::viewing(after.shared_memory(), after),
+            after
+                .point_for_read(&target, kind)
+                .unwrap_or_else(|| after.clone().for_exact_read()),
             &target,
         );
         let unchanged = memories_match_for_pointer_load(memory.memory(), after.memory(), pointer)
