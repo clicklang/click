@@ -1049,7 +1049,7 @@ pub(super) fn describe_missing_resource_fact(
 /// same item limit as every other fact list.
 pub(super) fn describe_undecided_statement_successors(
     transitions: &[crate::surface::CertifiedStatementTransition],
-    parameter_binding: ParameterBinding<'_>,
+    describe_fact: impl Fn(&Proposition) -> String,
 ) -> String {
     let item_limit = diagnostic_item_limit();
     let mut lines = Vec::new();
@@ -1063,7 +1063,7 @@ pub(super) fn describe_undecided_statement_successors(
                     .all(|other| other.path_facts.contains(fact))
             })
             .take(item_limit)
-            .map(|fact| format!("`{}`", describe_stated_fact(fact, parameter_binding)))
+            .map(|fact| format!("`{}`", describe_fact(fact)))
             .collect::<Vec<_>>();
         if distinguishing.is_empty() {
             continue;
