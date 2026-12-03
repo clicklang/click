@@ -29,9 +29,9 @@ impl AnnotationLowerer<'_> {
 impl Elaborator<'_> {
     /// Elaborate a proposition to Surface in the lowering context it is
     /// lowered in: its connectives, and each comparison directly under them
-    /// with its kind. A comparison whose elaboration fails stays `Untyped`,
-    /// so lowering reaches it where it did before and reports the same error
-    /// in the same order. Connectives do not change the context, so each
+    /// with its kind. A comparison elaboration refuses becomes `Refused`
+    /// with the reason, which lowering reports where it reaches the
+    /// comparison. Connectives do not change the context, so each
     /// comparison is elaborated in the context lowering would use for it.
     pub(super) fn elaborate_proposition<'s>(
         &self,
@@ -56,11 +56,10 @@ impl Elaborator<'_> {
                         right,
                     },
                 )) => {
-                    if let Ok(comparison) =
-                        self.elaborate_comparison(left, *operator, right, typing)
-                    {
-                        *node = comparison;
-                    }
+                    *node = match self.elaborate_comparison(left, *operator, right, typing) {
+                        Ok(comparison) => comparison,
+                        Err(message) => SurfaceProposition::Refused { message },
+                    };
                 }
                 SurfaceProposition::Untyped(std::borrow::Cow::Borrowed(
                     SyntaxProposition::Value(expression),
