@@ -333,19 +333,37 @@ impl KernelMatch {
         format: MachineIntegerType,
         value: &OldMachineTerm,
     ) -> Option<Self> {
-        let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = value else {
+        if !matches!(value, OldMachineTerm::AlgebraicMatch { .. }) {
             return None;
-        };
-        let bodies = arms.iter().map(|arm| {
-            KernelTerm::retained_machine_operand(format, MachineOperandView::Old(&arm.body))
-        });
-        Some(Self::from_scalar_arm_bodies(
-            import,
-            format.program_type(),
-            scrutinee,
-            arms,
-            bodies,
-        ))
+        }
+        // Nested arms have the same result carrier. Import each match once,
+        // while non-match bodies retain their written leaf or expression.
+        let mut pending = vec![(value, false)];
+        let mut bodies = Vec::new();
+        while let Some((word, finish)) = pending.pop() {
+            let OldMachineTerm::AlgebraicMatch { scrutinee, arms } = word else {
+                bodies.push(KernelTerm::retained_machine_operand(format, word.into()));
+                continue;
+            };
+            if !finish {
+                pending.push((word, true));
+                pending.extend(arms.iter().rev().map(|arm| (&arm.body, false)));
+                continue;
+            }
+            let children = bodies.split_off(bodies.len() - arms.len());
+            let matched = Self::from_scalar_arm_bodies(
+                import,
+                format.program_type(),
+                scrutinee,
+                arms,
+                children.into_iter(),
+            );
+            if pending.is_empty() {
+                return Some(matched);
+            }
+            bodies.push(matched.into_term());
+        }
+        unreachable!("machine match root")
     }
 
     pub(super) fn from_scalar_arm_bodies(
@@ -676,6 +694,52 @@ mod tests {
             bindings
         );
         assert_eq!(matched.arms[0].binding_names.get(0), Some("field"));
+    }
+
+    #[test]
+    fn nested_written_machine_matches_keep_typed_arms_during_import() {
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+            let program_type = format.program_type();
+            let ty = KernelType::Program(program_type);
+            let variable = Variable(996_101);
+            let scrutinee =
+                KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(program_type)]);
+            let mut written = OldMachineTerm::var(variable);
+            for _ in 0..16 {
+                written = OldMachineTerm::AlgebraicMatch {
+                    scrutinee: Box::new(scrutinee.clone()),
+                    arms: vec![AlgebraicBitvectorMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![AlgebraicValue::Program(
+                            format.value_from_term(OldMachineTerm::var(variable)),
+                        )],
+                        binding_names: names(),
+                        body: written,
+                    }],
+                };
+            }
+            let machine_outputs = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            let root = KernelTermImport::for_exact_field_inputs().machine(format, &written);
+            let mut current = &root;
+            for _ in 0..16 {
+                let KernelTermNode::Match(matched) = current.node() else {
+                    panic!("nested retained match");
+                };
+                assert_eq!(current.ty(), &ty);
+                assert_eq!(matched.arms[0].bindings[0].ty(), &ty);
+                assert_eq!(matched.arms[0].binding_names.get(0), Some("field"));
+                current = &matched.arguments[1];
+            }
+            assert_eq!(
+                MachineOperandView::Shared(current).variable(),
+                Some(&variable)
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), machine_outputs);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+            assert_eq!(KernelTermExport::machine(&root).unwrap(), written);
+        }
     }
 
     #[test]
