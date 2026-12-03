@@ -8318,9 +8318,7 @@ impl<'a> TermRewrite<'a> {
         let bytes = observation
             .as_ref()
             .map(|read| read.bytes)
-            .unwrap_or_else(|| {
-                crate::kernel::load_term_access_width(memory.shared_memory(), pointer, kind)
-            });
+            .unwrap_or_else(|| crate::kernel::load_term_access_width(pointer, kind));
         // Changing the address changes which cell's last write matters. A
         // registered observation supplies the point at which to select it.
         if use_origin

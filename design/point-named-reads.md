@@ -258,6 +258,14 @@ The migration has three stages, in this order:
 2. **Reasoning on points.** P1, P2 and the coverage slices below move names
    and relations from snapshots to points.
 3. **No snapshots.** The legacy walk and `ReadKey::Memory` are deleted.
+   Done: every read is named by a version. `ReadSelection::Legacy` became
+   `Unselected`, the point a state stands at before a read selects its
+   version, and a read the index names no version for is named at that
+   point itself (`for_exact_read`). `ReadKey::Memory` and the branches that
+   related memory-named reads to their projection sources are gone. What
+   remains keyed by memory is the load access-width table
+   (`record_load_access_width`), which moves to the read's own observation
+   next.
 
 #### Why points come first
 

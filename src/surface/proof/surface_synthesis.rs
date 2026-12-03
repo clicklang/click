@@ -9092,16 +9092,8 @@ fn synthesize_pointer_equality_operand(
         .filter(|read| matches!(read.displacement.view(), OffsetView::Constant(0)));
     // An address can survive a later store while the complete pointer's
     // provenance still names the earlier read. Spell that value at the
-    // state that introduced its domain. A memory-named load whose address
-    // and provenance agree needs an explicit state only for a historical read.
-    let read_source = value.complete_read_source().or_else(|| {
-        let read = address_read.as_ref()?;
-        (!read.identity.is_point_named()
-            && value.provenance() == value.address()
-            && read.defining_memory
-                != crate::kernel::intern_memory_ref(state.memory()).unchanged_bytes_source())
-        .then(|| (read.defining_memory.clone(), read.defining_address.clone()))
-    });
+    // state that introduced its domain.
+    let read_source = value.complete_read_source();
     if let Some((source, address)) = read_source {
         let at_state = |state: &ExecutionState| {
             if let Some(field) = synthesize_struct_field_load(
@@ -9620,23 +9612,6 @@ fn synthesize_surface_pointer_expression_routes(
                 bound_variables,
             )?;
             synthesize_byte_offset(base, bytes)
-        })
-        .or_else(|| {
-            // A memory-named load the state reads is the read of its cell
-            // there: the cell's place, as a point-named load is spelled.
-            // Last, so no load another route spells changes its spelling.
-            if pointer.as_loaded_value()?.identity.is_point_named() {
-                return None;
-            }
-            let cell = pointer_read_address_in_state(pointer, state)?;
-            let (place, _) = synthesize_cell_place(
-                &cell,
-                ProgramType::Pointer,
-                parameter_binding,
-                state,
-                bound_variables,
-            )?;
-            Some(place)
         })
 }
 

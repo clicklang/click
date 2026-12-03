@@ -377,12 +377,6 @@ fn evaluate_logical_memory_load_paths_in_view(
         read,
     );
     retain_indexed_scalar_cell_value(memory, &pointer, value_type, assumptions, &mut paths);
-    #[cfg(test)]
-    if let [path] = paths.as_slice()
-        && let ExpressionOutcome::Value(value) = &path.outcome
-    {
-        super::typed_reads::record(memory, &pointer, value);
-    }
     paths
 }
 
@@ -3619,7 +3613,7 @@ fn indexed_pointer_read_value(
     // selection kind (exact, indexed write, indexed cell, entry, call output)
     // built the load first: a version-named load asks the index at its
     // point. An indexed write finds its own write there; an entry or a call
-    // output finds no store. A memory-named load has no index to ask.
+    // output finds no store.
     point.read_version_id()?;
     crate::instrumentation::record_deterministic_work(1);
     let version = point.indexed_pointer_version(address, category)?;
@@ -4122,16 +4116,6 @@ pub(in crate::kernel) fn observed_scalar_read_width(
     read_observations::existing_at(point, pointer, kind).and_then(read_observations::bytes)
 }
 
-/// Existing observation metadata is evidence of an access width too. Merely
-/// inspecting a retained read must not replace it with the unknown-width default.
-fn existing_read_access_width(
-    memory: &SharedMemory,
-    pointer: &Address,
-    kind: LoadKind,
-) -> Option<u32> {
-    read_observations::existing(memory, pointer, kind).and_then(read_observations::bytes)
-}
-
 /// The kind of read a load variable names.
 pub(crate) fn registered_load_kind_for_variable(variable: &Variable) -> Option<LoadKind> {
     LOAD_VARIABLE_REGISTRY.with(|registry| registry.borrow().get(variable).map(|load| load.kind))
@@ -4312,13 +4296,8 @@ pub(crate) fn load_access_width_or_widest(pointer: &Address) -> u32 {
 
 /// The access width a framing walk uses for a `kind` read at this address:
 /// the width recorded there, never narrower than the read itself.
-pub(crate) fn load_term_access_width(
-    memory: &SharedMemory,
-    pointer: &Address,
-    kind: LoadKind,
-) -> u32 {
+pub(crate) fn load_term_access_width(pointer: &Address, kind: LoadKind) -> u32 {
     recorded_load_access_width(pointer)
-        .or_else(|| existing_read_access_width(memory, pointer, kind))
         .unwrap_or_else(|| kind.unrecorded_access_byte_width())
         .max(kind.byte_width())
 }
@@ -5658,13 +5637,7 @@ pub(crate) fn load_variable_for_cell(
     pointer: &Address,
     kind: LoadKind,
 ) -> Variable {
-    load_variable_for_cell_with_origin(
-        at,
-        pointer,
-        kind,
-        load_term_access_width(at.shared_memory(), pointer, kind),
-        at,
-    )
+    load_variable_for_cell_with_origin(at, pointer, kind, load_term_access_width(pointer, kind), at)
 }
 
 /// Mint the load identity for exactly this state and pointer.
@@ -6059,8 +6032,9 @@ pub(in crate::kernel) fn mint_load_variable_at(
     bytes: u32,
 ) -> Variable {
     use std::hash::{Hash, Hasher};
-    // A memory-named read is named, as every read is, at the newest point
-    // after which nothing on its path could have changed its bytes.
+    // A state's unselected point names the read, as every read is named,
+    // at the newest point after which nothing on its path could have
+    // changed its bytes.
     let version;
     let point = match point.read_version_id() {
         None => match point.point_for_read(pointer, kind) {
@@ -6283,7 +6257,6 @@ fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel:
     if let Some((identity, typed)) =
         SCALAR_READ_IDENTITY_CACHE.with(|cache| cache.borrow().get(&key).cloned())
     {
-        let (memory, pointer, kind) = identity.parts();
         // Preserve master's intrinsic byte/halfword width on cache hits.
         if let Some(bytes) = descriptor.narrow_bytes() {
             scalar_reads::record_comparison_observation(&identity, descriptor.point(), Some(bytes));
@@ -6293,10 +6266,7 @@ fn canonical_scalar_cell(descriptor: ScalarReadDescriptor<'_>) -> crate::kernel:
         // A conservative, untyped selection is not an observed access width.
         // Once a producer supplies the width, select its version with that
         // width instead of treating the earlier guess as an eight-byte load.
-        if typed
-            || existing_read_access_width(memory.shared_memory(), pointer, kind).is_some()
-            || recorded_load_access_width(descriptor.address()).is_none()
-        {
+        if typed || recorded_load_access_width(descriptor.address()).is_none() {
             read_observations::produced(&identity, descriptor);
             return identity.cell_at(descriptor.address());
         }
@@ -6406,14 +6376,8 @@ fn load_variable_for_term_uncached(bits: &OldMachineTerm) -> Option<(Variable, O
                 memory,
                 pointer,
                 *kind,
-                // The address's recorded width, else either state's own
-                // read of it.
+                // The address's recorded width.
                 recorded_load_access_width(pointer)
-                    .or_else(|| {
-                        existing_read_access_width(origin.shared_memory(), pointer, *kind).max(
-                            existing_read_access_width(memory.shared_memory(), pointer, *kind),
-                        )
-                    })
                     .unwrap_or_else(|| kind.unrecorded_access_byte_width()),
                 origin,
             ),

@@ -5394,7 +5394,7 @@ impl RecordedStates {
             .or_else(|| self.point_holding_memory(point))
     }
 
-    /// The recorded point a memory-named point's memory is the state at,
+    /// The recorded point a point's memory is the state at,
     /// when that point has a name.
     fn point_holding_memory(
         &self,

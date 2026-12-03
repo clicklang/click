@@ -971,7 +971,7 @@ fn call_havoc_version(
     pointer: &Address,
     kind: LoadKind,
 ) -> Option<SharedMemory> {
-    let bytes = crate::kernel::load_term_access_width(point.shared_memory(), pointer, kind);
+    let bytes = crate::kernel::load_term_access_width(pointer, kind);
     let version = point.unchanged_since(pointer, bytes)?;
     matches!(
         version.shared_memory().derivation().as_deref(),
@@ -1631,7 +1631,7 @@ fn version_is_state(
     kind: LoadKind,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width(point.shared_memory(), pointer, kind);
+    let bytes = crate::kernel::load_term_access_width(pointer, kind);
     point
         .unchanged_since(pointer, bytes)
         .is_some_and(|version| version.shared_memory() == other.shared_memory())
@@ -1645,7 +1645,7 @@ fn read_cell_version(
     kind: LoadKind,
 ) -> Option<crate::kernel::program_point::ProgramPointId> {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width(point.shared_memory(), pointer, kind);
+    let bytes = crate::kernel::load_term_access_width(pointer, kind);
     point.unchanged_since(pointer, bytes)?.id()
 }
 
@@ -2641,7 +2641,7 @@ fn pointer_reads_share_recorded_cell(
         let cell = crate::kernel::equality_graph::logical_pointer_read_cell(value)?;
         let (point, address) = cell.parts();
         let address = address.written().ok()?;
-        (crate::kernel::load_term_access_width(point.shared_memory(), address, LoadKind::Int32)
+        (crate::kernel::load_term_access_width(address, LoadKind::Int32)
             == crate::kernel::C_POINTER_BYTE_WIDTH)
             .then(|| (point.shared_memory().clone(), address.clone()))
     };
@@ -2683,8 +2683,7 @@ pub(in crate::kernel) fn checked_pointer_read_stored_value(
                 LoadKind::of_type(ProgramType::Int32Pointer)?,
             )
         };
-    if crate::kernel::load_term_access_width(point.shared_memory(), &address, kind)
-        != crate::kernel::C_POINTER_BYTE_WIDTH
+    if crate::kernel::load_term_access_width(&address, kind) != crate::kernel::C_POINTER_BYTE_WIDTH
     {
         return None;
     }
@@ -2708,7 +2707,7 @@ pub(in crate::kernel) fn pointer_read_stored_value(
     let (point, address) = read.parts();
     let address = address.written().ok()?;
     let kind = LoadKind::Int32;
-    let bytes = crate::kernel::load_term_access_width(point.shared_memory(), address, kind);
+    let bytes = crate::kernel::load_term_access_width(address, kind);
     if bytes != crate::kernel::C_POINTER_BYTE_WIDTH {
         return None;
     }
@@ -2791,7 +2790,7 @@ pub(crate) fn pointer_load_offset_proven_equal(
     let Some(OldMachineTerm::MemoryLoad(memory, pointer, kind)) = load else {
         return false;
     };
-    let bytes = crate::kernel::load_term_access_width(memory.shared_memory(), &pointer, kind);
+    let bytes = crate::kernel::load_term_access_width(&pointer, kind);
     let Some(ProgramValue::Pointer(stored)) =
         crate::kernel::eval::memory_shown_cell_value(memory.point(), &pointer, bytes)
             .and_then(|value| kind.read_cell(&value.native()))
@@ -2939,30 +2938,13 @@ pub(in crate::kernel) fn touch_load_equality(
         }
     }
     let shown = |point: &ProgramPoint| {
-        let bytes = crate::kernel::load_term_access_width(point.shared_memory(), pointer, kind);
+        let bytes = crate::kernel::load_term_access_width(pointer, kind);
         crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
             .and_then(|value| kind.read_cell(&value.native()))
     };
     let left_value = shown(left);
     let right_value = shown(right);
-    if left_value.is_some() && left_value == right_value {
-        return Some(AtomicMemoryLoadEqualityEvidence::ShownValue);
-    }
-    // A load-caching store (`cells[p] := load(older, p)`) shows the other
-    // read itself. Outside the loadable prover only the comparisons above
-    // apply, because certified forms and case-split structure check
-    // against them.
-    if !extended_dag_bridging_active() {
-        return None;
-    }
-    let pins = |value: &Option<ProgramValue>, other: &ProgramPoint| {
-        matches!(
-            value,
-            Some(crate::kernel::integer32_c_value!(value))
-                if value.is_memory_named_read_of(other.shared_memory(), pointer, kind)
-        )
-    };
-    (pins(&left_value, right) || pins(&right_value, left))
+    (left_value.is_some() && left_value == right_value)
         .then_some(AtomicMemoryLoadEqualityEvidence::ShownValue)
 }
 
@@ -2998,7 +2980,7 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
             let Some((point, pointer, kind)) = load.read_point() else {
                 return false;
             };
-            let bytes = crate::kernel::load_term_access_width(point.shared_memory(), pointer, kind);
+            let bytes = crate::kernel::load_term_access_width(pointer, kind);
             matches!(
                 crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
                     .and_then(|value| kind.read_cell(&value.native())),
@@ -4208,11 +4190,7 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                         }
                         // The cell is read where this read was made, at the version the
                         // touch index names there.
-                        let width = crate::kernel::load_term_access_width(
-                            memory.shared_memory(),
-                            &canonical_pointer,
-                            kind,
-                        );
+                        let width = crate::kernel::load_term_access_width(&canonical_pointer, kind);
                         results.push(
                             crate::kernel::KernelMemoryRead::at(
                                 memory.reread_at_site(&canonical_pointer, Some(width)),
@@ -4264,11 +4242,8 @@ pub(super) fn canonicalize_atomic_loads_deep(term: &OldMachineTerm) -> OldMachin
                         }
                         // The cell is read where this read was made, at the version the
                         // touch index names there.
-                        let width = crate::kernel::load_term_access_width(
-                            next_memory.shared_memory(),
-                            &canonical_pointer,
-                            next_kind,
-                        );
+                        let width =
+                            crate::kernel::load_term_access_width(&canonical_pointer, next_kind);
                         results.push(
                             crate::kernel::KernelMemoryRead::at(
                                 next_memory.reread_at_site(&canonical_pointer, Some(width)),
