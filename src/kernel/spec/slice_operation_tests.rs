@@ -111,6 +111,26 @@ fn constructed_slice_length_keeps_the_written_conditional_count() {
         pointer.element_count_operand(), Some(MachineOperandView::Shared(root)) if root == &count
     ));
 
+    let project = || Box::new(SpecExpression::value(slice.clone()));
+    let thin = evaluated_value(&SpecExpression::SliceData(project())).unwrap();
+    assert!(
+        thin.shared_pointer()
+            .unwrap()
+            .same_source_payload(data.shared())
+    );
+    let invalid = SpecExpression::SliceFromRawParts {
+        data: project(),
+        count: value(ProgramValue::Int32(OldMachineTerm::constant(0))),
+    };
+    assert_eq!(
+        evaluated_value(&invalid),
+        Err(RuntimeError::ThinPointerRequired {
+            operation: "`slice::from_raw_parts`",
+        })
+    );
+    assert!(!slice.shared().unwrap().has_cached_native_argument());
+    assert!(!count.has_cached_machine_leaf());
+
     let length = evaluated_value(&SpecExpression::SliceLength(Box::new(built))).unwrap();
     let root = length.shared().expect("shared length");
     assert_eq!(root, &count);
