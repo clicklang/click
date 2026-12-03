@@ -58,6 +58,27 @@ impl WrittenMixedCall {
         (&self.name, &self.slots)
     }
 
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn arity(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(crate) fn argument(&self, index: usize, import: &mut KernelTermImport) -> KernelTerm {
+        crate::instrumentation::record_deterministic_work(1);
+        let slot = &self.slots[index];
+        slot.retained_match_argument()
+            .cloned()
+            .unwrap_or_else(|| import.argument(slot.written()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_native_output(&self) -> bool {
+        self.native.get().is_some()
+    }
+
     fn word(&self) -> &OldMachineTerm {
         self.native.get_or_init(|| {
             crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
