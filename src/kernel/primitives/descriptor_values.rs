@@ -20,6 +20,12 @@ impl From<u32> for StoredMachineTerm {
     }
 }
 impl StoredMachineTerm {
+    /// Retain a declared machine integer at its written type.
+    pub fn variable(format: MachineIntegerType, variable: Variable) -> Self {
+        let root = KernelTerm::variable(KernelType::Program(format.program_type()), variable);
+        Self(ExecutionValue::Shared(root).into())
+    }
+
     /// The machine read of `address` at this exact execution state, including
     /// when a disjoint store preserved the cell's earlier value.
     pub fn read_at(state: &ExecutionState, address: &Address, format: MachineIntegerType) -> Self {
