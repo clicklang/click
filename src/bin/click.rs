@@ -1719,8 +1719,9 @@ int32 check(struct link* node) {
 
     /// A refused equality proof prints its own legend. The trace keeps
     /// that numbering, so the proof refusal's goal names the states and
-    /// values the refusal defined; its cell walks print one per line; and a
-    /// field of a named pointer prints as that name plus its offset.
+    /// values the refusal defined, and a field of a named pointer prints as
+    /// that name plus its offset. Load equality reads the touch index, so the
+    /// failed attempt records no cell walk.
     #[test]
     fn trace_of_a_failed_read_equality_keeps_the_refusal_labels() {
         const C_SOURCE: &str = r#"struct rb_node { unsigned long __rb_parent_color; struct rb_node *rb_right; struct rb_node *rb_left; };
@@ -1767,7 +1768,7 @@ void recolor(struct rb_node* gparent) {
             .unwrap_or_else(|| panic!("{report}"));
         assert!(goal.contains("read<Bits64>(state#"), "{report}");
         assert!(report.contains("steps through: *parent = 1"), "{report}");
-        assert!(report.contains("cell walk: address: value#"), "{report}");
+        assert!(!report.contains("cell walk:"), "{report}");
         assert!(report.contains("= gparent + 16 bytes"), "{report}");
         assert!(!report.contains("\n  width\n"), "{report}");
         fs::remove_dir_all(&directory).unwrap();

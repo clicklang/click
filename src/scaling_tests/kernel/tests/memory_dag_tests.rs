@@ -30,7 +30,6 @@ fn seeded_edge_justification(
     else {
         panic!("the seeded edge is separate from the read");
     };
-    assert!(justification.checks(&derivation, pointer, bytes, assumptions));
     justification
 }
 
@@ -58,87 +57,63 @@ fn reinterning_retained_memory_uses_shallow_component_identity() {
     );
 }
 
+/// Two reads of a cell on one recorded path are one value when the touch
+/// index names one change of it for both. The query asks the index at each
+/// read's own point, so its work does not grow with the stores to other
+/// cells between them; a store to the cell itself gives the later read a
+/// new version.
 #[test]
-#[cfg(not(feature = "fast-gate"))]
-#[ignore = "nightly: 1.6s in the parallel gate"]
-fn checked_order_store_crossing_ignores_unrelated_order_facts() {
-    let samples = [4_u64, 16, 64, 256, 1024]
-        .into_iter()
-        .map(|size| {
-            let index = OldMachineTerm::var(Variable(92_000_000 + size * 10 + 1));
-            let length = OldMachineTerm::var(Variable(92_000_000 + size * 10 + 2));
-            let written = symbolic_element_pointer(&index);
-            let kept = symbolic_element_pointer(&length);
-            let mut context = PureFactContext::new();
-            for unrelated in 0..size {
-                context = context.assume_condition_field(
-                    StoredConditionTerm::signed_less_than(
-                        OldMachineTerm::var(Variable(93_000_000 + unrelated * 2)),
-                        OldMachineTerm::var(Variable(93_000_000 + unrelated * 2 + 1)),
-                    ),
-                    true,
-                );
-            }
-            let context = context
-                .assume_condition_field(StoredConditionTerm::signed_less_than(index, length), true);
-            let base = SymbolicMemory::new().with_block(format!("arg-memory-{size}"), 64);
-            let separated = base.clone().store_with_context(written, int32(7), &context);
-            let load = |memory: &SymbolicMemory| {
-                OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-                    Box::new(kept.clone()),
-                    crate::kernel::LoadKind::Int32,
-                )
-            };
-            let (resolved, work) = crate::instrumentation::measure_deterministic_work(|| {
-                with_extended_dag_bridging(|| {
-                    atomic_memory_load_equality_evidence(&load(&separated), &load(&base), &context)
-                })
-            });
-            assert!(
-                resolved.is_some(),
-                "the store must be crossed at size {size}"
-            );
-            (size, work)
-        })
-        .collect::<Vec<_>>();
-    let first = samples[0].1;
+fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::new("local:touch-cells".into(), AddressOffset::constant(0));
+    // An `int32` read: a width-less load stands in eight bytes, which the
+    // store at offset four would overlap.
+    crate::kernel::eval::declare_load_access_width(&cell, 4);
+    let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
+        state.clone().with_memory(
+            state
+                .memory()
+                .clone()
+                .store(address, ProgramValue::Int32(OldMachineTerm::constant(bits))),
+        )
+    };
+    let mut samples = Vec::new();
+    for count in [4u32, 64, 1024] {
+        let entry = crate::kernel::ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("local:touch-cells", 4 * (count + 1)));
+        let written = store(&entry, cell.clone(), 1);
+        let mut state = written.clone();
+        for index in 1..=count {
+            state = store(&state, cell.offset_by_bytes(4 * index), index + 1);
+        }
+        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::memory_history::touch_load_equality(
+                &written.program_point(),
+                &state.program_point(),
+                &cell,
+                crate::kernel::LoadKind::Int32,
+            )
+        });
+        assert!(
+            equal.is_some(),
+            "the cell is untouched across {count} stores"
+        );
+        let overwritten = store(&state, cell.clone(), 9);
+        assert!(
+            crate::kernel::memory_history::touch_load_equality(
+                &written.program_point(),
+                &overwritten.program_point(),
+                &cell,
+                crate::kernel::LoadKind::Int32,
+            )
+            .is_none(),
+            "a store to the cell itself changes its version"
+        );
+        samples.push(work);
+    }
     assert!(
-        samples
-            .iter()
-            .all(|(_, work)| *work <= first.saturating_mul(4).max(first + 64)),
-        "crossing a store by its frozen order must not scale with unrelated facts: {samples:?}"
-    );
-}
-
-/// The derivation walk has no hop cap: a load of an untouched cell is
-/// framed across any number of stores to other cells, and the walk's work
-/// grows with the chain's length.
-#[test]
-fn memory_dag_walks_follow_chains_of_any_length() {
-    let samples = [32, 64, 128, 256]
-        .into_iter()
-        .map(|size| {
-            let entry = SymbolicMemory::new().with_block("arg-memory", 4096);
-            let mut memory = entry.clone();
-            for index in 0..size {
-                memory = memory.store(
-                    arc_pointer(8 + 4 * index),
-                    ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
-                );
-            }
-            let read = arc_pointer(0);
-            let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-                checked_memory_load_equality(&entry, &memory, &read, &PureFactContext::new())
-            });
-            assert!(equal, "the cell is untouched across {size} stores");
-            (size, work)
-        })
-        .collect::<Vec<_>>();
-    let (small, large) = (samples[0].1.max(1), samples[3].1);
-    assert!(
-        large <= small * 16,
-        "the walk's work should grow linearly with the chain: {samples:?}"
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
     );
 }
 
@@ -407,7 +382,7 @@ fn seeded_scalar_loads_frame_unknown_cells_with_constant_work() {
                 original.clone(),
             ));
             let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
-                memory_dag_cell_source_with_stop(&current, &other, 4, &assumptions, false)
+                memory_dag_cell_source_with_hop_limit_and_stop(&current, &other, 4, &assumptions, 1)
                     .map(|(cell, _)| cell)
                     .unwrap()
             });
@@ -420,9 +395,10 @@ fn seeded_scalar_loads_frame_unknown_cells_with_constant_work() {
                 path.as_slice(),
                 [hop] if hop.justification == MemoryDagHopJustification::SeededLoadsOfBase
             ));
-            let earlier = memory_dag_cell_source_with_stop(&first, &other, 4, &assumptions, false)
-                .map(|(cell, _)| cell)
-                .unwrap();
+            let earlier =
+                memory_dag_cell_source_with_hop_limit_and_stop(&first, &other, 4, &assumptions, 1)
+                    .map(|(cell, _)| cell)
+                    .unwrap();
             assert_eq!(earlier.node(), &original);
             for edge in [&current, &first] {
                 assert_eq!(
@@ -465,7 +441,7 @@ fn seeded_scalar_slots_preserve_overlapping_wide_reads() {
             original.clone(),
         ));
         let (cell, work) = crate::instrumentation::measure_deterministic_work(|| {
-            memory_dag_cell_source_with_stop(&current, &pointer, 8, &assumptions, false)
+            memory_dag_cell_source_with_hop_limit_and_stop(&current, &pointer, 8, &assumptions, 1)
                 .map(|(cell, _)| cell)
                 .unwrap()
         });
@@ -505,11 +481,13 @@ fn seeded_scalar_slots_preserve_overlapping_wide_reads() {
             changed.clone(),
         ));
         let (cell, stop) =
-            memory_dag_cell_source_with_stop(&cached, &pointer, 8, &assumptions, false).unwrap();
+            memory_dag_cell_source_with_hop_limit_and_stop(&cached, &pointer, 8, &assumptions, 1)
+                .unwrap();
         assert_eq!(cell.node(), &changed);
         assert_eq!(stop, CellWalkStop::NotShownSeparate);
         let (cell, stop) =
-            memory_dag_cell_source_with_stop(&changed, &pointer, 8, &assumptions, false).unwrap();
+            memory_dag_cell_source_with_hop_limit_and_stop(&changed, &pointer, 8, &assumptions, 1)
+                .unwrap();
         assert_eq!(cell.node(), &changed);
         assert_eq!(stop, CellWalkStop::Affected);
     }
@@ -645,7 +623,7 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
                 StoredConditionTerm::address_equal(&bridge.clone(), &right.clone()),
                 true,
             );
-        let ((step, result), work) = crate::instrumentation::measure_deterministic_work(|| {
+        let ((_, result), work) = crate::instrumentation::measure_deterministic_work(|| {
             classify(
                 left.offset_by_bytes(8),
                 crate::kernel::AccessExtent::from(8),
@@ -654,17 +632,15 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
         });
         samples.push(work);
         let StepEffect::Separate(Separation::Cell(
-            hop @ MemoryDagHopJustification::StoreAliasedByteSeparation { .. },
+            MemoryDagHopJustification::StoreAliasedByteSeparation { .. },
         )) = result
         else {
             panic!("expected checked aliased byte separation: {result:?}");
         };
-        assert!(hop.checks(&step, &read, 8, &context));
-        assert!(!hop.checks(&step, &read, 8, &PureFactContext::new()));
         // The same certificate cannot be moved onto a different store or a
         // read wide enough to reach a store on its other side.
         for offset in [12, 16, 20] {
-            let (changed, effect) = classify(
+            let (_, effect) = classify(
                 left.offset_by_bytes(offset),
                 crate::kernel::AccessExtent::from(8),
                 &context,
@@ -673,18 +649,15 @@ fn aliased_store_byte_frame_checks_width_context_and_scales() {
                 !matches!(effect, StepEffect::Separate(_)),
                 "overlap at {offset}"
             );
-            assert!(!hop.checks(&changed, &read, 8, &context));
         }
-        let (after, effect) = classify(
+        let (_, effect) = classify(
             left.offset_by_bytes(24),
             crate::kernel::AccessExtent::from(8),
             &context,
         );
-        let StepEffect::Separate(Separation::Cell(after_hop)) = effect else {
+        let StepEffect::Separate(Separation::Cell(_)) = effect else {
             panic!("the adjacent field is separate");
         };
-        assert!(after_hop.checks(&after, &read, 8, &context));
-        assert!(!after_hop.checks(&after, &read, 12, &context));
         let (_, bare_effect) = classify(
             left.offset_by_bytes(8),
             crate::kernel::AccessExtent::from(8),
@@ -750,15 +723,6 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
         StoredConditionTerm::address_equal(&read_base.clone(), &read_bridge.clone()),
         StoredConditionTerm::address_equal(&read_bridge, &read_model.clone()),
     ];
-    let step = MemoryDerivation::Store {
-        base: intern_memory(SymbolicMemory::new()),
-        pointer: write.clone(),
-        value: ProgramValue::typed_pointer(
-            Address::symbolic(Variable(160_007)),
-            ProgramType::Int32Pointer,
-        )
-        .into(),
-    };
     let mut samples = Vec::new();
     for count in [16u64, 64, 256, 1024] {
         let mut context = PureFactContext::new();
@@ -777,18 +741,21 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
         let no_separation = context.clone();
         context = context.assume_proposition(separation(16));
         let (witness, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let witness = typed_store_separated_ranges_evidence(&write, 8, &read, 8, &context)
-                .expect("the graph aligns both accesses to the selected ranges");
-            assert!(witness.checks(&step, &read, 8, &context));
-            witness
+            typed_store_separated_ranges_evidence(&write, 8, &read, 8, &context)
         });
+        assert!(
+            witness.is_some(),
+            "the graph aligns both accesses to the selected ranges"
+        );
         samples.push(work);
-        // Scale the producer and checker at every size. The invalid
-        // certificates are independent of unrelated context size.
+        // Scale the producer at every size. Its refusals are independent of
+        // unrelated context size.
         if count != 16 {
             continue;
         }
-        assert!(!witness.checks(&step, &read, 8, &no_separation));
+        assert!(
+            typed_store_separated_ranges_evidence(&write, 8, &read, 8, &no_separation).is_none()
+        );
         for absent in &aliases {
             let missing = aliases
                 .iter()
@@ -797,10 +764,8 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
                     missing.assume_condition_field(alias.clone(), true)
                 })
                 .assume_proposition(separation(16));
-            assert!(!witness.checks(&step, &read, 8, &missing));
             assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 8, &missing).is_none());
         }
-        assert!(!witness.checks(&step, &read, 9, &context));
         assert!(typed_store_separated_ranges_evidence(&write, 9, &read, 8, &context).is_none());
         assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 9, &context).is_none());
         let partial = no_separation.assume_proposition(separation(12));
@@ -809,7 +774,6 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
             StoredConditionTerm::address_equal(&write_model.clone(), &read_model.clone()),
             true,
         );
-        assert!(!witness.checks(&step, &read, 8, &overlapping));
         assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 8, &overlapping).is_none());
     }
     assert!(
@@ -844,99 +808,37 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
         let assumptions =
             PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
         crate::kernel::eval::declare_load_access_width(&read, 8);
-        let before = crate::kernel::intern_memory_ref(&memory);
         let after = crate::kernel::intern_memory_ref(&memory.without_local_block(&retired.base));
-        let load = |memory| {
-            OldMachineTerm::read_named(
+        use crate::kernel::resource_tracker::step_effect::{
+            self, Separation, StepEffect::Separate,
+        };
+        let separation = |memory: &SharedMemory, assumptions: &PureFactContext| {
+            step_effect::affects(
+                memory.derivation().unwrap().as_ref(),
                 memory,
-                Box::new(read.clone()),
-                crate::kernel::LoadKind::Int32,
+                crate::kernel::resource_tracker::TrackedResource::Cell {
+                    pointer: &read,
+                    bytes: crate::kernel::AccessExtent::from(8),
+                },
+                &step_effect::Evidence {
+                    assumptions,
+                    cross_loop_havoc: true,
+                },
             )
         };
-        // Measure this selected cleanup edge's decision and certificate check,
-        // excluding the pre-existing walks through the fixture's declarations.
+        // Measure this selected cleanup edge's decision, excluding the
+        // fixture's declarations.
         let (effect, cost) = crate::instrumentation::measure_deterministic_work(|| {
-            with_extended_dag_bridging(|| {
-                use crate::kernel::resource_tracker::step_effect;
-                let effect = step_effect::affects(
-                    after.derivation().unwrap().as_ref(),
-                    &after,
-                    crate::kernel::resource_tracker::TrackedResource::Cell {
-                        pointer: &read,
-                        bytes: crate::kernel::AccessExtent::from(8),
-                    },
-                    &step_effect::Evidence {
-                        assumptions: &assumptions,
-                        cross_loop_havoc: true,
-                    },
-                );
-                if let step_effect::StepEffect::Separate(step_effect::Separation::Cell(hop)) =
-                    &effect
-                {
-                    assert!(hop.checks(
-                        after.derivation().unwrap().as_ref(),
-                        &read,
-                        8,
-                        &assumptions
-                    ));
-                } else {
-                    panic!("expected a checked cell separation: {effect:?}");
-                }
-                effect
-            })
+            with_extended_dag_bridging(|| separation(&after, &assumptions))
         });
-        assert!(matches!(
-            effect,
-            crate::kernel::resource_tracker::step_effect::StepEffect::Separate(_)
-        ));
-        let capture = CheckedLoadEqualityCapture::start();
-        let equal = checked_atomic_load_equality(
-            &load(ProgramPoint::at(&after)),
-            &load(ProgramPoint::at(&before)),
-            &assumptions,
-        );
-        assert!(
-            equal,
-            "a separated caller pointer survives private-object cleanup"
-        );
-        costs.push(cost);
-        let equalities = capture.finish();
-        let [equality] = equalities.as_slice() else {
-            panic!("expected one equality: {equalities:?}");
+        let Separate(Separation::Cell(hop)) = &effect else {
+            panic!("expected a checked cell separation: {effect:?}");
         };
-        assert!(equality.checks(&assumptions));
-        assert!(!equality.checks(&PureFactContext::new()));
-        let Some(AtomicMemoryLoadEqualityEvidence::SameCell(evidence)) =
-            equality.memory_dag_evidence_for_test()
-        else {
-            panic!("expected typed DAG evidence");
-        };
-        let hop = &retained_memory_dag_path(&evidence.left)[0];
         assert!(matches!(
-            hop.justification,
+            hop,
             MemoryDagHopJustification::LocalLifetimeEndedSeparatedRanges { .. }
         ));
-        assert!(
-            hop.justification
-                .checks(hop.derivation.as_ref(), &read, 8, &assumptions)
-        );
-        assert!(
-            !hop.justification
-                .checks(hop.derivation.as_ref(), &read, 16, &assumptions)
-        );
-        assert!(
-            !hop.justification
-                .checks(hop.derivation.as_ref(), &retired, 8, &assumptions)
-        );
-        let larger = SymbolicMemory::new().with_block(retired.base.clone(), 32);
-        let larger_end =
-            crate::kernel::intern_memory_ref(&larger.without_local_block(&retired.base));
-        assert!(!hop.justification.checks(
-            larger_end.derivation().unwrap().as_ref(),
-            &read,
-            8,
-            &assumptions
-        ));
+        costs.push(cost);
         for (retired_bytes, read_bytes) in [(8u32, 8u32), (16, 4)] {
             let partial = ResourceContext::new()
                 .unchecked_with_fact(ResourceFact::own_memory(bytes(
@@ -949,16 +851,16 @@ fn local_lifetime_end_retains_complete_separated_range_evidence_and_scales() {
                 )));
             let partial = PureFactContext::new()
                 .assume_proposition(Proposition::ResourceComposition(partial));
-            assert!(!checked_atomic_load_equality(
-                &load(ProgramPoint::at(&after)),
-                &load(ProgramPoint::at(&before)),
-                &partial
+            // Owning fewer bytes than the read or the ended block covers
+            // does not separate the cleanup from the read.
+            assert!(!matches!(
+                separation(&after, &partial),
+                Separate(Separation::Cell(_))
             ));
         }
-        assert!(!checked_atomic_load_equality(
-            &load(ProgramPoint::at(&after)),
-            &load(ProgramPoint::at(&before)),
-            &PureFactContext::new()
+        assert!(!matches!(
+            separation(&after, &PureFactContext::new()),
+            Separate(Separation::Cell(_))
         ));
     }
     assert!(

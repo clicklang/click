@@ -58,12 +58,12 @@ fn failed_check_cell_capture_is_bounded_and_ignores_unrelated_facts() {
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             with_bounded_cell_walk_diagnostics(|| {
                 for index in 0..32 {
-                    let (_, stop) = memory_dag_cell_source_with_stop(
+                    let (_, stop) = memory_dag_cell_source_with_hop_limit_and_stop(
                         &memory,
                         &base.offset_by_bytes(index * 4),
                         4,
                         &context,
-                        true,
+                        1,
                     )
                     .unwrap();
                     assert!(!matches!(stop, CellWalkStop::OldestRecorded));

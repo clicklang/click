@@ -177,6 +177,13 @@ int32 borrowed_slice_buffer_pipeline(
     unfold(owned_slice(data, start, end));
     step();
     step();
+    have separate(memory(*owner), memory(data[start])) by { close(); }
+    have separate(statement(5).call(0).footprint, memory(data[start])) by {
+        deduce(separate(memory(*owner), memory(data[start])));
+    }
+    have at(statement(5).call(0).exit, data[start]) == at(statement(5).call(0).entry, data[start]) by {
+        preserve(memory(data[start]), statement(5).call(0));
+    }
     fold(owned_borrowable_buffer(owner, data, length));
     step();
     step();

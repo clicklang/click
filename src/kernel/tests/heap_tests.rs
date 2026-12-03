@@ -680,7 +680,6 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
         state.memory(),
         &pending_memory,
         &existing,
-        &PureFactContext::new(),
     ));
 
     let failed = resolve_pending_heap_allocations(
@@ -704,7 +703,6 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
         state.memory(),
         failed.memory(),
         &existing,
-        &PureFactContext::new(),
     ));
     assert_eq!(failed.memory(), state.memory());
 
@@ -731,7 +729,6 @@ fn pending_and_failed_heap_allocation_preserve_existing_memory() {
         &pending_memory,
         succeeded.memory(),
         &existing,
-        &PureFactContext::new(),
     ));
 }
 

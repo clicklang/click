@@ -16,6 +16,13 @@ void probe(unsigned long *node, unsigned long *child, uint64 *out) {
     ensures true;
 } by {
     step();
+    have separate(memory(out[0]), memory(*node)) by { close(); }
+    have separate(statement(0).footprint, memory(*node)) by {
+        deduce(separate(memory(out[0]), memory(*node)));
+    }
+    have load<uint64 *>(node) == at(statement(0).entry, load<uint64 *>(node)) by {
+        preserve(memory(*node), statement(0));
+    }
     have ((load<uint64>(node) & ~1u64) as (uint64 *)) == child by { close(); }
     mark selected;
     step();

@@ -2875,8 +2875,8 @@ mod tests {
     use crate::kernel::proof::facts::PureFactStore;
     use crate::kernel::proof::quantified_equivalence_index_key;
     use crate::kernel::{
-        Address, AddressBase, AddressOffset, MemoryRange, ProgramValue, Resource, SymbolicMemory,
-        Variable, intern_memory, load_variable_for_cell_with_origin,
+        Address, AddressOffset, MemoryRange, ProgramValue, Resource, SymbolicMemory, Variable,
+        intern_memory,
     };
 
     fn footprint_alias_fixture() -> (Proposition, Proposition, Proposition) {
@@ -3316,114 +3316,6 @@ mod tests {
             facts.matching_quantified_fact(&renamed),
             Some(left),
             "the alpha-equivalent range-fold fact should be found through its index"
-        );
-    }
-
-    /// The perpetual-service `fold(service(owner))` near-miss: the body's
-    /// separation fact is available from the unfold, but the fold state
-    /// rewrites it through a memory that retains this path's store cells, so
-    /// the two forms print identically yet compare structurally unequal.
-    /// The bounded separation matcher must equate them from the recorded
-    /// pointer-offset equality and separation facts, without the open-ended
-    /// kernel search whose budget truncation used to be misreported as a
-    /// missing fact.
-    #[test]
-    fn fold_body_separation_fact_matches_across_store_states() {
-        let owner_base = Address::new(
-            AddressBase::ExternalArgument,
-            AddressOffset::scaled_int32_node(OldMachineTerm::var(Variable(100_000)), 4),
-        );
-        let owner_field = |bytes: i64| {
-            Address::new(
-                AddressBase::ExternalArgument,
-                AddressOffset::raw_add(owner_base.offset.clone(), AddressOffset::constant(bytes)),
-            )
-        };
-        let phase_field = owner_field(4);
-        let cell_field = owner_field(8);
-        let load = |memory: &SymbolicMemory, pointer: &Address| {
-            crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(memory.clone()))),
-                pointer.clone(),
-                crate::kernel::LoadKind::Int32,
-            )
-        };
-        let empty = SymbolicMemory::new();
-        // The form recorded when the resource body was unfolded: the cell
-        // pointer read through the call-havoc state.
-        let havoc = SymbolicMemory::new().with_block("havoc:1000000", 0);
-        // The form carried by the recorded execution facts: the same
-        // loads read through the branch-entry memory with its retained cells.
-        let entry = empty
-            .clone()
-            .store(
-                phase_field.clone(),
-                ProgramValue::Int32(load(&empty, &phase_field)),
-            )
-            .store(
-                owner_base.clone(),
-                ProgramValue::Int32(load(&empty, &owner_base)),
-            );
-        let cell_element_offset = |memory: &SymbolicMemory| {
-            AddressOffset::scaled_int32_node(load(memory, &cell_field), 4)
-        };
-        // The fold-state form reads the cell pointer through a memory
-        // that still carries the `owner->cell[0] = owner->phase` store, whose
-        // written address is itself written through a loaded pointer, so no
-        // assumption-free normalization can drop the cell.
-        let folded = havoc.clone().store(
-            Address::new(AddressBase::ExternalArgument, cell_element_offset(&havoc)),
-            ProgramValue::Int32(load(&havoc, &owner_base)),
-        );
-        let separation = |left_start: u32, left_end: u32, cell_memory: &SymbolicMemory| {
-            Proposition::ResourceSeparate {
-                left: Box::new(Resource::Memory(MemoryRange::new(
-                    owner_base.clone(),
-                    OldMachineTerm::constant(left_start),
-                    OldMachineTerm::constant(left_end),
-                ))),
-                right: Box::new(Resource::Memory(MemoryRange::new(
-                    Address::new(
-                        AddressBase::ExternalArgument,
-                        cell_element_offset(cell_memory),
-                    ),
-                    OldMachineTerm::constant(0),
-                    OldMachineTerm::constant(1),
-                ))),
-            }
-        };
-        let required = separation(0, 4, &folded);
-        let available = separation(0, 4, &havoc);
-
-        // The two forms are different propositions, so plain exact matching
-        // must miss even though source diagnostics render the same resource.
-        assert_ne!(required, available);
-        assert!(!exact_fact_is_available(
-            &required,
-            std::slice::from_ref(&available)
-        ));
-
-        // The recorded execution facts: the two forms of the cell pointer
-        // denote one offset, and the loaded pointer's field is separate from
-        // the written cell range.
-        let offsets_equal = Proposition::condition_is(
-            StoredConditionTerm::written_offset_equal(
-                &cell_element_offset(&havoc),
-                &cell_element_offset(&entry),
-            ),
-            true,
-        );
-        let fields_separate = separation(2, 4, &entry);
-        let assumptions =
-            assumptions_from_propositions(&[offsets_equal.clone(), fields_separate.clone()]);
-        assert_eq!(
-            directly_matching_separation_fact_under(
-                &required,
-                std::slice::from_ref(&available),
-                &assumptions,
-            ),
-            Some(available.clone()),
-            "the bounded separation matcher must transport the unfold form to the fold state"
         );
     }
 

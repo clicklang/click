@@ -247,7 +247,7 @@ impl super::ProofSearch<PureFactContext> {
                                 );
                                 // Try the bounded memory derivation before walking
                                 // both operands to canonicalize every load.
-                                atomic_loads_equal_along_memory_derivations(&left, &right, context)
+                                atomic_loads_equal_along_memory_derivations(&left, &right)
                                     || canonicalize_atomic_loads(&left)
                                         == canonicalize_atomic_loads(&right)
                             })

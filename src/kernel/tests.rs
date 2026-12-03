@@ -8,7 +8,6 @@ fn checked_memory_load_equality(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
-    assumptions: &PureFactContext,
 ) -> bool {
     checked_atomic_load_equality(
         &OldMachineTerm::read_named(
@@ -21,7 +20,6 @@ fn checked_memory_load_equality(
             Box::new(pointer.clone()),
             crate::kernel::LoadKind::Int32,
         ),
-        assumptions,
     )
 }
 

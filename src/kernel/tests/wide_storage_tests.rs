@@ -214,19 +214,6 @@ fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
         )
     };
     let assumptions = PureFactContext::new();
-    for offset in [16, 32] {
-        let after = before.clone().store(
-            address(offset),
-            literal(crate::kernel::program_expression::uint8_literal(3)),
-        );
-        assert!(
-            assumptions.stored_conditions_equal_modulo_proven_states(
-                &condition(&before),
-                &condition(&after)
-            ),
-            "disjoint {offset}"
-        );
-    }
     for offset in [0, 7, 8, 15] {
         let after = before.clone().store(
             address(offset),
@@ -240,31 +227,6 @@ fn wide_storage_frame_transport_uses_all_sixteen_bytes() {
             "overlap {offset}"
         );
     }
-}
-
-/// A 64-bit order over a load matches across a disjoint store just as a
-/// 32-bit one does: the comparison operator is compared, not its width.
-#[test]
-fn wide_order_frame_transport_matches_across_a_disjoint_store() {
-    let before = SymbolicMemory::new().with_block("local:wide-storage", 16);
-    let after = before.clone().store(
-        address(8),
-        literal(crate::kernel::program_expression::uint8_literal(3)),
-    );
-    let condition = |memory: &SymbolicMemory| {
-        StoredConditionTerm::uint64_less_than(
-            OldMachineTerm::read_named(
-                ProgramPoint::at(&(intern_memory(memory.clone()))),
-                Box::new(address(0)),
-                LoadKind::Bits64,
-            ),
-            OldMachineTerm::var(Variable(152_004)),
-        )
-    };
-    assert!(
-        PureFactContext::new()
-            .stored_conditions_equal_modulo_proven_states(&condition(&before), &condition(&after))
-    );
 }
 
 #[test]

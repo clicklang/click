@@ -346,16 +346,22 @@ fn failed_solve_reports_actual_cell_queries_separately_from_history_explanations
             trace.contains("checks observed during the failed attempt"),
             "{trace}"
         );
-        assert!(trace.contains("cell walk:"), "{trace}");
-        assert!(trace.contains("width: 4 bytes"), "{trace}");
+        // Load equality reads the touch index, which records no cell walk;
+        // the fact-free history walk stays a supplemental explanation.
+        assert!(!trace.contains("cell walk:"), "{trace}");
+        assert!(
+            trace.contains("no instrumented memory query was recorded"),
+            "{trace}"
+        );
         assert!(
             trace.contains("pointer=p") || trace.contains(" = p"),
             "{trace}"
         );
         assert!(
-            trace.contains("step not proved separate") || trace.contains("step affects"),
+            trace.contains("memory history without facts at the refusal stops at"),
             "{trace}"
         );
+        assert!(trace.contains("read range checked: 4 bytes"), "{trace}");
         assert!(trace.contains("queries, not established facts"), "{trace}");
         assert!(
             trace.contains("supplemental history explanation"),
@@ -388,7 +394,7 @@ fn failed_written_have_keeps_its_goal_and_actual_queries() {
         );
         assert!(trace.contains("premises in scope"), "{trace}");
         assert!(trace.contains("goal:"), "{trace}");
-        assert!(trace.contains("cell walk:"), "{trace}");
+        assert!(!trace.contains("cell walk:"), "{trace}");
         assert!(trace.contains("proof refusal:"), "{trace}");
     });
 }
@@ -4650,13 +4656,13 @@ fn explicit_call_constant_proofs_reject_changed_values() {
 }
 
 /// A store the implicit tail could not keep a cached element across is
-/// marked in the trace with the index fact it lacked, the read after it
-/// shows where its history stopped, and the refusal names the statement and
-/// the fact the store search spelled.
+/// marked in the trace with the index fact it lacked, and the refusal names
+/// the statement and the fact the store search spelled. The read after it
+/// uses the touch index and prints no history stop.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.71s alone; the failing implicit tail's closing search dominates"]
-fn trace_marks_a_dropped_cell_and_the_read_history_stop() {
+fn trace_marks_a_dropped_cell_beside_a_store() {
     let source = r#"verifying "f.c";
         int32 read_first(int32 j) {
             requires 1 <= j;
@@ -4688,9 +4694,6 @@ fn trace_marks_a_dropped_cell_and_the_read_history_stop() {
             store.contains("forgets cached `a` beside the store to `a[…]`: the store keeps it only on the stated fact "),
             "{trace}"
         );
-        assert!(
-            read.contains("read history stopped after crossing 0 recorded transitions (a read follows at most one)"),
-            "{trace}"
-        );
+        assert!(!read.contains("read history stopped"), "{trace}");
     });
 }

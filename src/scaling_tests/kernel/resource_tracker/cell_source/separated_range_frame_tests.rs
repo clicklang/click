@@ -99,17 +99,13 @@ fn separated_range_frame_retains_full_access_and_range_spans() {
             &proof,
             RangeDisjointFromPointerEvidence::ExactSeparationFact(_)
         ));
-        assert!(proof.checks(&child, &read, 4, &context));
         // The first element belongs to the descriptor, but the second does not.
-        assert!(!proof.checks(&child, &read, 8, &context));
         assert!(typed_range_disjoint_from_pointer_evidence(&child, &read, 8, &context).is_none());
         let too_large = MemoryRange::new(data, 0u32.into(), 3u32.into());
-        assert!(!proof.checks(&too_large, &read, 4, &context));
         assert!(
             typed_range_disjoint_from_pointer_evidence(&too_large, &read, 4, &context).is_none()
         );
         let unseparated = PureFactContext::new();
-        assert!(!proof.checks(&child, &read, 4, &unseparated));
         assert!(
             typed_range_disjoint_from_pointer_evidence(&child, &read, 4, &unseparated).is_none()
         );

@@ -200,75 +200,6 @@ fn copied_pointer_frames_ignore_unrelated_separations() {
 }
 
 #[test]
-fn sibling_pointer_reads_stop_before_unrelated_shared_history() {
-    let costs = [16u64, 64, 256, 1024].map(|size| {
-        let _session = crate::kernel::VerificationSession::enter();
-        let field = Address::symbolic(Variable(9_920_000));
-        let mut memory = SymbolicMemory::new().with_block("local:read-common-history", 4096);
-        for index in 0..size {
-            memory = memory.store(
-                Address::new(
-                    "local:read-common-history".into(),
-                    AddressOffset::constant(index as i64 * 4),
-                ),
-                ProgramValue::Int32(0u32.into()),
-            );
-        }
-        let left = intern_memory(memory.clone().store(
-            field.offset_by_bytes(8),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
-        ));
-        let right = intern_memory(memory.store(
-            field.offset_by_bytes(16),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(2)),
-        ));
-        let producer = crate::kernel::equality_graph::EqualityGraph::default();
-        for index in 0..size {
-            producer.register_pointer_read_definition(
-                &field.with_offset(AddressOffset::scale_int32(
-                    OldMachineTerm::var(Variable(9_930_000 + index)),
-                    4,
-                )),
-                &left,
-                &field.offset_by_bytes(32 + index as u32 * 8),
-            );
-        }
-        let legacy = |memory: &SharedMemory| {
-            Address::loaded(&OldMachineTerm::read_named(
-                ProgramPoint::at(memory),
-                Box::new(field.clone()),
-                LoadKind::Int32,
-            ))
-            .unwrap()
-        };
-        let a = legacy(&left);
-        let b = legacy(&right);
-        producer.register_pointer_read_definition(&a, &left, &field);
-        producer.register_pointer_read_definition(&b, &right, &field);
-        let context = PureFactContext::new();
-        let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
-            complete_pointer_reads_equal_across_frame(&a, &b, &context)
-                && pointer_read_provenance_equal(
-                    &Address::loaded_value(&left, &field),
-                    &Address::loaded_value(&right, &field),
-                    &context,
-                )
-                && pointer_read_bounds_equal(
-                    &Address::loaded_value(&left, &field),
-                    &Address::loaded_value(&right, &field),
-                    &context,
-                )
-        });
-        assert!(holds);
-        work
-    });
-    assert!(
-        costs[0] > 0 && costs.iter().all(|work| *work <= costs[0] + 128),
-        "{costs:?}"
-    );
-}
-
-#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
 fn packed_word_transport_visits_only_the_selected_word_and_delta() {
@@ -453,7 +384,7 @@ fn converted_narrow_read_value_uses_only_selected_terms_and_cells() {
 }
 
 #[test]
-fn complete_word_frame_reuses_named_versions_across_observations() {
+fn complete_word_frame_refusal_ignores_the_number_of_observations() {
     let costs = [4u32, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::symbolic(Variable(9_950_001));
@@ -476,16 +407,6 @@ fn complete_word_frame_reuses_named_versions_across_observations() {
             &before,
             &field,
         );
-        let after = intern_memory(before.memory().clone().store(
-            write.clone(),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
-        ));
-        let target = Pointer::from_read(
-            Address::from_integer_address(OldMachineTerm::uint64_constant(8)),
-            ProgramType::Int32Pointer,
-            &after,
-            &field,
-        );
         let range = |p| {
             Resource::Memory(MemoryRange::new_with_element_width(
                 p,
@@ -505,18 +426,11 @@ fn complete_word_frame_reuses_named_versions_across_observations() {
                 .store(field.offset_by_bytes(4), ProgramValue::UInt32(0u32.into())),
         );
         let changed = Address::loaded_value(&overwritten, &field);
-        let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
-            complete_pointer_reads_equal_across_frame(
-                value.provenance(),
-                target.provenance(),
-                &context,
-            ) && !complete_pointer_reads_equal_across_frame(value.provenance(), &changed, &context)
+        let (refused, work) = crate::instrumentation::measure_deterministic_work(|| {
+            !complete_pointer_reads_equal_across_frame(value.provenance(), &changed, &context)
         });
-        assert!(holds, "observation count {size}");
+        assert!(refused, "observation count {size}");
         work
     });
-    assert!(
-        costs[0] > 0 && costs.iter().all(|work| *work <= costs[0] + 128),
-        "{costs:?}"
-    );
+    assert!(costs.iter().all(|work| *work == costs[0]), "{costs:?}");
 }

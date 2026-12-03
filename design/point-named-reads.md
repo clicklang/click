@@ -61,7 +61,7 @@ memory (`reasoning/substitution.rs`; it now keeps entry and exact selections).
 | | relation | works for memory-named reads by | for point-named reads today |
 | --- | --- | --- | --- |
 | R1 | the same cell is one term while it is cached | the memory carrying the term | bypassed when a selector runs before the cached-value lookup |
-| R2 | a read across a step that facts prove separate equals the read before it | the memory DAG under facts (`memory_load_equality_evidence_at`, `LoadCellWalks`) | the walk takes memories, which point reads carry; candidate selection and its cost are unverified |
+| R2 | a read across a step that facts prove separate equals the read before it | an explicit `preserve`; the fact-crossing walk is deleted | the touch index names one version for both reads only when no step touched the cell (`touch_load_equality`); a fact-separated step needs `preserve` |
 | R3 | exact lookup: a goal finds a premise spelled the same | fact keys and comparison forms; the equality graph's projection edges | point reads are their own comparison identity, and projection edges are skipped for them (`register_logical_read_values`, `pointer_domain_read_key`) |
 
 R3 holds whenever both producers chose the same version. It breaks only on
@@ -127,7 +127,7 @@ footprint. The check is `step_effect::affects` with those facts, the rule the
 legacy walk already uses. On success the read at `S` equals the cell's version
 at `S`'s predecessor, selected by P1.
 
-It is one hop per question, like `memory_dag_cell_source_with_stop`. A longer chain is
+It is one hop per question, like the deleted load-equality walk. A longer chain is
 written as `have` links, as today. Nothing is recorded on the shared edge,
 which stays assumption-free. The hop is asked where R2 is asked now: candidate
 pairs from fact matching (`memory_loads_proven_equal`) and the
@@ -344,7 +344,6 @@ What remains:
 | Producer | Reads | Next |
 | --- | --- | --- |
 | integer reads of pointer cells from a memory (`Pointer::canonical_read`, `canonical_loaded_value`, `version_read_value`, `symbolic_pointer_load`, `logical_pointer_read_term`) | ~5,560 | `loaded_value_at` records the site (`design/loads.md` step 2 follow-up); their callers now pass a point where one is in reach (`design/loads.md` step 6 lists those that have none) |
-| legacy-walk endpoint probes (`LoadCellWalks`) | 864 | comparison terms inside the memory-keyed walk history, never kept; they go with the walk |
 | exact-cell and canonical rebuilds of reads that arrived without a site | ~1,800 | fall as their inputs gain sites |
 
 #### Stage 2: reasoning on points

@@ -6065,13 +6065,11 @@ pub(crate) mod duplicate_read_names {
                 kind,
             )
         };
-        let empty = PureFactContext::new();
         let duplicate = earlier.iter().any(|earlier| {
             !(stored.is_some() && earlier.memory().known_value(pointer) == stored)
                 && crate::kernel::memory_history::checked_atomic_load_equality(
                     &read(earlier),
                     &read(version),
-                    &empty,
                 )
         });
         CENSUS.with(|census| {

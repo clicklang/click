@@ -432,7 +432,6 @@ impl VerificationSession {
             eval::clear_load_canonicalization_caches();
             eval::pointer_tags::clear_tag_bound_cache();
             memory_history::clear_canonical_form_caches();
-            memory_history::clear_load_equality_memos();
             reasoning::memory_resolution::clear_canonical_memory_cache();
             reasoning::memory_resolution::clear_memory_resolution_memos();
             assumptions::clear_assumption_memos();
@@ -510,7 +509,6 @@ impl VerificationSession {
         reasoning::clear_memory_lacks_variable();
         eval::clear_load_canonicalization_caches();
         memory_history::clear_canonical_form_caches();
-        memory_history::clear_load_equality_memos();
         reasoning::memory_resolution::clear_canonical_memory_cache();
         reasoning::memory_resolution::clear_memory_resolution_memos();
         assumptions::clear_assumption_memos();
@@ -536,7 +534,6 @@ impl VerificationSession {
 pub fn clear_memory_resolution_memos_and_caches() {
     reasoning::memory_resolution::clear_memory_resolution_memos();
     reasoning::memory_resolution::clear_canonical_memory_cache();
-    memory_history::clear_load_equality_memos();
     assumptions::clear_assumption_memos();
 }
 
