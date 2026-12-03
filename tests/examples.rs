@@ -468,7 +468,11 @@ fn audit_whole_claim_failure_is_fatal() {
             .unwrap();
         assert!(!output.status.success());
         let stdout = String::from_utf8(output.stdout).unwrap();
-        assert!(stdout.contains("1 claim failures"), "{stdout}");
+        assert!(
+            stdout
+                .contains("expansion audit: 0 site failures in 0 checked sites; 1 claim failures"),
+            "{stdout}"
+        );
         assert!(stdout.contains("over its 1-unit budget"), "{stdout}");
         assert!(!stdout.contains("auditing each alone"), "{stdout}");
         assert!(!stdout.contains("NOTE "), "{stdout}");
@@ -512,6 +516,12 @@ fn bounded_audit_batches_only_claims_that_fit_the_remaining_cap() {
         assert!(
             stdout.contains(&format!(
                 "SUMMARY: {passed} sites passed; 0 site failures; 0 claim failures"
+            )),
+            "{stdout}"
+        );
+        assert!(
+            stdout.contains(&format!(
+                "expansion audit: 0 site failures in {passed} checked sites"
             )),
             "{stdout}"
         );
