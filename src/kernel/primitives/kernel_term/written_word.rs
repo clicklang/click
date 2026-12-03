@@ -36,6 +36,11 @@ impl WrittenWordCall {
         (&self.name, &self.slots)
     }
 
+    #[cfg(test)]
+    pub(crate) fn has_native_output(&self) -> bool {
+        self.native.get().is_some()
+    }
+
     fn word(&self) -> &OldMachineTerm {
         self.native
             .get_or_init(|| OldMachineTerm::PureFunctionApplication {
