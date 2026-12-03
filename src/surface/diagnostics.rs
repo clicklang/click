@@ -6164,13 +6164,64 @@ fn describe_wide_range_no_wrap(
     )
 }
 
+/// A Boolean may have its own declaration or be carried by a byte parameter.
+fn describe_retained_bool(
+    root: &crate::kernel::KernelTerm,
+    names: ParameterBinding<'_>,
+) -> Option<String> {
+    use crate::kernel::{BooleanOperandView, KernelTermNode, KernelType};
+    let variable = match (root.ty(), root.node()) {
+        (_, KernelTermNode::BoolLiteral(truth)) => return Some(truth.to_string()),
+        (KernelType::Bool, _) => None,
+        (KernelType::Program(ProgramType::Bool), KernelTermNode::Variable(var)) => Some(*var),
+        _ => return None,
+    };
+    let mut byte_name = None;
+    for (parameter, argument) in names.parameters.iter().zip(names.arguments) {
+        let ProgramExpression::Value(value) = argument else {
+            continue;
+        };
+        match parameter.interface_type().to_kernel_type() {
+            ProgramType::Bool if value.root() == Some(root) => {
+                return Some(parameter.name().to_owned());
+            }
+            ProgramType::UInt8
+                if byte_name.is_none()
+                    && let Some(byte) = value.machine_word(MachineIntegerType::UInt8) =>
+            {
+                let same = match variable {
+                    Some(var) => byte.variable() == Some(&var),
+                    None => byte.boolean_conversion().is_some_and(|(to, held)| {
+                        to == MachineIntegerType::UInt8 && held.root() == Some(root)
+                    }),
+                };
+                if same {
+                    byte_name = Some(parameter.name());
+                }
+            }
+            _ => {}
+        }
+    }
+    Some(byte_name.map(str::to_owned).unwrap_or_else(|| {
+        let spelling = match variable {
+            Some(var) => describe_machine_variable(var, names),
+            None => describe_condition_with_context(BooleanOperandView::Shared(root), names),
+        };
+        typed_literal_spelling(spelling, "bool")
+    }))
+}
+
 pub(super) fn describe_execution_value(
     value: &crate::kernel::ExecutionValue,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    use crate::kernel::MachineIntegerType as T;
-    if let crate::kernel::ExecutionValue::Native(value) = value {
-        return describe_program_value(value, parameter_binding);
+    use crate::kernel::{ExecutionValue, MachineIntegerType as T};
+    let root = match value {
+        ExecutionValue::Native(value) => return describe_program_value(value, parameter_binding),
+        ExecutionValue::Shared(root) => root,
+    };
+    if let Some(spelling) = describe_retained_bool(root, parameter_binding) {
+        return spelling;
     }
     if let Some(float) = value.float() {
         if let Some(spelling) = exact_float_operand_spelling(float) {
@@ -9381,6 +9432,143 @@ fn describe_float_diagnostic_operand(
         }
     }
     describe_bitvector_with_context(operand.written_operand().expect("float operand"), binding)
+}
+
+#[cfg(test)]
+mod boolean_value_diagnostic_tests {
+    use super::*;
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelType, StoredConditionTerm};
+    use crate::languages::interface::{ImportedParameter, InterfaceType};
+
+    #[test]
+    fn retained_boolean_diagnostics_keep_the_declared_byte_and_guard_name() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let variable = Variable(985_402);
+        let declared = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(985_403));
+        let held = StoredConditionTerm::from_root(guard.clone()).unwrap();
+        let parameters = [
+            ("wide_flag", InterfaceType::UInt32),
+            ("flag", InterfaceType::UInt8),
+            ("wrong_width", InterfaceType::UInt32),
+            ("ready", InterfaceType::UInt8),
+        ]
+        .map(|(name, ty)| ImportedParameter::new(ty, name.into(), None));
+        let arguments = [
+            ProgramValue::UInt32(OldMachineTerm::var(variable)),
+            ProgramValue::UInt8(OldMachineTerm::var(variable)),
+            ProgramValue::UInt32(OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt32,
+                held.clone(),
+            )),
+            ProgramValue::UInt8(OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt8,
+                held.clone(),
+            )),
+        ]
+        .map(ProgramExpression::value);
+        let binding = ParameterBinding::new(&parameters, &arguments);
+        for (root, expected) in [(&declared, "flag"), (&guard, "ready")] {
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(
+                describe_execution_value(&ExecutionValue::Shared(root.clone()), binding),
+                expected
+            );
+            assert!(!root.has_cached_native_argument());
+        }
+        let mut declared_names = parameters.to_vec();
+        declared_names.push(ImportedParameter::new(
+            InterfaceType::Bool,
+            "selected".into(),
+            None,
+        ));
+        let mut declared_arguments = arguments.to_vec();
+        declared_arguments.push(ProgramExpression::value(ExecutionValue::Shared(
+            guard.clone(),
+        )));
+        assert_eq!(
+            describe_execution_value(
+                &ExecutionValue::Shared(guard.clone()),
+                ParameterBinding::new(&declared_names, &declared_arguments)
+            ),
+            "selected"
+        );
+        let unnamed = ParameterBinding::new(&parameters[..3], &arguments[..3]);
+        assert_eq!(
+            describe_execution_value(&ExecutionValue::Shared(guard), unnamed),
+            describe_program_value(
+                &ProgramValue::Bool(OldMachineTerm::bool_cast_stored(
+                    MachineIntegerType::UInt8,
+                    held
+                )),
+                unnamed
+            )
+        );
+        for truth in [false, true] {
+            assert_eq!(
+                describe_execution_value(&KernelTerm::boolean_literal(truth).into(), binding),
+                truth.to_string()
+            );
+        }
+    }
+
+    #[test]
+    fn retained_boolean_diagnostics_distinguish_equal_reads_with_different_declarations() {
+        use crate::kernel::{
+            CompareRelation, LoadKind, LocalBindingId, LocalFunctionId, LocalStorageInstance,
+            ProgramPoint, SymbolicMemory,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let guards = ["left_slot", "right_slot"].map(|name| {
+            let binding = LocalBindingId::new(
+                LocalFunctionId::new(None, "read_flag".into()),
+                false,
+                0,
+                Some(name.into()),
+            );
+            binding.initialize_program_type(ProgramType::Int32);
+            let cell = Address::new(
+                AddressBase::AutomaticLocal {
+                    binding,
+                    instance: LocalStorageInstance::Implicit,
+                },
+                AddressOffset::constant(0),
+            );
+            let read = KernelTerm::shared_scalar_read_descriptor(
+                MachineIntegerType::Int32,
+                &point,
+                cell.shared(),
+                LoadKind::Int32,
+            );
+            let root = KernelTerm::boolean_comparison_raw(
+                MachineIntegerType::Int32,
+                CompareRelation::Equal,
+                [read, KernelTerm::int32_literal(1)],
+            );
+            StoredConditionTerm::from_root(root).unwrap()
+        });
+        assert_ne!(guards[0].root(), guards[1].root());
+        assert_eq!(guards[0], guards[1]);
+        let names = ["left_flag", "right_flag"]
+            .map(|name| ImportedParameter::new(InterfaceType::UInt8, name.into(), None));
+        let arguments = guards.each_ref().map(|guard| {
+            ProgramExpression::value(ProgramValue::UInt8(OldMachineTerm::bool_cast_stored(
+                MachineIntegerType::UInt8,
+                guard.clone(),
+            )))
+        });
+        let binding = ParameterBinding::new(&names, &arguments);
+        for (guard, name) in guards.iter().zip(&names) {
+            let root = guard.root().unwrap();
+            assert!(!root.has_cached_native_argument());
+            assert_eq!(
+                describe_execution_value(&ExecutionValue::Shared(root.clone()), binding),
+                name.name()
+            );
+            assert!(!root.has_cached_native_argument());
+        }
+    }
 }
 
 #[cfg(test)]
