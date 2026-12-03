@@ -527,6 +527,27 @@ impl SharedPureApplication {
                     let key = ArgumentKey::Integer(SharedIntegerTerm::from_root(argument.clone()));
                     return Some(PureApplicationArgumentKey::Descriptor(key));
                 }
+                if let KernelType::Algebraic(ty) = argument.ty() {
+                    return Some(match argument.node() {
+                        KernelTermNode::Variable(variable) => {
+                            PureApplicationArgumentKey::AlgebraicVariable(ty.clone(), *variable)
+                        }
+                        _ => PureApplicationArgumentKey::Descriptor(ArgumentKey::shared(argument)),
+                    });
+                }
+                if matches!(argument.node(), KernelTermNode::ArrayReference { .. }) {
+                    let ArgumentKey::Array(key) = ArgumentKey::shared(argument) else {
+                        unreachable!("retained array argument key");
+                    };
+                    return Some(PureApplicationArgumentKey::Array(key));
+                }
+                if argument.pointer_payload().is_some()
+                    || matches!(argument.node(), KernelTermNode::ProgramParameter { .. })
+                {
+                    return Some(PureApplicationArgumentKey::Descriptor(ArgumentKey::shared(
+                        argument,
+                    )));
+                }
                 if !argument.is_shared_machine_operand() {
                     return None;
                 }

@@ -617,6 +617,83 @@ mod tests {
     }
 
     #[test]
+    fn mixed_call_source_reads_algebraic_pointer_and_array_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let name = "mixed_descriptor_source";
+        let payload = |body| {
+            let mut value =
+                KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+            value.node = AlgebraicTermNode::Constructor {
+                variant: "Arm".into(),
+                fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                    OldMachineTerm::AlgebraicMatch {
+                        scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+                        arms: vec![AlgebraicBitvectorMatchArm {
+                            variant: "Arm".into(),
+                            bindings: vec![],
+                            binding_names: Default::default(),
+                            body,
+                        }],
+                    },
+                ))],
+            };
+            value
+        };
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(1_006_625)),
+            ProgramType::Int32Pointer,
+        );
+        let point =
+            |block| ProgramPoint::at(&intern_memory(SymbolicMemory::new().with_block(block, 8)));
+        let first = point("first_descriptor_read");
+        let second = point("second_descriptor_read");
+        let expected = OldMachineTerm::ClickFunctionApplication {
+            name: name.into(),
+            arguments: vec![
+                PureFunctionArgument::Algebraic(payload(OldMachineTerm::constant(3))),
+                PureFunctionArgument::Value(ProgramValue::Pointer(pointer.clone())),
+                PureFunctionArgument::ArrayRef {
+                    point: Some(first.clone()),
+                    pointer: ProgramValue::Pointer(pointer.clone()),
+                    element_type: ProgramType::Int32,
+                },
+            ],
+        };
+        let pointer = KernelTerm::shared_pointer_value(pointer.shared().clone());
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&expected));
+        let exports = KernelTermExport::machine_export_count();
+        let algebraic = KernelTermExport::algebraic_export_count();
+        let arms = KernelMatch::scalar_output_count();
+        for (body, point, matches) in [
+            (3, first.clone(), true),
+            (4, first, false),
+            (3, second, false),
+        ] {
+            let payload = KernelTermImport::for_exact_field_inputs()
+                .algebraic(&payload(OldMachineTerm::constant(body)));
+            let array = KernelTerm::shared_array_reference(
+                Some(point),
+                pointer.clone(),
+                ProgramType::Int32,
+            );
+            let call = KernelTerm::checked_call(
+                KernelType::Program(format.program_type()),
+                name.into(),
+                vec![payload.clone(), pointer.clone(), array.clone()],
+            );
+            assert_eq!(matcher.matches(format, &call), Some(matches));
+            assert!(!call.has_cached_machine_leaf());
+            for argument in [&payload, &pointer, &array] {
+                assert!(!argument.has_cached_native_argument());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelTermExport::algebraic_export_count(), algebraic);
+        assert_eq!(KernelMatch::scalar_output_count(), arms);
+    }
+
+    #[test]
     fn boolean_cast_sources_keep_native_argument_equality() {
         let _session = VerificationSession::enter();
         let pointer = Pointer::new(
