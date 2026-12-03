@@ -959,20 +959,6 @@ fn certified_transitions_from_execution(
                         // -- a call precondition, most of them -- is
                         // discharged by evidence this side can check, never
                         // by a search whose answer nothing records.
-                        // Load names are not preserved across call-havoc and
-                        // store edges by path assumptions (see
-                        // `MemoryDerivation`). A prerequisite naming a cell
-                        // whose load the assumption-free naming walk left
-                        // symbolic is checked in the form this context
-                        // decides: each such load is resolved along the
-                        // recorded memory DAG, crossing edges only where the
-                        // context proves the cell untouched.
-                        let resolved =
-                            crate::kernel::resolve_prerequisite_loads_along_memory_derivations(
-                                proposition,
-                                prerequisite_assumptions,
-                            );
-                        let proposition = resolved.as_ref().unwrap_or(proposition);
                         if matches!(
                             prerequisite_policy,
                             StatementPrerequisitePolicy::Retained
