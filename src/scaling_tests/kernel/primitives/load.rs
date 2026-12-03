@@ -26,7 +26,7 @@ fn interning_a_load_is_flat_in_the_number_of_interned_loads() {
     for loads in [16u64, 256, 4096] {
         let _session = crate::kernel::VerificationSession::enter();
         let state = ExecutionState::new().begin_function_entry_memory();
-        let point = state.program_point();
+        let point = state.program_point().for_exact_read();
         let before = interned_load_count();
         for index in 0..loads {
             Load::at(point.clone(), &cell(index));
@@ -64,7 +64,7 @@ fn comparing_loads_is_flat_in_cell_depth() {
     use std::hash::{Hash, Hasher};
     let _session = crate::kernel::VerificationSession::enter();
     let state = ExecutionState::new().begin_function_entry_memory();
-    let point = state.program_point();
+    let point = state.program_point().for_exact_read();
     let mut samples = Vec::new();
     for depth in [4, 64, 512] {
         let left = nested_load(&point, depth);

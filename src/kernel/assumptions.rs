@@ -12611,9 +12611,11 @@ mod dynamic_current_load_tests {
             crate::kernel::LoadKind::Int32,
         );
         let value = Term::ProgramValue(ProgramValue::Int64(load.clone()).into());
+        // A read named at a point reads its own kind's bytes: the wider
+        // carrier around it reads no more memory.
         assert_eq!(
             current_memory_loads_in_term(&value, &memory).unwrap(),
-            vec![(pointer.clone(), 8)]
+            vec![(pointer.clone(), 4)]
         );
 
         let integer = SharedIntegerTerm::intern(IntegerTerm::Machine(
@@ -12629,7 +12631,7 @@ mod dynamic_current_load_tests {
         );
         assert_eq!(
             current_memory_loads_in_term(&condition, &memory).unwrap(),
-            vec![(pointer, 8)]
+            vec![(pointer, 4)]
         );
     }
 
@@ -12669,7 +12671,7 @@ mod dynamic_current_load_tests {
     }
 
     #[test]
-    fn shared_conversion_loads_preserve_width_and_state_without_exports() {
+    fn shared_conversion_loads_keep_their_read_width_and_state_without_exports() {
         use crate::kernel::{KernelTerm, KernelTermExport, MachineBinaryOp, VerificationSession};
         for format in [
             MachineIntegerType::Int8,
@@ -12693,7 +12695,7 @@ mod dynamic_current_load_tests {
             let exports = KernelTermExport::machine_export_count();
             assert_eq!(
                 current_memory_loads_in_term(&term, &memory).unwrap(),
-                vec![(pointer(), format.format().byte_width())]
+                vec![(pointer(), crate::kernel::LoadKind::Int32.byte_width())]
             );
             assert!(
                 current_memory_loads_in_term(&term, &other)
@@ -12795,7 +12797,7 @@ mod dynamic_current_load_tests {
         );
         assert_eq!(
             current_memory_loads_in_term(&fold, &memory).unwrap(),
-            vec![(pointer(), 8)]
+            vec![(pointer(), 4)]
         );
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

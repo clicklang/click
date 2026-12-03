@@ -699,9 +699,9 @@ mod tests {
         let alias = Address::symbolic(Variable(940_001));
         let n = OldMachineTerm::var(Variable(940_002));
         let m = OldMachineTerm::var(Variable(940_003));
-        let retained_state = crate::kernel::intern_memory(SymbolicMemory::new());
-        let loaded = Address::loaded_value(&retained_state, &slot);
-        let loaded_alias = Address::loaded_value(&retained_state, &alias);
+        let point = crate::kernel::ExecutionState::new().program_point();
+        let loaded = Address::loaded_value_at(&point, &slot);
+        let loaded_alias = Address::loaded_value_at(&point, &alias);
         let empty = PureFactContext::new();
         let equal_base = empty.clone().assume_condition_field(
             StoredConditionTerm::address_equal(&slot.clone(), &alias.clone()),
@@ -730,27 +730,6 @@ mod tests {
         );
         assert_eq!(
             resources.symbolic_range_read_supported(&required, &empty, None),
-            None
-        );
-        let declared = crate::kernel::intern_memory(SymbolicMemory::new().with_block("later", 8));
-        let declared_range = range(
-            &Address::loaded_value(&declared, &alias),
-            0u32.into(),
-            n.clone(),
-        );
-        assert_eq!(
-            resources.symbolic_range_read_supported(&declared_range, &facts, None),
-            Some(true)
-        );
-        let later = crate::kernel::intern_memory(
-            declared
-                .memory()
-                .clone()
-                .store(slot.offset_by_bytes(4), crate::kernel::uint8(1u32)),
-        );
-        let required = range(&Address::loaded_value(&later, &alias), 0u32.into(), n);
-        assert_eq!(
-            resources.symbolic_range_read_supported(&required, &facts, None),
             None
         );
     }

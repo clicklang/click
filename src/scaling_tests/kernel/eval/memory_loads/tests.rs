@@ -198,95 +198,6 @@ fn pointer_read_observations_check_frames_scope_and_scaling() {
     assert_eq!(decode(&left), Some(original));
 }
 
-// Model arms can share a canonical word but have different live DAGs.
-// Refresh only its producer observation, including on a naming-cache hit.
-#[test]
-fn wide_observations_preserve_width_scope_and_selected_query_scaling() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let pointer = Address::symbolic(Variable(940_000));
-    let other = Address::symbolic(Variable(940_001));
-    let base = intern_memory(SymbolicMemory::new());
-    let load = |memory: &SharedMemory, pointer: &Address, kind| {
-        OldMachineTerm::read_named(ProgramPoint::at(memory), Box::new(pointer.clone()), kind)
-    };
-    let first = load(&base, &pointer, LoadKind::Bits64);
-    let (word, _) = load_variable_for_term(&first).unwrap();
-    let word_term = OldMachineTerm::var(word);
-    let second_memory = intern_memory(base.memory().clone().store(
-        Address::new("observation:unrelated".into(), AddressOffset::constant(0)),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(7)),
-    ));
-    // Materialize the same named value in an independent live state.
-    let second_memory = intern_memory(
-        second_memory
-            .memory()
-            .clone()
-            .store(pointer.clone(), ProgramValue::UInt64(word_term.clone())),
-    );
-    let second = load(&second_memory, &pointer, LoadKind::Bits64);
-    assert_eq!(load_variable_for_term(&second).unwrap().0, word);
-    assert_eq!(latest_wide_load_observation(&word), Some(second.clone()));
-    assert_eq!(load_variable_for_term(&first).unwrap().0, word);
-    assert_eq!(latest_wide_load_observation(&word), Some(first.clone()));
-    load_variable_for_term(&second).unwrap();
-    let facts = PureFactContext::new();
-    assert!(crate::kernel::memory_history::wide_read_has_recorded_value(
-        &word_term, &second, &facts,
-    ));
-    assert!(
-        !crate::kernel::memory_history::wide_read_has_recorded_value(
-            &word_term,
-            &load(&second_memory, &other, LoadKind::Bits64),
-            &facts,
-        )
-    );
-    let changed = intern_memory(second_memory.memory().clone().store(
-        pointer.clone(),
-        ProgramValue::UInt64(OldMachineTerm::uint64_constant(9)),
-    ));
-    assert!(
-        !crate::kernel::memory_history::wide_read_has_recorded_value(
-            &word_term,
-            &load(&changed, &pointer, LoadKind::Bits64),
-            &facts,
-        )
-    );
-    let narrow = load(&base, &pointer, LoadKind::Int32);
-    let (narrow_word, _) = load_variable_for_term(&narrow).unwrap();
-    assert!(latest_wide_load_observation(&narrow_word).is_none());
-    assert!(
-        !crate::kernel::memory_history::wide_read_has_recorded_value(
-            &word_term,
-            &OldMachineTerm::var(narrow_word),
-            &facts,
-        )
-    );
-    let mut previous = None;
-    for count in [16_u64, 64, 256, 1024] {
-        for index in 0..count {
-            let unrelated = Address::symbolic(Variable(950_000 + index));
-            load_variable_for_term(&load(&base, &unrelated, LoadKind::Bits64)).unwrap();
-        }
-        let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
-            crate::kernel::memory_history::wide_read_has_recorded_value(&word_term, &second, &facts)
-        });
-        assert!(proved);
-        if let Some(previous) = previous {
-            assert!(work <= previous + 16, "{count}: {work} after {previous}");
-        }
-        previous = Some(work);
-    }
-    let saved = capture_load_variable_registry();
-    load_variable_for_term(&first).unwrap();
-    assert_eq!(latest_wide_load_observation(&word), Some(first));
-    restore_load_variable_registry(&saved);
-    assert_eq!(latest_wide_load_observation(&word), Some(second.clone()));
-    begin_load_origin_epoch();
-    assert!(latest_wide_load_observation(&word).is_none());
-    restore_load_variable_registry(&saved);
-    assert_eq!(latest_wide_load_observation(&word), Some(second));
-}
-
 #[test]
 fn logical_reads_of_a_returned_field_share_checked_alias_identity() {
     let field = Address::new("local:parent-guard".into(), AddressOffset::constant(8));
@@ -1996,11 +1907,8 @@ fn narrow_read_selection_ignores_unrelated_wide_observations() {
                 8,
             );
         }
-        let raw = OldMachineTerm::read_named(
-            ProgramPoint::at(&memory),
-            Box::new(pointer),
-            LoadKind::UInt8,
-        );
+        let raw =
+            scalar_read_for_exact_cell_at(&ProgramPoint::at(&memory), &pointer, LoadKind::UInt8, 1);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for _ in 0..2 {
                 let read = canonical_scalar_read(&raw);

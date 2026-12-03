@@ -2984,7 +2984,7 @@ mod tests {
                     &site,
                     bytes,
                 )),
-                None => crate::kernel::Load::at(site, &from).address(),
+                None => crate::kernel::Load::at(site.for_exact_read(), &from).address(),
             };
             let moved = rewrite_through_loaded_address_base(
                 &input,

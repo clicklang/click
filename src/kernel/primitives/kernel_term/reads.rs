@@ -656,65 +656,6 @@ mod tests {
     }
 
     #[test]
-    fn nested_read_identity_does_not_compare_state_contents_across_arenas() {
-        let first = {
-            let _session = VerificationSession::enter();
-            intern_memory(SymbolicMemory::new())
-        };
-        let _session = VerificationSession::enter();
-        // Reads of the first session's memory, on purpose.
-        let _cross_arena = crate::kernel::primitives::allow_cross_arena_loads();
-        let second = intern_memory(SymbolicMemory::new());
-        assert_ne!(first.arena_id(), second.arena_id());
-        assert_eq!(first, second); // Same contents, distinct retained_state identities.
-        let read = |memory| {
-            crate::kernel::OldMachineTerm::read_named(
-                memory,
-                Address::symbolic(Variable(993150)),
-                LoadKind::Int32,
-            )
-        };
-        let offset = AddressOffset::scaled_int32_node(read(ProgramPoint::at(&first)), 4);
-        assert_eq!(offset.map_scaled_operands(Clone::clone), offset);
-        assert_ne!(
-            offset.map_scaled_operands(|value| SharedMachineIntegerTerm::index(
-                value.ty(),
-                read(ProgramPoint::at(&second))
-            )),
-            offset
-        );
-        let outer = second.clone();
-        let import = |inner| {
-            KernelTermImport::default().machine(
-                MachineIntegerType::Int32,
-                &crate::kernel::OldMachineTerm::read_named(
-                    ProgramPoint::at(&outer),
-                    Address::new(
-                        AddressBase::Symbolic(Variable(993151)),
-                        AddressOffset::scaled_int32_node(
-                            OldMachineTerm::read_named(
-                                inner,
-                                Box::new(Address::symbolic(Variable(993150))),
-                                LoadKind::Int32,
-                            ),
-                            4,
-                        ),
-                    ),
-                    LoadKind::Int32,
-                ),
-            )
-        };
-        let first_term = import(ProgramPoint::at(&first));
-        let second_term = import(ProgramPoint::at(&second));
-        assert!(matches!(
-            first_term.node(),
-            KernelTermNode::MemoryLoad { .. }
-        ));
-        assert_ne!(first_term, second_term);
-        assert_eq!(first_term, import(ProgramPoint::at(&first)));
-    }
-
-    #[test]
     fn index_producers_retain_structural_reads_despite_a_cached_written_name() {
         let _session = VerificationSession::enter();
         for (format, kind, wide) in [

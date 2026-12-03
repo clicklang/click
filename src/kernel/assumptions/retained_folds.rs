@@ -376,7 +376,7 @@ mod tests {
     }
 
     #[test]
-    fn retained_fold_guard_reads_keep_their_comparison_width() {
+    fn retained_fold_guard_reads_keep_their_read_width() {
         for format in [
             MachineIntegerType::Int8,
             MachineIntegerType::Int16,
@@ -427,7 +427,9 @@ mod tests {
             )
             .unwrap();
             assert_eq!(actual, expected);
-            assert_eq!(actual, vec![(pointer, format.carrier_bytes())]);
+            // The read is named at a point, so it reads its own kind's bytes
+            // whatever comparison width surrounds it.
+            assert_eq!(actual, vec![(pointer, LoadKind::Int32.byte_width())]);
         }
     }
 

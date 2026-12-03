@@ -1011,48 +1011,54 @@ fn direct_resource_match_uses_exact_field_load_equalities() {
 
 #[test]
 fn direct_composite_resource_match_checks_pointer_load_across_block_declaration() {
-    let entry = SymbolicMemory::new().with_block("arg-memory", 32);
+    let entry =
+        ExecutionState::new().with_memory(SymbolicMemory::new().with_block("arg-memory", 32));
     let field = arc_pointer(16);
-    let later = entry.clone().with_block("local:pivot", 4);
-    let resource_at = |memory: SymbolicMemory| Resource::Composite {
-        name: "tree".to_string(),
-        arguments: vec![
-            ProgramValue::Pointer(Pointer::from_read(
-                Address::new(
-                    AddressBase::ExternalArgument,
-                    AddressOffset::scale_int32(
-                        OldMachineTerm::read_named(
-                            ProgramPoint::at(&(crate::kernel::intern_memory(memory.clone()))),
-                            Box::new(field.clone()),
-                            crate::kernel::LoadKind::Int32,
+    let later = entry
+        .clone()
+        .with_memory(entry.memory().clone().with_block("local:pivot", 4));
+    let resource_at = |state: &ExecutionState| {
+        let point = state.program_point();
+        Resource::Composite {
+            name: "tree".to_string(),
+            arguments: vec![
+                ProgramValue::Pointer(Pointer::from_read(
+                    Address::new(
+                        AddressBase::ExternalArgument,
+                        AddressOffset::scale_int32(
+                            OldMachineTerm::read_named(
+                                point.clone(),
+                                Box::new(field.clone()),
+                                crate::kernel::LoadKind::Int32,
+                            ),
+                            4,
                         ),
-                        4,
                     ),
-                ),
-                ProgramType::Int32Pointer,
-                &crate::kernel::intern_memory(memory),
-                &field,
-            ))
+                    ProgramType::Int32Pointer,
+                    point.shared_memory(),
+                    &field,
+                ))
+                .into(),
+            ]
             .into(),
-        ]
-        .into(),
+        }
     };
 
     assert!(resources_directly_match(
-        &resource_at(entry.clone()),
-        &resource_at(later.clone()),
+        &resource_at(&entry),
+        &resource_at(&later),
         &PureFactContext::new(),
     ));
     // A write to either half of the complete pointer representation breaks
     // the read identity even when the storage allocation remains live.
     for displacement in [0, 4] {
-        let overwritten = later.clone().store(
+        let overwritten = later.clone().with_memory(later.memory().clone().store(
             field.clone().offset_by_bytes(displacement),
             ProgramValue::Int32(OldMachineTerm::constant(0)),
-        );
+        ));
         assert!(!resources_directly_match(
-            &resource_at(entry.clone()),
-            &resource_at(overwritten),
+            &resource_at(&entry),
+            &resource_at(&overwritten),
             &PureFactContext::new(),
         ));
     }

@@ -2668,7 +2668,7 @@ fn block_backed_missing_load_returns_symbolic_value_without_obligation() {
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
                 value: int32(crate::kernel::canonical_term(&OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                    state.program_point(),
                     Box::new(pointer),
                     crate::kernel::LoadKind::Int32
                 )))
@@ -3430,7 +3430,7 @@ fn viewed_memory_resource_permits_pointer_addition_load_beyond_memory_block() {
             statement: Box::new(statement),
             outcome: StatementOutcome::Return {
                 value: int32(crate::kernel::canonical_term(&OldMachineTerm::read_named(
-                    ProgramPoint::at(&(crate::kernel::intern_memory(memory))),
+                    state.program_point(),
                     Box::new(derived),
                     crate::kernel::LoadKind::Int32,
                 )))
