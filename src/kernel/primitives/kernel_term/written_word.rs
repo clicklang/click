@@ -58,6 +58,27 @@ impl WrittenMixedCall {
         (&self.name, &self.slots)
     }
 
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn arity(&self) -> usize {
+        self.slots.len()
+    }
+
+    pub(crate) fn argument(&self, index: usize, import: &mut KernelTermImport) -> KernelTerm {
+        crate::instrumentation::record_deterministic_work(1);
+        let slot = &self.slots[index];
+        slot.retained_match_argument()
+            .cloned()
+            .unwrap_or_else(|| import.argument(slot.written()))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_native_output(&self) -> bool {
+        self.native.get().is_some()
+    }
+
     fn word(&self) -> &OldMachineTerm {
         self.native.get_or_init(|| {
             crate::instrumentation::record_deterministic_work(self.slots.len() + 1);
@@ -398,6 +419,19 @@ mod tests {
                     panic!("retained mixed call");
                 };
                 assert!(call.native.get().is_none());
+                let selected = call.argument(1, &mut KernelTermImport::default());
+                let KernelTermNode::ArrayReference {
+                    point: Some(selected_point),
+                    pointer: selected_pointer,
+                    element_type,
+                } = selected.node()
+                else {
+                    panic!("selected array reference slot");
+                };
+                assert_eq!(*element_type, ProgramType::Int32);
+                assert_eq!(selected_point.is_exact_read(), exact);
+                assert_eq!(selected_pointer.old_pointer_value(), Some(&pointer));
+                assert!(!call.has_native_output());
                 let OldMachineTerm::ClickFunctionApplication { arguments, .. } = slots[0].word()
                 else {
                     panic!("written mixed call");

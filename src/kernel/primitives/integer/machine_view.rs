@@ -664,6 +664,20 @@ impl<'a> MachineCallWords<'a> {
         Some((name, Self::Written(children)))
     }
 
+    pub(crate) fn retained_untyped_mixed_call(
+        &self,
+        index: usize,
+    ) -> Option<&'a super::super::kernel_term::WrittenMixedCall> {
+        let Self::Written(slots) = self else {
+            return None;
+        };
+        let WrittenWordSlot::MixedCall(call) = slots.get(index)? else {
+            return None;
+        };
+        crate::instrumentation::record_deterministic_work(1);
+        Some(call)
+    }
+
     pub(crate) fn iter(
         &self,
     ) -> impl ExactSizeIterator<Item = MachineOperandView<'a>> + DoubleEndedIterator + '_ {

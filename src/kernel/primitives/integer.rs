@@ -174,6 +174,23 @@ impl ApplicationSlot {
             Self::Input(argument) => argument,
         }
     }
+
+    fn scalar_producer(&self) -> Option<&crate::kernel::RetainedProgramValue> {
+        match self {
+            Self::Scalar { producer, .. } => Some(producer),
+            Self::Input(_) => None,
+        }
+    }
+
+    pub(super) fn retained_match_argument(&self) -> Option<&KernelTerm> {
+        let producer = self.scalar_producer()?;
+        if producer.is_pointer_integer() {
+            return None;
+        }
+        MachineIntegerType::from_program_type(producer.program_type())?;
+        let root = producer.root()?;
+        matches!(root.node(), KernelTermNode::Match(_)).then_some(root)
+    }
 }
 
 struct PreparedApplicationArguments {
@@ -517,10 +534,7 @@ impl SharedPureApplication {
         let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
             return None;
         };
-        match &slots[index] {
-            ApplicationSlot::Scalar { producer, .. } => Some(producer),
-            ApplicationSlot::Input(_) => None,
-        }
+        slots[index].scalar_producer()
     }
 
     pub(in crate::kernel) fn written_machine_argument(
@@ -536,8 +550,10 @@ impl SharedPureApplication {
     }
 
     pub(crate) fn retained_match_argument(&self, index: usize) -> Option<&KernelTerm> {
-        let root = self.written_machine_argument(index)?.root()?;
-        matches!(root.node(), KernelTermNode::Match(_)).then_some(root)
+        let ApplicationArguments::Slots { slots, .. } = &self.0.arguments else {
+            return None;
+        };
+        slots[index].retained_match_argument()
     }
 
     pub(super) fn has_written_machine_arguments(&self) -> bool {

@@ -4867,6 +4867,16 @@ fn raise_machine_word_arguments(
                     bound_variables,
                 );
             }
+            if let Some(mixed) = words.retained_untyped_mixed_call(index) {
+                return synthesize_surface_call_with_inputs(
+                    mixed.name(),
+                    0..mixed.arity(),
+                    |import, index| mixed.argument(index, import),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                );
+            }
             match words.get(index)? {
                 MachineOperandView::Shared(root) => {
                     raise_kernel_term(root, parameter_binding, state, bound_variables)
