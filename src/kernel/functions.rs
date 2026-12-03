@@ -3339,6 +3339,28 @@ pub(in crate::kernel) fn representation_copy_cell_moves(
     moves
 }
 
+fn resource_case_argument(
+    state: &ExecutionState,
+    argument: &ProgramExpression,
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Option<ProgramExpression>> {
+    if matches!(argument, ProgramExpression::Value(_)) {
+        return Ok(Some(argument.clone()));
+    }
+    let paths =
+        crate::kernel::eval::evaluate_expression_value_paths(state, argument, assumptions, budget)?;
+    Ok(match paths.as_slice() {
+        [
+            ExpressionPath {
+                outcome: ExpressionOutcome::Value(value),
+                ..
+            },
+        ] => Some(ProgramExpression::value(value.clone())),
+        _ => None,
+    })
+}
+
 fn execute_verified_function_applications(
     caller_state: &ExecutionState,
     applications: &[FunctionContractApplication<'_>],
@@ -3359,22 +3381,7 @@ fn execute_verified_function_applications(
         // bound by its value: one evaluation path, as the call itself takes.
         let argument_values = arguments
             .iter()
-            .map(|argument| {
-                if matches!(argument, ProgramExpression::Value(_)) {
-                    return Ok(Some(argument.clone()));
-                }
-                let paths =
-                    evaluate_program_expression_paths(caller_state, argument, assumptions, budget)?;
-                Ok(match paths.as_slice() {
-                    [
-                        ExpressionPath {
-                            outcome: ExpressionOutcome::Value(value),
-                            ..
-                        },
-                    ] => Some(ProgramExpression::value(value.clone())),
-                    _ => None,
-                })
-            })
+            .map(|argument| resource_case_argument(caller_state, argument, assumptions, budget))
             .collect::<ExecutionResult<Option<Vec<_>>>>()?;
         let cases = argument_values.and_then(|argument_values| {
             applications.iter().find_map(|application| {
