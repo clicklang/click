@@ -30,7 +30,7 @@
     "diagnostic": "local `i` has no value at this frontier",
     "migrated_sidecar": "design/charon-trial/loop-headers/sum-proof.click",
     "frozen_sidecar": "design/charon-trial/loop-headers/sum.click",
-    "frozen_sha256": "88a60ec51844df0ece5cc2e6eada407240c9667fdf078a10d489c4633a24dfbf",
+    "frozen_sha256": "2547afdc8e390013f086e9fced229795c528e64c24199de99473805752406fe5",
     "original_sha256": "1afb6f97d57a035f80f0ec44493ad3494592af572349068f500c05d76e740149"
   },
   {
@@ -39,7 +39,7 @@
     "diagnostic": "`deduce` could not prove the current goal from only its listed premises",
     "migrated_sidecar": "design/charon-trial/chunk-proof/chunks.click",
     "frozen_sidecar": "design/charon-trial/chunk-proof/frozen.click",
-    "frozen_sha256": "3700ade59c21b0d8e3beeda0fb765fcab4341a6f12e4fa57a5db5378c06fcd4c",
+    "frozen_sha256": "b8f62637a948ed69ba7e176a42e469816d8fe30dff505583f4264256e3cb8cb3",
     "original_sha256": "204ae1f5cd7ef4f0ceb5ed697674a9c0510300728d6964c85be45f51cbaa448c"
   },
   {
