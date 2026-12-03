@@ -5417,7 +5417,10 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
         };
         return term_mentions_a_memory_load(term);
     };
-    if operand.read().is_some() || matches!(root.node(), KernelTermNode::ApplicationCount(_)) {
+    if let Some(may_read) = retained_call_may_read(root) {
+        return may_read;
+    }
+    if operand.read().is_some() {
         return true;
     }
     if matches!(root.node(), KernelTermNode::FloatConvert { .. }) {
@@ -5437,17 +5440,67 @@ pub(in crate::kernel) fn operand_mentions_a_memory_load(
         return true;
     };
     leaves.iter().any(|(_, leaf)| {
+        if let Some(may_read) = retained_call_may_read(leaf) {
+            return may_read;
+        }
         matches!(
             leaf.node(),
-            KernelTermNode::Fold(_)
-                | KernelTermNode::Match(_)
-                | KernelTermNode::ApplicationCount(_)
+            KernelTermNode::Fold(_) | KernelTermNode::Match(_)
         ) || if matches!(leaf.node(), KernelTermNode::FloatConvert { .. }) {
             shared_float_mentions_a_memory_load(leaf)
         } else {
             term_mentions_a_memory_load(leaf.machine_conversion_leaf().expect("conversion leaf"))
         }
     })
+}
+
+fn retained_call_may_read(root: &KernelTerm) -> Option<bool> {
+    if opaque_machine_call_may_read(root) {
+        return Some(true);
+    }
+    let (_, slots) = match root.node() {
+        KernelTermNode::MachineObservationInput { observation, .. } => {
+            observation.written_call_parts()
+        }
+        node => node.written_word_slots(),
+    }?;
+    Some(slots.iter().any(written_call_slot_may_read))
+}
+
+fn written_call_slot_may_read(slot: &WrittenWordSlot) -> bool {
+    use crate::kernel::WrittenCompoundPart as Part;
+
+    crate::instrumentation::record_deterministic_work(1);
+    match slot {
+        WrittenWordSlot::Call(call) => call.parts().1.iter().any(written_call_slot_may_read),
+        WrittenWordSlot::MixedCall(_) | WrittenWordSlot::Count(..) | WrittenWordSlot::Read(..) => {
+            true
+        }
+        WrittenWordSlot::Produced(value) => operand_mentions_a_memory_load(value.operand_view()),
+        WrittenWordSlot::Compound(compound) => compound.parts().iter().any(|part| match part {
+            Part::Leaf(slot) => written_call_slot_may_read(slot),
+            Part::Choice(guard) => guard_mentions_a_memory_load(guard.producer_view()),
+            Part::Fold(..) => true,
+            Part::Cast(..) | Part::Match(..) | Part::Atom(_) => false,
+        }),
+        _ => term_mentions_a_memory_load(slot.written()),
+    }
+}
+
+fn opaque_machine_call_may_read(root: &KernelTerm) -> bool {
+    match root.node() {
+        KernelTermNode::Call { .. } => {
+            matches!(root.ty(), KernelType::Program(ty) if MachineIntegerType::from_program_type(*ty).is_some())
+        }
+        KernelTermNode::MachineObservationInput { observation, .. } => {
+            observation.captured_machine_application().is_some()
+        }
+        KernelTermNode::ApplicationCount(_) => true,
+        _ => matches!(
+            root.node().written_word_slot(),
+            Some(WrittenWordSlot::MixedCall(_))
+        ),
+    }
 }
 
 fn shared_float_mentions_a_memory_load(root: &KernelTerm) -> bool {
@@ -10570,6 +10623,84 @@ fn arithmetic_comparison_normalizes_selected_read_addresses_without_changing_ter
 mod structural_read_connective_tests {
     use super::*;
     use crate::kernel::VerificationSession;
+
+    #[test]
+    fn memory_load_presence_stops_at_a_nested_pure_call_read() {
+        let _session = VerificationSession::enter();
+        let point = ProgramPoint::of_memory(&SymbolicMemory::new()).for_exact_read();
+        let read = OldMachineTerm::read_named(
+            point,
+            Address::symbolic(Variable(989_039)),
+            LoadKind::UInt16,
+        );
+        let format = MachineIntegerType::UInt32;
+        let work = [2, 256].map(|arity| {
+            let inner = WrittenWordSlot::untyped_call(
+                "inner".into(),
+                std::iter::once(read.clone().into())
+                    .chain((1..arity).map(|_| OldMachineTerm::constant(3).into())),
+            );
+            let root = KernelTerm::written_word_call(format, "outer".into(), [inner]);
+            let (_, [WrittenWordSlot::Call(inner)]) = root.node().written_word_slots().unwrap()
+            else {
+                panic!("one nested pure call");
+            };
+            let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+                operand_mentions_a_memory_load(MachineOperandView::Shared(&root))
+            });
+            assert!(found);
+            assert!(!root.node().written_call_has_native_output());
+            assert!(!inner.has_native_output());
+            work
+        });
+        assert_eq!(work[0], work[1]);
+    }
+
+    #[test]
+    fn memory_load_presence_keeps_mixed_machine_call_outputs_cold() {
+        use crate::kernel::{
+            IntegerTerm, KernelType, MachineOperandView, SharedMachineIntegerTerm,
+        };
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let word = OldMachineTerm::ClickFunctionApplication {
+            name: "opaque_read".into(),
+            arguments: vec![
+                PureFunctionArgument::Integer(IntegerTerm::Variable(Variable(989_038)).into()),
+                PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(3))),
+            ],
+        };
+        assert!(term_mentions_a_memory_load(&word));
+        let observation = SharedMachineIntegerTerm::intern(format, word);
+        let application = observation.captured_machine_application().unwrap().clone();
+        let observed = KernelTerm::machine_observation_leaf(format, observation);
+        let typed = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::Int32),
+            "opaque_read".into(),
+            vec![
+                KernelTerm::variable(KernelType::Integer, Variable(989_038)),
+                KernelTerm::int32_literal(3),
+            ],
+        );
+        let outputs = KernelTermExport::machine_export_count();
+        for call in [&observed, &typed] {
+            assert!(operand_mentions_a_memory_load(MachineOperandView::Shared(
+                call
+            )));
+            let sum = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [KernelTerm::int32_literal(7), call.clone()],
+            );
+            assert!(operand_mentions_a_memory_load(MachineOperandView::Shared(
+                &sum
+            )));
+        }
+        assert!(!application.has_native_call_output());
+        assert!(!typed.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), outputs);
+    }
 
     #[test]
     fn canonical_cast_keeps_each_nested_call_producer() {
