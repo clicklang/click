@@ -144,6 +144,9 @@ pub fn bool_value(byte: impl Into<OldMachineTerm>) -> ProgramValue {
 }
 
 pub(crate) fn retained_bool_cast_range_facts(value: &ExecutionValue) -> Option<Vec<Proposition>> {
+    if value.program_type().is_pointer() {
+        return None;
+    }
     if let Some(root) = value.shared() {
         if let Some(PureFunctionArgument::Value(written)) = root.written_argument() {
             return program_bool_cast_range_facts(written);

@@ -1869,38 +1869,21 @@ pub(super) fn evaluate_native_expression_paths(
             }
             paths
         }
-        // An inline array field is an lvalue whose value is not represented by
-        // ProgramValue. In an expression context it undergoes C's array-to-pointer
-        // conversion, so evaluate the field's address rather than attempting
-        // to load an aggregate value.
         ProgramExpression::TypedLoad {
             pointer,
-            value_type:
-                ProgramType::Int32Array(_)
-                | ProgramType::UInt8Array(_)
-                | ProgramType::Int8Array(_)
-                | ProgramType::Int16Array(_)
-                | ProgramType::UInt16Array(_)
-                | ProgramType::UInt32Array(_)
-                | ProgramType::Int128Array(_)
-                | ProgramType::Int64Array(_)
-                | ProgramType::UInt128Array(_)
-                | ProgramType::UInt64Array(_)
-                | ProgramType::Float32Array(_)
-                | ProgramType::Float64Array(_)
-                | ProgramType::PointerArray(_, _),
+            value_type,
             ..
-        } => {
-            let target_type = program_expression_pointee_type(state, expression)
-                .and_then(ProgramType::pointer_to)
-                .expect("supported array field has an element pointer type");
-            let mut paths = evaluate_program_expression_paths(state, pointer, assumptions, budget)?;
-            for path in &mut paths {
-                if let ExpressionOutcome::Value(value) = &mut path.outcome {
-                    *value = value.clone().retag_pointer(target_type);
-                }
-            }
-            paths
+        } if let Some(element_type) = value_type.array_element_type() => {
+            super::retained_expression::inline_array_address_paths(
+                state,
+                pointer,
+                element_type,
+                assumptions,
+                budget,
+            )?
+            .into_iter()
+            .map(ExpressionPath::into_native)
+            .collect()
         }
         ProgramExpression::Load(_)
         | ProgramExpression::TypedLoad { .. }
@@ -4277,22 +4260,9 @@ pub(in crate::kernel) fn program_expression_pointee_type(
         | ProgramExpression::Subobject { pointer, .. } => {
             program_expression_pointee_type(state, pointer)
         }
-        ProgramExpression::TypedLoad { value_type, .. } => match value_type {
-            ProgramType::Int32Array(_) => Some(ProgramType::Int32),
-            ProgramType::UInt8Array(_) => Some(ProgramType::UInt8),
-            ProgramType::Int8Array(_) => Some(ProgramType::Int8),
-            ProgramType::Int16Array(_) => Some(ProgramType::Int16),
-            ProgramType::UInt16Array(_) => Some(ProgramType::UInt16),
-            ProgramType::UInt32Array(_) => Some(ProgramType::UInt32),
-            ProgramType::Int64Array(_) => Some(ProgramType::Int64),
-            ProgramType::Int128Array(_) => Some(ProgramType::Int128),
-            ProgramType::UInt64Array(_) => Some(ProgramType::UInt64),
-            ProgramType::UInt128Array(_) => Some(ProgramType::UInt128),
-            ProgramType::Float32Array(_) => Some(ProgramType::Float32),
-            ProgramType::Float64Array(_) => Some(ProgramType::Float64),
-            ProgramType::PointerArray(element, _) => Some(element.pointer_type()),
-            value_type => value_type.pointee_type(),
-        },
+        ProgramExpression::TypedLoad { value_type, .. } => value_type
+            .array_element_type()
+            .or_else(|| value_type.pointee_type()),
         ProgramExpression::Add(left, right) => program_expression_pointee_type(state, left)
             .or_else(|| program_expression_pointee_type(state, right)),
         ProgramExpression::Subtract(left, _) => program_expression_pointee_type(state, left),
