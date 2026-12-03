@@ -1869,18 +1869,16 @@ theorem bad(p: int32*, q: int32*) {
         ])
         .unwrap_err();
         // The ordinary report spells the goal in source terms; the requested
-        // trace keeps the typed checked goal.
+        // trace keeps the typed checked goal. Neither prints a memory state.
         assert!(ordinary_goal.contains("tag("), "{ordinary}");
         assert!(!ordinary_goal.contains("state#"), "{ordinary}");
         assert_eq!(report.matches("goal:").count(), 1, "{report}");
         let checked = report.lines().find(|line| line.contains("goal:")).unwrap();
-        assert!(checked.contains("tag("), "{report}");
-        assert!(checked.contains("array-ref<int32>(state#1,"), "{report}");
-        assert!(checked.contains("ptr<int32*>(q)"), "{report}");
         assert!(
-            report.contains("state#1 = initial empty memory"),
+            checked.contains("tag(array-ref<int32>(ptr<int32*>(q)))"),
             "{report}"
         );
+        assert!(!report.contains("state#"), "{report}");
         fs::remove_dir_all(directory).unwrap();
     }
 
