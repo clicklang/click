@@ -830,6 +830,19 @@ impl AnnotationLowerer<'_> {
                 let pointer = self.lower_surface_native(base, environment)?;
                 self.program_point_field_read(pointer, read, *offset_bytes, environment)
             }
+            // As the Syntax lowering reads a resolved member offset or
+            // subobject of its lowered operand.
+            SurfaceTerm::PointerOffsetBytes { pointer, bytes } => {
+                Ok(SpecExpression::PointerOffset {
+                    pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                    elements: Box::new(super::layout_offset_elements(*bytes)),
+                    byte_width: 1,
+                })
+            }
+            SurfaceTerm::Subobject { pointer, width } => Ok(SpecExpression::Subobject {
+                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                width: *width,
+            }),
             SurfaceTerm::Exact { operand, place } => {
                 let read = self.lower_surface_native(operand, environment)?;
                 super::exact_memory_read(read, place)
@@ -1635,6 +1648,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::NativeMatch { .. }
             | SurfaceTerm::NativeRangeFold { .. }
             | SurfaceTerm::Exact { .. }
+            | SurfaceTerm::PointerOffsetBytes { .. }
+            | SurfaceTerm::Subobject { .. }
             | SurfaceTerm::StateField { .. }
             | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
@@ -2818,6 +2833,31 @@ impl Elaborator<'_> {
                 operand: Box::new(operand),
                 target_type: *target_type,
                 integer_mode: *integer_mode,
+            };
+        }
+        // A member offset or subobject the front end resolved, of a native
+        // pointer operand.
+        if let SyntaxTerm::CUnary {
+            operand,
+            lowered:
+                lowered @ (ProgramExpression::PointerOffsetBytes { .. }
+                | ProgramExpression::Subobject { .. }),
+        } = &term
+            && let Some(pointer) = self.native_operand(operand, typing)
+        {
+            let pointer = Box::new(pointer);
+            return match lowered {
+                ProgramExpression::PointerOffsetBytes { bytes, .. } => {
+                    SurfaceTerm::PointerOffsetBytes {
+                        pointer,
+                        bytes: *bytes,
+                    }
+                }
+                ProgramExpression::Subobject { width, .. } => SurfaceTerm::Subobject {
+                    pointer,
+                    width: *width,
+                },
+                _ => unreachable!("matched above"),
             };
         }
         // `&operand` reads the address the front end resolved, with
