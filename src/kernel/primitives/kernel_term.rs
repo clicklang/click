@@ -2039,20 +2039,23 @@ impl KernelTerm {
             application: application.clone(),
             index,
         };
-        let ty = Self::native_argument_type(slot.value());
-        let node = if let Some((carrier, _)) = KernelImportedScalar::call_input(&slot) {
-            KernelTermNode::ImportedScalar(KernelImportedScalar {
+        let carrier = application
+            .written_machine_argument(index)
+            .map(|producer| producer.program_type())
+            .or_else(|| KernelImportedScalar::call_input(&slot).map(|(carrier, _)| carrier));
+        if let Some(carrier) = carrier {
+            let node = KernelTermNode::ImportedScalar(KernelImportedScalar {
                 carrier,
                 machine_key: None,
                 source: ImportedScalarSource::Call {
                     argument: slot,
                     observed: false,
                 },
-            })
-        } else {
-            KernelTermNode::CallArgument(slot)
-        };
-        Self::intern(ty, node)
+            });
+            return Self::intern(KernelType::Program(carrier), node);
+        }
+        let ty = Self::native_argument_type(slot.value());
+        Self::intern(ty, KernelTermNode::CallArgument(slot))
     }
 
     fn imported_scalar(ty: ProgramType, value: &OldMachineTerm) -> Self {

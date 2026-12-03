@@ -179,6 +179,14 @@ impl<'a> MachineSourceMatcher<'a> {
                 {
                     Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
                 }
+                _ if let Some(WrittenWordSlot::MixedCall(call)) =
+                    term.node().written_word_slot() =>
+                {
+                    let (name, slots) = call.parts();
+                    Shape::Application(SharedPureApplication::identity_for_written_slots(
+                        name, slots,
+                    ))
+                }
                 _ if let Some((destination, value)) =
                     MachineOperandView::Shared(term).boolean_conversion() =>
                 {
@@ -487,6 +495,69 @@ mod tests {
             assert!(!root.has_cached_machine_leaf());
         }
         assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+
+    #[test]
+    fn machine_call_source_reads_retained_boolean_and_float_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = SharedPureApplication::intern(
+            "nested_guard".into(),
+            vec![PureFunctionArgument::Value(ProgramValue::UInt16(
+                OldMachineTerm::var(Variable(1_006_628)),
+            ))],
+        );
+        let stored = KernelTermImport::for_exact_field_inputs().boolean_call(&guard);
+        let float = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::constant(0x4000_0000),
+            }],
+        };
+        let retained_float =
+            KernelTermImport::for_exact_field_inputs().float(KernelFloatType::Float32, &float);
+        let number: SharedIntegerTerm = IntegerTerm::constant_i64(11).into();
+        let typed = KernelTerm::checked_call(
+            KernelType::Program(format.program_type()),
+            "with_guard".into(),
+            vec![stored, retained_float.clone(), number.root().clone()],
+        );
+        let written = |to| OldMachineTerm::ClickFunctionApplication {
+            name: "with_guard".into(),
+            arguments: vec![
+                PureFunctionArgument::Value(ProgramValue::Bool(OldMachineTerm::BoolCast {
+                    to,
+                    value: StoredConditionTerm::from_written_call(&guard),
+                })),
+                PureFunctionArgument::Value(ProgramValue::Float32(float.clone())),
+                PureFunctionArgument::Integer(number.clone()),
+            ],
+        };
+        let exports = KernelTermExport::machine_export_count();
+        let arms = KernelMatch::scalar_output_count();
+        for (carrier, matches) in [
+            (MachineIntegerType::UInt8, true),
+            (MachineIntegerType::UInt32, false),
+        ] {
+            let source = written(carrier);
+            let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&source));
+            assert_eq!(matcher.matches(format, &typed), Some(matches));
+            let Some(WrittenWordSlot::MixedCall(call)) =
+                matcher.sources[&format].node().written_word_slot()
+            else {
+                panic!("expected a written mixed call");
+            };
+            assert!(!call.has_native_output());
+        }
+        assert!(!typed.has_cached_machine_leaf());
+        assert!(!retained_float.has_cached_native_argument());
+        assert!(!guard.has_written_scalar_argument_output(0));
+        assert!(!guard.has_native_call_output());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arms);
     }
 
     #[test]
