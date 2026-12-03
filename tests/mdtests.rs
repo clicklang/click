@@ -40,24 +40,8 @@ const UNFOLD_POINTER_READ: &str = "point-named reads: unfold exposes a pointer c
 /// they are fixed (see docs/internals/testing.md).
 const QUARANTINED: &[(&str, &str)] = &[
     (
-        "aggregate_parameter_pointee_contract.md",
-        "point-named reads: the returned range for input.data is named at a different point than the owned range",
-    ),
-    (
-        "aggregate_parameter_pointee_expires.md",
-        "point-named reads: the refusal stops at a changed pointer field before identifying the released allocation",
-    ),
-    (
-        "aggregate_parameter_pointee_resource.md",
-        "point-named reads: folding data_cell at exit cannot match the owned range through input.data",
-    ),
-    (
         "an_interface_resource_argument_reads_through_a_model_pointer.md",
         UNFOLD_POINTER_READ,
-    ),
-    (
-        "authority_ordinary_exit_aggregate_parameter_pointee.md",
-        "point-named reads: folding data_cell at exit cannot match the owned range through input.data",
     ),
     ("do_while_rebinds_exit_resources.md", UNFOLD_POINTER_READ),
 ];
