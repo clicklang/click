@@ -15,6 +15,34 @@ use crate::kernel::{CompareRelation, OverflowOperation};
 use crate::kernel::{IntegerComparisonOperator, MachineBinaryOp, SharedIntegerTerm};
 use crate::kernel::{MachineCastSpelling, cast_op};
 
+enum CallInput<'a> {
+    Captured(&'a SharedPureApplication),
+    TypedMachine(&'a str, &'a [A]),
+}
+
+impl<'a> CallInput<'a> {
+    fn name(&self) -> &'a str {
+        match self {
+            Self::Captured(application) => application.name(),
+            Self::TypedMachine(name, _) => name,
+        }
+    }
+
+    fn arity(&self) -> usize {
+        match self {
+            Self::Captured(application) => application.arity(),
+            Self::TypedMachine(_, arguments) => arguments.len(),
+        }
+    }
+
+    fn argument(&self, index: usize) -> &'a A {
+        match self {
+            Self::Captured(application) => application.argument(index),
+            Self::TypedMachine(_, arguments) => &arguments[index],
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum ArgumentTag {
     Value(ProgramType),
@@ -541,7 +569,7 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((application, CallHead::Pointer)),
+            Some((CallInput::Captured(application), CallHead::Pointer)),
         )
     }
 
@@ -554,7 +582,7 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((application, CallHead::PointerIdentity)),
+            Some((CallInput::Captured(application), CallHead::PointerIdentity)),
         )
     }
 
@@ -568,14 +596,40 @@ impl TermClasses {
             None,
             None,
             None,
-            Some((application, CallHead::Machine(width))),
+            Some((CallInput::Captured(application), CallHead::Machine(width))),
+        )
+    }
+
+    pub(super) fn intern_retained_machine_call(
+        &mut self,
+        name: &str,
+        arguments: &[crate::kernel::KernelTerm],
+        width: W,
+    ) -> u64 {
+        let arguments =
+            crate::kernel::KernelTermExport::default().machine_call_arguments(arguments);
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((
+                CallInput::TypedMachine(name, &arguments),
+                CallHead::Machine(width),
+            )),
         )
     }
 
     /// The class of a `-> Bool` pure function's application: its head and
     /// argument classes, so applications to equal arguments are congruent.
     pub(super) fn intern_bool_call(&mut self, application: &SharedPureApplication) -> u64 {
-        self.intern_expression(None, None, None, None, Some((application, CallHead::Bool)))
+        self.intern_expression(
+            None,
+            None,
+            None,
+            None,
+            Some((CallInput::Captured(application), CallHead::Bool)),
+        )
     }
 
     pub(super) fn intern_observation_round_trip(
@@ -597,7 +651,7 @@ impl TermClasses {
         algebraic: Option<&crate::kernel::AlgebraicTerm>,
         integer: Option<&crate::kernel::IntegerTerm>,
         value: Option<&ProgramValue>,
-        application: Option<(&SharedPureApplication, CallHead)>,
+        application: Option<(CallInput<'_>, CallHead)>,
     ) -> u64 {
         enum Binary {
             Int32Add,
@@ -605,7 +659,7 @@ impl TermClasses {
             UInt64(UInt64Binary),
         }
         enum Work<'a> {
-            Application(&'a SharedPureApplication, CallHead),
+            Application(CallInput<'a>, CallHead),
             Algebraic(&'a crate::kernel::AlgebraicTerm),
             Integer(&'a crate::kernel::IntegerTerm),
             RememberInteger(crate::kernel::SharedIntegerTerm),
@@ -676,6 +730,9 @@ impl TermClasses {
                         );
                         continue;
                     }
+                    let CallInput::Captured(application) = application else {
+                        unreachable!("typed machine application");
+                    };
                     let symbol =
                         SharedPureApplication::intern(application.name().to_owned(), vec![]);
                     let arguments = application.arguments();

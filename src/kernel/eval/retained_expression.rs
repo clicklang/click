@@ -1099,6 +1099,74 @@ fn combine_int32_increments(operands: &[KernelTerm; 2]) -> Option<[KernelTerm; 2
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enum_constructor_keeps_written_match_fields_retained() {
+        use crate::kernel::{AlgebraicValueType, KernelMatch, KernelMatchArm, TypeParameterName};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
+            let program_type = format.program_type();
+            let ty = KernelType::Program(program_type);
+            let schema =
+                KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(program_type)]);
+            let scrutinee = KernelTermImport::default().algebraic(&schema);
+            let binder = KernelTerm::variable(ty.clone(), Variable(996_028));
+            let field = KernelMatch::new(
+                ty,
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![binder.clone()],
+                        binding_names: crate::kernel::BindingNames::written(&["field".into()]),
+                    },
+                    binder,
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let expression = ProgramExpression::EnumField {
+                value: Box::new(ProgramExpression::EnumConstruct {
+                    enum_type: TypeParameterName::of(&schema.algebraic_type),
+                    variant: "Arm".into(),
+                    fields: vec![ProgramExpression::value(ExecutionValue::Shared(
+                        field.clone(),
+                    ))],
+                }),
+                variant: "Arm".into(),
+                index: 0,
+            };
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            let paths = evaluate(&expression);
+            let [path] = paths.as_slice() else {
+                panic!("one constructor projection");
+            };
+            if format.format().bits() == 128 {
+                assert_eq!(
+                    path.outcome,
+                    ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+                );
+            } else {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    panic!("expected constructor field, got {:?}", path.outcome);
+                };
+                assert_eq!(value.program_type(), program_type);
+                assert_eq!(value.shared(), Some(&field));
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        }
+    }
+
     #[test]
     fn symbolic_machine_match_reaches_truthiness_paths_without_native_output() {
         use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};

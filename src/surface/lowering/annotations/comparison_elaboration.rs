@@ -3350,13 +3350,14 @@ impl Elaborator<'_> {
             typing,
             &mut Vec::new(),
         ) {
+            // The body sees the name at its stated algebraic type, or else
+            // at the type of its value, as an algebraic body's `let` does.
+            let declared = self.let_algebraic_type(value, click_type, typing);
             return Some((
                 crate::surface::SurfaceLetValue::Algebraic(
                     self.algebraic_surface_term(value.clone(), typing),
                 ),
-                click_type
-                    .filter(|declared| matches!(declared, ClickType::Algebraic(_)))
-                    .cloned(),
+                declared,
             ));
         }
         if matches!(click_type, Some(ClickType::Integer))
@@ -3372,6 +3373,33 @@ impl Elaborator<'_> {
             },
             click_type.cloned(),
         ))
+    }
+
+    /// The algebraic type a `let` binds its name at: the stated one, or
+    /// else its value's. A call's value is of its definition's result
+    /// instantiated for its arguments, as lowering applies it, so a
+    /// generic function's `Vec<T>` result is the `Vec<uint32>` it returns
+    /// here.
+    fn let_algebraic_type(
+        &self,
+        value: &SyntaxTerm,
+        click_type: Option<&ClickType>,
+        typing: &TypingEnvironment<'_>,
+    ) -> Option<ClickType> {
+        if let Some(declared @ ClickType::Algebraic(_)) = click_type {
+            return Some(declared.clone());
+        }
+        let inferred = match value {
+            SyntaxTerm::Call { name, arguments } => {
+                let definition = self.definitions.functions.get(name)?;
+                self.instantiate_click_function_for_call(definition, arguments, typing)
+                    .ok()?
+                    .return_type()
+                    .clone()
+            }
+            _ => self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())?,
+        };
+        matches!(inferred, ClickType::Algebraic(_)).then_some(inferred)
     }
 
     /// The value an algebraic body's `let` binds, classified as lowering
@@ -3404,12 +3432,7 @@ impl Elaborator<'_> {
                 &mut Vec::new(),
             )
         {
-            let declared = match click_type {
-                Some(declared @ ClickType::Algebraic(_)) => Some(declared.clone()),
-                _ => self
-                    .contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
-                    .filter(|declared| matches!(declared, ClickType::Algebraic(_))),
-            };
+            let declared = self.let_algebraic_type(value, click_type, typing);
             return Some((
                 crate::surface::SurfaceLetValue::Algebraic(
                     self.algebraic_surface_term(value.clone(), typing),
@@ -4385,15 +4408,22 @@ impl Elaborator<'_> {
         arms: &[crate::surface::AlgebraicMatchArm],
         typing: &TypingEnvironment<'_>,
     ) -> Option<Vec<Vec<AlgebraicValueType>>> {
-        let ClickType::Algebraic(application) =
-            self.contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
-        else {
-            return None;
+        // A program value that holds a Rust enum or tuple is matched as
+        // the algebraic value it holds, of that value's own type.
+        let kernel = match self.enum_program_value_type(scrutinee, typing) {
+            Some(enum_type) => enum_type.algebraic_type(),
+            None => {
+                let ClickType::Algebraic(application) = self
+                    .contract_expression_click_type_in_scope(scrutinee, typing, &mut Vec::new())?
+                else {
+                    return None;
+                };
+                if application.rigid {
+                    return None;
+                }
+                super::algebraic_kernel_type(self.definitions.functions, &application).ok()?
+            }
         };
-        if application.rigid {
-            return None;
-        }
-        let kernel = super::algebraic_kernel_type(self.definitions.functions, &application).ok()?;
         let mut seen = std::collections::BTreeSet::new();
         let field_types = arms
             .iter()
