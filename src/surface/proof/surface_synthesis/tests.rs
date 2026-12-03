@@ -1795,7 +1795,7 @@ fn named_range_raises_a_retained_compound_constant_as_its_written_start() {
         panic!("memory loadability");
     };
     assert_eq!(base.base, origin.base);
-    assert_eq!(base.offset.as_const(), Some(11));
+    assert!(matches!(base.offset.view(), OffsetView::Constant(11)));
     assert_eq!(bytes.as_const(), Some(2));
 }
 
