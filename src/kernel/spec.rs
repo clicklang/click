@@ -4873,6 +4873,11 @@ fn sequence_member_comparisons<'a>(
         {
             return sequence_machine_equality(Some(left), Some(right));
         }
+        if let (Some(left), Some(right)) = (element.value().float(), values.float_operand(index))
+            && left.format() == right.format()
+        {
+            return program_float_comparison(left, ComparisonOperator::Equal, right);
+        }
         program_value_comparison_proposition(
             element.old_form(),
             ComparisonOperator::Equal,
@@ -11299,6 +11304,34 @@ fn bool_comparison_proposition(
     )))
 }
 
+fn program_float_comparison(
+    left: FloatOperandView<'_>,
+    operator: ComparisonOperator,
+    right: FloatOperandView<'_>,
+) -> Option<Proposition> {
+    let format = left.format();
+    if format != right.format() {
+        return None;
+    }
+    // Program values also reduce a constant conditional supplied as a float input.
+    let root = if let Some(a) = left.constant_bits()
+        && let Some(b) = right.constant_bits()
+    {
+        KernelTerm::boolean_literal(format.compare_bits(a, b, operator))
+    } else {
+        KernelTerm::float_compare(
+            format,
+            operator,
+            [left.retained_operand(), right.retained_operand()],
+        )
+        .ok()?
+    };
+    Some(Proposition::condition_is(
+        StoredConditionTerm::from_root(root)?,
+        true,
+    ))
+}
+
 pub(super) fn program_value_comparison_proposition(
     left: &ProgramValue,
     operator: ComparisonOperator,
@@ -11460,9 +11493,7 @@ pub(super) fn program_value_comparison_proposition(
         }
         let left = FloatOperandView::from_value(&left)?;
         let right = FloatOperandView::from_value(&right)?;
-        let root = left.evaluated_comparison(operator, right)?;
-        let condition = StoredConditionTerm::from_root(root).expect("logical float comparison");
-        return Some(Proposition::condition_is(condition, true));
+        return program_float_comparison(left, operator, right);
     }
 
     if matches!(left, ProgramValue::UInt64(_)) || matches!(right, ProgramValue::UInt64(_)) {

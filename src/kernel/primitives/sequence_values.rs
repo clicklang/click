@@ -56,6 +56,14 @@ impl SequenceValues {
         self.retained_element(index)
             .map(RetainedProgramValue::value)
     }
+    pub(in crate::kernel) fn float_operand(&self, index: usize) -> Option<FloatOperandView<'_>> {
+        match self.0.as_ref() {
+            SequenceValuesStorage::Input(values) => {
+                FloatOperandView::from_value(values.get(index)?)
+            }
+            SequenceValuesStorage::Retained(values) => values.get(index)?.value().float(),
+        }
+    }
     pub(in crate::kernel) fn machine_operand(
         &self,
         index: usize,

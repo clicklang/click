@@ -516,3 +516,85 @@ fn refinement_sequence_slots_preserve_numeric_projection_and_left_carrier_refusa
     let longer = sequence(SequenceValues::from(vec![numeric.clone(), numeric]));
     assert_eq!(paired_sequence_integer_equalities(&lhs, &longer).count(), 1);
 }
+
+#[test]
+fn float_sequence_membership_preserves_read_points_and_ieee_reductions() {
+    let _session = VerificationSession::enter();
+    let address = Address::from("float member");
+    for format in [KernelFloatType::Float32, KernelFloatType::Float64] {
+        let ty = format.program_type();
+        let word = |n| match format {
+            KernelFloatType::Float32 => OldMachineTerm::uint32_constant(n as u32),
+            KernelFloatType::Float64 => OldMachineTerm::uint64_constant(n),
+        };
+        let (sign, nan) = match format {
+            KernelFloatType::Float32 => (1 << 31, u64::from(f32::NAN.to_bits())),
+            KernelFloatType::Float64 => (1 << 63, f64::NAN.to_bits()),
+        };
+        let value = |n| format.value(word(n));
+        let zero = value(0);
+        let memory = SymbolicMemory::new();
+        let selected = std::array::from_fn::<_, 2, _>(|_| {
+            let point = ProgramPoint::starting_at(&memory).for_exact_read();
+            KernelTerm::float_read(format, point, address.shared().clone())
+        });
+        assert_ne!(selected[0], selected[1]);
+        let compare = |element: ExecutionValue, values| {
+            let sequence = SequenceTerm {
+                element_type: Some(ty),
+                node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
+            };
+            sequence_membership_disjunction(&element.into(), &sequence)
+        };
+        let exports = KernelTermExport::float_export_count();
+        for (left, right) in [(&selected[0], &selected[1]), (&selected[1], &selected[0])] {
+            let claim = compare(
+                ExecutionValue::Shared(left.clone()),
+                SequenceValues::from_values([ExecutionValue::Shared(right.clone())]),
+            );
+            let Proposition::ConditionIs(condition, true) = claim else {
+                panic!("expected a float equality")
+            };
+            let (actual_format, op, [a, b]) = condition.producer_view().float_comparison().unwrap();
+            assert_eq!(actual_format, format);
+            assert_eq!(op, ComparisonOperator::Equal);
+            assert_eq!(a.retained_operand(), *left);
+            assert_eq!(b.retained_operand(), *right);
+        }
+        // Build an explicitly supplied conditional without applying a constructor reduction.
+        let conditional = format.value(OldMachineTerm::If {
+            condition: StoredConditionTerm::constant(true),
+            then_term: Box::new(word(sign)),
+            else_term: Box::new(word(nan)),
+        });
+        for (left, right, equal) in [
+            (conditional, zero.clone(), true),
+            (value(nan), value(nan), false),
+        ] {
+            let root = FloatOperandView::from_value(&left)
+                .unwrap()
+                .retained_operand();
+            let expected = Proposition::condition_is(StoredConditionTerm::constant(equal), true);
+            assert_eq!(
+                compare(
+                    ExecutionValue::Shared(root.clone()),
+                    SequenceValues::from(vec![right.clone()])
+                ),
+                expected
+            );
+            assert_eq!(
+                compare(
+                    ExecutionValue::Native(right),
+                    SequenceValues::from_values([ExecutionValue::Shared(root)])
+                ),
+                expected
+            );
+        }
+        assert_eq!(KernelTermExport::float_export_count(), exports);
+        assert!(
+            selected
+                .iter()
+                .all(|root| !root.has_cached_native_argument())
+        );
+    }
+}
