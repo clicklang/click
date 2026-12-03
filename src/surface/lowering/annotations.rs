@@ -965,6 +965,26 @@ pub(super) fn range_fold_native_endpoints(
     }
 }
 
+/// A `uint64` range fold's lowered endpoints, each a nonnegative `int32`
+/// literal read as a `uint64`.
+pub(super) fn range_fold_uint64_endpoints(
+    start: SpecExpression,
+    end: SpecExpression,
+) -> (SpecExpression, SpecExpression, bool) {
+    let as_uint64 = |expression: SpecExpression| match &expression {
+        SpecExpression::Value(value)
+            if let Some(bits) = value
+                .int32_word()
+                .and_then(|word| word.written_input_view().written_word32())
+                && bits <= i32::MAX as u32 =>
+        {
+            SpecExpression::uint64_literal(u64::from(bits))
+        }
+        _ => expression,
+    };
+    (as_uint64(start), as_uint64(end), true)
+}
+
 /// Whether `count(R(arguments))` names a population lowering counts:
 /// `R(anchor)`, `R(anchor, _, ...)`, or an exact member.
 pub(super) fn resource_count_pattern_is_valid(arguments: &[SyntaxTerm]) -> bool {

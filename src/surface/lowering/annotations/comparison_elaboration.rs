@@ -1246,11 +1246,19 @@ impl AnnotationLowerer<'_> {
             RangeFoldIndex::Int32 | RangeFoldIndex::UInt64 => {
                 let start = self.lower_surface_native(start, environment)?;
                 let end = self.lower_surface_native(end, environment)?;
-                let (start, end, unsigned64) = super::range_fold_native_endpoints(start, end);
-                debug_assert_eq!(
-                    unsigned64,
-                    index == RangeFoldIndex::UInt64,
-                    "a range fold elaborates to an index lowering does not read"
+                // The index is the one declarations give the endpoints. A
+                // `uint64` range reads its literal endpoints as `uint64`
+                // values. Lowering's own rule recognizes `uint64` only from
+                // the lowered form, so it can miss a declared one; it never
+                // finds `uint64` where declarations do not.
+                let (start, end, unsigned64) = if index == RangeFoldIndex::UInt64 {
+                    super::range_fold_uint64_endpoints(start, end)
+                } else {
+                    super::range_fold_native_endpoints(start, end)
+                };
+                debug_assert!(
+                    !unsigned64 || index == RangeFoldIndex::UInt64,
+                    "a range fold's endpoints lower to `uint64` where elaboration found `int32`"
                 );
                 let item_term = OldMachineTerm::var(item_variable);
                 body_environment.values.insert(
@@ -2406,7 +2414,9 @@ impl Elaborator<'_> {
                 accumulator,
                 item,
                 body,
-            } => self.range_fold(*start, *end, *initial, accumulator, item, *body, typing),
+            } if self.range_fold_index_is_known(&start, &end, typing) => {
+                self.range_fold(*start, *end, *initial, accumulator, item, *body, typing)
+            }
             term => SurfaceTerm::Untyped(term),
         }
     }
@@ -2480,6 +2490,31 @@ impl Elaborator<'_> {
             accumulator,
             item,
         }
+    }
+
+    /// Whether declarations decide a range fold's index here: an Integer
+    /// endpoint does, and otherwise each endpoint must be a literal or have
+    /// a declared type. An endpoint typed only by the value lowering binds
+    /// it to, such as a pure function's parameter, leaves the fold
+    /// `Untyped`, so lowering decides its index as before.
+    fn range_fold_index_is_known(
+        &self,
+        start: &SyntaxTerm,
+        end: &SyntaxTerm,
+        typing: &TypingEnvironment<'_>,
+    ) -> bool {
+        [start, end]
+            .into_iter()
+            .any(|endpoint| self.integer_index_endpoint(endpoint, typing))
+            || [start, end].into_iter().all(|endpoint| {
+                matches!(
+                    endpoint,
+                    SyntaxTerm::IntegerLiteral(_)
+                        | SyntaxTerm::ProgramExpression(ProgramExpression::Value(_))
+                ) || self
+                    .contract_expression_click_type(endpoint, typing)
+                    .is_some()
+            })
     }
 
     /// Whether a range fold's endpoint makes its index an Integer, as
