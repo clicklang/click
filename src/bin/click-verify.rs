@@ -2418,10 +2418,7 @@ int32 read_first(int32 m) {
             ),
             "{trace}"
         );
-        assert!(
-            !read.contains("read history stopped"),
-            "{trace}"
-        );
+        assert!(!read.contains("read history stopped"), "{trace}");
         assert!(store.contains("(m-1)"), "{store}");
         fs::remove_dir_all(root).unwrap();
     }

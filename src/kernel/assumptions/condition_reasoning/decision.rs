@@ -717,7 +717,9 @@ impl PureFactContext {
                     }
                 }
                 MachineIntegerType::Int64
-                    if crate::kernel::memory_history::wide_loads_have_same_canonical_value(left, right) =>
+                    if crate::kernel::memory_history::wide_loads_have_same_canonical_value(
+                        left, right,
+                    ) =>
                 {
                     return Some(true);
                 }

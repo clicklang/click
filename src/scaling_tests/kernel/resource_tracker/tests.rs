@@ -87,8 +87,14 @@ fn forgotten_cell_recovery_ignores_older_history_and_unrelated_cache_entries() {
                 &assumptions,
             ));
             let ((cell, stop), work) = crate::instrumentation::measure_deterministic_work(|| {
-                memory_dag_cell_source_with_hop_limit_and_stop(&forgotten, &pointer, 4, &assumptions, 1)
-                    .unwrap()
+                memory_dag_cell_source_with_hop_limit_and_stop(
+                    &forgotten,
+                    &pointer,
+                    4,
+                    &assumptions,
+                    1,
+                )
+                .unwrap()
             });
             assert_eq!(stop, CellWalkStop::RetainedValue);
             assert_eq!(
@@ -169,9 +175,11 @@ fn cold_cell_source_lookup_does_not_search_older_stores() {
         let memory = intern_memory(memory);
         let facts = PureFactContext::new();
         let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            cell_source::memory_dag_cell_source_with_hop_limit_and_stop(&memory, &cell, 4, &facts, 1)
-                .map(|(cell, _)| cell)
-                .unwrap()
+            cell_source::memory_dag_cell_source_with_hop_limit_and_stop(
+                &memory, &cell, 4, &facts, 1,
+            )
+            .map(|(cell, _)| cell)
+            .unwrap()
         });
         assert!(
             matches!(answer, cell_source::MemoryDagCell::Unwritten { ref path, .. } if path.len() == 1)
@@ -185,10 +193,11 @@ fn cold_cell_source_lookup_does_not_search_older_stores() {
             .collect::<Vec<_>>();
         let (_, total) = crate::instrumentation::measure_deterministic_work(|| {
             for query in &queries {
-                let answer =
-                    cell_source::memory_dag_cell_source_with_hop_limit_and_stop(&memory, query, 4, &facts, 1)
-                        .map(|(cell, _)| cell)
-                        .unwrap();
+                let answer = cell_source::memory_dag_cell_source_with_hop_limit_and_stop(
+                    &memory, query, 4, &facts, 1,
+                )
+                .map(|(cell, _)| cell)
+                .unwrap();
                 assert!(
                     matches!(answer, cell_source::MemoryDagCell::Unwritten { ref path, .. }
                     if path.len() == 1)
@@ -222,8 +231,10 @@ fn cold_cell_source_lookup_does_not_search_older_stores() {
             matches!(cell_source::memory_dag_cell_source_with_hop_limit_and_stop(&latest, &cell, 4, &facts, 1).map(|(cell, _)| cell), Some(cell_source::MemoryDagCell::Stored { value, .. }) if value == ProgramValue::Int32(2u32.into()))
         );
         assert!(!matches!(
-            cell_source::memory_dag_cell_source_with_hop_limit_and_stop(&latest, &cell, 8, &facts, 1)
-                .map(|(cell, _)| cell),
+            cell_source::memory_dag_cell_source_with_hop_limit_and_stop(
+                &latest, &cell, 8, &facts, 1
+            )
+            .map(|(cell, _)| cell),
             Some(cell_source::MemoryDagCell::Stored { .. })
         ));
     }

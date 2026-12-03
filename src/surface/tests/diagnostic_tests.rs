@@ -4694,9 +4694,6 @@ fn trace_marks_a_dropped_cell_beside_a_store() {
             store.contains("forgets cached `a` beside the store to `a[…]`: the store keeps it only on the stated fact "),
             "{trace}"
         );
-        assert!(
-            !read.contains("read history stopped"),
-            "{trace}"
-        );
+        assert!(!read.contains("read history stopped"), "{trace}");
     });
 }

@@ -593,18 +593,31 @@ fn a_forgotten_observation_retains_only_its_complete_typed_value() {
             1,
             &assumptions,
         ));
-        let (cell, stop) =
-            memory_dag_cell_source_with_hop_limit_and_stop(&forgotten, &pointer, 4, &assumptions, 1).unwrap();
+        let (cell, stop) = memory_dag_cell_source_with_hop_limit_and_stop(
+            &forgotten,
+            &pointer,
+            4,
+            &assumptions,
+            1,
+        )
+        .unwrap();
         assert_eq!(stop, CellWalkStop::RetainedValue);
         assert_eq!(cell.resolved_value(&pointer, LoadKind::Int32), Some(value));
         assert!(cell.resolved_value(&pointer, LoadKind::Bits64).is_none());
-        let (wide, stop) =
-            memory_dag_cell_source_with_hop_limit_and_stop(&forgotten, &pointer, 8, &assumptions, 1).unwrap();
+        let (wide, stop) = memory_dag_cell_source_with_hop_limit_and_stop(
+            &forgotten,
+            &pointer,
+            8,
+            &assumptions,
+            1,
+        )
+        .unwrap();
         assert_ne!(stop, CellWalkStop::RetainedValue);
         assert!(wide.resolved_value(&pointer, LoadKind::Bits64).is_none());
         let changed = intern_memory(forgotten.memory().clone().store(pointer.clone(), one()));
         let (cell, stop) =
-            memory_dag_cell_source_with_hop_limit_and_stop(&changed, &pointer, 4, &assumptions, 1).unwrap();
+            memory_dag_cell_source_with_hop_limit_and_stop(&changed, &pointer, 4, &assumptions, 1)
+                .unwrap();
         assert_eq!(stop, CellWalkStop::Affected);
         assert_eq!(cell.resolved_value(&pointer, LoadKind::Int32), Some(one()));
         let load =

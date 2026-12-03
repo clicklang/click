@@ -51,24 +51,23 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
                 ),
             ));
         }
-        let (recorded, work) =
-            crate::instrumentation::measure_deterministic_work(|| {
-                let kept = CallKeptOwnership::new(
-                    residual.clone(),
-                    CallKeptRanges::new(ResourceContext::new(), Vec::new(), None),
-                    &assumptions,
-                );
-                let after = before.clone().with_call_memory_havoc(
-                    Variable(950_000 + count),
-                    &[MemoryRange::unnamed_footprint()],
-                    &assumptions,
-                    Some(&kept),
-                );
-                let recorded = CallKeptRanges::recorded_on(&after).unwrap();
-                assert!(recorded.holds_access(&target, 4, &assumptions));
-                assert!(!recorded.holds_access(&pointer(999_999), 4, &assumptions));
-                recorded
-            });
+        let (recorded, work) = crate::instrumentation::measure_deterministic_work(|| {
+            let kept = CallKeptOwnership::new(
+                residual.clone(),
+                CallKeptRanges::new(ResourceContext::new(), Vec::new(), None),
+                &assumptions,
+            );
+            let after = before.clone().with_call_memory_havoc(
+                Variable(950_000 + count),
+                &[MemoryRange::unnamed_footprint()],
+                &assumptions,
+                Some(&kept),
+            );
+            let recorded = CallKeptRanges::recorded_on(&after).unwrap();
+            assert!(recorded.holds_access(&target, 4, &assumptions));
+            assert!(!recorded.holds_access(&pointer(999_999), 4, &assumptions));
+            recorded
+        });
         assert!(
             recorded.contains_range(&MemoryRange::new_with_element_width(
                 target.clone(),

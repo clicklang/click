@@ -133,10 +133,7 @@ fn checked_call_event_equality_requires_one_proof_owned_event_and_exact_query() 
     }
     let _scope = CheckedCallEventScope::start_registering_views(&events);
     let capture = CheckedLoadEqualityCapture::start_with_call_events(&events);
-    assert!(checked_atomic_load_equality(
-        &left_load,
-        &right_load,
-    ));
+    assert!(checked_atomic_load_equality(&left_load, &right_load,));
     let equalities = capture.finish();
     let [equality] = equalities.as_slice() else {
         panic!("expected one retained equality, got {equalities:?}");
@@ -179,7 +176,8 @@ fn nested_checked_load_equality_captures_keep_evidence_with_the_inner_owner() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = arc_pointer(0);
     crate::kernel::eval::declare_load_access_width(&pointer, 4);
-    let entry = crate::kernel::ExecutionState::new().with_memory(SymbolicMemory::new().with_block("arg-memory", 16));
+    let entry = crate::kernel::ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("arg-memory", 16));
     let store = |state: &crate::kernel::ExecutionState, address: Address, bits: u32| {
         state.clone().with_memory(
             state
@@ -644,10 +642,7 @@ fn loop_havoc_carries_a_verified_write_set_for_disjoint_loads() {
         Some(&overlapping_ranges),
         None,
     );
-    assert!(!checked_memory_load_equality(
-        &base,
-        &overlapping,
-        &read));
+    assert!(!checked_memory_load_equality(&base, &overlapping, &read));
 }
 
 #[test]

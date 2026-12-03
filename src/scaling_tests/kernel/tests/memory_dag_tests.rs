@@ -79,9 +79,8 @@ fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
     };
     let mut samples = Vec::new();
     for count in [4u32, 64, 1024] {
-        let entry = crate::kernel::ExecutionState::new().with_memory(
-            SymbolicMemory::new().with_block("local:touch-cells", 4 * (count + 1)),
-        );
+        let entry = crate::kernel::ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block("local:touch-cells", 4 * (count + 1)));
         let written = store(&entry, cell.clone(), 1);
         let mut state = written.clone();
         for index in 1..=count {
@@ -95,7 +94,10 @@ fn touch_load_equality_ignores_the_number_of_disjoint_stores() {
                 crate::kernel::LoadKind::Int32,
             )
         });
-        assert!(equal.is_some(), "the cell is untouched across {count} stores");
+        assert!(
+            equal.is_some(),
+            "the cell is untouched across {count} stores"
+        );
         let overwritten = store(&state, cell.clone(), 9);
         assert!(
             crate::kernel::memory_history::touch_load_equality(
@@ -393,9 +395,10 @@ fn seeded_scalar_loads_frame_unknown_cells_with_constant_work() {
                 path.as_slice(),
                 [hop] if hop.justification == MemoryDagHopJustification::SeededLoadsOfBase
             ));
-            let earlier = memory_dag_cell_source_with_hop_limit_and_stop(&first, &other, 4, &assumptions, 1)
-                .map(|(cell, _)| cell)
-                .unwrap();
+            let earlier =
+                memory_dag_cell_source_with_hop_limit_and_stop(&first, &other, 4, &assumptions, 1)
+                    .map(|(cell, _)| cell)
+                    .unwrap();
             assert_eq!(earlier.node(), &original);
             for edge in [&current, &first] {
                 assert_eq!(
@@ -478,11 +481,13 @@ fn seeded_scalar_slots_preserve_overlapping_wide_reads() {
             changed.clone(),
         ));
         let (cell, stop) =
-            memory_dag_cell_source_with_hop_limit_and_stop(&cached, &pointer, 8, &assumptions, 1).unwrap();
+            memory_dag_cell_source_with_hop_limit_and_stop(&cached, &pointer, 8, &assumptions, 1)
+                .unwrap();
         assert_eq!(cell.node(), &changed);
         assert_eq!(stop, CellWalkStop::NotShownSeparate);
         let (cell, stop) =
-            memory_dag_cell_source_with_hop_limit_and_stop(&changed, &pointer, 8, &assumptions, 1).unwrap();
+            memory_dag_cell_source_with_hop_limit_and_stop(&changed, &pointer, 8, &assumptions, 1)
+                .unwrap();
         assert_eq!(cell.node(), &changed);
         assert_eq!(stop, CellWalkStop::Affected);
     }
@@ -748,7 +753,9 @@ fn graph_aliased_range_membership_checks_complete_access_and_scales() {
         if count != 16 {
             continue;
         }
-        assert!(typed_store_separated_ranges_evidence(&write, 8, &read, 8, &no_separation).is_none());
+        assert!(
+            typed_store_separated_ranges_evidence(&write, 8, &read, 8, &no_separation).is_none()
+        );
         for absent in &aliases {
             let missing = aliases
                 .iter()

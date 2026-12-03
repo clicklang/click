@@ -1458,7 +1458,9 @@ impl PureFactContext {
                 || (bridging
                     && current.read_source().zip(other.read_source()).is_some_and(
                         |(current, other)| {
-                            crate::kernel::api::atomic_loads_equal_along_memory_derivations(&current, &other)
+                            crate::kernel::api::atomic_loads_equal_along_memory_derivations(
+                                &current, &other,
+                            )
                         },
                     ))
         };
@@ -4293,10 +4295,7 @@ mod shared_read_equality_rule_tests {
                 .unwrap()
         };
         let left_shared = shared(&left);
-        for (candidate, expected) in [
-            (&wrong_address, None),
-            (&wrong_state, None),
-        ] {
+        for (candidate, expected) in [(&wrong_address, None), (&wrong_state, None)] {
             let candidate_shared = shared(candidate);
             for operands in [
                 [V::Old(&left), V::Old(candidate)],

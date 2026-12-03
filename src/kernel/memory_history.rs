@@ -1411,8 +1411,7 @@ pub(crate) fn checked_recorded_atomic_load_equality(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> bool {
-    let Some(equality) =
-        CheckedLoadEquality::new_with_canonical_fallback(left, right, false)
+    let Some(equality) = CheckedLoadEquality::new_with_canonical_fallback(left, right, false)
     else {
         return false;
     };
@@ -3155,9 +3154,7 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
         if left
             .read_source()
             .zip(right.read_source())
-            .is_some_and(|(left, right)| {
-                atomic_loads_equal_along_memory_derivations(&left, &right)
-            })
+            .is_some_and(|(left, right)| atomic_loads_equal_along_memory_derivations(&left, &right))
         {
             return true;
         }
@@ -6707,7 +6704,9 @@ mod opaque_pointer_frame_tests {
         );
         for remaining in [alias, separation] {
             let missing = PureFactContext::new().assume_proposition(remaining);
-            assert!(typed_store_separated_ranges_evidence(&write, 4, &field, 8, &missing).is_none());
+            assert!(
+                typed_store_separated_ranges_evidence(&write, 4, &field, 8, &missing).is_none()
+            );
         }
     }
 

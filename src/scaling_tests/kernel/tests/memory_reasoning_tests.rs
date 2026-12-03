@@ -375,7 +375,10 @@ fn composition_store_separation_uses_checked_aliases_without_scanning_other_owne
             let (hop, work) = crate::instrumentation::measure_deterministic_work(|| {
                 owned_composition_store_separated_evidence(&write, 4, &read, 4, &assumptions)
             });
-            assert!(hop.is_some(), "the store's exact alias names its owned member");
+            assert!(
+                hop.is_some(),
+                "the store's exact alias names its owned member"
+            );
             assert!(
                 owned_composition_store_separated_evidence(&write, 4, &read, 4, &without_alias)
                     .is_none()
