@@ -55,7 +55,9 @@ void walk(struct Node* p) {
                     let frame = fold(path(p->next), { model: Path::Step(identity, c.model), up: c });
                     step();
                     if p == 0 {
+                        step();
                     } else {
+                        step();
                     }
                 },
             }
