@@ -581,6 +581,7 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
                 .unchecked_with_fact(ResourceFact::own_composite("cell".into(), vec![value])),
         );
     let current = historical.clone().with_memory(historical.memory().clone());
+    assert_eq!(historical.memory(), current.memory());
     let unfold = |state: ExecutionState| {
         let point = state.observation_point_id().unwrap();
         assert!(!matches!(
@@ -617,7 +618,8 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
     };
     let (historical, historical_fact) = unfold(historical);
     let (current, current_fact) = unfold(current);
-    assert_eq!(historical.memory(), current.memory());
+    // Each materialized run retains the point where its resource was unfolded.
+    assert_ne!(historical.memory(), current.memory());
     assert_ne!(
         historical.observation_point_id(),
         current.observation_point_id()
@@ -4877,9 +4879,8 @@ fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
     ];
     for order in [[0, 1], [1, 0]] {
         let _session = crate::kernel::VerificationSession::enter();
-        let state = ExecutionState::new();
-        let point =
-            crate::kernel::ProgramPoint::at(&crate::kernel::intern_memory_ref(state.memory()));
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let point = state.program_point();
         let branches = order.map(|i| {
             let (name, pointer_name) = declarations[i];
             let binding = LocalBindingId::new(

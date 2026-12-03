@@ -2064,15 +2064,14 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
         "#,
     )
     .expect("struct parameter layout should parse");
+    let state = ExecutionState::new().begin_function_entry_memory();
     let owner = Address::new("arg-memory".into(), AddressOffset::constant(0));
     let proposition = Proposition::condition_is(
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(
-                    &(crate::kernel::intern_memory(SymbolicMemory::new())),
-                ),
+                state.program_point(),
                 Box::new(owner.clone()),
                 crate::kernel::LoadKind::Int32,
             ),
@@ -2088,7 +2087,7 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
                 owner.clone(),
             ))],
         ),
-        &ExecutionState::new(),
+        &state,
     )
     .expect("known struct field load should have a surface spelling");
     let SyntaxProposition::Comparison { left, .. } = surface else {
@@ -2100,23 +2099,18 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
     ));
     assert_eq!(describe_contract_expression(&left), "owner->len");
 
-    let data_pointer = OldMachineTerm::read_named(
-        crate::kernel::ProgramPoint::at(&(crate::kernel::intern_memory(SymbolicMemory::new()))),
-        Box::new(owner.offset_by_bytes(8)),
-        crate::kernel::LoadKind::Int32,
-    );
-    let first_data_cell = Address::new(
-        "arg-memory".into(),
-        AddressOffset::scaled_int32_node(data_pointer, 4),
-    );
+    let data_field = owner.offset_by_bytes(8);
+    let version = state
+        .program_point()
+        .unchanged_since(&data_field, ProgramType::Int32Pointer.byte_width())
+        .unwrap();
+    let first_data_cell = crate::kernel::Load::at(version, &data_field).address();
     let proposition = Proposition::condition_is(
         raw_machine_comparison(
             MachineIntegerType::Int32,
             CompareRelation::Equal,
             &OldMachineTerm::read_named(
-                crate::kernel::ProgramPoint::at(
-                    &(crate::kernel::intern_memory(SymbolicMemory::new())),
-                ),
+                state.program_point(),
                 Box::new(first_data_cell),
                 crate::kernel::LoadKind::Int32,
             ),
@@ -2130,13 +2124,16 @@ fn surface_synthesis_prefers_struct_field_places_to_typed_loads() {
             function.parameters(),
             &[ProgramExpression::value(ProgramValue::pointer(owner))],
         ),
-        &ExecutionState::new(),
+        &state,
     )
     .expect("indexed pointer field load should have a surface spelling");
     let SyntaxProposition::Comparison { left, .. } = surface else {
         panic!("expected a comparison spelling");
     };
-    assert_eq!(describe_contract_expression(&left), "owner->data[0]");
+    assert_eq!(
+        describe_contract_expression(&left),
+        "load<int32>(owner->data)"
+    );
 }
 
 #[test]
