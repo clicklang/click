@@ -186,6 +186,73 @@ fn parameter_naming_uses_the_selected_algebraic_variable() {
 }
 
 #[test]
+fn selected_scalar_reads_raise_at_each_recorded_point_with_cold_leaves() {
+    use crate::kernel::{KernelTermExport, StoredMachineTerm, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    for (format, pointer_type) in [
+        (MachineIntegerType::UInt8, ProgramType::UInt8Pointer),
+        (MachineIntegerType::Int32, ProgramType::Int32Pointer),
+        (MachineIntegerType::UInt32, ProgramType::UInt32Pointer),
+        (MachineIntegerType::UInt64, ProgramType::UInt64Pointer),
+    ] {
+        let entry = ExecutionState::new()
+            .with_local("p", ProgramValue::typed_pointer(cell.clone(), pointer_type))
+            .begin_function_entry_memory();
+        let first = local_read_test_store(&entry, &cell, format.program_type(), 7);
+        let current = local_read_test_store(&first, &cell, format.program_type(), 9);
+        let selector = ProgramPointSelector::Mark("before_store".into());
+        let mut points = RecordedStates::new();
+        points.insert(selector.clone(), first.clone());
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let reads =
+            [&first, &current].map(|state| StoredMachineTerm::read_at(state, &cell, format));
+        assert_ne!(reads[0].root(), reads[1].root());
+
+        let exports = KernelTermExport::machine_export_count();
+        for (index, read) in reads.iter().enumerate() {
+            let root = read.root().expect("retained scalar read");
+            let raised = raise_kernel_term(
+                root,
+                ParameterBinding::default(),
+                &current,
+                &BTreeMap::new(),
+            )
+            .expect("the selected scalar read has a point spelling");
+            assert_eq!(
+                matches!(&raised, SyntaxTerm::At { selector: actual, .. } if actual == &selector),
+                index == 0,
+                "{raised:?}"
+            );
+            let (point, address, kind) = root.written_read_descriptor().unwrap();
+            assert_eq!(
+                kind,
+                crate::kernel::LoadKind::of_type(format.program_type()).unwrap()
+            );
+            let value_type = match format {
+                MachineIntegerType::UInt64 => ProgramType::UInt64,
+                _ => kind.scalar_read_type().unwrap(),
+            };
+            assert_eq!(
+                Some(raised),
+                synthesize_point_read(
+                    point,
+                    &address,
+                    value_type,
+                    ParameterBinding::default(),
+                    &current,
+                    &BTreeMap::new(),
+                )
+            );
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!root.has_cached_native_argument());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
 fn separate_round_trips_without_generating_span_obligations() {
     use crate::kernel::{MemoryRange, Pointer, Resource};
     for wide in [false, true] {

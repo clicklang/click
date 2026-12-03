@@ -5619,6 +5619,20 @@ fn raise_kernel_term_dispatch(
                 expression
             }
         }
+        Node::MemoryLoad { kind, .. }
+            if let Some(value_type) = kind.scalar_read_type()
+                && let Some((point, address, _)) = term.written_read_descriptor()
+                && point.read_version_id().is_some() =>
+        {
+            synthesize_point_read(
+                point,
+                &address,
+                value_type,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?
+        }
         Node::MemoryLoad { .. } => synthesize_surface_bitvector(
             term.machine_read_leaf()?,
             parameter_binding,
