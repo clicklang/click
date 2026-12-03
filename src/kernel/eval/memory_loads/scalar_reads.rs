@@ -205,8 +205,8 @@ pub(super) fn select_comparison_identity(
             .read_point()
             .expect("selected scalar read");
     let recorded_bytes = narrow_bytes
-        .or_else(|| recorded_load_access_width(origin, original_pointer))
-        .or_else(|| recorded_load_access_width(memory.shared_memory(), pointer))
+        .or_else(|| recorded_load_access_width(original_pointer))
+        .or_else(|| recorded_load_access_width(pointer))
         .or_else(|| {
             existing_read_access_width(origin, original_pointer, original_kind).max(
                 existing_read_access_width(memory.shared_memory(), pointer, kind),

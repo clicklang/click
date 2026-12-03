@@ -3243,10 +3243,7 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
     // `shared_pointer_byte_offset_from_base(...) != 0` — is the plainest statement of
     // the confusion, calling a cell four bytes into an eight-byte read
     // separate from it.
-    let load_bytes = crate::kernel::load_access_width_or_widest(
-        &crate::kernel::intern_memory(left.clone()),
-        pointer,
-    );
+    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     differing_cell_pointers_possibly_aliasing(left, right, &pointer.base)
         .into_iter()
         .all(|cell| {
@@ -4830,7 +4827,7 @@ pub(super) fn store_value_equation_at(
     // Record the width before naming the read, as a typed load
     // producer does. Every other kind's fallback is its own width.
     if kind.is_word32() {
-        crate::kernel::eval::record_load_access_width(after.memory(), pointer, value.byte_width());
+        crate::kernel::eval::record_load_access_width(pointer, value.byte_width());
     }
     // For an indexed store, publish the same typed read that ordinary
     // lowering selects at the written point.
@@ -7508,8 +7505,8 @@ fn a_store_equation_admitted_before_a_typed_read_joins_reads_at_equal_indexes() 
             true,
         );
     let after = crate::kernel::intern_memory(after);
-    crate::kernel::eval::record_load_access_width(after.memory(), &cell(stored), 4);
-    crate::kernel::eval::record_load_access_width(after.memory(), &cell(read), 4);
+    crate::kernel::eval::record_load_access_width(&cell(stored), 4);
+    crate::kernel::eval::record_load_access_width(&cell(read), 4);
     let goal = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
             crate::kernel::canonical_form_of_load(after, cell(read), LoadKind::Int32),

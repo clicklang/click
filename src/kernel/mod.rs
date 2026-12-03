@@ -185,7 +185,6 @@ pub(crate) use eval::holds_by_read_over_write;
 pub(crate) use eval::is_load_variable;
 pub(crate) use eval::is_load_variable_defining_fact;
 pub(crate) use eval::is_store_fact;
-pub(crate) use eval::load_access_width_at_address_or_widest;
 pub(crate) use eval::load_access_width_or_widest;
 pub(crate) use eval::load_term_access_width;
 #[cfg(test)]

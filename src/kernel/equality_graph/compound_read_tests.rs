@@ -37,7 +37,7 @@ fn compound_read_queries_require_explicit_equations() {
         let memory = intern_memory(SymbolicMemory::new().store(slot.clone(), value.clone()));
         let kind = LoadKind::of_value(&value).unwrap();
         if kind.is_word32() {
-            crate::kernel::eval::record_load_access_width(memory.memory(), &slot, 4);
+            crate::kernel::eval::record_load_access_width(&slot, 4);
         }
         let read =
             OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(slot.clone()), kind);
@@ -65,7 +65,7 @@ fn compound_read_queries_require_explicit_equations() {
         let alias = Address::symbolic(Variable(989101));
         if kind.is_word32() {
             // A typed word-read producer records this width for each address.
-            crate::kernel::eval::record_load_access_width(memory.memory(), &alias, 4);
+            crate::kernel::eval::record_load_access_width(&alias, 4);
         }
         let through_alias = sum(
             format,

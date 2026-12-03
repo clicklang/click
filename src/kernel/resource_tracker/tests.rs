@@ -726,7 +726,7 @@ fn boolean_reads_report_only_the_one_byte_cell() {
             4,
         ),
     );
-    crate::kernel::eval::record_load_access_width(memory.memory(), &pointer, 1);
+    crate::kernel::eval::record_load_access_width(&pointer, 1);
     let source = crate::kernel::StoredConditionTerm::boolean_cell_read(
         crate::kernel::ProgramPoint::at(&memory),
         pointer.clone(),
@@ -837,9 +837,7 @@ fn contract_offset_reads_keep_order_and_distinct_versions() {
     let pointer = at(block("global:g"), 0);
     let before = point(&entry);
     let after = point(&entry.store(pointer.clone(), one()));
-    for point in [&before, &after] {
-        crate::kernel::eval::record_load_access_width(point.memory(), &pointer, 4);
-    }
+    crate::kernel::eval::record_load_access_width(&pointer, 4);
     let scaled = |point| {
         AddressOffset::scaled_int32_node(
             OldMachineTerm::read_named(point, Box::new(pointer.clone()), LoadKind::Int32),

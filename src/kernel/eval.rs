@@ -153,6 +153,7 @@ pub(crate) use memory_loads::load_variable_for_cell_with_origin;
 pub(crate) use memory_loads::load_variable_for_exact_cell;
 pub(crate) use memory_loads::load_variable_for_term;
 pub(crate) use memory_loads::loaded_pointer_predates_block;
+pub(crate) use memory_loads::loaded_pointer_stored_address;
 pub(in crate::kernel) use memory_loads::memory_shown_cell_value;
 pub(in crate::kernel) use memory_loads::mint_load_variable_at;
 #[cfg(test)]
@@ -209,9 +210,6 @@ pub(super) use memory_loads::{
     evaluate_retained_memory_load_paths, evaluate_spec_memory_load_paths, symbolic_load_value,
 };
 pub(crate) use memory_loads::{latest_pointer_read_observation, latest_wide_load_observation};
-pub(crate) use memory_loads::{
-    load_access_width_at_address_or_widest, loaded_pointer_stored_address,
-};
 #[cfg(test)]
 pub(super) use memory_loads::{load_substitution_term_visits, reset_load_substitution_term_visits};
 #[cfg(test)]

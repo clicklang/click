@@ -2714,7 +2714,7 @@ fn memory_states_match_for_resolution(
     // are other addresses by arithmetic, as for
     // `memories_match_for_pointer_load_under_assumptions`; spelling each of
     // them out would cost the run's whole length.
-    let load_bytes = crate::kernel::load_access_width_at_address_or_widest(pointer);
+    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     let differing = crate::instrumentation::measure_operation(
         "kernel",
         "resource context equality",
@@ -2939,7 +2939,7 @@ fn memory_has_materialized_load_from(
     };
     // The cell holds four bytes of the source; it answers for the read at
     // this address only when the read is no wider.
-    crate::kernel::load_access_width_at_address_or_widest(pointer) <= 4
+    crate::kernel::load_access_width_or_widest(pointer) <= 4
         && pointers_proven_equal_for_memory_resolution(&load_pointer, pointer, assumptions)
         && memory_states_match_for_resolution(source, retained_state.memory(), pointer, assumptions)
 }
@@ -5210,7 +5210,7 @@ pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
         return false;
     }
 
-    let load_bytes = crate::kernel::load_access_width_at_address_or_widest(pointer);
+    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     left.differing_cell_pointers_meeting_load(right, pointer, load_bytes)
         .into_iter()
         .filter(|cell_pointer| cell_is_observable_by_load(cell_pointer, pointer))

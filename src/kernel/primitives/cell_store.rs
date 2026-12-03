@@ -640,11 +640,7 @@ impl CellRun {
         };
         if !matches!(self.element_type, ProgramType::Parameter(_)) {
             // The run knows the element width even at a symbolic address.
-            crate::kernel::eval::record_load_access_width(
-                self.reading_source().memory(),
-                &pointer,
-                self.element_type.byte_width(),
-            );
+            crate::kernel::eval::record_load_access_width(&pointer, self.element_type.byte_width());
         }
         crate::kernel::eval::canonical_cell_value(
             self.reading_source(),
@@ -3780,7 +3776,7 @@ mod tests {
                     Some(4)
                 );
                 assert_eq!(
-                    crate::kernel::eval::recorded_load_access_width(&source, &address),
+                    crate::kernel::eval::recorded_load_access_width(&address),
                     Some(4)
                 );
             }

@@ -27,7 +27,7 @@ fn compound_read_query_ignores_cached_expression_size() {
                 ProgramValue::Int32(cached).into()
             };
             let memory = intern_memory(SymbolicMemory::new().store_retained(slot.clone(), value));
-            crate::kernel::eval::record_load_access_width(memory.memory(), &slot, 4);
+            crate::kernel::eval::record_load_access_width(&slot, 4);
             let read = OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
                 Box::new(slot),

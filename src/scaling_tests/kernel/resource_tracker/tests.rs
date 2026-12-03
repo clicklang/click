@@ -128,7 +128,7 @@ fn shared_conditional_guard_reads_keep_state_identity_in_linear_work() {
             ProgramType::Int32,
         ));
         let pointer = at(block("global:g"), 0);
-        crate::kernel::eval::record_load_access_width(memory.memory(), &pointer, 4);
+        crate::kernel::eval::record_load_access_width(&pointer, 4);
         let guard = StoredConditionTerm::int32_equal(
             OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),
