@@ -4866,14 +4866,17 @@ fn sequence_member_comparisons<'a>(
 ) -> impl Iterator<Item = Proposition> + 'a {
     let mut members = sequence_elements(sequence);
     std::iter::from_fn(move || members.next_slot()).filter_map(move |(values, index)| {
-        retained_sequence_word64_equality(Some(element.value()), values.retained_value_ref(index))
-            .or_else(|| {
-                program_value_comparison_proposition(
-                    element.old_form(),
-                    ComparisonOperator::Equal,
-                    values.get(index)?,
-                )
-            })
+        sequence_machine_equality(
+            element.value().written_machine(),
+            values.machine_operand(index),
+        )
+        .or_else(|| {
+            program_value_comparison_proposition(
+                element.old_form(),
+                ComparisonOperator::Equal,
+                values.get(index)?,
+            )
+        })
     })
 }
 
@@ -5092,9 +5095,9 @@ fn finite_sequence_equalities(
         match (left.next_slot(), right.next_slot()) {
             (Some((left, left_index)), Some((right, right_index))) => {
                 equalities.push(
-                    retained_sequence_word64_equality(
-                        left.retained_value_ref(left_index),
-                        right.retained_value_ref(right_index),
+                    sequence_machine_equality(
+                        left.machine_operand(left_index),
+                        right.machine_operand(right_index),
                     )
                     .or_else(|| {
                         integer_sequence_element_equality(
@@ -5116,21 +5119,17 @@ fn finite_sequence_equalities(
     Some(equalities)
 }
 
-fn retained_sequence_word64_equality(
-    left: Option<&ExecutionValue>,
-    right: Option<&ExecutionValue>,
+fn sequence_machine_equality(
+    left: Option<(MachineIntegerType, MachineOperandView<'_>)>,
+    right: Option<(MachineIntegerType, MachineOperandView<'_>)>,
 ) -> Option<Proposition> {
-    let (MachineIntegerType::UInt64, left) = left?.machine()? else {
+    let (format, left) = left?;
+    let (other_format, right) = right?;
+    if format != other_format || format.format().bits() > 64 {
         return None;
-    };
-    let (MachineIntegerType::UInt64, right) = right?.machine()? else {
-        return None;
-    };
-    let condition = StoredConditionTerm::machine_compare_views(
-        MachineIntegerType::UInt64,
-        CompareRelation::Equal,
-        [left, right],
-    );
+    }
+    let condition =
+        StoredConditionTerm::machine_compare_views(format, CompareRelation::Equal, [left, right]);
     Some(Proposition::condition_is(condition, true))
 }
 

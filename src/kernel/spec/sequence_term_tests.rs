@@ -358,3 +358,61 @@ mod scaling_tests {
     use super::*;
     include!("../../scaling_tests/kernel/spec/sequence_term_tests.rs");
 }
+
+#[test]
+fn mixed_sequence_slots_keep_the_written_read_and_equality_reductions() {
+    use MachineIntegerType as T;
+    let _session = VerificationSession::enter();
+    let base = SymbolicMemory::global_pointer("mixed-sequence-slot");
+    let point = ExecutionState::new().program_point().for_exact_read();
+    for format in [
+        T::Int8,
+        T::UInt8,
+        T::Int16,
+        T::UInt16,
+        T::Int32,
+        T::UInt32,
+        T::Int64,
+        T::UInt64,
+    ] {
+        let ty = format.program_type();
+        let kind = LoadKind::of_type(ty).unwrap();
+        let root =
+            crate::kernel::KernelMemoryRead::at(point.clone(), &base).scalar_operand(format, kind);
+        let native_read = crate::kernel::wrap_exact_machine_value(
+            format,
+            OldMachineTerm::read_named(point.clone(), base.clone(), kind),
+        );
+        let zero = crate::kernel::wrap_exact_machine_value(
+            format,
+            OldMachineTerm::narrow_constant(format, 0),
+        );
+        let sequence = |values| SequenceTerm {
+            element_type: Some(ty),
+            node: std::sync::Arc::new(SequenceTermNode::Literal(values)),
+        };
+        let selected = sequence(SequenceValues::from_values([ExecutionValue::Shared(
+            root.clone(),
+        )]));
+        let literal = sequence(SequenceValues::from(vec![zero.clone()]));
+        let exports = KernelTermExport::machine_export_count();
+        for (lhs, rhs, a, b) in [
+            (&selected, &literal, &native_read, &zero),
+            (&literal, &selected, &zero, &native_read),
+        ] {
+            let components = finite_sequence_equalities(lhs, rhs).unwrap();
+            assert_eq!(components.len(), 1);
+            let expected =
+                program_value_comparison_proposition(a, ComparisonOperator::Equal, b).unwrap();
+            assert_eq!(components[0], expected);
+        }
+        let member: StoredProgramValue = ExecutionValue::Shared(root.clone()).into();
+        let membership = sequence_membership_disjunction(&member, &literal);
+        assert_eq!(
+            membership,
+            finite_sequence_equalities(&selected, &literal).unwrap()[0]
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+}

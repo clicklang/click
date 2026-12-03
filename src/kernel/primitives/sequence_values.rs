@@ -56,6 +56,24 @@ impl SequenceValues {
         self.retained_element(index)
             .map(RetainedProgramValue::value)
     }
+    pub(in crate::kernel) fn machine_operand(
+        &self,
+        index: usize,
+    ) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
+        match self.0.as_ref() {
+            SequenceValuesStorage::Retained(values) => values.get(index)?.value().written_machine(),
+            SequenceValuesStorage::Input(values) => {
+                let value = values.get(index)?;
+                let (crate::kernel::integer_c_value!(word)) = value else {
+                    return None;
+                };
+                Some((
+                    MachineIntegerType::from_program_type(value.program_type())?,
+                    word.into(),
+                ))
+            }
+        }
+    }
     pub(crate) fn map_values(
         &self,
         mut native: impl FnMut(&ProgramValue) -> ProgramValue,
