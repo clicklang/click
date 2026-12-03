@@ -2223,9 +2223,9 @@ impl Elaborator<'_> {
         term: SyntaxTerm,
         typing: &TypingEnvironment<'_>,
     ) -> SurfaceTerm {
-        // A generated binder the clause declares as an Integer.
+        // A generated binder bound as an Integer, by the clause or an
+        // enclosing scope such as a witness's `let` alias.
         if let Some(binder) = term.generated_binder()
-            && typing.declares(&crate::surface::binders::SurfaceBinder::Generated(binder))
             && typing.is_integer_binding(&crate::surface::binders::SurfaceBinder::Generated(binder))
         {
             return SurfaceTerm::GeneratedInteger { binder };
