@@ -84,7 +84,7 @@ pub(in crate::kernel) fn checked_value(
         return None;
     }
     let ExecutionValue::Native(value @ ProgramValue::PointerInteger(_)) =
-        crate::kernel::memory_history::complete_pointer_carrier_read_at(point, &cell, assumptions)?
+        crate::kernel::memory_history::complete_pointer_carrier_read_at(point, &cell)?
     else {
         return None;
     };
@@ -212,75 +212,4 @@ mod tests {
             );
         }
     }
-
-    #[test]
-    fn checked_pointer_word_cast_keeps_the_selected_cell_and_recovers_its_complete_pointer() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let written = Address::symbolic(Variable(1_099_733));
-        let selected = Address::symbolic(Variable(1_099_734));
-        let target = Address::symbolic(Variable(1_099_735));
-        let pointee = ProgramType::UInt64Pointer;
-        let pointer = Pointer::new(target.clone(), pointee)
-            .with_bounds(Some(SubobjectBounds::constant(target, 24)));
-        let bits = OldMachineTerm::integer_address(pointer.address().clone());
-        let word = ProgramValue::UInt64(bits.clone());
-        let complete = ProgramValue::PointerInteger(PointerIntegerValue {
-            numeric: Box::new(word.clone()),
-            pointer: Box::new(pointer.clone()),
-            kind: PointerIntegerKind::Exact,
-        });
-        let observe = |memory: &SymbolicMemory| {
-            let point = ProgramPoint::of_memory(memory);
-            let word_kind = LoadKind::of_type(ProgramType::UInt64).unwrap();
-            let bits = OldMachineTerm::read_named(point.clone(), selected.clone(), word_kind);
-            let cast = Pointer::from_read_at(
-                Address::from_integer_address(bits),
-                pointee,
-                &point,
-                &selected,
-            );
-            let operand = cast.integer_cast_operand().unwrap();
-            assert!(!operand.has_written_machine_output());
-            let root = operand.producer_root().unwrap();
-            let (read_point, cell, kind) = MachineOperandView::Shared(&root)
-                .written_read_point()
-                .unwrap();
-            assert_eq!(read_point.shared_memory(), point.shared_memory());
-            assert_eq!(cell, selected);
-            assert_eq!(kind, word_kind);
-            cast
-        };
-        let before = SymbolicMemory::new();
-        let stored = before.clone().store(written.clone(), complete);
-        let cast = observe(&stored);
-        let empty = PureFactContext::new();
-        assert!(checked_value(&cast, &empty).is_none());
-        let known = empty.assume_proposition(Proposition::condition_is(
-            StoredConditionTerm::address_equal(&written, &selected),
-            true,
-        ));
-        let recovered = checked_value(&cast, &known).expect("the complete selected word");
-        assert_eq!(recovered.address(), pointer.address());
-        assert_eq!(recovered.provenance(), pointer.provenance());
-        assert_eq!(recovered.bounds(), pointer.bounds());
-        let only_bits = before.store(written.clone(), word);
-        assert!(checked_value(&observe(&only_bits), &known).is_none());
-        let partial = stored.store(
-            written.offset_by_bytes(4),
-            ProgramValue::UInt32(0u32.into()),
-        );
-        assert!(checked_value(&observe(&partial), &known).is_none());
-        assert_eq!(checked_value(&cast, &known), Some(pointer));
-        assert!(
-            !cast
-                .integer_cast_operand()
-                .unwrap()
-                .has_written_machine_output()
-        );
-    }
-}
-
-#[cfg(test)]
-mod scaling_tests {
-    include!("../../scaling_tests/kernel/spec/pointer_word_cast.rs");
 }

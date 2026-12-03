@@ -3122,12 +3122,8 @@ fn pointer_read_domains_equal(
 
 /// Recover only an actual complete pointer stored at this read's source.
 /// Numeric scalar values and address equalities supply no pointer metadata.
-pub(in crate::kernel) fn complete_pointer_read_value(
-    origin: &Address,
-    assumptions: &PureFactContext,
-) -> Option<Pointer> {
-    let ProgramValue::Pointer(value) = complete_pointer_carrier_read_value(origin, assumptions)?
-    else {
+pub(in crate::kernel) fn complete_pointer_read_value(origin: &Address) -> Option<Pointer> {
+    let ProgramValue::Pointer(value) = complete_pointer_carrier_read_value(origin)? else {
         return None;
     };
     Some(value)
@@ -3135,9 +3131,8 @@ pub(in crate::kernel) fn complete_pointer_read_value(
 
 pub(in crate::kernel) fn complete_pointer_read_retained_value(
     origin: &Address,
-    assumptions: &PureFactContext,
 ) -> Option<ExecutionValue> {
-    complete_pointer_carrier_read_retained_value(origin, assumptions)
+    complete_pointer_carrier_read_retained_value(origin)
         .filter(|value| value.program_type().is_pointer())
 }
 
@@ -3145,21 +3140,18 @@ pub(in crate::kernel) fn complete_pointer_read_retained_value(
 /// Numeric scalar bytes never manufacture a representation record.
 pub(in crate::kernel) fn complete_pointer_carrier_read_value(
     origin: &Address,
-    assumptions: &PureFactContext,
 ) -> Option<ProgramValue> {
-    complete_pointer_carrier_read_retained_value(origin, assumptions)
-        .map(ExecutionValue::into_native)
+    complete_pointer_carrier_read_retained_value(origin).map(ExecutionValue::into_native)
 }
 
 pub(in crate::kernel) fn complete_pointer_carrier_read_retained_value(
     origin: &Address,
-    assumptions: &PureFactContext,
 ) -> Option<ExecutionValue> {
     let read = origin.as_loaded_value()?;
     if let Some(stored) = read.point.indexed_stored_value() {
         return (!stored_slice(stored.native())).then(|| stored.value().clone());
     }
-    complete_pointer_carrier_from_memory(&read.defining_memory, &read.defining_address, assumptions)
+    complete_pointer_carrier_at_point(&read.point, &read.defining_address)
 }
 
 /// Recover the word at the producer's own point and cell. An interned Load
@@ -3167,55 +3159,29 @@ pub(in crate::kernel) fn complete_pointer_carrier_read_retained_value(
 pub(in crate::kernel) fn complete_pointer_carrier_read_at(
     point: &ProgramPoint,
     address: &Address,
-    assumptions: &PureFactContext,
 ) -> Option<ExecutionValue> {
     if let Some(stored) = point.indexed_stored_value_for_cell(address) {
         return (!stored_slice(stored.native())).then(|| stored.value().clone());
     }
-    complete_pointer_carrier_from_memory(point.shared_memory(), address, assumptions)
+    complete_pointer_carrier_at_point(point, address)
 }
 
-fn complete_pointer_carrier_from_memory(
-    memory: &SharedMemory,
+/// The complete pointer or pointer-carrying integer the touch index shows
+/// stored at `address` for a read at `point`
+/// ([`crate::kernel::eval::memory_shown_cell_value`]).
+fn complete_pointer_carrier_at_point(
+    point: &ProgramPoint,
     address: &Address,
-    assumptions: &PureFactContext,
 ) -> Option<ExecutionValue> {
-    // A copied value uses the same whole-byte frame premises as a read
-    // retained in place. In particular, an explicit separation of the
-    // enclosing header can protect this complete pointer field.
-    let _scope = ExplicitReadScope(EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true)));
-    let cell = with_extended_dag_bridging(|| {
-        memory_dag_cell_source(
-            &complete_pointer_read_memory(memory, address),
-            address,
-            crate::kernel::C_POINTER_BYTE_WIDTH,
-            assumptions,
-            true,
-        )
-    })?;
-    // At the hop limit, the endpoint can itself be the exact whole-value
-    // store. Inspect that one endpoint's record without crossing another
-    // edge. Its cache alone is insufficient: a partial store can leave an
-    // older overlapping cache entry behind.
-    let value = match cell {
-        MemoryDagCell::Stored { value, .. } => value,
-        MemoryDagCell::Unwritten { node, .. } => {
-            let derivation = node.derivation()?;
-            let MemoryDerivation::Store { pointer, value, .. } = derivation.as_ref() else {
-                return None;
-            };
-            if pointer != address || value.byte_width() != C_POINTER_BYTE_WIDTH {
-                return None;
-            }
-            value.clone()
-        }
+    let value = crate::kernel::eval::memory_shown_cell_value(point, address, C_POINTER_BYTE_WIDTH)?;
+    let carrier = {
+        let native = value.native();
+        matches!(
+            native.as_ref(),
+            ProgramValue::Pointer(_) | ProgramValue::PointerInteger(_)
+        ) && !stored_slice(&native)
     };
-    let native = value.native();
-    (matches!(
-        native,
-        ProgramValue::Pointer(_) | ProgramValue::PointerInteger(_)
-    ) && !stored_slice(native))
-    .then(|| value.into_value())
+    carrier.then_some(value)
 }
 
 /// Whether a stored value is a slice: a two-word cell that carries no single
@@ -3278,64 +3244,45 @@ fn pointer_reads_share_recorded_cell(
         )
 }
 
-/// A complete stored pointer for address-index discovery. An unwritten walk
-/// endpoint supplies no value and carries no program point to name a read.
+/// A complete stored pointer for address-index discovery: the value the touch
+/// index shows at the read's own point
+/// ([`crate::kernel::eval::memory_shown_cell_value`]). The read is named at
+/// its producer's point; no memory walk crosses steps toward it.
 pub(in crate::kernel) fn checked_pointer_read_stored_value(
     read: &Address,
     assumptions: &PureFactContext,
 ) -> Option<Address> {
-    let (cell, kind) =
+    let (point, address, kind) =
         if let Some(cell) = crate::kernel::equality_graph::logical_pointer_read_cell(read) {
-            (cell, LoadKind::Int32)
+            let (point, address) = cell.parts();
+            (
+                point.clone(),
+                address.written().ok()?.clone(),
+                LoadKind::Int32,
+            )
         } else {
             let application = assumptions.retained_pointer_read_application(read)?;
             let definition = application.as_loaded_value()?;
             (
-                crate::kernel::KernelMemoryRead::at(
-                    ProgramPoint::viewing(&definition.defining_memory, &definition.point),
-                    &definition.defining_address,
-                ),
+                definition.point.clone(),
+                definition.defining_address.clone(),
                 LoadKind::of_type(ProgramType::Int32Pointer)?,
             )
         };
-    let (memory, address) = cell.parts();
-    let address = address.written().ok()?;
-    if crate::kernel::load_term_access_width(memory.shared_memory(), address, kind)
+    if crate::kernel::load_term_access_width(point.shared_memory(), &address, kind)
         != crate::kernel::C_POINTER_BYTE_WIDTH
     {
         return None;
     }
-    let source = canonical_load_projection_source(memory.shared_memory(), address)
-        .unwrap_or_else(|| memory.shared_memory().clone());
-    // Ask the existing explicit checker to produce typed frame evidence;
-    // planner-only separation answers cannot certify a query-local union.
-    let _scope = ExplicitReadScope(EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true)));
-    with_extended_dag_bridging(|| {
-        let cell = memory_dag_cell_source_with_hop_limit(
-            &source,
-            address,
-            crate::kernel::C_POINTER_BYTE_WIDTH,
-            assumptions,
-            64,
-        )?;
-        if !cell.checks_walk_from(
-            &source,
-            address,
-            crate::kernel::C_POINTER_BYTE_WIDTH,
-            assumptions,
-        ) {
-            return None;
-        }
-        match &cell {
-            MemoryDagCell::Stored { value, .. } => match kind.read_cell(value.native()) {
-                Some(ProgramValue::Pointer(stored)) => Some(stored.into_pointer()),
-                _ => None,
-            },
-            // A walk can stop at an unproved or affecting edge. Its cached
-            // cell map is not a certificate for a value across that edge.
-            MemoryDagCell::Unwritten { .. } => None,
-        }
-    })
+    let value = crate::kernel::eval::memory_shown_cell_value(
+        &point,
+        &address,
+        crate::kernel::C_POINTER_BYTE_WIDTH,
+    )?;
+    match kind.read_cell(&value.native()) {
+        Some(ProgramValue::Pointer(stored)) => Some(stored.into_pointer()),
+        _ => None,
+    }
 }
 
 /// Resolve a selected recorded read from its producer's exact source, not

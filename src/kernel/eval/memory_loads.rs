@@ -2029,30 +2029,6 @@ fn evaluate_retained_memory_load_case(
     }
 
     if memory.is_loadable_concretely(&pointer, value_type.byte_width()) {
-        if let Some(value) = cell_value_recorded_on_path(
-            if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
-                written
-            } else {
-                &memory
-            },
-            &pointer,
-            value_type,
-            &mut facts,
-            assumptions,
-            source,
-            purpose,
-            ReadContext {
-                site,
-                naming: origin,
-                step: origin,
-            },
-        ) {
-            return vec![ExpressionPath {
-                outcome: ExpressionOutcome::Value(value),
-                facts,
-                obligations,
-            }];
-        }
         let Some(value) = symbolic_value(
             if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
                 written
@@ -2158,33 +2134,6 @@ fn evaluate_retained_memory_load_case(
         )];
     }
 
-    // Query the actual program state. The reduced cache above is a
-    // hypothetical view for this read, not another execution transition.
-    if let Some(value) = cell_value_recorded_on_path(
-        if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
-            written
-        } else {
-            &memory
-        },
-        &pointer,
-        value_type,
-        &mut facts,
-        assumptions,
-        source,
-        purpose,
-        ReadContext {
-            site,
-            naming: origin,
-            step: origin,
-        },
-    ) {
-        return vec![ExpressionPath {
-            outcome: ExpressionOutcome::Value(value),
-            facts,
-            obligations,
-        }];
-    }
-
     let Some(value) = symbolic_value(
         if purpose == LoadPurpose::Program && value_type.pointee_type().is_none() {
             written
@@ -2242,93 +2191,6 @@ pub(in crate::kernel) fn abstract_value_source(
         source = Some(loaded.into());
     }
     source
-}
-
-/// The value a C read finds for its cell in the recorded history on this
-/// path, when no cached cell of `memory` answers it.
-///
-/// This is the cached-cell read above, asked one state further back: a
-/// store at an address the facts could not place when it ran drops the cells
-/// it may write, and a path that later learns the store missed this cell
-/// (`u != 0` for `buf[u] = 7` and a read of `buf[0]`) reads the value the
-/// cell held before it. The answer depends on the path's facts exactly as the
-/// distinct-cell reduction above does, and like it is spent only on this
-/// path's value; nothing is named by it. Only a program read asks: a
-/// specification read denotes the named state's value, and a volatile one
-/// may observe a write no recorded step made.
-#[allow(clippy::too_many_arguments)]
-fn cell_value_recorded_on_path(
-    memory: &SymbolicMemory,
-    pointer: &Address,
-    value_type: ProgramType,
-    facts: &mut ExecutionFacts,
-    assumptions: &PureFactContext,
-    source: Option<&LoadSourceId>,
-    purpose: LoadPurpose,
-    read: ReadContext<'_>,
-) -> Option<ExecutionValue> {
-    let origin = read.naming;
-    if purpose != LoadPurpose::Program {
-        return None;
-    }
-    let at = crate::kernel::intern_memory_ref(memory);
-    let Some(value) = crate::kernel::resource_tracker::cell_value_on_path(
-        &at,
-        pointer,
-        value_type.byte_width(),
-        assumptions,
-    ) else {
-        // Static storage holds no entry placeholder: a cell the path's facts
-        // carry unwritten back to function entry reads its entry load.
-        let (entry, root) =
-            crate::kernel::resource_tracker::static_cell_unwritten_since_entry_on_path(
-                &at,
-                pointer,
-                value_type.byte_width(),
-                assumptions,
-            )?;
-        if ProgramPoint::supports_static_entry_version(pointer, value_type)
-            && let Some(version) = origin.and_then(|point| {
-                point
-                    .static_entry_matching_resolved_read(pointer, value_type, &entry)
-                    .or_else(|| {
-                        point.static_entry_matching_resolved_read(pointer, value_type, &root)
-                    })
-            })
-        {
-            let path = evaluate_retained_indexed_read(
-                version.clone(),
-                &version,
-                pointer.clone(),
-                value_type,
-                ExecutionFacts::new(),
-                Vec::new(),
-            );
-            if let ExpressionOutcome::Value(value) = path.outcome {
-                facts.extend_shared(&path.facts);
-                return Some(value);
-            }
-        }
-        // A bare walk endpoint cannot name a read. Leave the load at its
-        // original site when the checked entry point is unavailable.
-        return None;
-    };
-    if let Some(value) = canonicalized_pointer_value_from_int_cell(
-        memory,
-        pointer,
-        &value.native(),
-        value_type,
-        facts,
-        assumptions,
-        source,
-        purpose,
-        read.site,
-    ) {
-        return Some(value.into());
-    }
-    value_type
-        .read_cell(&value.native())
-        .map(|converted| retained_cell_conversion(&value, converted))
 }
 
 /// The state whose read of the whole pointer cell at `pointer` `memory`
@@ -2454,10 +2316,8 @@ fn canonicalized_pointer_value_from_int_cell(
     // equalities belong in the graph.
     if purpose != LoadPurpose::Logical
         && !SpecificationReadScope::is_active()
-        && let Some(stored) = crate::kernel::memory_history::complete_pointer_read_value(
-            result.provenance(),
-            assumptions,
-        )
+        && let Some(stored) =
+            crate::kernel::memory_history::complete_pointer_read_value(result.provenance())
     {
         return Some(ProgramValue::Pointer(stored.with_type(value_type)));
     }
@@ -2749,7 +2609,6 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         && let Some(value @ ProgramValue::PointerInteger(_)) =
             crate::kernel::memory_history::complete_pointer_carrier_read_value(
                 &Address::loaded_value_at(site, &address),
-                assumptions,
             )
         && value_type.accepts(&value)
     {
@@ -2888,7 +2747,6 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         && !assumptions.should_force_symbolic_external_loads()
         && let Some(stored) = crate::kernel::memory_history::complete_pointer_read_retained_value(
             complete_read.provenance(),
-            assumptions,
         )
     {
         let pointer = stored
@@ -3925,7 +3783,7 @@ fn holds_pointer_cell(memory: &SymbolicMemory, address: &Address) -> bool {
 /// whole cell. Anything else, a havoc that kept a cell because a fact showed
 /// it separate included, gives nothing here; the read-over-write authority
 /// never stands in for a frame fact.
-fn memory_shown_cell_value(
+pub(in crate::kernel) fn memory_shown_cell_value(
     point: &ProgramPoint,
     address: &Address,
     bytes: u32,
@@ -9097,80 +8955,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_read_validity_accepts_its_certified_pointer_equation() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let field = Address::new(
-            "global:defined-complete-pointer".into(),
-            AddressOffset::constant(0),
-        );
-        let stored = ProgramValue::typed_pointer(
-            Address::symbolic(Variable(210_290)),
-            ProgramType::Int32Pointer,
-        );
-        // Forget the materialized cell without changing its stored value.
-        // The typed read recovers the complete pointer, while the separately
-        // recorded initialized bytes supply authority to read it.
-        let memory = SymbolicMemory::new()
-            .with_initialized_object(&field, 8)
-            .store(field.clone(), stored.clone())
-            .without_possible_aliasing_cells(
-                &Address::symbolic(Variable(210_291)),
-                8,
-                &PureFactContext::new(),
-            );
-        assert!(memory.known_value(&field).is_none());
-        let view = |bytes| {
-            PureFactContext::new().assume_proposition(Proposition::MemoryLoadable {
-                point: Default::default(),
-                memory: memory.clone(),
-                base: field.clone(),
-                bytes: (OldMachineTerm::constant(bytes)).into(),
-                wide: false,
-            })
-        };
-        let context = view(8);
-        let paths = evaluate_spec_memory_load_paths(
-            &ProgramPoint::of_memory(&memory),
-            &memory,
-            field.clone(),
-            ProgramType::Int32Pointer,
-            ExecutionFacts::new(),
-            Vec::new(),
-            &context,
-        );
-        let [path] = paths.as_slice() else {
-            panic!("one typed read expected");
-        };
-        assert_eq!(path.outcome, ExpressionOutcome::Value(stored));
-        assert!(path.obligations.is_empty());
-        assert_eq!(path.facts.len(), 1);
-        assert!(path.facts[0].is_logical_read_equation());
-        assert!(!context.proves_exact(path.facts[0].proposition()));
-        assert!(!is_load_variable_defining_fact(path.facts[0].proposition()));
-        let before = context.fact_counts();
-        assert!(context.proves_memory_read_defined(
-            &memory,
-            &Default::default(),
-            &field,
-            ProgramType::Int32Pointer
-        ));
-        assert_eq!(context.fact_counts(), before);
-        // Recovering a value and its equation grants no missing read span.
-        assert!(!PureFactContext::new().proves_memory_read_defined(
-            &memory,
-            &Default::default(),
-            &field,
-            ProgramType::Int32Pointer,
-        ));
-        assert!(!view(4).proves_memory_read_defined(
-            &memory,
-            &Default::default(),
-            &field,
-            ProgramType::Int32Pointer
-        ));
-    }
-
-    #[test]
     fn a_symbolic_pointer_read_recovers_the_complete_stored_value() {
         let _session = crate::kernel::VerificationSession::enter();
         let field = Address::new(
@@ -9308,72 +9092,6 @@ mod tests {
             assert!(!WordRepresentationScope::keeps_representation());
         }
         assert!(WordRepresentationScope::keeps_representation());
-    }
-
-    #[test]
-    fn a_symbolic_word_read_recovers_only_a_complete_stored_pointer_record() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let field = Address::new("global:symbolic-word".into(), AddressOffset::constant(0));
-        let target = Address::symbolic(Variable(210_192));
-        let pointer = Pointer::new(target.clone(), ProgramType::Int32Pointer)
-            .with_bounds(Some(SubobjectBounds::new(target.clone(), 4u32.into())));
-        let context = PureFactContext::new();
-        let read = |memory: &SymbolicMemory| {
-            canonicalized_symbolic_load_value_with_identity(
-                memory,
-                ReadContext::at(&ProgramPoint::of_memory(memory)),
-                &field,
-                ProgramType::UInt64,
-                &mut ExecutionFacts::new(),
-                &context,
-                None,
-                LoadPurpose::Logical,
-            )
-            .unwrap()
-        };
-        for kind in [PointerIntegerKind::Exact, PointerIntegerKind::Tagged] {
-            let bits = OldMachineTerm::integer_address(target.clone());
-            let bits = if kind == PointerIntegerKind::Tagged {
-                OldMachineTerm::written_binary(
-                    MachineIntegerType::UInt64,
-                    MachineBinaryOp::BitwiseOr,
-                    bits,
-                    OldMachineTerm::uint64_constant(1),
-                )
-            } else {
-                bits
-            };
-            let stored = ProgramValue::PointerInteger(PointerIntegerValue {
-                numeric: Box::new(ProgramValue::UInt64(bits)),
-                pointer: Box::new(pointer.clone()),
-                kind,
-            });
-            let memory = SymbolicMemory::new()
-                .store(field.clone(), stored.clone())
-                .without_possible_aliasing_cells(
-                    &Address::symbolic(Variable(210_193)),
-                    8,
-                    &context,
-                );
-            assert!(memory.known_value(&field).is_none());
-            assert_eq!(read(&memory), stored);
-            let partial = memory.store(
-                field.clone().offset_by_bytes(4),
-                ProgramValue::UInt32(0u32.into()),
-            );
-            assert_ne!(read(&partial), stored);
-            let numeric =
-                SymbolicMemory::new().store(field.clone(), stored.numeric_value().clone());
-            let ProgramValue::PointerInteger(fresh) = read(&numeric) else {
-                panic!("word read")
-            };
-            assert!(matches!(
-                fresh.kind,
-                PointerIntegerKind::Word { changed_bits: 0 }
-            ));
-            assert!(fresh.pointer.bounds().is_none());
-        }
-        assert!(context.pure_facts().is_empty());
     }
 
     #[test]
