@@ -451,7 +451,7 @@ const NIGHTLY: &[&str] = &[
     "a_reassigned_alias_of_another_pointer_does_not_read_the_first.md", // 0.9s
     "a_recursive_byte_function_evaluates_automatically.md",  // 0.8s
     "a_recursive_decreases_sum_is_an_integer.md",            // 0.8s
-    "a_refusal_names_a_fact_its_renderer_cannot_spell.md",   // 1.7s
+    "a_refusal_names_the_post_call_cell_fact.md",            // 1.7s
     "a_restored_cell_does_not_rejoin_an_older_state.md",     // 1.7s
     "a_retained_child_read_frames_across_a_call_through_a_loop_alias.md", // 1.1s
     "a_retained_child_read_unfolded_at_its_older_alias_needs_no_listed_alias.md", // 1.1s
