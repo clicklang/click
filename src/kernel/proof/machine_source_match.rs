@@ -164,6 +164,11 @@ impl<'a> MachineSourceMatcher<'a> {
                     destination,
                     operand,
                 } => Shape::Cast(*encoding, *source, *destination, self.nodes[&operand.id()]),
+                node @ KernelTermNode::WrittenMachine(_)
+                    if let Some((name, slots)) = node.written_word_slots() =>
+                {
+                    Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
+                }
                 _ if let Some((destination, value)) =
                     MachineOperandView::Shared(term).boolean_conversion() =>
                 {
@@ -178,11 +183,6 @@ impl<'a> MachineSourceMatcher<'a> {
                     name.clone(),
                     arguments.iter().map(|arg| self.nodes[&arg.id()]).collect(),
                 ),
-                node @ KernelTermNode::WrittenMachine(_)
-                    if let Some((name, slots)) = node.written_word_slots() =>
-                {
-                    Shape::WrittenWordCall(ScalarStorageKey::for_written_call(name, slots))
-                }
                 KernelTermNode::IntegerAddress { .. } => {
                     Shape::Native(term.machine_conversion_leaf()?.clone())
                 }
