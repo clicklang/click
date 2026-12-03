@@ -2,8 +2,7 @@
 
 `deduce()` plans from the goal's own terms. The bound on
 `x` below is in the context, but the empty list never reads it, so the step
-fails. The failure says that no premises were listed and points at `using`,
-rather than calling an empty list "the listed premises". Writing
+fails. The diagnostic asks for the facts the goal depends on as arguments. Writing
 `deduce(0 <= x, x <= 10)` proves the same goal.
 
 ```click

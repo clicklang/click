@@ -65,7 +65,7 @@ try_direct_structural_closure_with_quantified
 try_execute_to_exit
 try_execute_until
 try_generated_linear_script
-try_restricted_solve_closure
+try_deduce
 try_index_disequality_closure
 try_selected_arithmetic
 try_selected_arithmetic_without_identities

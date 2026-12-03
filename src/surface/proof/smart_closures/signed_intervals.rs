@@ -830,7 +830,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     operator,
                     right,
                 })?;
-                let Some(closed) = scope.driver().try_restricted_solve_closure(premises) else {
+                let Some(closed) = scope.driver().try_deduce(premises) else {
                     return Ok(None);
                 };
                 proof = closed.join()?;

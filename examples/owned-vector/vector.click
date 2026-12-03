@@ -608,6 +608,8 @@ int32 allocated_vector_push(struct vector* owner, int32 value) {
         }
         if program::grown == 0 {
             step();
+            unfold(allocated_vector(owner));
+            fold(allocated_vector(owner));
             step();
             have not old(owner->len) < old(owner->cap) by {
                 rewrite(at(function.entry, owner->len), at(function.entry, owner->cap));
@@ -1163,7 +1165,8 @@ int32 vector_pipeline(
     step();
     step();
     step();
-    observe(nonempty_vector(owner));
+    unfold(nonempty_vector(owner));
+    fold(nonempty_vector(owner));
     step();
     step();
     apply(int32_equality_transitive(observed, owner->data[0], replacement));

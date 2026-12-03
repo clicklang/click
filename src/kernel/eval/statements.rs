@@ -1373,7 +1373,7 @@ fn write_program_lvalue_paths_for_initialization(
                     Pointer::from_point_read(version, value_type, &written_pointer)
                 } else {
                     Pointer::new(
-                        Address::canonical_read(point.shared_memory(), &point, &written_pointer),
+                        Address::loaded_value_at(&point, &written_pointer),
                         value_type,
                     )
                 };
@@ -3289,7 +3289,6 @@ fn execute_program_heap_free_paths(
             .pointee_type()
             .map(ProgramType::byte_width)
             .unwrap_or(ProgramType::Int32.byte_width());
-        let before_free = state.memory().clone();
         let mut working_memory = state.memory().clone();
         let bytes = if let Some(bytes) = working_memory.live_heap_block_size(pointer.address()) {
             bytes.clone()
@@ -3473,17 +3472,15 @@ fn execute_program_heap_free_paths(
             let before = if let Some(version) = point.indexed_typed_version(&address, value_type) {
                 Pointer::from_point_read(version, value_type, &address)
             } else {
-                // `before_free` is the state's memory: the read is made at
-                // its point.
                 let ProgramValue::Pointer(read) =
-                    before_free.symbolic_pointer_version_load(&point, &address, value_type)
+                    point.symbolic_pointer_version_load(&address, value_type)
                 else {
                     unreachable!("a pointer version read has pointer type");
                 };
                 read
             };
             let ProgramValue::Pointer(after) =
-                memory.symbolic_pointer_version_load(&after_point, &address, value_type)
+                after_point.symbolic_pointer_version_load(&address, value_type)
             else {
                 unreachable!("a pointer version read has pointer type");
             };

@@ -1,4 +1,4 @@
-# `normalize using` refuses a wrapping index sum for an address
+# `deduce` refuses a wrapping index sum for an address
 
 A native `uint64` sum wraps. The premise
 `to_integer(total) == to_integer(prefix + suffix)` is the native comparison

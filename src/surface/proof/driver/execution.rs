@@ -1396,7 +1396,7 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
         }
         ProofTactic::Solve => Some(PostExecutionTactic::Solve),
         ProofTactic::ImplicitSolve => Some(PostExecutionTactic::ImplicitSolve),
-        ProofTactic::SolveUsing(solve) => Some(PostExecutionTactic::SolveUsing(solve.clone())),
+        ProofTactic::Deduce(deduce) => Some(PostExecutionTactic::Deduce(deduce.clone())),
         _ => None,
     }
 }

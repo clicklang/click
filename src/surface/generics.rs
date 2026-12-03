@@ -1362,8 +1362,8 @@ fn instantiate_proof_tactic(
             quantified: proposition(quantified)?,
             arguments: arguments.iter().map(expression).collect::<Result<_, _>>()?,
         },
-        ProofTactic::SolveUsing(using) => ProofTactic::SolveUsing(ProofSolveUsing {
-            premises: using
+        ProofTactic::Deduce(deduce) => ProofTactic::Deduce(ProofDeduce {
+            premises: deduce
                 .premises
                 .iter()
                 .map(proposition)

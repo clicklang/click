@@ -156,7 +156,6 @@ mod tests {
             let cast = Pointer::from_read_at(
                 Address::from_integer_address(bits),
                 pointee,
-                point.shared_memory(),
                 &point,
                 &selected,
             );

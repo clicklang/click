@@ -1751,7 +1751,7 @@ fn sibling_materialization_cells_must_not_launder_a_havoc() {
     let sibling = arc_pointer(4);
     let materialized = pristine.clone().store(
         sibling.clone(),
-        pristine.symbolic_int32_load(&crate::kernel::ProgramPoint::of_memory(&pristine), &sibling),
+        crate::kernel::ProgramPoint::of_memory(&pristine).symbolic_int32_load(&sibling),
     );
     let havocked = materialized.clone().with_call_memory_havoc(
         Variable(9000),
@@ -1788,7 +1788,7 @@ fn a_load_projection_jump_does_not_restore_a_havocked_cell() {
     );
     let materialized = source.clone().store(
         sibling.clone(),
-        source.symbolic_int32_load(&crate::kernel::ProgramPoint::of_memory(&source), &sibling),
+        crate::kernel::ProgramPoint::of_memory(&source).symbolic_int32_load(&sibling),
     );
     let separation = Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(memory_range(loaded.clone(), 0, 1))),
@@ -2681,53 +2681,6 @@ fn seeded_pointer_read_evidence_refuses_partial_changed_and_unknown_footprints()
 }
 
 #[test]
-fn direct_pointer_reads_retain_their_projection_definitions() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let address = Address::symbolic(Variable(98_340));
-    let alias = Address::symbolic(Variable(98_341));
-    let source =
-        intern_memory(SymbolicMemory::new().with_block_without_derivation("local:projection", 4));
-    let projected = crate::kernel::memory_history::canonical_value_load_memory(
-        &source,
-        &address,
-        crate::kernel::C_POINTER_BYTE_WIDTH,
-    );
-    assert_ne!(projected, source);
-    let named = Address::loaded_value(&projected, &address);
-    let observed = Address::loaded_value(&source, &alias);
-    let context = PureFactContext::new();
-    assert!(!context.pointers_known_equal(&named, &observed));
-    let context = context.assume_condition_field(
-        StoredConditionTerm::address_equal(&address.clone(), &alias),
-        true,
-    );
-    assert!(
-        context.pointers_known_equal(&named, &observed),
-        "direct read names must use their producer-recorded projection edge"
-    );
-    assert!(context.equality_graph.knows_condition(
-        &StoredConditionTerm::reduced_pointer_equal(
-            &Pointer::new(named.clone(), ProgramType::Int32Pointer),
-            &Pointer::new(observed.clone(), ProgramType::Int32Pointer)
-        ),
-        true
-    ));
-    let shifted = context.clone();
-    assert!(shifted.pointers_known_equal(&named.offset_by_bytes(8), &observed.offset_by_bytes(8)));
-    assert!(!shifted.pointers_known_equal(&named.offset_by_bytes(8), &observed));
-    let changed = intern_memory(
-        source
-            .memory()
-            .clone()
-            .store(address.clone(), ProgramValue::pointer(Address::null())),
-    );
-    assert!(
-        !context.pointers_known_equal(&named, &Address::loaded_value(&changed, &address)),
-        "projection metadata does not cross an actual store"
-    );
-}
-
-#[test]
 fn pointer_read_producer_closes_seeded_state_equality_in_the_shared_graph() {
     let a = Address::symbolic(Variable(98_330));
     let b = Address::symbolic(Variable(98_331));
@@ -2764,17 +2717,17 @@ fn pointer_read_producer_closes_seeded_state_equality_in_the_shared_graph() {
 #[test]
 fn pointer_read_producer_admits_one_separate_store_into_the_shared_graph() {
     let address = Address::symbolic(Variable(98_350));
-    let old = intern_memory(SymbolicMemory::new());
-    let current = intern_memory(
+    let old = ExecutionState::new().begin_function_entry_memory();
+    let current = old.clone().with_memory(
         old.memory()
             .clone()
             .store(address.offset_by_bytes(16), int32(1)),
     );
     let context = PureFactContext::new();
-    let left = Address::loaded_value(&old, &address);
-    let right = Address::loaded_value(&current, &address);
-    context.register_pointer_read(&left, &old, &address);
-    context.register_pointer_read(&right, &current, &address);
+    let left = Address::loaded_value_at(&old.program_point(), &address);
+    let right = Address::loaded_value_at(&current.program_point(), &address);
+    context.register_pointer_read_at(&left, &old.program_point(), &address);
+    context.register_pointer_read_at(&right, &current.program_point(), &address);
     assert!(
         context.pointers_known_equal(&left, &right),
         "a checked immediate store must feed the ordinary graph equality query"
@@ -2798,41 +2751,43 @@ fn pointer_read_producer_admits_one_separate_store_into_the_shared_graph() {
 fn pointer_read_single_store_refuses_changed_partial_and_unknown_accesses() {
     let address = Address::symbolic(Variable(98_360));
     let unknown = Address::symbolic(Variable(98_361));
-    let old = intern_memory(SymbolicMemory::new());
+    let old = ExecutionState::new().begin_function_entry_memory();
     for write in [
         address.clone(),
         address.offset_by_bytes(4),
         address.offset_by_bytes(7),
         unknown,
     ] {
-        let current = intern_memory(old.memory().clone().store(write, uint8(1)));
+        let current = old
+            .clone()
+            .with_memory(old.memory().clone().store(write, uint8(1)));
         let context = PureFactContext::new();
-        let left = Address::loaded_value(&old, &address);
-        let right = Address::loaded_value(&current, &address);
-        context.register_pointer_read(&left, &old, &address);
-        context.register_pointer_read(&right, &current, &address);
+        let left = Address::loaded_value_at(&old.program_point(), &address);
+        let right = Address::loaded_value_at(&current.program_point(), &address);
+        context.register_pointer_read_at(&left, &old.program_point(), &address);
+        context.register_pointer_read_at(&right, &current.program_point(), &address);
         assert!(!context.pointers_known_equal(&left, &right));
     }
     // A four-byte store inside an eight-byte read overlaps it even though
     // their starting addresses differ. Address inequality is insufficient.
-    let current = intern_memory(
+    let current = old.clone().with_memory(
         old.memory()
             .clone()
             .store(address.offset_by_bytes(4), int32(7)),
     );
     let context = PureFactContext::new();
-    let left = Address::loaded_value(&old, &address);
-    let right = Address::loaded_value(&current, &address);
-    context.register_pointer_read(&left, &old, &address);
-    context.register_pointer_read(&right, &current, &address);
+    let left = Address::loaded_value_at(&old.program_point(), &address);
+    let right = Address::loaded_value_at(&current.program_point(), &address);
+    context.register_pointer_read_at(&left, &old.program_point(), &address);
+    context.register_pointer_read_at(&right, &current.program_point(), &address);
     assert!(!context.pointers_known_equal(&left, &right));
-    let adjacent = intern_memory(
+    let adjacent = old.clone().with_memory(
         old.memory()
             .clone()
             .store(address.offset_by_bytes(8), int32(7)),
     );
-    let value = Address::loaded_value(&adjacent, &address);
-    context.register_pointer_read(&value, &adjacent, &address);
+    let value = Address::loaded_value_at(&adjacent.program_point(), &address);
+    context.register_pointer_read_at(&value, &adjacent.program_point(), &address);
     assert!(context.pointers_known_equal(&left, &value));
 }
 
@@ -2875,17 +2830,17 @@ fn pointer_read_single_store_uses_only_its_branch_address_equality() {
 fn pointer_read_single_store_preservation_propagates_late_read_aliases() {
     let address = Address::symbolic(Variable(98_380));
     let alias = Address::symbolic(Variable(98_381));
-    let old = intern_memory(SymbolicMemory::new());
-    let current = intern_memory(
+    let old = ExecutionState::new().begin_function_entry_memory();
+    let current = old.clone().with_memory(
         old.memory()
             .clone()
             .store(address.offset_by_bytes(16), int32(1)),
     );
     let context = PureFactContext::new();
-    let left = Address::loaded_value(&old, &alias);
-    let right = Address::loaded_value(&current, &address);
-    context.register_pointer_read(&left, &old, &alias);
-    context.register_pointer_read(&right, &current, &address);
+    let left = Address::loaded_value_at(&old.program_point(), &alias);
+    let right = Address::loaded_value_at(&current.program_point(), &address);
+    context.register_pointer_read_at(&left, &old.program_point(), &alias);
+    context.register_pointer_read_at(&right, &current.program_point(), &address);
     assert!(!context.pointers_known_equal(&left, &right));
     let context =
         context.assume_condition_field(StoredConditionTerm::address_equal(&address, &alias), true);
@@ -3033,24 +2988,24 @@ fn initialization_metadata_keeps_complete_pointer_identity_without_access_author
         "local:initialized-descriptor".into(),
         AddressOffset::constant(0),
     );
-    let before =
-        intern_memory(SymbolicMemory::new().with_uninitialized_block(address.base.clone(), 8));
-    let after = intern_memory(
+    let before = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_uninitialized_block(address.base.clone(), 8))
+        .begin_function_entry_memory();
+    let after = before.clone().with_memory(
         before
             .memory()
             .clone()
             .with_initialized_object(&address, 8)
             .with_block("local:unrelated-getter-temporary", 4),
     );
-    assert_ne!(before, after);
+    assert_ne!(before.memory(), after.memory());
     assert!(!before.memory().has_initialized_bytes_at(&address, 8));
     assert!(after.memory().has_initialized_bytes_at(&address, 8));
 
-    let read = |memory: &SharedMemory| {
-        Pointer::from_read(
-            Address::loaded_value(memory, &address),
+    let read = |state: &ExecutionState| {
+        Pointer::from_point_read(
+            state.program_point().pointer_read_point(&address),
             ProgramType::Int32Pointer,
-            memory,
             &address,
         )
     };
@@ -3061,7 +3016,7 @@ fn initialization_metadata_keeps_complete_pointer_identity_without_access_author
     assert!(facts.pointers_known_equal(original.address(), read(&after).address()));
     assert!(!ResourceContext::new().permits_memory_read(&address, 8, &facts));
 
-    let overwritten = intern_memory(
+    let overwritten = after.clone().with_memory(
         after
             .memory()
             .clone()
@@ -3439,10 +3394,7 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
                     true,
                     false,
                     &assumptions,
-                    Some(crate::kernel::ArrayCopyRead {
-                        naming: None,
-                        site: &site,
-                    }),
+                    Some(&site),
                 )
                 .unwrap();
             let capture = CheckedLoadEqualityCapture::start();
@@ -4309,8 +4261,9 @@ fn abstract_reads_follow_address_equalities_in_the_shared_graph() {
     );
     // The read's address may itself be a named pointer read. Its producer
     // definitions must be registered by the common expression operand walk.
-    let nested_left = Address::loaded_value(&projected, &left);
-    let nested_right = Address::loaded_value(&source, &right);
+    let site = ProgramPoint::starting_at(source.memory());
+    let nested_left = Address::loaded_value_at(&site, &left);
+    let nested_right = Address::loaded_value_at(&site, &right);
     assert!(
         context
             .equality_graph

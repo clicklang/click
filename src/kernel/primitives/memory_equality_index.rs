@@ -53,8 +53,10 @@ fn graph_for_memory_query(assumptions: &PureFactContext, pointer: &Address) -> E
         if assumptions
             .retained_pointer_read_application(&selected)
             .is_some()
-            && let Some(endpoint) =
-                crate::kernel::memory_history::checked_pointer_read_endpoint(&selected, assumptions)
+            && let Some(endpoint) = crate::kernel::memory_history::checked_pointer_read_stored_value(
+                &selected,
+                assumptions,
+            )
         {
             graph.add_checked_read_equality(&selected, &endpoint);
         }
@@ -2976,9 +2978,10 @@ impl ResourceContext {
         // The derived numeric union is confined to this selected query.
         // Coverage and ownership still check the live supplier before use.
         let graph = assumptions.equality_graph.clone();
-        if let Some(endpoint) =
-            crate::kernel::memory_history::checked_pointer_read_endpoint(range.base(), assumptions)
-        {
+        if let Some(endpoint) = crate::kernel::memory_history::checked_pointer_read_stored_value(
+            range.base(),
+            assumptions,
+        ) {
             graph.add_checked_read_equality(range.base(), &endpoint);
         }
         let index =

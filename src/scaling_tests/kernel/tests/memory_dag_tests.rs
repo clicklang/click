@@ -255,20 +255,20 @@ fn pointer_read_single_store_edges_compose_with_near_linear_work() {
     let mut previous_work = None;
     for size in [2u32, 8, 32, 128] {
         let address = Address::symbolic(Variable(98_390));
-        let mut memory = intern_memory(SymbolicMemory::new());
+        let mut state = ExecutionState::new().begin_function_entry_memory();
         let context = PureFactContext::new();
-        let original = Address::loaded_value(&memory, &address);
-        context.register_pointer_read(&original, &memory, &address);
+        let original = Address::loaded_value_at(&state.program_point(), &address);
+        context.register_pointer_read_at(&original, &state.program_point(), &address);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for i in 0..size {
-                memory = intern_memory(
-                    memory
+                state = state.clone().with_memory(
+                    state
                         .memory()
                         .clone()
                         .store(address.offset_by_bytes(16), int32(i)),
                 );
-                let value = Address::loaded_value(&memory, &address);
-                context.register_pointer_read(&value, &memory, &address);
+                let value = Address::loaded_value_at(&state.program_point(), &address);
+                context.register_pointer_read_at(&value, &state.program_point(), &address);
                 assert!(context.pointers_known_equal(&original, &value));
             }
         });
@@ -1297,79 +1297,6 @@ fn mixed_width_seeded_runs_ignore_other_address_stems() {
         }
     }
 }
-#[test]
-fn direct_pointer_projection_dependencies_scale_with_the_selected_chain() {
-    let mut samples = Vec::new();
-    for size in [8, 16, 32, 64] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let source = intern_memory(
-            SymbolicMemory::new().with_block_without_derivation("local:projection-chain", 4),
-        );
-        let mut left = Address::symbolic(Variable(98_370));
-        let mut right = Address::symbolic(Variable(98_371));
-        let context = PureFactContext::new().assume_condition_field(
-            StoredConditionTerm::address_equal(&left.clone(), &right.clone()),
-            true,
-        );
-        for _ in 0..size {
-            let projected = crate::kernel::memory_history::canonical_value_load_memory(
-                &source,
-                &left,
-                crate::kernel::C_POINTER_BYTE_WIDTH,
-            );
-            left = Address::loaded_value(&projected, &left);
-            right = Address::loaded_value(&source, &right);
-        }
-        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.pointers_known_equal(&left, &right)
-        });
-        assert!(equal);
-        samples.push(work);
-    }
-    for pair in samples.windows(2) {
-        assert!(
-            pair[1] <= pair[0] * 3 + 64,
-            "projection dependencies repeated selected work: {samples:?}"
-        );
-    }
-    let mut unrelated_samples = Vec::new();
-    for size in [0, 16, 64, 256] {
-        let _session = crate::kernel::VerificationSession::enter();
-        let source = intern_memory(
-            SymbolicMemory::new().with_block_without_derivation("local:projection-frame", 4),
-        );
-        for i in 0..size {
-            let address = Address::symbolic(Variable(99_000 + i));
-            let projected = crate::kernel::memory_history::canonical_value_load_memory(
-                &source,
-                &address,
-                crate::kernel::C_POINTER_BYTE_WIDTH,
-            );
-            Address::loaded_value(&projected, &address);
-        }
-        let address = Address::symbolic(Variable(98_380));
-        let projected = crate::kernel::memory_history::canonical_value_load_memory(
-            &source,
-            &address,
-            crate::kernel::C_POINTER_BYTE_WIDTH,
-        );
-        let left = Address::loaded_value(&projected, &address);
-        let right = Address::loaded_value(&source, &address);
-        let context = PureFactContext::new();
-        let (equal, work) = crate::instrumentation::measure_deterministic_work(|| {
-            context.pointers_known_equal(&left, &right)
-        });
-        assert!(equal);
-        unrelated_samples.push(work);
-    }
-    assert!(
-        unrelated_samples
-            .iter()
-            .all(|work| *work <= unrelated_samples[0] + 64),
-        "projection lookup visited unrelated definitions: {unrelated_samples:?}"
-    );
-}
-
 #[test]
 fn abstract_read_congruence_scales_with_selected_reads() {
     let parameter = TypeParameterName::intern("ScaledReadT");
