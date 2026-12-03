@@ -445,15 +445,19 @@ impl SharedPureApplication {
         name: &str,
         arguments: &[KernelTerm],
     ) -> Option<Arc<PureApplicationIdentity>> {
-        if arguments
-            .iter()
-            .any(|argument| !argument.is_shared_machine_operand())
-        {
-            return None;
-        }
         let keys = arguments
             .iter()
             .map(|argument| {
+                if let Some(descriptor) = argument.written_argument() {
+                    return Some(PureApplicationArgumentKey::from_descriptor(descriptor));
+                }
+                if argument.ty() == &KernelType::Integer {
+                    let key = ArgumentKey::Integer(SharedIntegerTerm::from_root(argument.clone()));
+                    return Some(PureApplicationArgumentKey::Descriptor(key));
+                }
+                if !argument.is_shared_machine_operand() {
+                    return None;
+                }
                 let KernelType::Program(ty) = argument.ty() else {
                     return None;
                 };
