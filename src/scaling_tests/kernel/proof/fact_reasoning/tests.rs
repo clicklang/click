@@ -6,6 +6,38 @@ use super::*;
 use crate::kernel::{CompareRelation, MachineIntegerType};
 
 #[test]
+fn enumerate_equality_leaf_lookup_is_independent_of_ambient_facts() {
+    let equality = |a, b| {
+        Proposition::condition_is(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::var(Variable(a)),
+                OldMachineTerm::var(Variable(b)),
+            ),
+            true,
+        )
+    };
+    let mut baseline = None;
+    for size in [4, 16, 64] {
+        let _session = VerificationSession::enter();
+        let mut facts = vec![equality(1, 0)];
+        for i in 0..size {
+            facts.push(equality(0, 10 + i));
+            facts.push(equality(100 + i, 200 + i));
+        }
+        let facts = PureFactStore::from_ordered(&facts);
+        let hit = equality(0, 1);
+        // Both operands are in the same equality class, but neither
+        // orientation of this particular pair is held.
+        let miss = equality(1, 10);
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert_eq!(missing_enumerated_obligation(&hit, &facts), None);
+            assert_eq!(missing_enumerated_obligation(&miss, &facts), Some(&miss));
+        });
+        assert_eq!(work, *baseline.get_or_insert(work));
+    }
+}
+
+#[test]
 fn quantified_single_match_does_not_check_the_whole_alpha_bucket() {
     let quantified = |name: String| {
         crate::kernel::quantifiers::test_forall(

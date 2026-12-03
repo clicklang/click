@@ -2075,9 +2075,9 @@ either order. For evidence at a saved snapshot, write
 resource descriptor evaluated at the saved snapshot, just as in `separate` or
 `contains`. Parentheses only group: `(at(mark, resource))` has the same meaning.
 The tactic applies one primitive using the recorded region endpoints and exact
-facts. For equality goals, it constructs equality of the selected read at the
-exit and entry, in that order. The goal selects the read type or named-resource
-field and must match the constructed equality.
+facts. For equality goals, it proves that the selected read or named resource
+field has the same value at entry and exit. Either endpoint may appear on
+the left of `==`.
 
 For `defined(read)`, the separated resource must be the complete typed cell.
 The tactic looks up the exact `defined(read)` fact at the footprint's entry
@@ -2162,8 +2162,7 @@ abstract C values, pointers, and 8/16/32/64-bit integers.
 Byte and 16-bit reads retain their storage widths when C promotes the
 comparison to `int32`. For a promoted comparison, both operands must
 widen from the same byte or 16-bit type. A 128-bit equality retains both
-operands' signed or unsigned Integer observations. The result is oriented
-after-to-before. Logical read producers
+operands' signed or unsigned Integer observations. Logical read producers
 retain their complete typed values under the exact version point, address, and read
 type. `preserve` looks up the selected observations and constructs their equality;
 it does not reconstruct values from cached cells or memory derivations. This
@@ -2475,11 +2474,12 @@ with constant `lo` and `hi` is one), when:
   forms (`k >= 0`, `3 > k`, `not (k >= 3)`); a `uint64` binder with no
   lower bound starts at zero. The range of each binder is the hull over the
   implications that mention it.
-- Each instance, at every point of that range in order, is discharged
-  structurally with no search: an instance that is an available fact as
-  written; a conjunction, conjunct by conjunct; an implication whose guard
-  folds to false (vacuous) or to true with its conclusion discharged; or a
-  leaf that evaluates to true without citing facts.
+- Click checks each instance in range order. It accepts an available fact as
+  written and checks conjunctions conjunct by conjunct. If an implication's
+  guard folds to false, the instance is vacuous. If it folds to true, Click
+  checks the conclusion. A leaf may evaluate to true on its own. For an
+  equality leaf such as `f(1) == 1`, either `f(1) == 1` or `1 == f(1)`
+  suffices as a held fact.
 - A range with no member (`k < 0`, `k < 0u64`) has no instance to check.
 
 **Outside it**, with what to write instead:
@@ -2494,8 +2494,8 @@ with constant `lo` and `hi` is one), when:
 - An antecedent conjunct that does not fold to a constant, such as `n > 0`
   beside the bounds: each instance must then be held whole, as written; or
   `intro` and prove the body.
-- An instance held only in another form (`0 == f(0)` for `f(0) == 0`) or
-  only derivable from facts: state it first with `have`.
+- Use `have` first for an instance that requires a derivation, such as
+  chaining `f(0) == x` and `x == 0` to prove `f(0) == 0`.
 - An instance that is a disjunction or is itself quantified, from an `or`
   between guarded bodies or a `forall` after an implication: hold each such
   instance whole with `have`, or `intro` and prove the body.
@@ -2509,7 +2509,7 @@ with work proportional to it, one unit per instance, so a table beyond the
 simple-tactic work budget (about 750,000 instances) exhausts it; expansion is
 unchanged, and profiling reports that work.
 
-**Checked examples:** [`logical_tactics.rs`](https://github.com/clicklang/click/blob/master/src/surface/tests/tactic_tests/logical_tactics.rs), [`loop_entry_guard_intro.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_entry_guard_intro.md), [`enumerate_closes_instances_by_evaluation_or_exact_facts.md`](https://github.com/clicklang/click/blob/master/mdtests/enumerate_closes_instances_by_evaluation_or_exact_facts.md), [`enumerate_refuses_an_instance_held_in_another_spelling.md`](https://github.com/clicklang/click/blob/master/mdtests/enumerate_refuses_an_instance_held_in_another_spelling.md)
+**Checked examples:** [`logical_tactics.rs`](https://github.com/clicklang/click/blob/master/src/surface/tests/tactic_tests/logical_tactics.rs), [`loop_entry_guard_intro.md`](https://github.com/clicklang/click/blob/master/mdtests/loop_entry_guard_intro.md), [`enumerate_closes_instances_by_evaluation_or_exact_facts.md`](https://github.com/clicklang/click/blob/master/mdtests/enumerate_closes_instances_by_evaluation_or_exact_facts.md), [`enumerate_refuses_an_instance_requiring_transitivity.md`](https://github.com/clicklang/click/blob/master/mdtests/enumerate_refuses_an_instance_requiring_transitivity.md)
 
 ### Universal instantiation
 
