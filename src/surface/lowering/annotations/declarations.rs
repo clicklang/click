@@ -247,6 +247,13 @@ impl Declarations<'_> {
         if self.source_bindings.is_some() && typing.declares(&name) {
             return None;
         }
+        // An exceptional postcondition's `exception` names the thrown value,
+        // which lowering binds by that spelling.
+        if name.is_named("exception")
+            && let Some(exception_type) = typing.contract_exception_type()
+        {
+            return Some(exception_type);
+        }
         let name = self.source_binding(name);
         if name == crate::kernel::CONTRACT_RESULT {
             return Some(self.result_type);

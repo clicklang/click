@@ -6272,6 +6272,9 @@ struct SpecElaborationContext {
     contract_result_in_scope: bool,
     /// A fixed return value, separate from all lexical bindings.
     contract_result: Option<RetainedProgramValue>,
+    /// The type of the exception an exceptional postcondition's
+    /// `exception` names, where the context binds it.
+    contract_exception_type: Option<ProgramType>,
     /// Preserve native address checks inside the `defined(...)` special form.
     checking_definedness: bool,
 }
@@ -6293,6 +6296,7 @@ impl Default for SpecElaborationContext {
             call_result_point: None,
             contract_result_in_scope: false,
             contract_result: None,
+            contract_exception_type: None,
             checking_definedness: false,
         }
     }
@@ -6350,6 +6354,7 @@ impl SpecElaborationContext {
                 call_result_point: None,
                 contract_result_in_scope: false,
                 contract_result: None,
+                contract_exception_type: self.contract_exception_type,
                 checking_definedness: self.checking_definedness,
             });
         }
@@ -6390,6 +6395,7 @@ impl SpecElaborationContext {
             // Historical C reads still use their own entry bindings.
             contract_result_in_scope: self.contract_result_in_scope,
             contract_result: self.contract_result.clone(),
+            contract_exception_type: self.contract_exception_type,
             checking_definedness: self.checking_definedness,
         })
     }

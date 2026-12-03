@@ -87,6 +87,11 @@ pub(super) trait TypeScope {
     fn contract_result_pointee_type(&self) -> Option<ProgramType> {
         None
     }
+    /// The type of the exception bare `exception` names here, in an
+    /// exceptional postcondition.
+    fn contract_exception_type(&self) -> Option<ProgramType> {
+        None
+    }
 }
 
 /// The lowering context answers from the values lowering bound each name to,
@@ -170,6 +175,12 @@ impl TypeScope for SpecElaborationContext {
     }
     fn contract_result_in_scope(&self) -> bool {
         self.contract_result_in_scope
+    }
+    fn contract_exception_type(&self) -> Option<ProgramType> {
+        self.values
+            .contains_key("exception")
+            .then_some(self.contract_exception_type)
+            .flatten()
     }
     fn contract_result_pointee_type(&self) -> Option<ProgramType> {
         self.contract_result
@@ -498,6 +509,15 @@ impl<'a> TypingEnvironment<'a> {
 
     /// The pointee of the contract result's value, where the outer scope
     /// binds it to a pointer.
+    /// The type of the exception bare `exception` names here, unless the
+    /// clause binds the spelling itself.
+    pub(super) fn contract_exception_type(&self) -> Option<ProgramType> {
+        if self.binders.get("exception").is_some() {
+            return None;
+        }
+        self.outer.contract_exception_type()
+    }
+
     pub(super) fn contract_result_pointee_type(&self) -> Option<ProgramType> {
         self.outer.contract_result_pointee_type()
     }
