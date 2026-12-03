@@ -16337,7 +16337,14 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     let mut facts = body.observable_facts_assuming_valid(assumptions);
     facts.extend(opening_facts.iter().cloned());
     let mut local_loadability = Vec::new();
+    let mut opened_iterated = None;
     for fact in body.facts() {
+        if unfold
+            && fact.is_own()
+            && let Resource::Iterated(clause) = fact.resource()
+        {
+            opened_iterated = Some(clause.clone());
+        }
         if let Some(coverage) = fact.allocation_bounds_fact(assumptions) {
             facts.push(coverage);
         }
@@ -16457,6 +16464,7 @@ fn rewrite_resource_instance_selecting_children_unspelled(
     // the affected identities without retaining or scanning a proof history.
     if unfold {
         let consumption = InstanceConsumption::Opened {
+            iterated: opened_iterated,
             instance: std::sync::Arc::new(instance.clone()),
             children: std::sync::Arc::new(
                 explicit_children

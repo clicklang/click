@@ -1583,7 +1583,7 @@ pub(in crate::surface) fn describe_iterated_tactic(tactic: &IteratedTactic) -> S
     let target = match tactic {
         IteratedTactic::Unfold(target) | IteratedTactic::Fold(target) => target,
     };
-    let resource = format_resource_target(&target.resource);
+    let resource = format_resource_call(&target.resource);
     let selection = match &target.point {
         Some(point) => format!("at({}, {resource})", describe_program_point_selector(point)),
         None => resource,

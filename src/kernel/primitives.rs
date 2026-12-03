@@ -12286,6 +12286,8 @@ pub(super) struct ResourceContextStorage {
 pub(crate) enum InstanceConsumption {
     Opened {
         instance: std::sync::Arc<ResourceInstance>,
+        /// The guarded ownership clause exposed by this opening, before any slots are taken.
+        iterated: Option<Arc<IteratedMemory>>,
         children: std::sync::Arc<std::collections::BTreeMap<String, InstanceId>>,
         values: std::sync::Arc<std::collections::BTreeMap<String, ProgramValue>>,
     },
