@@ -20,7 +20,7 @@ int32 f(int32* p) {
     ensures result >= 0;
 } by {
     step_until(function.exit);
-    observe(cell1(p));
+    observe((cell1(p)));
     close();
 }
 ```
