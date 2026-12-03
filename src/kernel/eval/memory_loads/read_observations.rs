@@ -44,16 +44,6 @@ pub(super) fn clear() {
     STATE.with(|state| *state.borrow_mut() = State::default());
 }
 
-/// The observation of the memory-named read of `pointer` in `memory`,
-/// found by its read key alone: no point is made, so none is claimed.
-pub(super) fn existing(memory: &SharedMemory, pointer: &Address, kind: LoadKind) -> Option<Id> {
-    existing_by_key(
-        crate::kernel::program_point::ReadKey::Memory(memory.arena_id()),
-        pointer,
-        kind,
-    )
-}
-
 pub(super) fn existing_at(point: &ProgramPoint, pointer: &Address, kind: LoadKind) -> Option<Id> {
     existing_by_key(point.read_key(), pointer, kind)
 }
@@ -316,7 +306,6 @@ pub(super) fn for_operand(
         return observation(id);
     }
     let (point, pointer, kind) = operand.written_read_parts()?;
-    let memory = point.shared_memory();
     let cached = match operand {
         MachineOperandView::Shared(term) => {
             STATE.with(|state| state.borrow().terms.get(&term.id()).copied())
@@ -331,7 +320,7 @@ pub(super) fn for_operand(
             point: point.clone(),
             pointer: pointer.clone(),
             kind,
-            bytes: load_term_access_width(memory, pointer, kind),
+            bytes: load_term_access_width(pointer, kind),
             origin: Some(point.clone()),
         });
     };

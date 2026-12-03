@@ -195,8 +195,6 @@ pub(super) fn select_comparison_identity(
     read: ScalarReadDescriptor<'_>,
 ) -> (ScalarReadComparisonIdentity, Option<u32>) {
     let original_pointer = read.address();
-    let original_kind = read.kind;
-    let origin = read.memory();
     let narrow_bytes = read.narrow_bytes();
     let bits = read.written();
     let selected = read.comparison_source(&bits);
@@ -206,12 +204,7 @@ pub(super) fn select_comparison_identity(
             .expect("selected scalar read");
     let recorded_bytes = narrow_bytes
         .or_else(|| recorded_load_access_width(original_pointer))
-        .or_else(|| recorded_load_access_width(pointer))
-        .or_else(|| {
-            existing_read_access_width(origin, original_pointer, original_kind).max(
-                existing_read_access_width(memory.shared_memory(), pointer, kind),
-            )
-        });
+        .or_else(|| recorded_load_access_width(pointer));
     let bytes = recorded_bytes.unwrap_or_else(|| kind.unrecorded_access_byte_width());
     let version = memory
         .unchanged_since(pointer, bytes)
