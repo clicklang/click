@@ -116,9 +116,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 )));
             }
         }
-        if frontier.is_at_region_boundary() && !frontier.loop_control.is_exit() {
-            return Ok(None);
-        }
         let mut proof = search_input.clone();
         let mut facts = Vec::new();
         let mut steps = 0;
