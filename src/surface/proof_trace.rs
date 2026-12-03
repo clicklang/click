@@ -358,10 +358,10 @@ pub(super) fn pointer_definition(pointer: &Address) -> Option<OldMachineTerm> {
             crate::kernel::OffsetView::Constant(0)
         )
         .then(|| {
-            // The read's memory is its point's own state. A legacy selection
-            // keeps the trace's memory-state label for it unchanged.
+            // Named by the version of the whole pointer cell at the read's
+            // point, as the pointer's own read is.
             crate::kernel::KernelMemoryRead::at(
-                read.point.clone().for_legacy_read(),
+                read.point.pointer_read_point(&read.defining_address),
                 &read.defining_address,
             )
             .written_scalar(crate::kernel::LoadKind::Int32)
