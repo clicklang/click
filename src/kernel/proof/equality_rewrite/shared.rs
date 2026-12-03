@@ -551,17 +551,27 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
             pending.extend(nodes.into_iter().map(|child| (child, false)));
             continue;
         }
-        let has_load = if matches!(
+        // The native canonicalizer leaves mixed calls and their exact
+        // argument descriptors intact, just as it does scoped matches.
+        let opaque = matches!(
             term.node(),
-            KernelTermNode::Fold(_) | KernelTermNode::Match(_)
-        ) {
+            KernelTermNode::Fold(_) | KernelTermNode::Match(_) | KernelTermNode::Call { .. }
+        ) || term.captured_machine_application().is_some()
+            || matches!(term.node(), KernelTermNode::MachineObservationInput { observation, .. }
+                if observation.captured_machine_application().is_some())
+            || matches!(
+                term.node().written_word_slot(),
+                Some(WrittenWordSlot::MixedCall(_))
+            );
+        let has_load = if opaque {
             true
         } else if matches!(term.node(), KernelTermNode::FloatConvert { .. }) {
             crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(term))
-        } else if nodes.is_empty() {
-            leaf(term).is_some_and(|value| crate::kernel::eval::term_mentions_a_memory_load(&value))
-        } else {
+        } else if !nodes.is_empty() || matches!(term.node(), KernelTermNode::MachineWordCall { .. })
+        {
             nodes.iter().any(|node| loads[&node.id()])
+        } else {
+            leaf(term).is_some_and(|value| crate::kernel::eval::term_mentions_a_memory_load(&value))
         };
         let has_load = has_load
             || if let KernelTermNode::MachineIf { arguments } = term.node() {
@@ -571,7 +581,17 @@ fn canonical(root: &KernelTerm) -> Option<(HashMap<u64, KernelTerm>, HashMap<u64
             };
         loads.insert(term.id(), has_load);
         let value = match term.node() {
-            KernelTermNode::Fold(_) | KernelTermNode::Match(_) => term.clone(),
+            _ if opaque => term.clone(),
+            KernelTermNode::MachineWordCall { name, arguments }
+                if arguments.len() != 1
+                    || crate::kernel::primitives::float_conversion::numeric_float_conversion_types(name).is_none() =>
+            {
+                KernelTerm::machine_word_call(
+                    format(term),
+                    name.clone(),
+                    arguments.iter().map(|arg| values[&arg.id()].clone()).collect(),
+                )
+            }
             KernelTermNode::MachineIf { arguments } => {
                 let guard_view = BooleanOperandView::Shared(&arguments[0]);
                 let guard = if guard_view.is_bool_value_form() {
@@ -1614,6 +1634,60 @@ mod tests {
         })
         .unwrap();
         assert_eq!(found, imported(T::Int32, &expected));
+    }
+
+    #[test]
+    fn canonical_call_indices_keep_typed_producers_and_mixed_slots() {
+        use crate::kernel::{AlgebraicBitvectorMatchArm, KernelMatch};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_011_608));
+        let point =
+            ProgramPoint::at(&crate::kernel::intern_memory(SymbolicMemory::new())).for_exact_read();
+        let read = OldMachineTerm::read_named(point, cell, LoadKind::Int32);
+        let matched = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::constant(5),
+            }],
+        };
+        let native = OldMachineTerm::PureFunctionApplication {
+            name: "pure_index".into(),
+            arguments: vec![read.clone(), matched.clone()],
+        };
+        let expected = crate::kernel::eval::canonical_term(&native);
+        let [read, matched] = [&read, &matched].map(|word| imported(T::Int32, word));
+        let word_call = KernelTerm::machine_word_call(
+            T::Int32,
+            "pure_index".into(),
+            vec![read.clone(), matched.clone()],
+        );
+        let mixed = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::Int32),
+            "mixed_index".into(),
+            vec![read, matched.clone(), KernelTerm::integer_literal(7.into())],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let arms = KernelMatch::scalar_output_count();
+        let word_index =
+            SharedMachineIntegerTerm::from_shared(T::Int32, word_call.clone()).unwrap();
+        let mixed_index = SharedMachineIntegerTerm::from_shared(T::Int32, mixed.clone()).unwrap();
+        let word = canonical_index(&word_index).unwrap();
+        let mixed_result = canonical_index(&mixed_index).unwrap();
+        assert_eq!(mixed_result.shared_operand(), Some(&mixed));
+        let word = word.shared_operand().unwrap();
+        assert!(
+            matches!(word.node(), KernelTermNode::MachineWordCall { name, arguments }
+            if name == "pure_index" && arguments[1] == matched)
+        );
+        assert!(!word_call.has_cached_machine_leaf());
+        assert!(!mixed.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arms);
+        assert_eq!(KernelTermExport::machine(word).unwrap(), expected);
     }
 
     mod scaling_tests {

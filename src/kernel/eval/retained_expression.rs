@@ -13,6 +13,7 @@ enum Binary {
     CShift(Op),
     Narrow(MachineIntegerType, Op),
     Comparison(ComparisonOperator),
+    Equality(ComparisonOperator),
     SliceFromRawParts,
 }
 
@@ -393,6 +394,12 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 left,
                 right,
             ),
+            ProgramExpression::Equal(left, right) => {
+                (Binary::Equality(ComparisonOperator::Equal), left, right)
+            }
+            ProgramExpression::NotEqual(left, right) => {
+                (Binary::Equality(ComparisonOperator::NotEqual), left, right)
+            }
             _ => {
                 return Ok(super::expression::evaluate_native_expression_paths(
                     state,
@@ -422,6 +429,24 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
             }
         }
     };
+    evaluate_binary_paths(
+        state,
+        expression,
+        operation,
+        [left, right],
+        assumptions,
+        budget,
+    )
+}
+
+fn evaluate_binary_paths(
+    state: &ExecutionState,
+    expression: &ProgramExpression,
+    operation: Binary,
+    [left, right]: [&ProgramExpression; 2],
+    assumptions: &PureFactContext,
+    budget: &mut ExecutionBudget,
+) -> ExecutionResult<Vec<ExecutionValuePath>> {
     budget.consume_expression_step()?;
     let (left_step_width, right_step_width) = if matches!(
         operation,
@@ -559,11 +584,31 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 });
                 continue;
             }
-            if let Binary::Comparison(operator) = operation {
-                let native_paths = if let Some(condition) =
+            if let Binary::Comparison(operator) | Binary::Equality(operator) = operation {
+                let equality = matches!(operation, Binary::Equality(_));
+                let condition = if equality {
+                    retained_match_equality(&left_value, &right_value)
+                } else {
                     retained_comparison(operator, &left_value, &right_value)
-                {
-                    condition_as_program_int32_paths(condition, facts, obligations, assumptions)
+                };
+                let native_paths = if let Some(condition) = condition {
+                    condition_as_program_int32_paths_valued(
+                        condition,
+                        facts,
+                        obligations,
+                        assumptions,
+                        operator == ComparisonOperator::NotEqual,
+                    )
+                } else if equality {
+                    super::operators::apply_program_equality(
+                        state,
+                        operator,
+                        left_value.clone().into_native(),
+                        right_value.into_native(),
+                        facts,
+                        obligations,
+                        assumptions,
+                    )
                 } else {
                     super::operators::apply_program_comparison(
                         state,
@@ -809,6 +854,28 @@ fn retain_pointer_arithmetic_path(
         .into(),
         value => ExecutionValue::retain_native(value),
     })
+}
+
+fn retained_match_equality(
+    left: &ExecutionValue,
+    right: &ExecutionValue,
+) -> Option<StoredConditionTerm> {
+    let (format, left) = left.written_machine()?;
+    let (right_format, right) = right.written_machine()?;
+    let operands = [left, right];
+    if format != right_format
+        || !matches!(format, MachineIntegerType::Int32 | MachineIntegerType::UInt32)
+        || !operands
+            .iter()
+            .any(|operand| matches!(operand, MachineOperandView::Shared(root) if root.has_machine_matches()))
+    {
+        return None;
+    }
+    Some(StoredConditionTerm::machine_compare_views(
+        format,
+        CompareRelation::Equal,
+        operands,
+    ))
 }
 
 fn retained_comparison(
@@ -1354,6 +1421,52 @@ mod tests {
                 };
                 assert_eq!(value.machine().unwrap().1.word32_constant(), Some(expected));
                 assert!(!path.facts.is_empty());
+            }
+            let literal = KernelTerm::machine_word(format, 7);
+            let equality = StoredConditionTerm::machine_compare_views(
+                format,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(&matched),
+                    MachineOperandView::Shared(&literal),
+                ],
+            );
+            let right = Box::new(ProgramExpression::value(ExecutionValue::Shared(literal)));
+            let known = PureFactContext::new().assume_condition_field(equality.clone(), true);
+            for (expression, expected) in [
+                (
+                    ProgramExpression::Equal(condition.clone(), right.clone()),
+                    [1, 0],
+                ),
+                (
+                    ProgramExpression::NotEqual(condition.clone(), right),
+                    [0, 1],
+                ),
+            ] {
+                let unknown = evaluate(&expression);
+                assert_eq!(unknown.len(), 2);
+                for (path, (bits, truth)) in
+                    unknown.iter().zip(expected.into_iter().zip([true, false]))
+                {
+                    let ExpressionOutcome::Value(value) = &path.outcome else {
+                        panic!("machine equality result");
+                    };
+                    assert_eq!(value.machine().unwrap().1.word32_constant(), Some(bits));
+                    let premise = Proposition::condition_is(equality.clone(), truth);
+                    assert!(path.facts.iter().any(|fact| fact.proposition() == &premise));
+                }
+                let paths = evaluate_expression_value_paths(
+                    &ExecutionState::new(),
+                    &expression,
+                    &known,
+                    &mut ExecutionBudget::new(),
+                )
+                .unwrap();
+                assert!(matches!(
+                    paths.as_slice(),
+                    [ExecutionValuePath { outcome: ExpressionOutcome::Value(value), .. }]
+                        if value.machine().unwrap().1.word32_constant() == Some(expected[0])
+                ));
             }
             let constant = |bits| Box::new(ProgramExpression::value(crate::kernel::int32(bits)));
             let connectives = [

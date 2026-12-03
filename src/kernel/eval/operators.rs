@@ -5740,7 +5740,7 @@ fn evaluate_program_equality_paths(
 }
 
 /// `==` or `!=` (`operator` is one of the two) over two C values.
-fn apply_program_equality(
+pub(super) fn apply_program_equality(
     state: &ExecutionState,
     operator: ComparisonOperator,
     left: ProgramValue,
