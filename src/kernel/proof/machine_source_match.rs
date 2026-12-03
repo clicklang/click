@@ -382,6 +382,9 @@ mod tests {
             ),
         ] {
             let root = KernelTerm::written_machine_operand(format, &candidate);
+            let operand = MachineOperandView::Shared(&root);
+            assert!(operand.boolean_conversion().is_none());
+            assert!(operand.integer_conversion().is_none());
             assert!(!root.node().written_call_has_native_output());
             assert_eq!(matcher.matches(format, &root), Some(candidate == native));
             assert!(!root.node().written_call_has_native_output());
