@@ -95,7 +95,9 @@ int32 write_then_read(int32* a, int32* b, int32 s, int32 e, int32 i) {
     have separate(memory(a[0]), memory(b[i..i+1])) by {
         apply(separation::separate_restrict(memory(a[0..2]), memory(b[s..e]), memory(a[0]), memory(b[i..i+1])));
     }
-    have contains(memory(b[i..i+1]), memory(b[i])) by { close(); }
+    have contains(memory(b[i..i+1]), memory(b[i])) by {
+        apply(separation::contains_element(b, i, i + 1, i));
+    }
     have contains(memory(a[0]), memory(a[0])) by { close(); }
     have separate(memory(a[0]), memory(b[i])) by {
         apply(separation::separate_restrict(memory(a[0]), memory(b[i..i+1]), memory(a[0]), memory(b[i])));
