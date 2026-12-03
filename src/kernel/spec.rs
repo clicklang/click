@@ -4874,6 +4874,49 @@ fn lower_spec_sequence_membership_at_state_in(
     Ok(paths)
 }
 
+fn sequence_member_algebraic(value: &ExecutionValue) -> Option<KernelTerm> {
+    match value {
+        ExecutionValue::Native(ProgramValue::Parameter(term)) => {
+            Some(KernelTermImport::for_exact_field_inputs().algebraic(term))
+        }
+        ExecutionValue::Shared(_) => value.algebraic(),
+        _ => None,
+    }
+}
+
+/// A non-null wide pointer participates as a complete value, including its
+/// count. The other pointer comparisons retain their existing address rules.
+fn sequence_member_wide_pointer_equality(
+    element: &StoredProgramValue,
+    values: &SequenceValues,
+    index: usize,
+) -> Option<Proposition> {
+    let left = element.value().shared_pointer()?;
+    let right = if let Some(value) = values.retained_value_ref(index) {
+        value.shared_pointer()?
+    } else {
+        let ProgramValue::Pointer(pointer) = values.get(index)? else {
+            return None;
+        };
+        pointer.shared()
+    };
+    if left.node().address.is_null()
+        || right.node().address.is_null()
+        || !left
+            .node()
+            .program_type
+            .pointer_types_compatible(right.node().program_type)
+        || (left.element_count_operand().is_none() && right.element_count_operand().is_none())
+    {
+        return None;
+    }
+    let equality = KernelTerm::pointer_equal_raw([left.clone(), right.clone()]);
+    Some(Proposition::condition_is(
+        StoredConditionTerm::from_root(equality)?,
+        true,
+    ))
+}
+
 fn sequence_member_comparisons<'a>(
     element: &'a StoredProgramValue,
     sequence: &'a SequenceTerm,
@@ -4891,6 +4934,28 @@ fn sequence_member_comparisons<'a>(
             && left.format() == right.format()
         {
             return program_float_comparison(left, ComparisonOperator::Equal, right);
+        }
+        if matches!(element.program_type(), ProgramType::Parameter(_)) {
+            let left = sequence_member_algebraic(element.value())?;
+            let right = if let Some(value) = values.retained_value_ref(index) {
+                sequence_member_algebraic(value)?
+            } else {
+                let ProgramValue::Parameter(term) = values.get(index)? else {
+                    return None;
+                };
+                KernelTermImport::for_exact_field_inputs().algebraic(term)
+            };
+            if left.ty() != right.ty() {
+                return None;
+            }
+            let equality = KernelTerm::algebraic_equal_raw([left, right]);
+            return Some(Proposition::condition_is(
+                StoredConditionTerm::from_root(equality)?,
+                true,
+            ));
+        }
+        if let Some(equality) = sequence_member_wide_pointer_equality(element, values, index) {
+            return Some(equality);
         }
         program_value_comparison_proposition(
             element.old_form(),
