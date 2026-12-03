@@ -6804,10 +6804,9 @@ fn retained_pure_call_observations_raise_the_written_slots() {
     let exports = KernelTermExport::machine_export_count();
     let (name, words) = MachineOperandView::Shared(&root).word_call().unwrap();
     assert_eq!(name, "f");
-    let (format, nested, children) = words.nested_call(0).unwrap();
-    assert_eq!((format, nested, children.len()), (None, "g", 2));
-    let (format, selected) = children.argument(0).unwrap();
-    assert_eq!(format, None);
+    let (nested, children) = words.retained_untyped_call(0).unwrap();
+    assert_eq!((nested, children.len()), ("g", 2));
+    let selected = children.get(0).unwrap();
     assert_eq!(selected.variable(), Some(&x));
     assert!(!root.node().written_call_has_native_output());
 
