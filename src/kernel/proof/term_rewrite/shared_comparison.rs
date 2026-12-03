@@ -2370,6 +2370,73 @@ mod call_tests {
     }
 
     #[test]
+    fn descriptor_backed_mixed_call_replay_keeps_scalar_match_cold() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let word = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(crate::kernel::KernelMatch::test_scrutinee(vec![])),
+            arms: vec![crate::kernel::AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::var(Variable(996_097)),
+            }],
+        };
+        let observation = SharedMachineIntegerTerm::intern(
+            format,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "observed_value_descriptor".into(),
+                arguments: vec![
+                    PureFunctionArgument::Value(ProgramValue::Int32(word)),
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(11).into()),
+                ],
+            },
+        );
+        let application = observation.captured_machine_application().unwrap().clone();
+        assert!(
+            application
+                .written_machine_argument(0)
+                .unwrap()
+                .root()
+                .is_some()
+        );
+        let root = KernelTerm::machine_observation_leaf(format, observation);
+        let before = (
+            KernelTermExport::machine_export_count(),
+            crate::kernel::KernelMatch::scalar_output_count(),
+        );
+        let from = OldMachineTerm::var(Variable(996_098));
+        let to = OldMachineTerm::constant(9);
+        let mut rewrite = TermRewrite::for_bits_checked(&from, &to);
+        assert_eq!(rewrite.shared_machine_operand(&root), Some(root.clone()));
+        assert_eq!(rewrite.refusal(), None);
+        assert!(!application.has_native_call_output());
+        assert_eq!(
+            (
+                KernelTermExport::machine_export_count(),
+                crate::kernel::KernelMatch::scalar_output_count()
+            ),
+            before
+        );
+
+        let variable = OldMachineTerm::var(Variable(996_097));
+        let mut rewrite = TermRewrite::for_bits_checked(&variable, &to);
+        let result = rewrite.rewrite_application(&application).unwrap();
+        assert_eq!(rewrite.refusal(), None);
+        assert_eq!(result.name(), application.name());
+        assert_eq!(result.arity(), 2);
+        assert_eq!(result.argument(1), application.argument(1));
+        let PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::AlgebraicMatch {
+            arms,
+            ..
+        })) = result.argument(0)
+        else {
+            panic!("the rewritten match keeps its written argument carrier");
+        };
+        assert_eq!(arms[0].body, to);
+    }
+
+    #[test]
     fn common_calls_rewrite_arguments_and_keep_exact_noop_roots() {
         let _session = VerificationSession::enter();
         let from = OldMachineTerm::var(Variable(995860));
