@@ -927,7 +927,8 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
                 .or_else(|| value.signed64().map(KernelMachineLiteral::Int64))
         }
         KernelTermNode::MachineObservationInput { observation, .. }
-            if observation.captured_machine_application().is_some() =>
+            if observation.captured_machine_application().is_some()
+                || observation.written_call_parts().is_some() =>
         {
             None
         }
