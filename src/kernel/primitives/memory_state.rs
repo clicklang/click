@@ -8955,6 +8955,7 @@ impl ProgramPoint {
         let point = self
             .point_for_read(pointer, kind)
             .unwrap_or_else(|| self.clone().for_exact_read());
+        crate::kernel::eval::record_read_access_width(&point, pointer, kind, kind.byte_width());
         crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind)
     }
 
