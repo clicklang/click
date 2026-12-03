@@ -507,7 +507,7 @@ them without losing every pair the DAG does not connect.
 | `memory_range_still_available` `src/kernel/reasoning/path_facts.rs` | disagrees | Whether a memory fact established at one state still describes an available region at another: the block present in both or absent in both, the same ended-local answer, and the same freed-allocation answer for its base. A staleness question decided from two states with no path between them, and about *availability* rather than about a version — the fact may be perfectly current and still describe storage that is gone. The freed-allocation half is what separates the two states for an `ExternalArgument` allocation, whose block survives the `free`. |
 | `differing_cell_pointers_possibly_aliasing` | separation | One call to `observable_by_load`. |
 
-#### And the history has a veto over all of them
+#### And the touch index has to agree
 
 Every row above reads *state*. A cell map records what is known at a point,
 and a canonical form drops what it can prove irrelevant to the load. Neither
@@ -518,52 +518,29 @@ everywhere these sites look. Absence of a differing cell is not evidence that
 no store happened, and reading it as such made `*q` provably equal to
 `old(q[0])` across a one-byte write into the same `int32`.
 
-So the loads' recorded history is asked first, and it can refuse. One
-memoized query, `recorded_load_history` in `src/kernel/memory_history.rs`,
-answers for a pair of states and a pointer:
+So a state route equates two loads only with positive evidence from the
+touch index. `touch_load_equality` in `src/kernel/memory_history.rs` asks
+`ProgramPoint::unchanged_since` at each read's own point. The two reads are
+one value when they are made of one state, when the index names one recorded
+change of the cell for both (`AtomicMemoryLoadEqualityEvidence::SameVersion`),
+or when `memory_shown_cell_value` shows both cells holding one value or one
+cell holding the other read (`ShownValue`, which checked consumers do not
+accept). A store into the cell between the two points gives the newer read
+its own version, so the pair has no evidence. Nothing crosses a recorded
+step: a cell that a fact keeps across a store or a call is carried with an
+explicit `preserve`. Stated and assumed equalities never reach this check:
+the fact graph is consulted before the load arms are.
 
-| Answer | What the history established | What the state routes may do |
-| --- | --- | --- |
-| one version | both cell walks reach one node, or one walk's store pins the other side's load | the equality is already proved; nothing else is consulted |
-| different versions | a walk is stopped by a step `affects` reports `Affected` — a store whose bytes provably overlap the read, or the allocation, retirement or free of this very cell | nothing. The cell maps are not consulted for this pair |
-| undecided | a walk ran out of history, or stopped at a step it could not classify | everything, exactly as before |
-
-The answer is read off the two cell-source walks the equality question
-already runs — `memory_dag_cell_source_with_stop` returns the node *and*
-`CellWalkStop` — so asking the refutation after asking the equality costs a
-memo lookup, not a traversal. Stated and assumed equalities never reach the
-veto: the fact graph is consulted before the load arms are, at every site
-that consults it, so a premise about the two values still outranks what the
-history says about the cell.
-
-The consumers are `loads_separated_by_recorded_history` for a pair of
-states and `load_equality_refuted_by_history` for a pair of terms, both in
+The consumers are `loads_lack_recorded_equality` for a pair of points and
+`load_equality_lacks_recorded_evidence` for a pair of terms, both in
 `src/kernel/reasoning/memory_resolution.rs`. They reach the
 `(MemoryLoad, MemoryLoad)` arm of the resolution equality, the deep
 canonical-form comparison in `proves_atomic_without_search`, the origin-state
 comparison in `checked_origin_load_equality`, and the bounded matcher behind
 `pointer_offsets_equal_after_exact_materialization`, so one store is seen the
 same way by an integer goal, a pointer-offset goal and a 64-bit goal alike.
-Where a comparison holds a naming projection rather than a derived state,
-`canonical_load_projection_source` leads back to the state the projection's
-materialized cells were loaded from, and the pair is asked again from there.
 
-Two things the veto deliberately does not cover, both recorded here because
-they are what a later repair has to start from.
-
-A walk that stops at a step it could not show separate has proved nothing,
-so the cell comparison still speaks. That is sound only while the comparison
-can see the blocking store, and it cannot when a later possibly-aliasing
-store has already dropped that store's cell from both states: `a[i] = 7;
-a[j] = 0; return a[m];` under `m != j` and nothing about `i` compares one
-differing cell, separates it, and reads `a[m]` as unchanged. Making the stop
-itself refuse is the principled repair, and it is not free: the walk's own
-`Store` ladder is narrower in practice than the differing-cell scan, so a
-blanket refusal withdraws field-derived and symbolic-index framing the corpus
-depends on. The repair is to give the two one ladder, not to widen the veto.
-
-Memory states the history does not connect at all keep the structural comparison.
-What that rests on is `memories_match_for_pointer_load`'s own state claim:
+The structural comparison that follows that evidence rests on `memories_match_for_pointer_load`'s own state claim:
 the same forgotten source, equal observable objects and heap-read metadata,
 and equal observable cells. The forgotten-source check is essential because
 a cell map is only knowledge layered over that source; identical empty maps
@@ -725,11 +702,11 @@ carry the kind too.
 The kind is checked in three kinds of place:
 
 - every route that equates two load terms compares their kinds along with
-  their addresses — the history walks (`LoadCellWalks`, keyed and memoized by
-  kind), the origin, call-event and stored-value equalities, the
-  load-address congruence (`load_address_congruence_evidence`), the
-  pointer-load signature in the equality graph, and the state comparisons
-  that transport a load between states;
+  their addresses — the touch-index evidence (`touch_load_equality`), the
+  origin, call-event and stored-value equalities, the load-address
+  congruence (`load_address_congruence_evidence`), the pointer-load
+  signature in the equality graph, and the state comparisons that transport
+  a load between states;
 - every route that answers a load term from a value — a store the walk stopped
   at, a cell a state holds (`MemoryDagCell::resolved_value`,
   `resolve_memory_load_value`, the deep canonical form, exact-load

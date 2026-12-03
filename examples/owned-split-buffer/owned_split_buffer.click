@@ -276,8 +276,22 @@ int32 owned_split_buffer_pipeline(
         rewrite(data, owner->data);
         close();
     }
+    have separate(memory(owner->data[1]), memory(data[0])) by { close(); }
+    have separate(statement(4).call(0).footprint, memory(data[0])) by {
+        deduce(separate(memory(owner->data[1]), memory(data[0])));
+    }
+    have at(statement(4).call(0).exit, data[0]) == at(statement(4).call(0).entry, data[0]) by {
+        preserve(memory(data[0]), statement(4).call(0));
+    }
     step();
     step();
+    have separate(memory(owner->split), memory(data[0])) by { close(); }
+    have separate(statement(5).call(0).footprint, memory(data[0])) by {
+        deduce(separate(memory(owner->split), memory(data[0])));
+    }
+    have at(statement(5).call(0).exit, data[0]) == at(statement(5).call(0).entry, data[0]) by {
+        preserve(memory(data[0]), statement(5).call(0));
+    }
     have separate(memory(owner->split), memory(data[1])) by { close(); }
     have separate(statement(5).call(0).footprint, memory(data[1])) by {
         deduce(separate(memory(owner->split), memory(data[1])));

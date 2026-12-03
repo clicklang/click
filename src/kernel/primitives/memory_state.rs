@@ -3302,6 +3302,7 @@ impl CallKeptRanges {
 
     /// Whether `range` is kept: listed, or a range of an argument-direct
     /// composite whose arguments spell its base.
+    #[cfg(test)]
     pub(in crate::kernel) fn contains_range(&self, range: &MemoryRange) -> bool {
         if self.identity.ranges.contains_key(range)
             || self

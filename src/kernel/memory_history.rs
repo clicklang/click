@@ -156,7 +156,6 @@ pub(in crate::kernel) fn record_transport_cell_walk(
             "hop limit reached"
         } else {
             match stop {
-                CellWalkStop::CommonState => "common state reached",
                 CellWalkStop::RetainedValue => "retained typed value before cache forgetting",
                 CellWalkStop::OldestRecorded => "oldest recorded state reached",
                 CellWalkStop::Affected => "step affects the queried bytes",
@@ -753,62 +752,23 @@ pub(crate) fn memories_canonically_equal(left: &SymbolicMemory, right: &Symbolic
     left == right || canonical_memory_deep(left) == canonical_memory_deep(right)
 }
 
-/// The exact successful result of resolving two loads through the memory
-/// DAG. This is retained decision evidence, not yet a complete certificate:
-/// each assumption-dependent hop still needs its own typed justification.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct MemoryDagLoadEqualityEvidence {
-    pub(super) left: MemoryDagCell,
-    pub(super) right: MemoryDagCell,
-    pub(super) reason: MemoryDagLoadEqualityReason,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum MemoryDagLoadEqualityReason {
-    CommonSource,
-    EqualResolvedValue(ProgramValue),
-}
-
+/// Why two reads of one cell at one address are one value, by the touch
+/// index at each read's own point. Checking repeats the index lookups; no
+/// route walks memory history.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum AtomicMemoryLoadEqualityEvidence {
-    SameCell(MemoryDagLoadEqualityEvidence),
-    /// One or both load endpoints are pointer-observable canonical
-    /// projections. The projection edge is producer-known derivation; the
-    /// ordinary DAG walk begins at its retained source.
-    SameCellViaCanonicalProjection {
-        equality: MemoryDagLoadEqualityEvidence,
-        left_projection: Option<CanonicalLoadProjectionEvidence>,
-        right_projection: Option<CanonicalLoadProjectionEvidence>,
-    },
-    LeftResolvesToRight {
-        left: MemoryDagCell,
-    },
-    RightResolvesToLeft {
-        right: MemoryDagCell,
-    },
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(crate) struct CanonicalLoadProjectionEvidence {
-    pub(super) source: SharedMemory,
-    pub(super) projected: SharedMemory,
-    pub(super) pointer: Address,
-}
-
-impl CanonicalLoadProjectionEvidence {
-    fn for_endpoint(projected: &SharedMemory, pointer: &Address) -> Option<Self> {
-        canonical_load_projection_source(projected, pointer).map(|source| Self {
-            source,
-            projected: projected.clone(),
-            pointer: pointer.clone(),
-        })
-    }
-
-    pub(super) fn checks(&self, projected: &SharedMemory, pointer: &Address) -> bool {
-        &self.projected == projected
-            && &self.pointer == pointer
-            && canonical_load_projection_recorded(&self.source, projected, pointer)
-    }
+    /// Both reads are made of one memory state.
+    SameState,
+    /// The touch index names one recorded change of the cell for both reads.
+    SameVersion(crate::kernel::program_point::ProgramPointId),
+    /// The version the index names for the left read (or, swapped, the
+    /// right) is the very state the other read is made of, which may be a
+    /// state with no path point.
+    VersionIsState { swapped: bool },
+    /// The index shows both cells holding one value, or one cell holding the
+    /// other read itself. That is a value argument, not one version, so
+    /// checked consumers do not accept it.
+    ShownValue,
 }
 
 /// A load equality consumed by one checked operation, together with the
@@ -914,18 +874,6 @@ impl OriginLoadEndpoint {
         self.point.shared_memory()
     }
 
-    #[cfg(test)]
-    fn for_term(term: &OldMachineTerm) -> Option<Self> {
-        if let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term {
-            return Some(Self {
-                point: memory.clone().into(),
-                pointer: pointer.as_ref().clone(),
-                kind: *kind,
-            });
-        }
-        Self::for_observed_term(term)
-    }
-
     fn for_observed_term(term: &OldMachineTerm) -> Option<Self> {
         let read = crate::kernel::eval::scalar_read_observation(
             crate::kernel::MachineOperandView::Old(term),
@@ -947,17 +895,6 @@ impl OriginLoadEndpoint {
             pointer: read.pointer,
             kind: read.kind,
         })
-    }
-
-    /// The access width a walk from this endpoint uses.
-    #[cfg(test)]
-    fn bytes(&self) -> u32 {
-        crate::kernel::load_term_access_width(self.memory(), &self.pointer, self.kind)
-    }
-
-    #[cfg(test)]
-    fn matches_term(&self, term: &OldMachineTerm) -> bool {
-        Self::for_term(term).as_ref() == Some(self)
     }
 
     #[cfg(test)]
@@ -1245,18 +1182,13 @@ pub(super) fn checked_call_event_load_equality_for_test(
 }
 
 impl CheckedLoadEquality {
-    fn new(
-        left: &OldMachineTerm,
-        right: &OldMachineTerm,
-        assumptions: &PureFactContext,
-    ) -> Option<Self> {
-        Self::new_with_canonical_fallback(left, right, assumptions, true)
+    fn new(left: &OldMachineTerm, right: &OldMachineTerm) -> Option<Self> {
+        Self::new_with_canonical_fallback(left, right, true)
     }
 
     fn new_with_canonical_fallback(
         left: &OldMachineTerm,
         right: &OldMachineTerm,
-        assumptions: &PureFactContext,
         allow_canonical_fallback: bool,
     ) -> Option<Self> {
         if !matches!(left, OldMachineTerm::MemoryLoad(_, _, _))
@@ -1269,11 +1201,8 @@ impl CheckedLoadEquality {
         // structural fallback, but can walk unrelated state cells.
         let previous = EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true));
         let dag_evidence = with_extended_dag_bridging(|| {
-            atomic_memory_load_equality_evidence(left, right, assumptions)
+            atomic_memory_load_equality_evidence(left, right)
                 .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
-                .or_else(|| {
-                    typed_canonical_projection_load_equality_evidence(left, right, assumptions)
-                })
         });
         let call_evidence = dag_evidence
             .is_none()
@@ -1289,11 +1218,7 @@ impl CheckedLoadEquality {
         } else if allow_canonical_fallback
             && crate::kernel::eval::canonical_term(left)
                 == crate::kernel::eval::canonical_term(right)
-            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
-                left,
-                right,
-                assumptions,
-            )
+            && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(left, right)
         {
             CheckedLoadEqualityEvidence::Canonical
         } else {
@@ -1325,13 +1250,12 @@ impl CheckedLoadEquality {
                 crate::kernel::eval::canonical_term(&self.left)
                     == crate::kernel::eval::canonical_term(&self.right)
             }
-            CheckedLoadEqualityEvidence::MemoryDag(evidence) => evidence.checks(
-                &Proposition::condition_is(
+            CheckedLoadEqualityEvidence::MemoryDag(evidence) => {
+                evidence.checks(&Proposition::condition_is(
                     StoredConditionTerm::int32_equal(self.left.clone(), self.right.clone()),
                     true,
-                ),
-                assumptions,
-            ),
+                ))
+            }
             CheckedLoadEqualityEvidence::OriginDirectState {
                 left,
                 right,
@@ -1351,13 +1275,10 @@ impl CheckedLoadEquality {
             } => {
                 left.matches_observed_term(&self.left)
                     && right.matches_observed_term(&self.right)
-                    && equality.checks(
-                        &Proposition::condition_is(
-                            StoredConditionTerm::int32_equal(left.as_term(), right.as_term()),
-                            true,
-                        ),
-                        assumptions,
-                    )
+                    && equality.checks(&Proposition::condition_is(
+                        StoredConditionTerm::int32_equal(left.as_term(), right.as_term()),
+                        true,
+                    ))
             }
             CheckedLoadEqualityEvidence::OriginAliasedState {
                 left,
@@ -1450,18 +1371,6 @@ impl CheckedLoadEquality {
     }
 
     #[cfg(test)]
-    pub(super) fn memory_dag_evidence_for_test(&self) -> Option<&AtomicMemoryLoadEqualityEvidence> {
-        match &self.evidence {
-            CheckedLoadEqualityEvidence::MemoryDag(evidence) => Some(evidence),
-            CheckedLoadEqualityEvidence::Canonical
-            | CheckedLoadEqualityEvidence::OriginDirectState { .. }
-            | CheckedLoadEqualityEvidence::OriginAliasedState { .. }
-            | CheckedLoadEqualityEvidence::OriginMemoryDag { .. }
-            | CheckedLoadEqualityEvidence::SameCheckedCallEvent(_) => None,
-        }
-    }
-
-    #[cfg(test)]
     pub(super) fn is_same_checked_call_event_for_test(&self) -> bool {
         matches!(
             self.evidence,
@@ -1486,12 +1395,8 @@ impl CheckedLoadEquality {
 
 /// Check one selected atomic load equality and retain its typed witness in
 /// the active checked consumer, when there is one.
-pub(crate) fn checked_atomic_load_equality(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> bool {
-    let Some(equality) = CheckedLoadEquality::new(left, right, assumptions) else {
+pub(crate) fn checked_atomic_load_equality(left: &OldMachineTerm, right: &OldMachineTerm) -> bool {
+    let Some(equality) = CheckedLoadEquality::new(left, right) else {
         return false;
     };
     retain_checked_load_equality(equality);
@@ -1505,10 +1410,9 @@ pub(crate) fn checked_atomic_load_equality(
 pub(crate) fn checked_recorded_atomic_load_equality(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
-    assumptions: &PureFactContext,
 ) -> bool {
     let Some(equality) =
-        CheckedLoadEquality::new_with_canonical_fallback(left, right, assumptions, false)
+        CheckedLoadEquality::new_with_canonical_fallback(left, right, false)
     else {
         return false;
     };
@@ -1612,11 +1516,10 @@ pub(crate) fn checked_origin_load_equality(
     // endpoints this comparison is about to take as equal.
     if left_endpoint.pointer == right_endpoint.pointer
         && crate::kernel::reasoning::loads_lack_recorded_equality(
-            left_endpoint.memory(),
-            right_endpoint.memory(),
+            &left_endpoint.point,
+            &right_endpoint.point,
             &left_endpoint.pointer,
             left_endpoint.kind,
-            assumptions,
         )
     {
         return false;
@@ -1649,16 +1552,8 @@ pub(crate) fn checked_origin_load_equality(
             atomic_memory_load_equality_evidence(
                 &left_endpoint.as_term(),
                 &right_endpoint.as_term(),
-                assumptions,
             )
             .filter(AtomicMemoryLoadEqualityEvidence::is_fully_typed)
-            .or_else(|| {
-                typed_canonical_projection_load_equality_evidence(
-                    &left_endpoint.as_term(),
-                    &right_endpoint.as_term(),
-                    assumptions,
-                )
-            })
         });
         EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
         evidence.map(|equality| CheckedLoadEqualityEvidence::OriginMemoryDag {
@@ -1736,7 +1631,7 @@ pub(super) fn address_offset_equality_evidence(
         ) if left_width == right_width => {
             let left = left.operand_view().read_source()?;
             let right = right.operand_view().read_source()?;
-            let values = atomic_memory_load_equality_evidence(&left, &right, assumptions)?;
+            let values = atomic_memory_load_equality_evidence(&left, &right)?;
             values
                 .is_fully_typed()
                 .then_some(AddressOffsetEqualityEvidence::Int32Scaled {
@@ -1798,49 +1693,29 @@ impl AddressOffsetEqualityEvidence {
                 ) else {
                     return false;
                 };
-                values.checks(
-                    &Proposition::condition_is(
-                        StoredConditionTerm::int32_equal(left.into_owned(), right.into_owned()),
-                        true,
-                    ),
-                    assumptions,
-                )
+                values.checks(&Proposition::condition_is(
+                    StoredConditionTerm::int32_equal(left.into_owned(), right.into_owned()),
+                    true,
+                ))
             }
         }
     }
 }
 
 impl AtomicMemoryLoadEqualityEvidence {
-    /// Whether this evidence uses only rule families whose local structural
-    /// checker is implemented. This inspects the already-built object; it
-    /// does not walk the memory DAG or consult assumptions again.
+    /// Whether checked consumers accept this evidence: one state or one
+    /// version of the cell, not a value comparison.
     pub(super) fn is_fully_typed(&self) -> bool {
-        let equality = match self {
-            Self::SameCell(equality) | Self::SameCellViaCanonicalProjection { equality, .. } => {
-                equality
-            }
-            Self::LeftResolvesToRight { .. } | Self::RightResolvesToLeft { .. } => return false,
-        };
-        matches!(
-            equality,
-            MemoryDagLoadEqualityEvidence {
-                left,
-                right,
-                reason: MemoryDagLoadEqualityReason::CommonSource,
-            } if left.has_only_typed_hops() && right.has_only_typed_hops()
-        )
+        !matches!(self, Self::ShownValue)
     }
 
-    /// Check the currently completed typed subset of retained DAG equality
-    /// evidence. Unsupported terminal-value and assumption-dependent edge
-    /// proofs return false instead of invoking a solver.
-    pub(super) fn checks(&self, proposition: &Proposition, assumptions: &PureFactContext) -> bool {
+    /// Repeat the touch-index lookups the evidence was built from.
+    pub(super) fn checks(&self, proposition: &Proposition) -> bool {
         // Both equality widths, because what this evidence proves is
-        // width-independent: that the two states hold one version of the
-        // cell at one address. How many bytes the C access reads is the
-        // walk's own input, taken from the load registry on both the
-        // construction and the checking side, not something the goal's
-        // carrier decides.
+        // width-independent: that the two reads see one version of the cell
+        // at one address. How many bytes each read takes comes from the load
+        // registry on both the construction and the checking side, not from
+        // the goal's carrier.
         let Proposition::ConditionIs(condition, true) = proposition else {
             return false;
         };
@@ -1852,128 +1727,60 @@ impl AtomicMemoryLoadEqualityEvidence {
         else {
             return false;
         };
-        let (equality, left_projection, right_projection) = match self {
-            Self::SameCell(equality) => (equality, None, None),
-            Self::SameCellViaCanonicalProjection {
-                equality,
-                left_projection,
-                right_projection,
-            } => (
-                equality,
-                left_projection.as_ref(),
-                right_projection.as_ref(),
-            ),
-            Self::LeftResolvesToRight { .. } | Self::RightResolvesToLeft { .. } => return false,
-        };
-        let MemoryDagLoadEqualityEvidence {
-            left: left_evidence,
-            right: right_evidence,
-            reason,
-        } = equality;
         let [left, right] =
             operands.map(crate::kernel::MachineOperandView::written_predicate_operand);
         let (
-            OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-            OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
+            OldMachineTerm::MemoryLoad(left_point, left_pointer, left_kind),
+            OldMachineTerm::MemoryLoad(right_point, right_pointer, right_kind),
         ) = (left.as_ref(), right.as_ref())
         else {
             return false;
         };
-        let left_start = match left_projection {
-            Some(projection) if projection.checks(left_memory.shared_memory(), left_pointer) => {
-                &projection.source
-            }
-            Some(_) => return false,
-            None => left_memory.shared_memory(),
-        };
-        let right_start = match right_projection {
-            Some(projection) if projection.checks(right_memory.shared_memory(), right_pointer) => {
-                &projection.source
-            }
-            Some(_) => return false,
-            None => right_memory.shared_memory(),
-        };
         left_pointer.address() == right_pointer.address()
             && left_kind == right_kind
-            && match reason {
-                MemoryDagLoadEqualityReason::CommonSource => {
-                    left_evidence.node() == right_evidence.node()
+            && match self {
+                Self::SameState => left_point.shared_memory() == right_point.shared_memory(),
+                Self::SameVersion(id) => {
+                    read_cell_version(left_point, left_pointer, *left_kind) == Some(*id)
+                        && read_cell_version(right_point, right_pointer, *right_kind) == Some(*id)
                 }
-                MemoryDagLoadEqualityReason::EqualResolvedValue(_) => false,
+                Self::VersionIsState { swapped: false } => {
+                    version_is_state(left_point, right_point, left_pointer, *left_kind)
+                }
+                Self::VersionIsState { swapped: true } => {
+                    version_is_state(right_point, left_point, right_pointer, *right_kind)
+                }
+                Self::ShownValue => false,
             }
-            && left_evidence.checks_walk_from(
-                left_start,
-                left_pointer,
-                crate::kernel::load_term_access_width(left_start, left_pointer, *left_kind),
-                assumptions,
-            )
-            && right_evidence.checks_walk_from(
-                right_start,
-                right_pointer,
-                crate::kernel::load_term_access_width(right_start, right_pointer, *right_kind),
-                assumptions,
-            )
     }
 }
 
-/// Connect pointer-observable canonical projections back to one exact source
-/// before asking the ordinary memory DAG for a common cell. There are only
-/// three additional combinations, so evidence construction stays bounded;
-/// checking the selected result performs exact registry lookups and the two
-/// retained DAG walks only.
-fn typed_canonical_projection_load_equality_evidence(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
-    assumptions: &PureFactContext,
-) -> Option<AtomicMemoryLoadEqualityEvidence> {
-    let (
-        OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-        OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
-    ) = (left, right)
-    else {
-        return None;
-    };
-    if left_pointer.address() != right_pointer.address() || left_kind != right_kind {
-        return None;
-    }
-    let left_projection =
-        CanonicalLoadProjectionEvidence::for_endpoint(left_memory.shared_memory(), left_pointer);
-    let right_projection =
-        CanonicalLoadProjectionEvidence::for_endpoint(right_memory.shared_memory(), right_pointer);
-    let candidates = [
-        (left_projection.as_ref(), None),
-        (None, right_projection.as_ref()),
-        (left_projection.as_ref(), right_projection.as_ref()),
-    ];
-    for (left_selected, right_selected) in candidates {
-        if left_selected.is_none() && right_selected.is_none() {
-            continue;
-        }
-        let left_start = left_selected
-            .map(|projection| &projection.source)
-            .unwrap_or(left_memory.shared_memory());
-        let right_start = right_selected
-            .map(|projection| &projection.source)
-            .unwrap_or(right_memory.shared_memory());
-        let Some(equality) = memory_load_equality_evidence_at(
-            left_start,
-            right_start,
-            left_pointer,
-            *left_kind,
-            assumptions,
-        ) else {
-            continue;
-        };
-        let evidence = AtomicMemoryLoadEqualityEvidence::SameCellViaCanonicalProjection {
-            equality,
-            left_projection: left_selected.cloned(),
-            right_projection: right_selected.cloned(),
-        };
-        if evidence.is_fully_typed() {
-            return Some(evidence);
-        }
-    }
-    None
+/// Whether the version the index names for a read at `point` is the state
+/// `other` reads: then nothing changed the cell between that state and the
+/// read.
+fn version_is_state(
+    point: &ProgramPoint,
+    other: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> bool {
+    crate::instrumentation::record_deterministic_work(1);
+    let bytes = crate::kernel::load_term_access_width(point.shared_memory(), pointer, kind);
+    point
+        .unchanged_since(pointer, bytes)
+        .is_some_and(|version| version.shared_memory() == other.shared_memory())
+}
+
+/// The recorded change of the cell a read of `kind` at `pointer` sees: the
+/// touch index's version at the read's own point.
+fn read_cell_version(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> Option<crate::kernel::program_point::ProgramPointId> {
+    crate::instrumentation::record_deterministic_work(1);
+    let bytes = crate::kernel::load_term_access_width(point.shared_memory(), pointer, kind);
+    point.unchanged_since(pointer, bytes)?.id()
 }
 
 // The extended DAG bridging (crossing block-declaration and cell-forgetting
@@ -2680,26 +2487,41 @@ fn complete_pointer_read_memory(memory: &SharedMemory, cell: &Address) -> Shared
 /// Whether two reads at addresses the caller proved equal see the bytes of
 /// one cell source. Reads of one state are one read. Each may also be a
 /// projection of a different state, which it agrees with at its own cell.
-/// Compare their retained sources using only immediate checked transitions;
-/// longer preservation arguments must be supplied as explicit equalities.
+/// Otherwise the touch index at each read's point must name one recorded
+/// change of the cell; a fact that keeps the cell across a step is stated
+/// with an explicit `preserve`.
 pub(in crate::kernel) fn pointer_reads_see_one_cell_source(
     left: &LoadedPointerView,
     right: &LoadedPointerView,
-    assumptions: &PureFactContext,
 ) -> bool {
     if left.defining_memory == right.defining_memory {
         return true;
     }
     let left_memory = complete_pointer_read_source(left);
     let right_memory = complete_pointer_read_source(right);
-    left_memory == right_memory
-        || typed_reads_share_memory_source(
-            &left_memory,
-            &right_memory,
-            &left.defining_address,
-            crate::kernel::C_POINTER_BYTE_WIDTH,
-            assumptions,
-        )
+    if left_memory == right_memory {
+        return true;
+    }
+    pointer_reads_one_version(left, right, &left.defining_address)
+}
+
+/// Whether the touch index names one version of the complete pointer cell
+/// for both reads: one recorded change, or one read's version is the state
+/// the other read is made of.
+fn pointer_reads_one_version(
+    left: &LoadedPointerView,
+    right: &LoadedPointerView,
+    cell: &Address,
+) -> bool {
+    let left_version = complete_pointer_cell_version(left, cell);
+    let right_version = complete_pointer_cell_version(right, cell);
+    if let (Some(left), Some(right)) = (&left_version, &right_version)
+        && same_version(left, right)
+    {
+        return true;
+    }
+    left_version.is_some_and(|version| version.shared_memory() == &right.defining_memory)
+        || right_version.is_some_and(|version| version.shared_memory() == &left.defining_memory)
 }
 
 /// Storage identity is numeric: two complete reads of the same bytes carry
@@ -2753,24 +2575,14 @@ pub(in crate::kernel) fn complete_pointer_reads_equal_across_frame(
     }
     let a_memory = complete_pointer_read_source(&a);
     let b_memory = complete_pointer_read_source(&b);
-    if typed_reads_share_memory_source(
-        &a_memory,
-        &b_memory,
-        &a.defining_address,
-        crate::kernel::C_POINTER_BYTE_WIDTH,
-        assumptions,
-    ) {
+    if a_memory == b_memory {
         return true;
     }
     // Otherwise the touch index decides: one recorded change of the pointer
     // cell is one value, and a read whose cell the index shows holding the
     // other read's own value equals it. No walk crosses steps here.
     let cell = &a.defining_address;
-    if let (Some(left), Some(right)) = (
-        complete_pointer_cell_version(&a, cell),
-        complete_pointer_cell_version(&b, cell),
-    ) && same_version(&left, &right)
-    {
+    if pointer_reads_one_version(&a, &b, cell) {
         return true;
     }
     let stores_read = |read: &LoadedPointerView, other: &LoadedPointerView| {
@@ -2834,7 +2646,7 @@ fn pointer_read_domains_equal(
     if !pointer_read_addresses_equal(&left.defining_address, &right.defining_address, assumptions) {
         return false;
     }
-    if pointer_reads_see_one_cell_source(&left, &right, assumptions) {
+    if pointer_reads_see_one_cell_source(&left, &right) {
         return true;
     }
     let cell = &left.defining_address;
@@ -3184,276 +2996,6 @@ pub(super) fn heap_allocation_proven_separate_from_pointer(
     })
 }
 
-/// Produces checked evidence that two loads are equal from the memory DAG: both sides are
-/// resolved to their source cell by [`memory_dag_cell_source_with_stop`], and the loads
-/// are equal when the two lookups land on the same node or pin down the same
-/// value.
-///
-/// This is stage 4 of `docs/internals/memory-dag.md`, and it is
-/// wired in *ahead* of the canonicalizing comparisons rather than beside
-/// them. Where those take two embedded states, deep-canonicalize both and
-/// compare the results structurally, this follows named edges and compares
-/// arena ids, so the common case — two forms of one cell separated only
-/// by stores that provably missed it — costs a short walk instead of a deep
-/// term rewrite.
-///
-/// A missing result means "the DAG did not answer". Derivations are not
-/// guaranteed to connect every pair of states, so callers may try another
-/// exact evidence source.
-pub(super) fn memory_load_equality_evidence_at(
-    left_memory: &SharedMemory,
-    right_memory: &SharedMemory,
-    pointer: &Address,
-    kind: LoadKind,
-    assumptions: &PureFactContext,
-) -> Option<MemoryDagLoadEqualityEvidence> {
-    if let Some(common) = one_state_equality_evidence(left_memory, right_memory) {
-        return Some(common);
-    }
-    let walks = LoadCellWalks::run(left_memory, right_memory, pointer, kind, assumptions)?;
-    let reason = walks.equality_reason(pointer)?;
-    Some(MemoryDagLoadEqualityEvidence {
-        left: walks.left,
-        right: walks.right,
-        reason,
-    })
-}
-
-/// The equality two identical states have without walking anything.
-fn one_state_equality_evidence(
-    left_memory: &SharedMemory,
-    right_memory: &SharedMemory,
-) -> Option<MemoryDagLoadEqualityEvidence> {
-    (left_memory == right_memory).then(|| {
-        let cell = MemoryDagCell::Unwritten {
-            node: left_memory.clone(),
-            path: Vec::new(),
-        };
-        MemoryDagLoadEqualityEvidence {
-            left: cell.clone(),
-            right: cell,
-            reason: MemoryDagLoadEqualityReason::CommonSource,
-        }
-    })
-}
-
-/// The one pair of cell-source walks every question about two loads of one
-/// cell is answered from.
-///
-/// Both halves of the answer come off the same traversal. The nodes the walks
-/// reached say whether the two states hold *one* version of the cell; the
-/// reasons they stopped say whether they hold two *different* versions. A
-/// caller that wanted only the first used to walk twice over — once here and
-/// once for the stored-value arm beside it — and the history's refutation was
-/// thrown away with the stop reason.
-struct LoadCellWalks {
-    left: MemoryDagCell,
-    right: MemoryDagCell,
-    left_stop: CellWalkStop,
-    right_stop: CellWalkStop,
-    /// The kind of the read both loads are, which is the only kind a walk's
-    /// resolved value may answer for.
-    kind: LoadKind,
-}
-
-impl LoadCellWalks {
-    fn run(
-        left_memory: &SharedMemory,
-        right_memory: &SharedMemory,
-        pointer: &Address,
-        kind: LoadKind,
-        assumptions: &PureFactContext,
-    ) -> Option<Self> {
-        let left_bytes = crate::kernel::load_term_access_width(left_memory, pointer, kind);
-        let right_bytes = crate::kernel::load_term_access_width(right_memory, pointer, kind);
-        // A shared state already fixes one version of the cell. Reuse the
-        // typed two-sided frame walk so a cold query never follows history
-        // older than both endpoints. Writes and unresolved steps retain the
-        // existing source/value and refutation routes below.
-        if left_bytes == right_bytes
-            && let Some((left, right)) = join_read_agreement(
-                left_memory,
-                right_memory,
-                pointer,
-                left_bytes,
-                &crate::kernel::resource_tracker::step_effect::Evidence {
-                    assumptions,
-                    cross_loop_havoc: true,
-                },
-            )
-        {
-            for (memory, cell) in [(left_memory, &left), (right_memory, &right)] {
-                record_transport_cell_walk(
-                    memory,
-                    pointer,
-                    left_bytes,
-                    cell,
-                    CellWalkStop::CommonState,
-                    None,
-                );
-            }
-            return Some(Self {
-                left,
-                right,
-                left_stop: CellWalkStop::CommonState,
-                right_stop: CellWalkStop::CommonState,
-                kind,
-            });
-        }
-
-        let (left, left_stop) =
-            memory_dag_cell_source_with_stop(left_memory, pointer, left_bytes, assumptions, true)?;
-        let (right, right_stop) = memory_dag_cell_source_with_stop(
-            right_memory,
-            pointer,
-            right_bytes,
-            assumptions,
-            true,
-        )?;
-        Some(Self {
-            left,
-            right,
-            left_stop,
-            right_stop,
-            kind,
-        })
-    }
-
-    /// Why the two walks make the loads equal, when they do: they stopped at
-    /// one node, or they pinned down one value.
-    fn equality_reason(&self, pointer: &Address) -> Option<MemoryDagLoadEqualityReason> {
-        if self.left.node() == self.right.node() {
-            return Some(MemoryDagLoadEqualityReason::CommonSource);
-        }
-        match (
-            self.left.resolved_value(pointer, self.kind),
-            self.right.resolved_value(pointer, self.kind),
-        ) {
-            (Some(left_value), Some(right_value)) if left_value == right_value => {
-                Some(MemoryDagLoadEqualityReason::EqualResolvedValue(left_value))
-            }
-            _ => None,
-        }
-    }
-
-    /// The equality the two walks establish between the loads themselves,
-    /// with both retained walks as its evidence.
-    fn equality(self, pointer: &Address) -> Option<MemoryDagLoadEqualityEvidence> {
-        let reason = self.equality_reason(pointer)?;
-        Some(MemoryDagLoadEqualityEvidence {
-            left: self.left,
-            right: self.right,
-            reason,
-        })
-    }
-
-    /// Whether a recorded step that provably acts on this access's bytes
-    /// stands between the two states.
-    ///
-    /// A walk stops on such a step having proved something, not having given
-    /// up: the cell one step older is a different *version* of this cell. Two
-    /// loads separated by one of those are not one value by any structural
-    /// route, whatever the states' cell maps happen to have kept. The
-    /// exhaustion and unclassified stops prove nothing and leave every other
-    /// route to speak. A common-state stop instead establishes equality.
-    fn cross_an_affecting_step(&self) -> bool {
-        self.left_stop == CellWalkStop::Affected || self.right_stop == CellWalkStop::Affected
-    }
-
-    /// [`Self::equality`], and then, where stored-value pinning is in scope,
-    /// the arm that reads one side's walk as pinning the *other side's whole
-    /// load term*.
-    ///
-    /// One side's walk may land on a `Store` whose recorded value IS the
-    /// other side verbatim — the common case for a load-caching store
-    /// (`cells[p] := load(older, p)`): the newer state's cell literally
-    /// pins the older form. That is still a pure history answer (the value
-    /// comes off a derivation edge, compared structurally), so it stays
-    /// inside the exact-facts-plus-edges determinism boundary.
-    fn equality_or_resolved_endpoint(
-        self,
-        left_memory: &SharedMemory,
-        right_memory: &SharedMemory,
-        pointer: &Address,
-        pinning: bool,
-    ) -> Option<AtomicMemoryLoadEqualityEvidence> {
-        if self.equality_reason(pointer).is_some() || !pinning {
-            return self
-                .equality(pointer)
-                .map(AtomicMemoryLoadEqualityEvidence::SameCell);
-        }
-        let kind = self.kind;
-        let pins = |cell: &MemoryDagCell, other: &SharedMemory| {
-            matches!(cell, MemoryDagCell::Stored { .. })
-                && matches!(
-                    cell.resolved_value(pointer, kind),
-                    Some(
-                        crate::kernel::integer32_c_value!(value)
-                    ) if value.is_memory_named_read_of(other, pointer, kind)
-                )
-        };
-        if pins(&self.left, right_memory) {
-            Some(AtomicMemoryLoadEqualityEvidence::LeftResolvesToRight { left: self.left })
-        } else if pins(&self.right, left_memory) {
-            Some(AtomicMemoryLoadEqualityEvidence::RightResolvesToLeft { right: self.right })
-        } else {
-            None
-        }
-    }
-}
-
-/// Compare exact sources or one checked predecessor per named endpoint.
-/// Longer preservation chains require explicit equalities; this operation
-/// must not discover intermediate states by following memory history.
-fn typed_reads_share_memory_source(
-    left: &SharedMemory,
-    right: &SharedMemory,
-    pointer: &Address,
-    bytes: u32,
-    assumptions: &PureFactContext,
-) -> bool {
-    if left == right {
-        return true;
-    }
-    let _scope = ExplicitReadScope(EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true)));
-    with_extended_dag_bridging(|| {
-        let evidence = crate::kernel::resource_tracker::step_effect::Evidence {
-            assumptions,
-            cross_loop_havoc: true,
-        };
-        let predecessor = |node: &SharedMemory| {
-            crate::instrumentation::record_deterministic_work(1);
-            let step = node.derivation()?;
-            matches!(
-                crate::kernel::resource_tracker::step_effect::affects(
-                    &step,
-                    node,
-                    crate::kernel::resource_tracker::TrackedResource::Cell {
-                        pointer,
-                        bytes: bytes.into()
-                    },
-                    &evidence,
-                ),
-                crate::kernel::resource_tracker::step_effect::StepEffect::Separate(
-                    crate::kernel::resource_tracker::step_effect::Separation::Cell(_)
-                )
-            )
-            .then(|| {
-                // Observations preserve bytes and retain their source directly.
-                // The read producer may name that earlier source, rather than
-                // the checked transition's immediate observation-only base.
-                step.base().unchanged_bytes_source()
-            })
-        };
-        let left_base = predecessor(left);
-        if left_base.as_ref() == Some(right) {
-            return true;
-        }
-        let right_base = predecessor(right);
-        right_base.as_ref() == Some(left) || left_base.is_some() && left_base == right_base
-    })
-}
-
 /// Initialization can cross only checked no-write edges for this typed range.
 /// Reaching equal stored values at different sources is insufficient: value
 /// equality grants no authority to read an initialized object.
@@ -3515,22 +3057,19 @@ pub(super) fn typed_read_has_same_memory_source(
 pub(crate) fn atomic_loads_equal_along_memory_derivations(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
-    assumptions: &PureFactContext,
 ) -> bool {
-    atomic_memory_load_equality_evidence(left, right, assumptions).is_some()
+    atomic_memory_load_equality_evidence(left, right).is_some()
 }
 
 /// Evidence-producing form of
-/// [`atomic_loads_equal_along_memory_derivations`]. Positive memo entries
-/// retain this evidence instead of caching only the boolean answer.
+/// [`atomic_loads_equal_along_memory_derivations`].
 pub(super) fn atomic_memory_load_equality_evidence(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
-    assumptions: &PureFactContext,
 ) -> Option<AtomicMemoryLoadEqualityEvidence> {
     let (
-        OldMachineTerm::MemoryLoad(left_memory, left_pointer, left_kind),
-        OldMachineTerm::MemoryLoad(right_memory, right_pointer, right_kind),
+        OldMachineTerm::MemoryLoad(left_point, left_pointer, left_kind),
+        OldMachineTerm::MemoryLoad(right_point, right_pointer, right_kind),
     ) = (left, right)
     else {
         return None;
@@ -3538,166 +3077,59 @@ pub(super) fn atomic_memory_load_equality_evidence(
     if left_pointer.address() != right_pointer.address() || left_kind != right_kind {
         return None;
     }
-    match recorded_load_history(
-        left_memory.shared_memory(),
-        right_memory.shared_memory(),
-        left_pointer,
-        *left_kind,
-        assumptions,
-    ) {
-        LoadHistory::OneVersion(evidence) => Some(evidence),
-        LoadHistory::DifferentVersions | LoadHistory::Undecided => None,
-    }
+    touch_load_equality(left_point, right_point, left_pointer, *left_kind)
 }
 
-/// What the recorded history says about two loads of one cell at one address.
-///
-/// The three answers are the three a history can give, and the middle one is
-/// the one a state comparison cannot reconstruct. A cell map records what
-/// is *known* at a state, not what *happened* to it: a store drops the
-/// cell it partly overwrites, and the naming projection discards what it
-/// leaves behind, so two states a store separates can be cell-identical.
-/// Absence of a differing cell is therefore never evidence that no store
-/// happened. The history has the store either way.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::kernel) enum LoadHistory {
-    /// The two states hold one version of the cell, with this evidence.
-    OneVersion(AtomicMemoryLoadEqualityEvidence),
-    /// A recorded step that provably acts on this access's bytes stands
-    /// between the two states, so they hold two different versions of it.
-    /// No structural route may call the two loads equal; a stated or assumed
-    /// equality fact still can, and is consulted before this ever is.
-    DifferentVersions,
-    /// The bounded history query decides neither. Explicit facts can still
-    /// establish equality; matching state representations cannot.
-    Undecided,
-}
-
-/// The one memoized question every consumer of the load history asks.
-///
-/// Both halves of the answer come from one pair of cell-source walks, so
-/// asking for the refutation after asking for the equality costs a memo
-/// lookup rather than a second traversal.
-pub(in crate::kernel) fn recorded_load_history(
-    left_memory: &SharedMemory,
-    right_memory: &SharedMemory,
+/// Whether two reads of one cell at one address are one value by the touch
+/// index: one state, one recorded change of the cell, or cells the index
+/// shows holding one value. Each read asks the index at its own point; no
+/// route crosses recorded steps, so a cell a fact keeps across a step needs
+/// an explicit `preserve` before the step's reads are one value.
+pub(in crate::kernel) fn touch_load_equality(
+    left: &ProgramPoint,
+    right: &ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
-    assumptions: &PureFactContext,
-) -> LoadHistory {
-    // The same (state, state, pointer) triple is asked thousands of
-    // times per proof. A proven equality stays true as new first-wins DAG
-    // edges are recorded: the edges only add faithful derivations of already
-    // existing states. Cache those positive answers independently of the
-    // derivation generation. The other two answers only mean "not connected
-    // yet" and "not separated yet": a new edge can extend a walk that had run
-    // out of history, so both remain generation-scoped and are retried after
-    // any new edge. Only top-level answers participate: a nested lookup may
-    // meet an in-progress cell and its weaker answer must not shadow the full
-    // one.
-    let memo_key = memory_dag_cell_lookup_depth_is_zero()
-        .then(|| super::assumptions::dag_memo_assumptions_id(assumptions))
-        .map(|assumptions_id| DagLoadEqualityMemoKey {
-            assumptions_id,
-            bridging: extended_dag_bridging_active(),
-            explicit: explicit_dag_check_active(),
-            left_memory: left_memory.arena_id(),
-            right_memory: right_memory.arena_id(),
-            pointer: pointer.clone(),
-            kind,
-        });
-    if let Some(key) = &memo_key
-        && let Some(evidence) =
-            DAG_LOAD_EQUALITY_POSITIVE_MEMO.with(|memo| memo.borrow().get(key).cloned())
-    {
-        return LoadHistory::OneVersion(evidence);
+) -> Option<AtomicMemoryLoadEqualityEvidence> {
+    if left.shared_memory() == right.shared_memory() {
+        return Some(AtomicMemoryLoadEqualityEvidence::SameState);
     }
-    let derivation_generation = memory_derivation_generation();
-    // A completed refusal concerns the unordered pair of states. Keep
-    // positive witnesses oriented, but share the negative history question
-    // when another route asks it in the opposite direction.
-    let unproven_key = memo_key.as_ref().map(|key| {
-        let mut key = key.clone();
-        if key.left_memory > key.right_memory {
-            std::mem::swap(&mut key.left_memory, &mut key.right_memory);
-        }
-        (derivation_generation, key)
-    });
-    if let Some(key) = &unproven_key
-        && let Some(answer) =
-            DAG_LOAD_EQUALITY_UNPROVEN_MEMO.with(|memo| memo.borrow().get(key).copied())
+    if let Some(id) = read_cell_version(left, pointer, kind)
+        && read_cell_version(right, pointer, kind) == Some(id)
     {
-        return if answer {
-            LoadHistory::DifferentVersions
-        } else {
-            LoadHistory::Undecided
-        };
+        return Some(AtomicMemoryLoadEqualityEvidence::SameVersion(id));
     }
-    let incomplete_before = super::assumptions::incomplete_reasoning_epoch();
-    let result =
-        recorded_load_history_uncached(left_memory, right_memory, pointer, kind, assumptions);
-    if let Some(key) = memo_key {
-        match &result {
-            LoadHistory::OneVersion(evidence) => {
-                DAG_LOAD_EQUALITY_POSITIVE_MEMO.with(|memo| {
-                    let mut memo = memo.borrow_mut();
-                    if memo.len() >= DAG_LOAD_EQUALITY_MEMO_LIMIT {
-                        memo.clear();
-                    }
-                    memo.insert(key, evidence.clone());
-                });
-            }
-            LoadHistory::DifferentVersions | LoadHistory::Undecided
-                if super::assumptions::incomplete_reasoning_epoch() == incomplete_before
-                    && !super::assumptions::reasoning_interrupted() =>
-            {
-                let separated = matches!(result, LoadHistory::DifferentVersions);
-                DAG_LOAD_EQUALITY_UNPROVEN_MEMO.with(|memo| {
-                    let mut memo = memo.borrow_mut();
-                    if memo.len() >= DAG_LOAD_EQUALITY_MEMO_LIMIT {
-                        memo.clear();
-                    }
-                    if let Some(key) = unproven_key {
-                        memo.insert(key, separated);
-                    }
-                });
-            }
-            LoadHistory::DifferentVersions | LoadHistory::Undecided => {}
+    for (point, other, swapped) in [(left, right, false), (right, left, true)] {
+        if version_is_state(point, other, pointer, kind) {
+            return Some(AtomicMemoryLoadEqualityEvidence::VersionIsState { swapped });
         }
     }
-    result
-}
-
-fn recorded_load_history_uncached(
-    left_memory: &SharedMemory,
-    right_memory: &SharedMemory,
-    pointer: &Address,
-    kind: LoadKind,
-    assumptions: &PureFactContext,
-) -> LoadHistory {
-    if let Some(common) = one_state_equality_evidence(left_memory, right_memory) {
-        return LoadHistory::OneVersion(AtomicMemoryLoadEqualityEvidence::SameCell(common));
-    }
-    let Some(walks) = LoadCellWalks::run(left_memory, right_memory, pointer, kind, assumptions)
-    else {
-        return LoadHistory::Undecided;
+    let shown = |point: &ProgramPoint| {
+        let bytes = crate::kernel::load_term_access_width(point.shared_memory(), pointer, kind);
+        crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
+            .and_then(|value| kind.read_cell(&value.native()))
     };
-    let separated = walks.cross_an_affecting_step();
-    // Outside the loadable prover the equality half keeps its pre-arc
-    // behavior — node-identity comparison only, no value pinning — because
-    // certified forms and case-split structure check against it. The
-    // refutation half is uniform: it withholds equalities rather than adding
-    // any, and a veto that fired in one scope and not another would leave the
-    // routes disagreeing about the same store.
-    let pinning = extended_dag_bridging_active();
-    let evidence = walks
-        .equality_or_resolved_endpoint(left_memory, right_memory, pointer, pinning)
-        .map(LoadHistory::OneVersion);
-    evidence.unwrap_or(if separated {
-        LoadHistory::DifferentVersions
-    } else {
-        LoadHistory::Undecided
-    })
+    let left_value = shown(left);
+    let right_value = shown(right);
+    if left_value.is_some() && left_value == right_value {
+        return Some(AtomicMemoryLoadEqualityEvidence::ShownValue);
+    }
+    // A load-caching store (`cells[p] := load(older, p)`) shows the other
+    // read itself. Outside the loadable prover only the comparisons above
+    // apply, because certified forms and case-split structure check
+    // against them.
+    if !extended_dag_bridging_active() {
+        return None;
+    }
+    let pins = |value: &Option<ProgramValue>, other: &ProgramPoint| {
+        matches!(
+            value,
+            Some(crate::kernel::integer32_c_value!(value))
+                if value.is_memory_named_read_of(other.shared_memory(), pointer, kind)
+        )
+    };
+    (pins(&left_value, right) || pins(&right_value, left))
+        .then_some(AtomicMemoryLoadEqualityEvidence::ShownValue)
 }
 
 pub(crate) fn explicit_atomic_equality_from_memory_derivations(
@@ -3724,7 +3156,7 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
             .read_source()
             .zip(right.read_source())
             .is_some_and(|(left, right)| {
-                atomic_loads_equal_along_memory_derivations(&left, &right, assumptions)
+                atomic_loads_equal_along_memory_derivations(&left, &right)
             })
         {
             return true;
@@ -3747,39 +3179,6 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
     EXPLICIT_DAG_CHECK.with(|flag| flag.set(previous));
     result
 }
-
-#[derive(Clone, Eq, Hash, PartialEq)]
-struct DagLoadEqualityMemoKey {
-    assumptions_id: u64,
-    /// The two scopes that decide which recorded edges a walk may cross, and
-    /// so which answers it can reach. They are part of the question, not
-    /// ambient state the answer is independent of: explicit certificate
-    /// validation crosses store hops justified by the certificate's own
-    /// separation ranges, and the pre-arc scope crosses no bookkeeping edge
-    /// at all. Before the history's refutation was read off these walks, the
-    /// pre-arc scope simply bypassed the memo and the explicit scope shared
-    /// the ordinary one, which let a weaker answer stand in for a stronger.
-    bridging: bool,
-    explicit: bool,
-    left_memory: (u32, u32),
-    right_memory: (u32, u32),
-    pointer: Address,
-    kind: LoadKind,
-}
-
-thread_local! {
-    static DAG_LOAD_EQUALITY_POSITIVE_MEMO: std::cell::RefCell<
-        std::collections::HashMap<DagLoadEqualityMemoKey, AtomicMemoryLoadEqualityEvidence>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
-    /// The two answers that are not an equality, keyed by derivation
-    /// generation: `true` is a store between the states, `false` is a
-    /// history that decides nothing.
-    static DAG_LOAD_EQUALITY_UNPROVEN_MEMO: std::cell::RefCell<
-        std::collections::HashMap<(u64, DagLoadEqualityMemoKey), bool>,
-    > = std::cell::RefCell::new(std::collections::HashMap::new());
-}
-
-const DAG_LOAD_EQUALITY_MEMO_LIMIT: usize = 200_000;
 
 /// The writes the memory history records on every path from one point to a
 /// later one: what a region did to memory, read from its steps.
@@ -4281,11 +3680,6 @@ pub(crate) fn atomic_canonicalization_term_visits() -> usize {
     ATOMIC_CANONICALIZATION_TERM_VISITS.with(std::cell::Cell::get)
 }
 
-pub(crate) fn clear_load_equality_memos() {
-    DAG_LOAD_EQUALITY_POSITIVE_MEMO.with(|memo| memo.borrow_mut().clear());
-    DAG_LOAD_EQUALITY_UNPROVEN_MEMO.with(|memo| memo.borrow_mut().clear());
-}
-
 pub(crate) fn clear_canonical_form_caches() {
     DEEP_MEMORY_CACHE.with(|cache| cache.borrow_mut().clear());
     ATOMIC_LOADS_CACHE.with(|cache| cache.borrow_mut().clear());
@@ -4596,7 +3990,6 @@ fn cell_integer_for_read(
 pub(crate) fn wide_loads_have_same_canonical_value(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
-    assumptions: &PureFactContext,
 ) -> bool {
     let origin = |term: &OldMachineTerm| match term {
         OldMachineTerm::RetainedVariable(variable) => {
@@ -4619,11 +4012,7 @@ pub(crate) fn wide_loads_have_same_canonical_value(
         return false;
     }
     crate::kernel::canonical_term(&left) == crate::kernel::canonical_term(&right)
-        && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(
-            &left,
-            &right,
-            assumptions,
-        )
+        && !crate::kernel::reasoning::load_equality_lacks_recorded_evidence(&left, &right)
 }
 
 /// Check a wide read against its recorded value under explicitly selected
@@ -4804,7 +4193,6 @@ fn wide_read_observations_have_value(
                             "64-hop query limit reached"
                         } else {
                             match stop {
-                                CellWalkStop::CommonState => "common state reached",
                                 CellWalkStop::RetainedValue => {
                                     "retained typed value before cache forgetting"
                                 }
@@ -6297,7 +5685,7 @@ fn transport_framed_atomic_bitvector(
                         facts,
                     )
                 } else {
-                    checked_atomic_load_equality(term, &cell.written_scalar(kind), facts)
+                    checked_atomic_load_equality(term, &cell.written_scalar(kind))
                 }
             });
         return Some(if unchanged {
@@ -7097,16 +6485,8 @@ mod opaque_pointer_frame_tests {
             field.offset_by_bytes(8),
             ProgramValue::UInt64(OldMachineTerm::uint64_constant(1)),
         ));
-        let right = intern_memory(base.memory().clone().store(
-            field.offset_by_bytes(16),
-            ProgramValue::UInt64(OldMachineTerm::uint64_constant(2)),
-        ));
         let a = Address::loaded_value(&left, &field);
-        let b = Address::loaded_value(&right, &field);
         let context = PureFactContext::new();
-        assert!(pointer_read_provenance_equal(&a, &b, &context));
-        assert!(pointer_read_bounds_equal(&a, &b, &context));
-        assert!(complete_pointer_reads_equal_across_frame(&a, &b, &context));
         let changed = intern_memory(
             base.memory()
                 .clone()
@@ -7149,7 +6529,6 @@ mod opaque_pointer_frame_tests {
             assert_eq!(definition.displacement, AddressOffset::constant(0));
         }
         let context = PureFactContext::new();
-        assert!(complete_pointer_reads_equal_across_frame(&a, &b, &context));
         assert!(!complete_pointer_reads_equal_across_frame(
             &a,
             &b.offset_by_bytes(8),
@@ -7204,16 +6583,6 @@ mod opaque_pointer_frame_tests {
             &read(&before),
             &read(&after),
             &empty
-        ));
-        assert!(pointer_read_provenance_equal(
-            &read(&before),
-            &read(&after),
-            &context
-        ));
-        assert!(pointer_read_bounds_equal(
-            &read(&before),
-            &read(&after),
-            &context
         ));
         let too_short = empty.assume_proposition(separation(1));
         assert!(!pointer_read_provenance_equal(
@@ -7327,29 +6696,19 @@ mod opaque_pointer_frame_tests {
     }
 
     #[test]
-    fn aliased_store_frame_retains_and_rechecks_exact_alias_and_separation() {
+    fn aliased_store_frame_selects_an_exact_alias_and_separation() {
         let (field, write, _, alias, separation) = setup();
         let assumptions = PureFactContext::new()
             .assume_proposition(alias.clone())
             .assume_proposition(separation.clone());
-        let step = MemoryDerivation::Store {
-            base: intern_memory(SymbolicMemory::default()),
-            pointer: write.clone(),
-            value: ProgramValue::Int32(OldMachineTerm::constant(7)).into(),
-        };
-        let proof = typed_store_separated_ranges_evidence(&write, 4, &field, 8, &assumptions)
-            .expect("one exact alias must select the stated range separation");
-        assert!(proof.checks(&step, &field, 8, &assumptions));
+        assert!(
+            typed_store_separated_ranges_evidence(&write, 4, &field, 8, &assumptions).is_some(),
+            "one exact alias must select the stated range separation"
+        );
         for remaining in [alias, separation] {
             let missing = PureFactContext::new().assume_proposition(remaining);
-            assert!(!proof.checks(&step, &field, 8, &missing));
+            assert!(typed_store_separated_ranges_evidence(&write, 4, &field, 8, &missing).is_none());
         }
-        let wrong_step = MemoryDerivation::Store {
-            base: intern_memory(SymbolicMemory::default()),
-            pointer: field.clone(),
-            value: ProgramValue::Int32(OldMachineTerm::constant(7)).into(),
-        };
-        assert!(!proof.checks(&wrong_step, &field, 8, &assumptions));
     }
 
     #[test]
@@ -7439,28 +6798,6 @@ mod opaque_pointer_frame_tests {
         let assumptions = PureFactContext::new()
             .assume_proposition(source.clone())
             .assume_proposition(separation.clone());
-        let after = before
-            .memory()
-            .clone()
-            .store(pointer, ProgramValue::Int32(OldMachineTerm::constant(7)));
-        let theorem = prove_program_condition_fact_transport(
-            &source,
-            &crate::kernel::ProgramPoint::of_memory(&after),
-            &assumptions,
-        )
-        .expect("unchanged pointer identity transports across an aliased store");
-        assert!(
-            program_condition_fact_transport_target_in_context(&theorem, &source, &assumptions)
-                .is_some()
-        );
-        assert!(
-            program_condition_fact_transport_target_in_context(
-                &theorem,
-                &source,
-                &PureFactContext::new().assume_proposition(source.clone())
-            )
-            .is_none()
-        );
         let changed = before
             .memory()
             .clone()
@@ -7954,32 +7291,24 @@ mod borrow_partition_tests {
     }
 
     #[test]
-    fn borrow_partition_evidence_requires_live_binding_and_rechecks_overlap() {
+    fn borrow_partition_evidence_requires_live_binding_and_no_overlap() {
         let (bare, bound, write, read) = resources();
         let proposition = Proposition::ResourceComposition(bound.clone());
         let context = PureFactContext::new().assume_proposition(proposition.clone());
-        let witness =
+        assert!(
             typed_store_separated_ranges_evidence(write.base(), 4, read.base(), 4, &context)
-                .unwrap();
-        let step = MemoryDerivation::Store {
-            base: intern_memory(SymbolicMemory::new()),
-            pointer: write.base().clone(),
-            value: ProgramValue::Int32(1u32.into()).into(),
-        };
-        assert!(witness.checks(&step, read.base(), 4, &context));
+                .is_some()
+        );
         let missing = PureFactContext::new()
             .assume_proposition(Proposition::ResourceComposition(bare.clone()));
         assert!(
             typed_store_separated_ranges_evidence(write.base(), 4, read.base(), 4, &missing)
                 .is_none()
         );
-        assert!(!witness.checks(&step, read.base(), 4, &missing));
-        assert!(!witness.checks(&step, read.base(), 8, &context));
         let overlapping = context.assume_condition_field(
             StoredConditionTerm::address_equal(&write.base().clone(), &read.base().clone()),
             true,
         );
-        assert!(!witness.checks(&step, read.base(), 4, &overlapping));
         assert!(
             typed_store_separated_ranges_evidence(write.base(), 4, read.base(), 4, &overlapping)
                 .is_none()
@@ -8039,104 +7368,6 @@ mod borrow_partition_tests {
     #[cfg(test)]
     mod scaling_tests {
         include!("../scaling_tests/kernel/memory_history/borrow_partition_tests.rs");
-    }
-}
-
-#[cfg(test)]
-mod reversed_history_queries {
-    use super::*;
-
-    fn changed_history(size: usize) -> (SharedMemory, SharedMemory, Address) {
-        let pointer = Address::new(
-            format!("reversed-history-{size}").into(),
-            AddressOffset::constant(0),
-        );
-        let before = SymbolicMemory::new()
-            .with_block(format!("reversed-history-{size}"), (size as u32 + 2) * 4)
-            .store(
-                pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::constant(0)),
-            );
-        let mut after = before.clone().store(
-            pointer.clone(),
-            ProgramValue::Int32(OldMachineTerm::constant(1)),
-        );
-        for index in 1..=size {
-            after = after.store(
-                pointer.offset_by_bytes(index as u32 * 4),
-                ProgramValue::Int32(OldMachineTerm::constant(index as u32)),
-            );
-        }
-        (intern_memory(before), intern_memory(after), pointer)
-    }
-
-    #[test]
-    fn reversed_refusal_keeps_its_context_and_read_width() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let base = Address::new(
-            "conditional-history".into(),
-            AddressOffset::scale_int32(OldMachineTerm::var(Variable(9_840_000)), 4),
-        );
-        let read_index = OldMachineTerm::var(Variable(9_840_001));
-        let write_index = OldMachineTerm::var(Variable(9_840_002));
-        let pointer = base.offset_by_elements(read_index.clone(), 4);
-        crate::kernel::eval::declare_load_access_width(&pointer, 4);
-        let write = base.offset_by_elements(write_index.clone(), 4);
-        let weak = PureFactContext::new();
-        let strong = weak.clone().assume_condition_field(
-            StoredConditionTerm::signed_less_than(read_index, write_index),
-            true,
-        );
-        let before = SymbolicMemory::new().with_block("conditional-history", 64);
-        let after = before.clone().store_with_context(
-            write,
-            ProgramValue::Int32(OldMachineTerm::constant(9)),
-            &strong,
-        );
-        let before = intern_memory(before);
-        let after = intern_memory(after);
-        let _explicit = ExplicitReadScope(EXPLICIT_DAG_CHECK.with(|flag| flag.replace(true)));
-        with_extended_dag_bridging(|| {
-            for (left, right) in [(&before, &after), (&after, &before)] {
-                let history = recorded_load_history(left, right, &pointer, LoadKind::Int32, &weak);
-                assert!(
-                    !matches!(history, LoadHistory::OneVersion(_)),
-                    "{history:?}"
-                );
-                assert_eq!(
-                    history,
-                    recorded_load_history_uncached(left, right, &pointer, LoadKind::Int32, &weak)
-                );
-            }
-            let reference =
-                recorded_load_history_uncached(&after, &before, &pointer, LoadKind::Int32, &strong);
-            assert!(
-                matches!(reference, LoadHistory::OneVersion(_)),
-                "uncached: {reference:?}"
-            );
-            let unchanged =
-                recorded_load_history(&after, &before, &pointer, LoadKind::Int32, &strong);
-            assert!(
-                matches!(unchanged, LoadHistory::OneVersion(_)),
-                "{unchanged:?}"
-            );
-            let wide = recorded_load_history(&after, &before, &pointer, LoadKind::Bits64, &strong);
-            assert!(!matches!(wide, LoadHistory::OneVersion(_)));
-            assert_eq!(
-                wide,
-                recorded_load_history_uncached(
-                    &after,
-                    &before,
-                    &pointer,
-                    LoadKind::Bits64,
-                    &strong
-                )
-            );
-        });
-    }
-
-    mod scaling_tests {
-        include!("../scaling_tests/kernel/memory_history/reversed_history_queries.rs");
     }
 }
 
@@ -8491,16 +7722,18 @@ mod retained_offset_evidence_tests {
                 LoadKind::Int32,
             )
         };
-        let (a, b) = (offset(&load(&left), 4), offset(&load(&right), 4));
+        let a = offset(&load(&left), 4);
         let exports = KernelTermExport::machine_export_count();
-        let evidence =
-            with_extended_dag_bridging(|| address_offset_equality_evidence(&a, &b, &facts))
-                .expect("same source cell");
-        assert!(evidence.checks(&a, &b, &facts));
-        assert!(!evidence.checks(&a, &offset(&load(&right), 8), &facts));
+        assert!(
+            with_extended_dag_bridging(|| address_offset_equality_evidence(
+                &a,
+                &offset(&load(&right), 8),
+                &facts
+            ))
+            .is_none()
+        );
         let changed = right.store(read.clone(), ProgramValue::Int32(7u32.into()));
         let changed = offset(&load(&changed), 4);
-        assert!(!evidence.checks(&a, &changed, &facts));
         assert!(
             with_extended_dag_bridging(|| address_offset_equality_evidence(&a, &changed, &facts))
                 .is_none()
@@ -8509,7 +7742,6 @@ mod retained_offset_evidence_tests {
             &OldMachineTerm::add(OldMachineTerm::var(Variable(1018813)), 1u32.into()),
             4,
         );
-        assert!(!evidence.checks(&a, &arithmetic, &facts));
         assert!(address_offset_equality_evidence(&a, &arithmetic, &facts).is_none());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }

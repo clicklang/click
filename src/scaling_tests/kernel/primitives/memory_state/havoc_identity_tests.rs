@@ -37,13 +37,6 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
     let target = pointer(900_000);
     crate::kernel::eval::declare_load_access_width(&target, 4);
     let before = SymbolicMemory::new();
-    let load = |memory: &SymbolicMemory| {
-        OldMachineTerm::read_named(
-            ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
-            Box::new(target.clone()),
-            crate::kernel::LoadKind::Int32,
-        )
-    };
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();
     for count in [4u64, 16, 64, 256] {
@@ -58,7 +51,7 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
                 ),
             ));
         }
-        let ((after, recorded, evidence), work) =
+        let (recorded, work) =
             crate::instrumentation::measure_deterministic_work(|| {
                 let kept = CallKeptOwnership::new(
                     residual.clone(),
@@ -74,24 +67,8 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
                 let recorded = CallKeptRanges::recorded_on(&after).unwrap();
                 assert!(recorded.holds_access(&target, 4, &assumptions));
                 assert!(!recorded.holds_access(&pointer(999_999), 4, &assumptions));
-                let evidence = crate::kernel::memory_history::with_extended_dag_bridging(|| {
-                    crate::kernel::memory_history::atomic_memory_load_equality_evidence(
-                        &load(&after),
-                        &load(&before),
-                        &assumptions,
-                    )
-                })
-                .expect("the recorded view keeps the uncached read unchanged");
-                (after, recorded, evidence)
+                recorded
             });
-        assert!(evidence.is_fully_typed());
-        assert!(evidence.checks(
-            &Proposition::condition_is(
-                StoredConditionTerm::int32_equal(load(&after), load(&before)),
-                true
-            ),
-            &assumptions,
-        ));
         assert!(
             recorded.contains_range(&MemoryRange::new_with_element_width(
                 target.clone(),

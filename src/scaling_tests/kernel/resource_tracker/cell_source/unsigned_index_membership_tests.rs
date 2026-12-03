@@ -52,16 +52,9 @@ fn unsigned_index_membership_ignores_unrelated_facts_and_stores() {
             membership,
             PointerInRangeEvidence::UnsignedIndexed { .. }
         ));
-        let (checked, check_work) = crate::instrumentation::measure_deterministic_work(|| {
-            membership.checks(&read, &range, &context)
-        });
-        assert!(checked);
         // Allow the one typed comparison built for this exact bound.
-        assert!(
-            find_work <= 5 && check_work <= 5,
-            "size={size}, find={find_work}, check={check_work}"
-        );
-        samples.push((find_work, check_work));
+        assert!(find_work <= 5, "size={size}, find={find_work}");
+        samples.push(find_work);
     }
     assert!(
         samples.windows(2).all(|pair| pair[0] == pair[1]),

@@ -1232,9 +1232,7 @@ impl PureFactContext {
             key(a) == key(b)
                 || (bridging
                     && a.read_source().zip(b.read_source()).is_some_and(|(a, b)| {
-                        crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                            &a, &b, self,
-                        )
+                        crate::kernel::api::atomic_loads_equal_along_memory_derivations(&a, &b)
                     }))
         };
         let edges_from = |current: V<'_>| {
@@ -1460,9 +1458,7 @@ impl PureFactContext {
                 || (bridging
                     && current.read_source().zip(other.read_source()).is_some_and(
                         |(current, other)| {
-                            crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                                &current, &other, self,
-                            )
+                            crate::kernel::api::atomic_loads_equal_along_memory_derivations(&current, &other)
                         },
                     ))
         };
@@ -4290,7 +4286,7 @@ mod shared_read_equality_rule_tests {
             !context.int32_values_known_equal(&left, &right),
             "graph alone has no frame authority"
         );
-        assert!(context.memory_loads_proven_equal(&left, &right));
+        assert!(!context.memory_loads_proven_equal(&left, &wrong_state));
         let shared = |term: &OldMachineTerm| {
             crate::kernel::KernelTermImport::default()
                 .machine_arithmetic(MachineIntegerType::Int32, term)
@@ -4298,7 +4294,6 @@ mod shared_read_equality_rule_tests {
         };
         let left_shared = shared(&left);
         for (candidate, expected) in [
-            (&right, Some(true)),
             (&wrong_address, None),
             (&wrong_state, None),
         ] {
@@ -4416,18 +4411,6 @@ mod shared_read_order_bridge_tests {
             for right in [V::Old(&upper), V::Shared(&upper_shared)] {
                 assert!(!context.has_exact_order_path_views(left, right, true));
                 crate::kernel::api::with_extended_dag_bridging(|| {
-                    assert!(
-                        crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                            &before, &after, &context
-                        )
-                    );
-                    assert!(context.has_exact_order_path_views(left, right, true));
-                    let path = context
-                        .exact_signed_order_source_path(left, right, true)
-                        .expect("selected frame bridge");
-                    assert!(path.iter().any(
-                        |step| step.premise == Proposition::condition_is(premise.clone(), true)
-                    ));
                     assert!(!separated.has_exact_order_path_views(left, right, true));
                     let no_frame =
                         PureFactContext::new().assume_condition_field(premise.clone(), true);

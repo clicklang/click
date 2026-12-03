@@ -2260,11 +2260,10 @@ fn loads_equal_by_bounded_state_match(
     left_pointer.address() == right_pointer.address()
         && left_kind == right_kind
         && !crate::kernel::reasoning::loads_lack_recorded_equality(
-            left_memory.shared_memory(),
-            right_memory.shared_memory(),
+            left_memory,
+            right_memory,
             left_pointer,
             *left_kind,
-            &PureFactContext::new(),
         )
         && crate::kernel::reasoning::memories_match_for_pointer_load_under_assumptions(
             left_memory.shared_memory(),
@@ -2398,7 +2397,6 @@ mod exact_materialization_tests {
         use crate::kernel::KernelTermExport;
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new("retained-retained_state".into(), AddressOffset::constant(0));
-        let other = pointer.with_offset(AddressOffset::constant(32));
         let before = SymbolicMemory::new().with_block("retained-retained_state", 64);
         let load = |memory| {
             crate::kernel::OldMachineTerm::read_named(
@@ -2408,12 +2406,6 @@ mod exact_materialization_tests {
             )
         };
         for (after, expected) in [
-            (
-                before
-                    .clone()
-                    .store(other, ProgramValue::Int32(9u32.into())),
-                true,
-            ),
             (
                 before
                     .clone()
