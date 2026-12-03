@@ -233,8 +233,10 @@ mod tests {
         let selected = Address::symbolic(Variable(1_099_734));
         let target = Address::symbolic(Variable(1_099_735));
         let pointee = ProgramType::UInt64Pointer;
-        let pointer = Pointer::new(target.clone(), pointee)
+        let pointer = Pointer::new(target.offset_by_bytes(8), pointee)
+            .with_provenance(target.clone())
             .with_bounds(Some(SubobjectBounds::constant(target, 24)));
+        assert_ne!(pointer.address(), pointer.provenance());
         let bits = OldMachineTerm::integer_address(pointer.address().clone());
         let word = ProgramValue::UInt64(bits.clone());
         let complete = ProgramValue::PointerInteger(PointerIntegerValue {
@@ -258,6 +260,7 @@ mod tests {
             let (read_point, cell, kind) = MachineOperandView::Shared(&root)
                 .written_read_point()
                 .unwrap();
+            assert_eq!(read_point.read_version_id(), point.read_version_id());
             assert_eq!(read_point.shared_memory(), point.shared_memory());
             assert_eq!(cell, selected);
             assert_eq!(kind, word_kind);
