@@ -3613,7 +3613,7 @@ fn indexed_pointer_read_value(
     // selection kind (exact, indexed write, indexed cell, entry, call output)
     // built the load first: a version-named load asks the index at its
     // point. An indexed write finds its own write there; an entry or a call
-    // output finds no store. A memory-named load has no index to ask.
+    // output finds no store.
     point.read_version_id()?;
     crate::instrumentation::record_deterministic_work(1);
     let version = point.indexed_pointer_version(address, category)?;
@@ -6032,8 +6032,9 @@ pub(in crate::kernel) fn mint_load_variable_at(
     bytes: u32,
 ) -> Variable {
     use std::hash::{Hash, Hasher};
-    // A memory-named read is named, as every read is, at the newest point
-    // after which nothing on its path could have changed its bytes.
+    // A state's unselected point names the read, as every read is named,
+    // at the newest point after which nothing on its path could have
+    // changed its bytes.
     let version;
     let point = match point.read_version_id() {
         None => match point.point_for_read(pointer, kind) {
