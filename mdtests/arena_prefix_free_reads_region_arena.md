@@ -44,6 +44,8 @@ void arena_release(struct region* region) {
 ```
 
 ```click
+import click::separation;
+
 resource arena_live_count(arena: struct arena*) {
     field live: int32;
     owns arena->data;
@@ -158,11 +160,55 @@ void arena_release(struct region* region) {
         close();
     }
     have defined(region->arena) by { deduce(at(statement(2).exit, defined(region->arena))); }
+    have at(statement(0).entry, separate(statement(0).footprint, memory(region->start))) by close();
+    have at(statement(0).exit, region->start) == at(statement(0).entry, region->start) by {
+        preserve(at(statement(0).entry, memory(region->start)), statement(0));
+    }
+    have at(statement(1).entry, separate(statement(1).footprint, memory(region->start))) by close();
+    have at(statement(1).exit, region->start) == at(statement(1).entry, region->start) by {
+        preserve(at(statement(1).entry, memory(region->start)), statement(1));
+    }
+    have contains(memory(*region), memory(region->start)) by close();
+    have separate(memory(arena->live_regions), memory(region->start)) by {
+        apply(separation::separate_restrict(memory(arena->live_regions), memory(*region),
+            memory(arena->live_regions), memory(region->start)));
+    }
+    have separate(statement(2).footprint, memory(region->start)) by {
+        deduce(separate(memory(arena->live_regions), memory(region->start)));
+    }
+    have at(statement(2).exit, region->start) == at(statement(2).entry, region->start) by {
+        preserve(at(statement(2).entry, memory(region->start)), statement(2));
+    }
+    have at(statement(0).entry, separate(statement(0).footprint, memory(region->end))) by close();
+    have at(statement(0).exit, region->end) == at(statement(0).entry, region->end) by {
+        preserve(at(statement(0).entry, memory(region->end)), statement(0));
+    }
+    have at(statement(1).entry, separate(statement(1).footprint, memory(region->end))) by close();
+    have at(statement(1).exit, region->end) == at(statement(1).entry, region->end) by {
+        preserve(at(statement(1).entry, memory(region->end)), statement(1));
+    }
+    have contains(memory(*region), memory(region->end)) by close();
+    have separate(memory(arena->live_regions), memory(region->end)) by {
+        apply(separation::separate_restrict(memory(arena->live_regions), memory(*region),
+            memory(arena->live_regions), memory(region->end)));
+    }
+    have separate(statement(2).footprint, memory(region->end)) by {
+        deduce(separate(memory(arena->live_regions), memory(region->end)));
+    }
+    have at(statement(2).exit, region->end) == at(statement(2).entry, region->end) by {
+        preserve(at(statement(2).entry, memory(region->end)), statement(2));
+    }
     step_until(function.exit);
     have region->start == s by {
+        rewrite(at(statement(2).exit, region->start), at(statement(2).entry, region->start));
+        rewrite(at(statement(1).exit, region->start), at(statement(1).entry, region->start));
+        rewrite(at(statement(0).exit, region->start), at(statement(0).entry, region->start));
         close();
     }
     have region->end == e by {
+        rewrite(at(statement(2).exit, region->end), at(statement(2).entry, region->end));
+        rewrite(at(statement(1).exit, region->end), at(statement(1).entry, region->end));
+        rewrite(at(statement(0).exit, region->end), at(statement(0).entry, region->end));
         close();
     }
     have region->arena->data == old(region->arena->data);
