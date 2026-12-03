@@ -82,7 +82,18 @@ pub(crate) fn same_up_to_binders(left: &Proposition, right: &Proposition) -> boo
         || (has_retained_machine_fold_comparison(left)
             && has_retained_machine_fold_comparison(right)
             && crate::kernel::proof::propositions_are_alpha_equal(left, right))
+        || same_integer_equality_alpha(left, right)
         || same_int32_fold_equality(left, right)
+}
+
+// A checked call postcondition may retain the same integer equality with
+// different shared-term IDs after its source spelling is lowered again.
+// The state-aware alpha key still compares free variables, sorts, and reads.
+pub(crate) fn same_integer_equality_alpha(left: &Proposition, right: &Proposition) -> bool {
+    use crate::kernel::IntegerComparisonOperator::Equal;
+    matches!(left.written_integer_comparison(), Some((Equal, _, true)))
+        && matches!(right.written_integer_comparison(), Some((Equal, _, true)))
+        && crate::kernel::proof::propositions_are_alpha_equal(left, right)
 }
 
 fn same_int32_fold_equality(left: &Proposition, right: &Proposition) -> bool {

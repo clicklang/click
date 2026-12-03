@@ -884,16 +884,15 @@ impl IntegerConditionAlphaKey {
 pub(crate) type IntegerEqualityAlphaKey = IntegerConditionAlphaKey;
 
 /// Alpha key used by the checked fact index for root range-fold Integer
-/// comparison atoms.
+/// comparisons and conditional Integer equalities.
 ///
-/// Integer range-fold binders are canonicalized by a typed alpha environment.
+/// Integer range-fold binders and conditional terms are canonicalized by a
+/// typed alpha environment.
 /// Load-bearing C payloads retain their exact `SharedMemory` identities, so
 /// this index is authoritative only for comparisons whose loads name the same
-/// states. The entry point is deliberately narrow: only a true Integer
-/// comparison with a range-fold operand at its root is eligible. Scalar
-/// arithmetic comparisons remain on their existing exact/certificate path, so
-/// indexing them cannot turn a sequence of growing arithmetic facts into
-/// repeated deep walks.
+/// states. The entry point admits only a true Integer comparison with a
+/// range-fold root or a true equality with a conditional root. Ordinary scalar
+/// arithmetic comparisons remain on their exact certificate path.
 pub(crate) fn integer_condition_alpha_key(
     proposition: &Proposition,
 ) -> Option<IntegerConditionAlphaKey> {
@@ -908,10 +907,18 @@ pub(crate) fn integer_condition_alpha_key(
     else {
         return None;
     };
-    if !arguments
+    let range_fold = arguments
         .iter()
-        .any(|operand| matches!(operand.node(), KernelTermNode::Fold(_)))
-    {
+        .any(|operand| matches!(operand.node(), KernelTermNode::Fold(_)));
+    let conditional_equality = *operator == IntegerComparisonOperator::Equal
+        && arguments.iter().any(|operand| match operand.node() {
+            KernelTermNode::IntegerIf { .. } | KernelTermNode::MachineIf { .. } => true,
+            KernelTermNode::MachineObservation { operand, .. } => {
+                operand.has_machine_conditionals()
+            }
+            _ => false,
+        });
+    if !range_fold && !conditional_equality {
         return None;
     }
     if let Some(key) = fold_keys::unchanged_integer_comparison_key(*operator, arguments) {

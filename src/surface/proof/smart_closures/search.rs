@@ -10782,7 +10782,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         search_input.facts().contains(fact)
                     })
                     .is_some_and(|lowered| {
-                        lowered == kernel || condition_polarity_equivalent(lowered, kernel)
+                        lowered == kernel
+                            || condition_polarity_equivalent(lowered, kernel)
+                            || crate::kernel::fact_stability::same_integer_equality_alpha(
+                                lowered, kernel,
+                            )
                     })
             {
                 // A terminal path can retain a fact spelled through an
@@ -10836,12 +10840,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 // The spelling lowers to some other fact, so it has stopped
                 // denoting this one: citing it would hand the rechecked proof
                 // the fact it now names instead.
-                return (lowered == *kernel || condition_polarity_equivalent(&lowered, kernel))
-                    .then_some(());
+                return (lowered == *kernel
+                    || condition_polarity_equivalent(&lowered, kernel)
+                    || crate::kernel::fact_stability::same_integer_equality_alpha(
+                        &lowered, kernel,
+                    ))
+                .then_some(());
             }
             let lowered = lower(candidate)?;
             (lowered == *kernel
                 || condition_polarity_equivalent(&lowered, kernel)
+                || crate::kernel::fact_stability::same_integer_equality_alpha(
+                    &lowered, kernel,
+                )
                 // A compound fact can quote cached cell values through their
                 // explicit state reads. Match at the same read-over-write
                 // boundary the exact fact index already checks. Atomic source
