@@ -26,10 +26,53 @@ pub(super) fn opaque_word(root: &KernelTerm) -> bool {
         )
 }
 
+/// The Surface word constructors leave the selected declaration or load
+/// unchanged in these signed 32-bit identity operations.
+fn int32_identity_leaf(root: &KernelTerm) -> Option<&KernelTerm> {
+    use crate::kernel::{MachineBinaryOp as Op, WrittenMachineLeaf};
+    use KernelTermNode as N;
+    let KernelType::Program(crate::kernel::ProgramType::Int32) = root.ty() else {
+        return None;
+    };
+    let N::MachineBinary {
+        format: MachineIntegerType::Int32,
+        operator,
+        arguments: [left, right],
+    } = root.node()
+    else {
+        return None;
+    };
+    let is_literal = |term, bits| {
+        MachineOperandView::Shared(term).written_leaf()
+            == Some(WrittenMachineLeaf::Literal(MachineIntegerType::Int32, bits))
+    };
+    let selected = match operator {
+        Op::Add | Op::Subtract if is_literal(right, 0) => left,
+        Op::Add if is_literal(left, 0) => right,
+        Op::Multiply if is_literal(right, 1) => left,
+        Op::Multiply if is_literal(left, 1) => right,
+        _ => return None,
+    };
+    (selected.ty() == root.ty()
+        && matches!(
+            selected.node(),
+            N::Variable(_)
+                | N::MemoryLoad {
+                    written_point: true,
+                    kind: crate::kernel::LoadKind::Int32,
+                    ..
+                }
+        ))
+    .then_some(selected)
+}
+
 pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
     use KernelTermNode as N;
     if opaque_word(root) || matches!(root.node(), N::MachineLiteral(_)) {
         return Some(root.clone());
+    }
+    if let Some(leaf) = int32_identity_leaf(root) {
+        return Some(leaf.clone());
     }
     if !matches!(
         root.node(),
@@ -114,6 +157,7 @@ pub(super) fn normalize(root: &KernelTerm) -> Option<KernelTerm> {
                     }
                     N::MachineLiteral(_) => term.clone(),
                     _ if opaque_word(term) => term.clone(),
+                    _ if let Some(leaf) = int32_identity_leaf(term) => leaf.clone(),
                     _ => {
                         // Other operations have their own Surface normalization rules.
                         let field =
