@@ -2506,16 +2506,18 @@ fn unsigned_order_terms(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMach
     let Proposition::ConditionIs(condition, value) = goal else {
         return None;
     };
-    let (MachineIntegerType::UInt32, relation, [left, right]) =
+    let (MachineIntegerType::UInt32, relation, order) =
         directed_word_comparison(condition, *value)?
     else {
         return None;
     };
-    match relation {
-        Relation::Less => Some((left, right, true)),
-        Relation::LessEqual => Some((left, right, false)),
-        Relation::Equal | Relation::NotEqual => None,
-    }
+    let strict = match relation {
+        Relation::Less => true,
+        Relation::LessEqual => false,
+        Relation::Equal | Relation::NotEqual => return None,
+    };
+    let [left, right] = written_interval_operands(condition, order)?;
+    Some((left, right, strict))
 }
 
 /// A `uint32` order goal from the signed intervals of its two words: each
@@ -2604,22 +2606,31 @@ fn term_interval_proves(
 fn directed_word_comparison(
     condition: &StoredConditionTerm,
     value: bool,
-) -> Option<(MachineIntegerType, Relation, [&OldMachineTerm; 2])> {
+) -> Option<(MachineIntegerType, Relation, [usize; 2])> {
     let (format @ (MachineIntegerType::Int32 | MachineIntegerType::UInt32), relation, _) =
         condition.producer_view().comparison()?
     else {
         return None;
     };
+    let (relation, order) = directed_machine_comparison(relation, [0, 1], value);
+    Some((format, relation, order))
+}
+
+// The interval proof nodes still carry the selected written operands. Ask for
+// them only once the relation has been admitted by the respective planner.
+fn written_interval_operands(
+    condition: &StoredConditionTerm,
+    order: [usize; 2],
+) -> Option<[&OldMachineTerm; 2]> {
     let (_, operands) = condition.written_machine_predicate_operands()?;
-    let (relation, operands) = directed_machine_comparison(relation, operands, value);
-    Some((format, relation, operands))
+    Some(order.map(|index| operands[index]))
 }
 
 fn signed_comparison_terms(
     condition: &StoredConditionTerm,
     value: bool,
 ) -> Option<(&OldMachineTerm, &OldMachineTerm, Comparison)> {
-    let (format, relation, [left, right]) = directed_word_comparison(condition, value)?;
+    let (format, relation, order) = directed_word_comparison(condition, value)?;
     let comparison = match (format, relation) {
         (MachineIntegerType::Int32, Relation::Less) => Comparison::LessThan,
         (MachineIntegerType::Int32, Relation::LessEqual) => Comparison::LessEqual,
@@ -2627,6 +2638,7 @@ fn signed_comparison_terms(
         (_, Relation::NotEqual) => Comparison::Disequal,
         _ => return None,
     };
+    let [left, right] = written_interval_operands(condition, order)?;
     Some((left, right, comparison))
 }
 
@@ -2706,6 +2718,38 @@ mod tests {
                 );
                 assert!(comparison_terms(&proposition).is_none());
             }
+        }
+    }
+
+    #[test]
+    fn interval_planning_declines_the_other_word_order_before_export() {
+        use crate::kernel::{
+            CompareRelation, ExecutionState, KernelTerm, KernelTermExport, StoredMachineTerm,
+            VerificationSession,
+        };
+        let _session = VerificationSession::enter();
+        let state = ExecutionState::new();
+        let cell = crate::kernel::Address::symbolic(crate::kernel::Variable(1_085_426));
+        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt32] {
+            let read = StoredMachineTerm::read_at(&state, &cell, format);
+            let root = read.root().unwrap();
+            let limit = KernelTerm::written_machine_literal(format, 10);
+            let guard = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::LessEqual,
+                [root.clone(), limit],
+            );
+            let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+            let goal = Proposition::condition_is(condition, false);
+            let exports = KernelTermExport::machine_export_count();
+            match format {
+                MachineIntegerType::Int32 => assert!(unsigned_order_terms(&goal).is_none()),
+                MachineIntegerType::UInt32 => assert!(comparison_terms(&goal).is_none()),
+                _ => unreachable!(),
+            }
+            assert!(!guard.has_cached_machine_leaf());
+            assert!(!root.has_cached_machine_leaf());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 
