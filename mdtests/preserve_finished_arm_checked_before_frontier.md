@@ -73,12 +73,12 @@ void spin(struct cell* node, int32 n) {
                 },
                 Sign::Pos(value) => {
                     have Sign::Pos(value) == old(c.model) by {
-                        close() using { c.model == Sign::Pos(value); c.model == old(c.model); };
+                        deduce(c.model == Sign::Pos(value), c.model == old(c.model));
                     }
                     unfold(c);
                     step();
                     let c = fold(cell(node), { model: Sign::Pos(value) });
-                    have c.model == old(c.model) by { close() using {}; }
+                    have c.model == old(c.model) by { deduce(); }
                 },
             }
         }
@@ -89,5 +89,5 @@ void spin(struct cell* node, int32 n) {
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

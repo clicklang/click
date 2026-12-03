@@ -209,11 +209,11 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     unfold(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, nv, left, right), SizedTree::Empty)));
                     unfold(sized_value(SizedTree::Empty));
                     have to_integer(gv) == 2 + to_integer(nv) by {
-                        close() using {
-                            to_integer(gv) == 1 + to_integer(pv) + to_integer(sized_value(SizedTree::Empty));
-                            to_integer(pv) == 1 + to_integer(nv) + to_integer(sized_value(SizedTree::Empty));
-                            to_integer(sized_value(SizedTree::Empty)) == 0;
-                        };
+                        deduce(
+                            to_integer(gv) == 1 + to_integer(pv) + to_integer(sized_value(SizedTree::Empty)),
+                            to_integer(pv) == 1 + to_integer(nv) + to_integer(sized_value(SizedTree::Empty)),
+                            to_integer(sized_value(SizedTree::Empty)) == 0
+                        );
                     }
                     have rb_subtree_size(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right))) == to_integer(nv) by close();
                     have rb_subtree_size(sized_shape(left)) + rb_subtree_size(sized_shape(right)) + 1 == to_integer(nv) by {
@@ -307,7 +307,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         unfold(sized_right(SizedTree::Node(g, p, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)));
                         unfold(sized_value(SizedTree::Empty));
                         unfold(sized_value(SizedTree::Node(node, p, Color::Red, nv, left, right)));
-                        close() using { to_integer(gv) == 2 + to_integer(nv); };
+                        deduce(to_integer(gv) == 2 + to_integer(nv));
                     }
                     let rotated = fold(sized_rotation_right_at(g, p), {
                         model: SizedTree::Node(p, above, Color::Black, pv,
@@ -356,10 +356,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         unfold(rb_subtree_size(RbTree::Node(g, p, Color::Red, RbTree::Empty, RbTree::Empty)));
                         unfold(rb_subtree_size(RbTree::Empty));
                         unfold(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right)));
-                        close() using {
-                            to_integer(gv) == 2 + to_integer(nv);
-                            rb_subtree_size(sized_shape(left)) + rb_subtree_size(sized_shape(right)) + 1 == to_integer(nv);
-                        };
+                        deduce(
+                            to_integer(gv) == 2 + to_integer(nv),
+                            rb_subtree_size(sized_shape(left)) + rb_subtree_size(sized_shape(right)) + 1 == to_integer(nv)
+                        );
                     }
                     have to_integer(sized_value(checked.model)) == to_integer(gv) by {
                         rewrite(to_integer(sized_value(checked.model)), rb_subtree_size(sized_shape(checked.model)));

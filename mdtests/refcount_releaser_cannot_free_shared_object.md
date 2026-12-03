@@ -59,20 +59,20 @@ void object_release(struct object *obj) {
     have 1 <= refs;
     have to_integer(1) <= to_integer(refs);
     have to_integer(refs) + to_integer(slack) == 3;
-    have to_integer(slack) <= to_integer(2) by close() using {
-        to_integer(refs) + to_integer(slack) == 3;
-        to_integer(1) <= to_integer(refs);
-    };
+    have to_integer(slack) <= to_integer(2) by deduce(
+        to_integer(refs) + to_integer(slack) == 3,
+        to_integer(1) <= to_integer(refs)
+    );
     have slack <= 2;
     have defined(refs - 1);
     have defined(slack + 1);
     have to_integer(refs - 1) == to_integer(refs) - to_integer(1);
     have to_integer(slack + 1) == to_integer(slack) + to_integer(1);
-    have to_integer(refs - 1) + to_integer(slack + 1) == 3 by close() using {
-        to_integer(refs - 1) == to_integer(refs) - to_integer(1);
-        to_integer(slack + 1) == to_integer(slack) + to_integer(1);
-        to_integer(refs) + to_integer(slack) == 3;
-    };
+    have to_integer(refs - 1) + to_integer(slack + 1) == 3 by deduce(
+        to_integer(refs - 1) == to_integer(refs) - to_integer(1),
+        to_integer(slack + 1) == to_integer(slack) + to_integer(1),
+        to_integer(refs) + to_integer(slack) == 3
+    );
     have obj->refs == refs;
     unfold(reference(obj));
     fold(permit(obj));

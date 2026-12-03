@@ -61,7 +61,7 @@ theorem length_nonnegative(xs: List<int32>) {
             List::Cons(value, rest) => {
                 apply(ih(rest));
                 unfold(length(List<int32>::Cons(value, rest)));
-                close() using { length(rest) >= 0; };
+                deduce(length(rest) >= 0);
             }
         }
     }
@@ -83,10 +83,10 @@ void destroy(Node* p) {
                     unfold(length(List::Cons(value, rest)));
                     apply(length_nonnegative(rest));
                     have 0 <= length(tail.items) by close();
-                    have length(tail.items) < length(List::Cons(value, rest)) by close() using {
-                        length(List::Cons(value, rest)) == length(rest) + 1;
-                        tail.items == rest;
-                    };
+                    have length(tail.items) < length(List::Cons(value, rest)) by deduce(
+                        length(List::Cons(value, rest)) == length(rest) + 1,
+                        tail.items == rest
+                    );
                     step();
                     step();
                     step();

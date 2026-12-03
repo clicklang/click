@@ -53,10 +53,10 @@ void join(int32* data, int32 cap) {
         close();
     }
     have h <= cap by {
-        close() using {
-            h == t;
-            t <= cap;
-        };
+        deduce(
+            h == t,
+            t <= cap
+        );
     }
     have l < cap;
     have l <= cap;

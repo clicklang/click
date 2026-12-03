@@ -62,9 +62,9 @@ void countdown(int32 n) {
                         close();
                     }
                     have chain_len(rest_model) - 5 < chain_len(c.model) - 5 by {
-                        close() using {
-                            chain_len(c.model) == chain_len(rest_model) + 1;
-                        };
+                        deduce(
+                            chain_len(c.model) == chain_len(rest_model) + 1
+                        );
                     }
                     let { rest: r } = unfold(c);
                     step();

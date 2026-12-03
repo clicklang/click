@@ -1484,11 +1484,11 @@ fn charon_adler2_four_byte_compute_rejects_false_remainder_normalization() {
         // Use the original statement result as evidence, so the false claim
         // is rejected by a bounded check of the recorded computation.
         let invalid = format!(
-            "{checked}\n     have {false_goal} by close() using {{ {remainder}; statement(13).call(0).result == 65521u32; }};"
+            "{checked}\n     have {false_goal} by deduce({remainder}, statement(13).call(0).result == 65521u32);"
         );
         let error = reject_compute(FOUR_BYTE_COMPUTE, &checked, &invalid);
         assert!(
-            error.message().contains("`close() using` could not prove"),
+            error.message().contains("`deduce` could not prove"),
             "{error}"
         );
     }
@@ -1819,8 +1819,8 @@ fn charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking() {
             "have loop(5).iter.as_slice().as_ptr() == remainder + 1 by",
         ),
         (
-            "have loop(5).iter.len() < at(tail_head, loop(5).iter.len()) by close() using { to_integer(loop(5).iter.len()) == to_integer(at(tail_head, loop(5).iter.len())) - 1; };",
-            "have at(tail_head, loop(5).iter.len()) < loop(5).iter.len() by close() using { to_integer(loop(5).iter.len()) == to_integer(at(tail_head, loop(5).iter.len())) - 1; };",
+            "have loop(5).iter.len() < at(tail_head, loop(5).iter.len()) by deduce(to_integer(loop(5).iter.len()) == to_integer(at(tail_head, loop(5).iter.len())) - 1);",
+            "have at(tail_head, loop(5).iter.len()) < loop(5).iter.len() by deduce(to_integer(loop(5).iter.len()) == to_integer(at(tail_head, loop(5).iter.len())) - 1);",
         ),
     ] {
         reject_compute(SMALL_BATCH_COMPUTE, before, after);
@@ -2240,7 +2240,7 @@ const STORED_GUARD_LEMMAS: &str = r#"theorem adler_outer_nonempty_remaining(rema
  requires 0 < remaining;
  requires remaining % 22208 == 0;
  ensures 22208 <= remaining by {
-  have 0 <= remaining by close() using { 0 < remaining; };
+  have 0 <= remaining by deduce(0 < remaining);
   if remaining < 22208 {
    have 0 <= to_integer(remaining) by close();
    have to_integer(remaining) < 22208 by close();
@@ -2279,15 +2279,15 @@ theorem adler_outer_remaining_step(total: int32, remaining: int32) {
  ensures 0 <= remaining - 22208 and remaining - 22208 <= total by {
   all {
       0 <= remaining - 22208 => {
-       close() using { 22208 <= remaining; };
+       deduce(22208 <= remaining);
       }
       remaining - 22208 <= total => {
-       close() using { remaining <= total; 22208 <= remaining; };
+       deduce(remaining <= total, 22208 <= remaining);
       }
   }
  }
  ensures remaining - 22208 < remaining by {
-  close() using { 22208 <= remaining; };
+  deduce(22208 <= remaining);
  }
 }
 
@@ -2301,14 +2301,14 @@ theorem adler_outer_remaining_step_divisible(remaining: int32) {
   have to_integer(22208) != 0 by { close(); }
   apply(integer::int32_remainder_to_integer(remaining, 22208));
   have to_integer(remaining % 22208) == 0 by { rewrite(remaining % 22208, 0); close(); }
-  have truncating_remainder(to_integer(remaining), 22208) == 0 by close() using { to_integer(remaining % 22208) == truncating_remainder(to_integer(remaining), to_integer(22208)); to_integer(remaining % 22208) == 0; };
+  have truncating_remainder(to_integer(remaining), 22208) == 0 by deduce(to_integer(remaining % 22208) == truncating_remainder(to_integer(remaining), to_integer(22208)), to_integer(remaining % 22208) == 0);
   apply(integer::truncation_identity(to_integer(remaining), 22208));
-  have 1 * 22208 <= to_integer(remaining) by close() using { 22208 <= to_integer(remaining); };
+  have 1 * 22208 <= to_integer(remaining) by deduce(22208 <= to_integer(remaining));
   apply(integer::positive_divisor_quotient_lower(to_integer(remaining), 22208, 1));
-  have 0 <= truncating_quotient(to_integer(remaining), 22208) - 1 by close() using { 1 <= truncating_quotient(to_integer(remaining), 22208); };
+  have 0 <= truncating_quotient(to_integer(remaining), 22208) - 1 by deduce(1 <= truncating_quotient(to_integer(remaining), 22208));
   apply(adler_multiple_of_full_batch(truncating_quotient(to_integer(remaining), 22208) - 1));
-  have to_integer(remaining - 22208) == (truncating_quotient(to_integer(remaining), 22208) - 1) * 22208 by close() using { to_integer(remaining - 22208) == to_integer(remaining) - to_integer(22208); to_integer(remaining) == truncating_quotient(to_integer(remaining), 22208) * 22208 + truncating_remainder(to_integer(remaining), 22208); truncating_remainder(to_integer(remaining), 22208) == 0; };
-  have defined((remaining - 22208) % 22208) by close() using { defined(remaining - 22208); };
+  have to_integer(remaining - 22208) == (truncating_quotient(to_integer(remaining), 22208) - 1) * 22208 by deduce(to_integer(remaining - 22208) == to_integer(remaining) - to_integer(22208), to_integer(remaining) == truncating_quotient(to_integer(remaining), 22208) * 22208 + truncating_remainder(to_integer(remaining), 22208), truncating_remainder(to_integer(remaining), 22208) == 0);
+  have defined((remaining - 22208) % 22208) by deduce(defined(remaining - 22208));
   apply(integer::int32_remainder_to_integer(remaining - 22208, 22208));
   have to_integer((remaining - 22208) % 22208) == 0 by {
    rewrite(to_integer((remaining - 22208) % 22208), truncating_remainder(to_integer(remaining - 22208), to_integer(22208)));
@@ -2328,7 +2328,7 @@ theorem adler_outer_exhausted_remaining(remaining: int32, size: uint64) {
   cases {
    not (0 < remaining) => {
     have remaining <= 0;
-    close() using { 0 <= remaining; remaining <= 0; };
+    deduce(0 <= remaining, remaining <= 0);
    }
    not (size as uint32 as int32 <= remaining) => {
     if 0 < remaining {
@@ -2338,7 +2338,7 @@ theorem adler_outer_exhausted_remaining(remaining: int32, size: uint64) {
      close();
     } else {
      have remaining <= 0;
-     close() using { 0 <= remaining; remaining <= 0; };
+     deduce(0 <= remaining, remaining <= 0);
     }
    }
   }

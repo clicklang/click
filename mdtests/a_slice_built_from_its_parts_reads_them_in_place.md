@@ -13,16 +13,16 @@ import click::rust::slice;
 
 theorem components_of_a_construction(p: uint8*, n: uint64) {
     ensures slice::len(slice::from_raw_parts(p, n)) == n by {
-        close() using {};
+        deduce();
     }
     ensures slice::as_ptr(slice::from_raw_parts(p, n)) == p by {
-        close() using {};
+        deduce();
     }
 }
 
 theorem a_slice_from_its_components(s: Slice<uint8>) {
     ensures slice::from_raw_parts(slice::as_ptr(s), slice::len(s)) == s by {
-        close() using {};
+        deduce();
     }
 }
 ```

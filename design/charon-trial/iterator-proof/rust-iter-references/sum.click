@@ -11,7 +11,7 @@ theorem pointer_association(base: const uint8*, p: uint64, q: uint64) {
     requires to_integer(p) + to_integer(q) <= 18446744073709551615;
     ensures (base + p) + q == base + (p + q) by {
         apply(integer::uint64_add_to_integer(p, q));
-        close() using { to_integer(p + q) == to_integer(p) + to_integer(q); };
+        deduce(to_integer(p + q) == to_integer(p) + to_integer(q));
     }
 }
 theorem read_same_byte(base: const uint8*, alias: const uint8*) {
@@ -57,11 +57,11 @@ fn sum(bytes: &[u8]) -> i32 {
                     apply(click::integer::uint64_subtract_to_integer(bytes.len(), iter.len()));
                     have 0 <= to_integer(iter.len());
                     have to_integer(bytes.len()) <= 1000;
-                    close() using {
-                        to_integer(bytes.len() - iter.len()) == to_integer(bytes.len()) - to_integer(iter.len());
-                        0 <= to_integer(iter.len());
-                        to_integer(bytes.len()) <= 1000;
-                    };
+                    deduce(
+                        to_integer(bytes.len() - iter.len()) == to_integer(bytes.len()) - to_integer(iter.len()),
+                        0 <= to_integer(iter.len()),
+                        to_integer(bytes.len()) <= 1000
+                    );
                 }
                 have (bytes.len() - iter.len()) < 1000u64;
                 have (bytes.len() - iter.len()) < 18446744073709551615u64;

@@ -62,17 +62,17 @@ int fill(int32* occ, int32 cap) {
                                 }, k);
                                 close();
                             }
-                            have at(iteration, i) != k by { close() using { k < at(iteration, i); }; }
+                            have at(iteration, i) != k by { deduce(k < at(iteration, i)); }
                             have at(iteration, separate(memory(occ[i]), memory(occ[k]))) by {
                                 apply(separation::separate_elements(occ, at(iteration, i), k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(occ[k])) by {
-                                close() using { at(iteration, separate(memory(occ[i]), memory(occ[k]))); };
+                                deduce(at(iteration, separate(memory(occ[i]), memory(occ[k]))));
                             }
                             have at(loop(0).statement(0).exit, occ[k]) == at(iteration, occ[k]) by {
                                 preserve(memory(occ[k]), loop(0).statement(0));
                             }
-                            have separate(loop(0).statement(1).footprint, memory(occ[k])) by { close() using {}; }
+                            have separate(loop(0).statement(1).footprint, memory(occ[k])) by { deduce(); }
                             have occ[k] == at(loop(0).statement(1).entry, occ[k]) by {
                                 preserve(memory(occ[k]), loop(0).statement(1));
                             }

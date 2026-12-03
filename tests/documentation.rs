@@ -1420,12 +1420,12 @@ fn tactic_form_inventory_is_bidirectional() {
             "apply-induction" => surface == "`apply(ih(m))`",
             "apply-fact" => surface == "`apply(fact)`",
             "apply-theorem" => surface == "`apply(theorem(args))`",
-            "arithmetic" => surface == "`close() using {}`",
-            "arithmetic-using" => surface == "`close() using { P; ... }`",
+            "arithmetic" => surface == "`deduce()`",
+            "arithmetic-using" => surface == "`deduce(P, ...)`",
             "instantiate" => surface == format!("`{}`", form.syntax),
             "intro" => surface == "`intro() { ... }`",
             "close" | "solve" => surface == format!("`{}`", form.syntax),
-            "close-using" => surface == "`close() using { P; ... }`",
+            "deduce" => surface == "`deduce(P, ...)`",
             "unfold-function" => surface == "`unfold(function(args))`",
             "fold-slot" | "fold-iterated-clause" => surface == format!("`{}`", form.syntax),
             _ => surface.contains(form.syntax),
@@ -1577,7 +1577,7 @@ fn every_tactic_form_has_a_checked_positive_fixture() {
 /// Proof-object operations with a canonical name but no surface spelling:
 /// the implicit tail's closer, the loop back edge's closer
 /// (`close_invariants`), `choose`, the arithmetic engine behind
-/// `close() using`, and verification-only normalization.
+/// `deduce`, and verification-only normalization.
 const INTERNAL_TACTICS: &[&str] = &[
     "arithmetic",
     "choose",

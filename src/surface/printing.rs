@@ -1418,9 +1418,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::Known => {
             line(output, &prefix, CLOSE_CALL)
         }
-        ProofTactic::ArithmeticUsing(premises) => {
-            write_using_premises(output, "close()", premises, indent)
-        }
+        ProofTactic::ArithmeticUsing(premises) => write_deduce(output, premises, indent),
         ProofTactic::IntroBlock { binder, body } => {
             let name = binder.as_ref().map(ToString::to_string).unwrap_or_default();
             line(output, &prefix, &format!("intro({name}) {{"));
@@ -1431,9 +1429,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
         ProofTactic::IntroAs(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::IntroBinder(name) => line(output, &prefix, &format!("let {name} = intro();")),
         ProofTactic::Enumerate => line(output, &prefix, "enumerate();"),
-        ProofTactic::SolveUsing(solve) => {
-            write_using_premises(output, "close()", &solve.premises, indent)
-        }
+        ProofTactic::SolveUsing(solve) => write_deduce(output, &solve.premises, indent),
 
         ProofTactic::CloseInvariants => line(output, &prefix, "close_invariants();"),
         ProofTactic::CloseInvariantsBy(body) => {
@@ -1531,31 +1527,17 @@ fn write_proof(output: &mut String, proof: &SourceProof, indent: usize) {
     output.push('}');
 }
 
-fn write_using_premises(
-    output: &mut String,
-    name: &str,
-    premises: &[SyntaxProposition],
-    indent: usize,
-) {
-    let prefix = "    ".repeat(indent);
-    if premises.is_empty() {
-        line(output, &prefix, &format!("{name} using {{}};"));
-        return;
-    }
-    line(output, &prefix, &format!("{name} using {{"));
-    write_premise_list(output, premises, indent + 1);
-    line(output, &prefix, "};");
-}
-
-fn write_premise_list(output: &mut String, facts: &[SyntaxProposition], indent: usize) {
-    let prefix = "    ".repeat(indent);
-    for fact in facts {
-        wrapped_line(
-            output,
-            &prefix,
-            &format!("{};", source_click_proposition(fact)),
-        );
-    }
+fn write_deduce(output: &mut String, premises: &[SyntaxProposition], indent: usize) {
+    let arguments = premises
+        .iter()
+        .map(source_click_proposition)
+        .collect::<Vec<_>>()
+        .join(", ");
+    wrapped_line(
+        output,
+        &"    ".repeat(indent),
+        &format!("deduce({arguments});"),
+    );
 }
 
 pub(in crate::surface) fn format_resource_call(resource: &ResourceClause) -> String {

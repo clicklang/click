@@ -21,10 +21,10 @@ int64 add_byte(uint32 sum, uint8 byte) {
 } by {
     step_until(function.exit);
     have result <= 4294967295i64 by {
-        close() using { (byte as uint32) <= 255u32; sum <= 4294967040u32; };
+        deduce((byte as uint32) <= 255u32, sum <= 4294967040u32);
     }
     have result <= 4294967295i64 by {
-        close() using { (byte as uint32) <= 255u32; sum <= 4294967040u32; };
+        deduce((byte as uint32) <= 255u32, sum <= 4294967040u32);
     }
     close();
 }

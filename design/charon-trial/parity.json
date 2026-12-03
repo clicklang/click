@@ -36,7 +36,7 @@
   {
     "sidecar": "examples/rust-chunks-exact/chunks.click",
     "outcome": "proof-gap",
-    "diagnostic": "`close() using` could not prove the current goal from only its listed premises",
+    "diagnostic": "`deduce` could not prove the current goal from only its listed premises",
     "migrated_sidecar": "design/charon-trial/chunk-proof/chunks.click",
     "frozen_sidecar": "design/charon-trial/chunk-proof/frozen.click",
     "frozen_sha256": "3700ade59c21b0d8e3beeda0fb765fcab4341a6f12e4fa57a5db5378c06fcd4c",

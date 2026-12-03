@@ -888,27 +888,27 @@ theorem floor_from_remainder(n: Integer, d: Integer, q: Integer, r: Integer, val
             apply(integer::multiply_add(q, -1, d));
             rewrite(value, q + -1);
             rewrite((q + -1) * d, q * d + -1 * d);
-            close() using { n == q * d + r; 1 - d <= r; };
+            deduce(n == q * d + r, 1 - d <= r);
         } else {
-            have 0 <= r by { close() using { not (r < 0); }; }
+            have 0 <= r by { deduce(not (r < 0)); }
             have value == q;
             rewrite(value, q);
-            close() using { n == q * d + r; 0 <= r; };
+            deduce(n == q * d + r, 0 <= r);
         }
     }
     ensures n < (value + 1) * d by {
         if r < 0 {
             have value == q + -1;
-            have value + 1 == q by { close() using { value == q + -1; }; }
+            have value + 1 == q by { deduce(value == q + -1); }
             rewrite(value + 1, q);
-            close() using { n == q * d + r; r < 0; };
+            deduce(n == q * d + r, r < 0);
         } else {
-            have 0 <= r by { close() using { not (r < 0); }; }
+            have 0 <= r by { deduce(not (r < 0)); }
             have value == q;
             apply(integer::multiply_add(q, 1, d));
             rewrite(value, q);
             rewrite((q + 1) * d, q * d + 1 * d);
-            close() using { n == q * d + r; r <= d - 1; };
+            deduce(n == q * d + r, r <= d - 1);
         }
     }
 }
@@ -926,27 +926,27 @@ theorem ceiling_from_remainder(n: Integer, d: Integer, q: Integer, r: Integer, v
             apply(integer::multiply_add(q, 1, d));
             rewrite(value, q + 1);
             rewrite((q + 1) * d, q * d + 1 * d);
-            close() using { n == q * d + r; r <= d - 1; };
+            deduce(n == q * d + r, r <= d - 1);
         } else {
-            have r <= 0 by { close() using { not (0 < r); }; }
+            have r <= 0 by { deduce(not (0 < r)); }
             have value == q;
             rewrite(value, q);
-            close() using { n == q * d + r; r <= 0; };
+            deduce(n == q * d + r, r <= 0);
         }
     }
     ensures (value + -1) * d < n by {
         if 0 < r {
             have value == q + 1;
-            have value + -1 == q by { close() using { value == q + 1; }; }
+            have value + -1 == q by { deduce(value == q + 1); }
             rewrite(value + -1, q);
-            close() using { n == q * d + r; 0 < r; };
+            deduce(n == q * d + r, 0 < r);
         } else {
-            have r <= 0 by { close() using { not (0 < r); }; }
+            have r <= 0 by { deduce(not (0 < r)); }
             have value == q;
             apply(integer::multiply_add(q, -1, d));
             rewrite(value, q);
             rewrite((q + -1) * d, q * d + -1 * d);
-            close() using { n == q * d + r; 1 - d <= r; };
+            deduce(n == q * d + r, 1 - d <= r);
         }
     }
 }
@@ -1719,33 +1719,33 @@ theorem positive_divisor_quotient_strict_lower(n: Integer, d: Integer, bound: In
     requires bound < 0;
     requires bound * d < n;
     ensures bound < truncating_quotient(n, d) by {
-        have bound * d <= n by { close() using { bound * d < n; }; }
+        have bound * d <= n by { deduce(bound * d < n); }
         apply(integer::positive_divisor_quotient_lower(n, d, bound));
         if bound < truncating_quotient(n, d) {
             close();
         } else {
-            have truncating_quotient(n, d) == bound by { close() using {
-                bound <= truncating_quotient(n, d); not (bound < truncating_quotient(n, d));
-            }; }
+            have truncating_quotient(n, d) == bound by { deduce(
+                bound <= truncating_quotient(n, d), not (bound < truncating_quotient(n, d))
+            ); }
             if n <= 0 {
-                have 0 < d by { close() using { 1 <= d; }; }
+                have 0 < d by { deduce(1 <= d); }
                 apply(integer::nonpositive_dividend_remainder(n, d));
                 apply(integer::truncation_identity(n, d));
                 have n == bound * d + truncating_remainder(n, d) by {
                     rewrite(bound, truncating_quotient(n, d));
                     close();
                 }
-                have not (bound * d < n) by { close() using {
-                    n == bound * d + truncating_remainder(n, d); truncating_remainder(n, d) <= 0;
-                }; }
+                have not (bound * d < n) by { deduce(
+                    n == bound * d + truncating_remainder(n, d), truncating_remainder(n, d) <= 0
+                ); }
                 close();
             } else {
-                have 0 <= n by { close() using { not (n <= 0); }; }
-                have 0 * d <= n by { close() using { 0 <= n; }; }
+                have 0 <= n by { deduce(not (n <= 0)); }
+                have 0 * d <= n by { deduce(0 <= n); }
                 apply(integer::positive_divisor_quotient_lower(n, d, 0));
-                have not (bound < 0) by { close() using {
-                    0 <= truncating_quotient(n, d); truncating_quotient(n, d) == bound;
-                }; }
+                have not (bound < 0) by { deduce(
+                    0 <= truncating_quotient(n, d), truncating_quotient(n, d) == bound
+                ); }
                 close();
             }
         }
@@ -1758,33 +1758,33 @@ theorem positive_divisor_quotient_strict_upper(n: Integer, d: Integer, bound: In
     requires 0 < bound;
     requires n < bound * d;
     ensures truncating_quotient(n, d) < bound by {
-        have n <= bound * d by { close() using { n < bound * d; }; }
+        have n <= bound * d by { deduce(n < bound * d); }
         apply(integer::positive_divisor_quotient_upper(n, d, bound));
         if truncating_quotient(n, d) < bound {
             close();
         } else {
-            have truncating_quotient(n, d) == bound by { close() using {
-                truncating_quotient(n, d) <= bound; not (truncating_quotient(n, d) < bound);
-            }; }
+            have truncating_quotient(n, d) == bound by { deduce(
+                truncating_quotient(n, d) <= bound, not (truncating_quotient(n, d) < bound)
+            ); }
             if 0 <= n {
-                have 0 < d by { close() using { 1 <= d; }; }
+                have 0 < d by { deduce(1 <= d); }
                 apply(integer::nonnegative_dividend_remainder(n, d));
                 apply(integer::truncation_identity(n, d));
                 have n == bound * d + truncating_remainder(n, d) by {
                     rewrite(bound, truncating_quotient(n, d));
                     close();
                 }
-                have not (n < bound * d) by { close() using {
-                    n == bound * d + truncating_remainder(n, d); 0 <= truncating_remainder(n, d);
-                }; }
+                have not (n < bound * d) by { deduce(
+                    n == bound * d + truncating_remainder(n, d), 0 <= truncating_remainder(n, d)
+                ); }
                 close();
             } else {
-                have n <= 0 by { close() using { not (0 <= n); }; }
-                have n <= 0 * d by { close() using { n <= 0; }; }
+                have n <= 0 by { deduce(not (0 <= n)); }
+                have n <= 0 * d by { deduce(n <= 0); }
                 apply(integer::positive_divisor_quotient_upper(n, d, 0));
-                have not (0 < bound) by { close() using {
-                    truncating_quotient(n, d) <= 0; truncating_quotient(n, d) == bound;
-                }; }
+                have not (0 < bound) by { deduce(
+                    truncating_quotient(n, d) <= 0, truncating_quotient(n, d) == bound
+                ); }
                 close();
             }
         }
@@ -1800,12 +1800,12 @@ theorem lower_correction_bound(n: Integer, d: Integer, q: Integer, r: Integer, l
         if lower + 1 <= q {
             close();
         } else {
-            have q == lower by { close() using { lower <= q; not (lower + 1 <= q); }; }
+            have q == lower by { deduce(lower <= q, not (lower + 1 <= q)); }
             have n == lower * d + r by {
                 rewrite(lower, q);
                 close();
             }
-            have not (r < 0) by { close() using { lower * d <= n; n == lower * d + r; }; }
+            have not (r < 0) by { deduce(lower * d <= n, n == lower * d + r); }
             close();
         }
     }
@@ -1820,12 +1820,12 @@ theorem upper_correction_bound(n: Integer, d: Integer, q: Integer, r: Integer, u
         if q <= upper + -1 {
             close();
         } else {
-            have q == upper by { close() using { q <= upper; not (q <= upper + -1); }; }
+            have q == upper by { deduce(q <= upper, not (q <= upper + -1)); }
             have n == upper * d + r by {
                 rewrite(upper, q);
                 close();
             }
-            have not (0 < r) by { close() using { n <= upper * d; n == upper * d + r; }; }
+            have not (0 < r) by { deduce(n <= upper * d, n == upper * d + r); }
             close();
         }
     }
@@ -2255,12 +2255,12 @@ theorem uint64_product_bound_from_division(x: uint64, y: uint64) {
             rewrite(to_integer(18446744073709551615u64 / y), truncating_quotient(to_integer(18446744073709551615u64), to_integer(y)));
             close();
         }
-        close() using {
-            to_integer(x) * to_integer(y) <= to_integer(18446744073709551615u64 / y) * to_integer(y);
-            to_integer(18446744073709551615u64 / y) * to_integer(y) == truncating_quotient(to_integer(18446744073709551615u64), to_integer(y)) * to_integer(y);
-            to_integer(18446744073709551615u64) == truncating_quotient(to_integer(18446744073709551615u64), to_integer(y)) * to_integer(y) + truncating_remainder(to_integer(18446744073709551615u64), to_integer(y));
-            0 <= truncating_remainder(to_integer(18446744073709551615u64), to_integer(y));
-        };
+        deduce(
+            to_integer(x) * to_integer(y) <= to_integer(18446744073709551615u64 / y) * to_integer(y),
+            to_integer(18446744073709551615u64 / y) * to_integer(y) == truncating_quotient(to_integer(18446744073709551615u64), to_integer(y)) * to_integer(y),
+            to_integer(18446744073709551615u64) == truncating_quotient(to_integer(18446744073709551615u64), to_integer(y)) * to_integer(y) + truncating_remainder(to_integer(18446744073709551615u64), to_integer(y)),
+            0 <= truncating_remainder(to_integer(18446744073709551615u64), to_integer(y))
+        );
     }
 }
 

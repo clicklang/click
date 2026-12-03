@@ -7,10 +7,10 @@ bound.
 ```click
 theorem too_weak(b: uint8) {
     requires 40u8 <= b;
-    ensures 48u8 <= b by { close() using { 40u8 <= b; }; }
+    ensures 48u8 <= b by { deduce(40u8 <= b); }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

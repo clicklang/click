@@ -22,10 +22,10 @@ int32 answer() { ensures result == 2; } by {
                 have -2147483648 <= to_integer(i) + 1 by { close(); }
                 have to_integer(i) + 1 <= 2147483647 by { close(); }
                 have to_integer(i + 1) == to_integer(i) + 1 by {
-                    close() using {
-                        -2147483648 <= to_integer(i) + 1;
-                        to_integer(i) + 1 <= 2147483647;
-                    };
+                    deduce(
+                        -2147483648 <= to_integer(i) + 1,
+                        to_integer(i) + 1 <= 2147483647
+                    );
                 }
                 have 0 <= to_integer(i + 1) and to_integer(i + 1) <= 2 by { close(); }
                 have 0 <= 2 - to_integer(i + 1) by { close(); }

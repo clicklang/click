@@ -647,24 +647,19 @@ theorem narrowed_length_result(n: uint64, result: int32) {
     requires stdio::padded_length(n, 3u64) == 3u64;
     requires result == (1u64 + stdio::padded_length(n, 3u64)) as int32;
     ensures result == 4 by {
-        close() using {
-            result == (1u64 + stdio::padded_length(n, 3u64)) as int32;
-            stdio::padded_length(n, 3u64) == 3u64;
-        };
+        deduce(
+            result == (1u64 + stdio::padded_length(n, 3u64)) as int32,
+            stdio::padded_length(n, 3u64) == 3u64
+        );
     }
 }
 "#;
         crate::surface::verify_click_theorems(source).unwrap();
         let line = source
             .lines()
-            .position(|line| line.contains("close() using"))
+            .position(|line| line.contains("deduce"))
             .unwrap();
-        let column = source
-            .lines()
-            .nth(line)
-            .unwrap()
-            .find("close() using")
-            .unwrap();
+        let column = source.lines().nth(line).unwrap().find("deduce").unwrap();
         let expanded =
             crate::surface::expand_c_tactic_source_at(source, &[], line + 1, column + 1).unwrap();
         assert!(expanded.contains("rewrite("), "{expanded}");
@@ -682,7 +677,7 @@ theorem narrowed_length_result(n: uint64, result: int32) {
 theorem identity(x: {ty}) {{
     requires {bound};
     ensures to_integer({operation}) == to_integer(x) {op} 1 by {{
-        close() using {{ {bound}; }};
+        deduce({bound});
     }}
 }}
 "#
@@ -690,14 +685,9 @@ theorem identity(x: {ty}) {{
         crate::surface::verify_click_theorems(&source).unwrap();
         let line = source
             .lines()
-            .position(|line| line.contains("close() using"))
+            .position(|line| line.contains("deduce"))
             .unwrap();
-        let column = source
-            .lines()
-            .nth(line)
-            .unwrap()
-            .find("close() using")
-            .unwrap();
+        let column = source.lines().nth(line).unwrap().find("deduce").unwrap();
         let expanded =
             crate::surface::expand_c_tactic_source_at(&source, &[], line + 1, column + 1).unwrap();
         assert!(!expanded.contains("normalize("), "{expanded}");

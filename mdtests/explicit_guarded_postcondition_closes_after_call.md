@@ -78,11 +78,11 @@ int32 restricted(struct box* b) {
                 close();
             }
             have st.live == 1 by {
-                close() using {
-                    defined(at(m, st.live) + got) implies to_integer(st.live) == to_integer(at(m, st.live) + got);
-                    got == 0;
-                    at(m, st.live) == 1;
-                };
+                deduce(
+                    defined(at(m, st.live) + got) implies to_integer(st.live) == to_integer(at(m, st.live) + got),
+                    got == 0,
+                    at(m, st.live) == 1
+                );
             }
             step();
             close();

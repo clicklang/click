@@ -109,10 +109,10 @@ int32 bubble_pass3(int32 p[3]) {
                                     }), k);
                                     have p[k] == at(before_swap, p[k]) by {
                                         rewrite(k, 0);
-                                        close() using {
-                                            at(loop(0).statement(0).statement(1).exit, p[0]) == at(loop(0).statement(0).statement(1).entry, p[0]);
-                                            at(loop(0).statement(0).statement(2).exit, p[0]) == at(loop(0).statement(0).statement(2).entry, p[0]);
-                                        };
+                                        deduce(
+                                            at(loop(0).statement(0).statement(1).exit, p[0]) == at(loop(0).statement(0).statement(1).entry, p[0]),
+                                            at(loop(0).statement(0).statement(2).exit, p[0]) == at(loop(0).statement(0).statement(2).entry, p[0])
+                                        );
                                     }
                                     have p[j + 1] == at(before_swap, p[j]) by { close(); }
                                     rewrite(p[k], at(before_swap, p[k]));
@@ -164,7 +164,7 @@ int32 bubble_pass3(int32 p[3]) {
         unfold(all_le_range(p, 0, 2, p[2]));
         intro() {
             intro() {
-                have k < j by { close() using { j == 2; k < 2; }; }
+                have k < j by { deduce(j == 2, k < 2); }
                 instantiate(forall (m: int32) { 0 <= m and 0 <= m and m < j implies p[m] <= p[j] }, k);
                 rewrite(p[2], p[j]);
                 close();

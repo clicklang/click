@@ -103,10 +103,7 @@ fn return_known_views_scale_with_resources_and_claims() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
 fn return_selected_close_views_scale_with_resources_and_claims() {
-    check_return_claim_preparation_scaling(
-        "close() using {};",
-        [1, 2, 4, 8].map(|size| (size, size)),
-    );
+    check_return_claim_preparation_scaling("deduce();", [1, 2, 4, 8].map(|size| (size, size)));
 }
 
 #[test]
@@ -116,7 +113,7 @@ fn exact_return_closers_share_preparation_beside_unrelated_resources() {
     // Keep all 24 combinations, both closers, the empty-resource case,
     // and all claim counts. A tighter resource allowance above also
     // rejects an added quadratic scan at the smaller largest input.
-    for closer in ["close();", "close() using {};"] {
+    for closer in ["close();", "deduce();"] {
         check_return_claim_preparation_scaling(
             closer,
             [0, 4, 16, 32]

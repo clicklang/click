@@ -12,10 +12,10 @@ theorem selected(A: Resource, p: int32*, q: int32*, i: int32, cap: int32) {
             rewrite(q, p);
             close();
         }
-        have i <= 2147483646 by { close() using { i < cap; }; }
-        have defined(i + 1) by { close() using { 0 <= i; i <= 2147483646; }; }
-        have i <= ((i + 1) as int32) by { close() using { 0 <= i; i < cap; }; }
-        have ((i + 1) as int32) <= cap by { close() using { 0 <= i; i < cap; }; }
+        have i <= 2147483646 by { deduce(i < cap); }
+        have defined(i + 1) by { deduce(0 <= i, i <= 2147483646); }
+        have i <= ((i + 1) as int32) by { deduce(0 <= i, i < cap); }
+        have ((i + 1) as int32) <= cap by { deduce(0 <= i, i < cap); }
         have contains(memory(q[0..cap]), memory(q[i..i+1])) by {
             apply(separation::contains_subrange(q, 0, cap, i, i+1));
             close();
@@ -26,7 +26,7 @@ theorem selected(A: Resource, p: int32*, q: int32*, i: int32, cap: int32) {
             close();
         }
         have contains(memory(q[i..i+1]), memory(q[i])) by {
-            have i < ((i + 1) as int32) by close() using { i <= 2147483646; };
+            have i < ((i + 1) as int32) by deduce(i <= 2147483646);
             apply(separation::contains_element(q, i, i + 1, i));
             close();
         }

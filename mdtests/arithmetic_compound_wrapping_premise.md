@@ -19,13 +19,13 @@ int32 bounds(int32 left, int32 right) {
     ensures result == 0;
 } by {
     have to_integer(1 + left) <= to_integer(-2147483647 - right) by {
-        close() using {
-            0 <= left;
-            left <= 2147483646;
-            0 <= right;
-            right <= 1;
-            to_integer(left) <= to_integer(-2147483648 - right);
-        };
+        deduce(
+            0 <= left,
+            left <= 2147483646,
+            0 <= right,
+            right <= 1,
+            to_integer(left) <= to_integer(-2147483648 - right)
+        );
     }
 }
 ```

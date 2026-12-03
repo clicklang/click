@@ -145,7 +145,9 @@ documentation inventory keep the following accepted words synchronized.
 | `sizeof`, `byte_offset`, `address` | Supported scalar, pointer, and struct-layout sizes, byte-granularity pointer-offset expressions, and the LP64 integer representation of an object pointer. |
 | `is_a` | Type-evidence proposition `is_a<T>(p)`: the object `p` points to is a `T`, a struct type `struct S` or a pointer to one `struct S*`. It holds where the proof has that evidence, such as an opened resource body's typed call. See [Type evidence](#type-evidence). |
 | `load` | Typed memory read `load<T>(p)`: reads the object at `p` as `T`, a scalar, data pointer, or function pointer `R (*)(A, ...)`; `volatile T` makes the access volatile and `const T*` reads a pointer to `const T`. Expansion writes it for a read with no C place to name it. See [Typed loads](#typed-loads). |
-| `by`, `using` | Proof introduction and exact-premise syntax. |
+| `by` | Introduces a proof. |
+| `deduce` | Closes the goal from its listed proposition arguments. |
+| `using` | Retired premise-list keyword. |
 | `mark`, `step`, `step_until` | Execution tactics. `step` and `step_until` are [state tactics](../../concepts/smart-and-simple-tactics.md#state-tactics-and-logical-tactics) that change the program state; `mark` names the current point. |
 | `unfold`, `fold`, `observe`, `with` | Predicate and resource tactics: state tactics that change the resource context. |
 | `unfold` and `fold` with `[i]` or `[..]` | Expose or restore an iterated ownership slot, or form or dissolve the whole iterated fact. `forall` inside a resource body starts the iterated clause itself. |
@@ -154,8 +156,8 @@ documentation inventory keep the following accepted words synchronized.
 | `witness`, `obtain` | Existential introduction and elimination. `let` binds what an operation produces. |
 | `close`, `normalize`, `intro`, `enumerate` | Explicit proposition tactics. |
 | `sorry` | Dev-only proof hole `sorry()`. It parses only under `click verify --allow-sorry`; see [Dev-only proof hole](../cli/verify.md#dev-only-proof-hole). A user-defined tactic may not take the name. |
-| `known`, `solve`, `assumption` | Retired tactic names. Write `close()` or `close() using { ... }` with selected premises. |
-| `auto`, `arithmetic`, `execute`, `execute_until` | Removed tactic names. The parser refuses each with a diagnostic that names its replacement: the omitted proof for `by auto();` and `close();` for a written `auto();`; `close() using { ... }` for `arithmetic() using { ... }` and `close() using {}` for bare `arithmetic()`; the implicit tail, or `step_until(function.exit)` to work at function exit, for `execute()`; and `step_until` for `execute_until`. |
+| `known`, `solve`, `assumption` | Retired tactic names. Write `close()` or `deduce(...)` with selected premises. |
+| `auto`, `arithmetic`, `execute`, `execute_until` | Removed tactic names. The parser refuses each with a diagnostic that names its replacement: the omitted proof for `by auto();` and `close();` for a written `auto();`; `deduce(...)` for `arithmetic() using { ... }` and `deduce()` for bare `arithmetic()`; the implicit tail, or `step_until(function.exit)` to work at function exit, for `execute()`; and `step_until` for `execute_until`. |
 | `close_invariants` | Retired loop tactic, still reserved. The parser rejects it with `` `close_invariants` is retired ``; a loop's back edge now closes each bundle member with `close()`, helped by `have` facts proved before it. |
 | `split`, `left`, `right` | Retired tactic names. Unless a user-defined tactic has the name, the parser rejects each with a diagnostic that names `close()`. |
 | `preserve` | Preserve a selected read or its definedness across an explicitly separated region footprint. |
@@ -293,8 +295,7 @@ is an algebraic value, `if list::contains(xs, x) { xs } else { List<T>::Cons(x,
 xs) }`, in definitions and contract clauses alike; branches of two datatypes, or
 one algebraic branch and one that is not, are refused. The kernel term keeps
 the condition and both branches; a constant condition or two equal branches
-leave one branch, so `unfold` followed by `close() using` the condition or
-its negation selects a branch
+leave one branch, so `unfold` followed by `deduce(condition)` or `deduce(not condition)` selects a branch
 ([`algebraic_conditional_inserts_into_a_generic_list.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_conditional_inserts_into_a_generic_list.md),
 [`algebraic_conditional_call_results_select_a_branch.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_conditional_call_results_select_a_branch.md),
 [`algebraic_conditional_branches_have_one_type.md`](https://github.com/clicklang/click/blob/master/mdtests/algebraic_conditional_branches_have_one_type.md)).

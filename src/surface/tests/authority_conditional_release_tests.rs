@@ -340,7 +340,7 @@ void bound(int32 value) {
 } by {
     step_until(function.exit);
     have old(value) > 1 by {
-        close() using { 2 <= old(value); }
+        deduce(2 <= old(value));
     }
     close();
 }

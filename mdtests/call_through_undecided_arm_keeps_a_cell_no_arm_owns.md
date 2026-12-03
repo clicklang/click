@@ -103,9 +103,9 @@ int32 caller(struct node* p) {
     step(overwrite, { s: s });
     have p->spare == at(before, p->spare) by {
         have p->spare == at(before, p->spare) by {
-            close() using {
-                at(before, p->spare) == at(before, p->spare);
-            };
+            deduce(
+                at(before, p->spare) == at(before, p->spare)
+            );
         }
         close();
     }

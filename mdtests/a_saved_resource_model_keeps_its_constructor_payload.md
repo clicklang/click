@@ -39,7 +39,7 @@ void stamp(struct node* p) {
                     unfold(c);
                     have at(packed, c.model) == Model::At(first) by close();
                     have (match at(packed, c.model) { Model::At(original) => original }) == first by {
-                        close() using {};
+                        deduce();
                     }
                     have second == first by close();
                     step();

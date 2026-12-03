@@ -135,7 +135,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     } by {
         intro() {
             intro() {
-                have cur != k by { close() using { k != cur; }; }
+                have cur != k by { deduce(k != cur); }
                 have separate(memory(visited[cur]), memory(visited[k])) by {
                     apply(click::separation::separate_elements(visited, cur, k));
                 }
@@ -199,9 +199,9 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     apply(unmarked_point_update(at(before_mark, visited), visited, 0, n, n, cur));
     apply(unmarked_nonnegative(visited, 0, n, n));
     have unmarked(visited, 0, n) < unmarked(at(before_mark, visited), 0, n) by {
-        close() using {
-            to_integer(unmarked(visited, 0, n)) == to_integer(unmarked(at(before_mark, visited), 0, n) - 1);
-        };
+        deduce(
+            to_integer(unmarked(visited, 0, n)) == to_integer(unmarked(at(before_mark, visited), 0, n) - 1)
+        );
     }
     observe(bounded_successors(left, right, n));
     have 0 <= left[cur] and left[cur] < n by {
@@ -271,7 +271,7 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     }
     have 0 <= to and to < n implies at(after_mark, visited[to]) == old(visited[to]) by {
         intro() {
-            have to != cur by { close() using { cur != to; }; }
+            have to != cur by { deduce(cur != to); }
             instantiate(forall (k: int32) {
                 0 <= k and k < n and k != cur implies visited[k] == old(visited[k])
             }, to);
@@ -300,13 +300,13 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     apply(marked_transitive(old(visited), at(after_mark, visited), visited, n));
 
     have unmarked(visited, 0, n) <= old(unmarked(visited, 0, n)) by {
-        close() using {
-            unmarked(visited, 0, n) <= unmarked(at(after_mark, visited), 0, n);
+        deduce(
+            unmarked(visited, 0, n) <= unmarked(at(after_mark, visited), 0, n),
             to_integer(unmarked(at(after_mark, visited), 0, n))
-                == to_integer(unmarked(at(before_mark, visited), 0, n) - 1);
+                == to_integer(unmarked(at(before_mark, visited), 0, n) - 1),
             unmarked(at(before_mark, visited), 0, n)
-                == old(unmarked(visited, 0, n));
-        };
+                == old(unmarked(visited, 0, n))
+        );
     }
     branch {
         true => {
@@ -327,10 +327,10 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
             apply(walk_frame(old(left), old(right), at(after_mark, left), at(after_mark, right), n, cur, Path::Left(rest)));
             have exists (path: Path) { walk(old(left), old(right), cur, path) == to } by {
                 witness(Path::Left(rest));
-                close() using {
-                    walk(old(left), old(right), cur, Path::Left(rest)) == walk(at(after_mark, left), at(after_mark, right), cur, Path::Left(rest));
-                    walk(at(after_mark, left), at(after_mark, right), cur, Path::Left(rest)) == to;
-                };
+                deduce(
+                    walk(old(left), old(right), cur, Path::Left(rest)) == walk(at(after_mark, left), at(after_mark, right), cur, Path::Left(rest)),
+                    walk(at(after_mark, left), at(after_mark, right), cur, Path::Left(rest)) == to
+                );
             }
             have 0 <= to and to < n and at(after_mark, visited[to]) == 0;
             step();
@@ -342,13 +342,13 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     have viewable(visited[0..n]) by { observe(visited[0..n]); }
     apply(unmarked_nonnegative(visited, 0, n, n));
     have unmarked(visited, 0, n) < old(unmarked(visited, 0, n)) by {
-        close() using {
-            unmarked(visited, 0, n) <= unmarked(at(after_mark, visited), 0, n);
+        deduce(
+            unmarked(visited, 0, n) <= unmarked(at(after_mark, visited), 0, n),
             to_integer(unmarked(at(after_mark, visited), 0, n))
-                == to_integer(unmarked(at(before_mark, visited), 0, n) - 1);
+                == to_integer(unmarked(at(before_mark, visited), 0, n) - 1),
             unmarked(at(before_mark, visited), 0, n)
-                == old(unmarked(visited, 0, n));
-        };
+                == old(unmarked(visited, 0, n))
+        );
     }
     have 0 <= right[cur] and right[cur] < n by {
         instantiate(forall (k: int32) {
@@ -448,12 +448,12 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
     apply(marked_transitive(old(visited), at(before_right, visited), visited, n));
 
     have unmarked(visited, 0, n) <= old(unmarked(visited, 0, n)) by {
-        close() using {
+        deduce(
             unmarked(visited, 0, n)
-                <= unmarked(at(before_right, visited), 0, n);
+                <= unmarked(at(before_right, visited), 0, n),
             unmarked(at(before_right, visited), 0, n)
-                <= old(unmarked(visited, 0, n));
-        };
+                <= old(unmarked(visited, 0, n))
+        );
     }
     if right_result != 0 {
         have exists (path: Path) {
@@ -473,10 +473,10 @@ int32 dfs(int32 *left, int32 *right, int32 *visited,
         apply(walk_frame(old(left), old(right), at(before_right, left), at(before_right, right), n, cur, Path::Right(right_rest)));
         have exists (path: Path) { walk(old(left), old(right), cur, path) == to } by {
             witness(Path::Right(right_rest));
-            close() using {
-                walk(old(left), old(right), cur, Path::Right(right_rest)) == walk(at(before_right, left), at(before_right, right), cur, Path::Right(right_rest));
-                walk(at(before_right, left), at(before_right, right), cur, Path::Right(right_rest)) == to;
-            };
+            deduce(
+                walk(old(left), old(right), cur, Path::Right(right_rest)) == walk(at(before_right, left), at(before_right, right), cur, Path::Right(right_rest)),
+                walk(at(before_right, left), at(before_right, right), cur, Path::Right(right_rest)) == to
+            );
         }
         have 0 <= to and to < n and at(before_right, visited[to]) == 0;
         have old(visited[to]) == 0 by {

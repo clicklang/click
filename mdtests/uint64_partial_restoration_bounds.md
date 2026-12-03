@@ -11,39 +11,39 @@ theorem partial_restoration(whole: uint64, removed: uint64, restored: uint64, up
     requires restored <= removed;
     requires whole <= upper;
     ensures to_integer((whole - removed) + restored) <= to_integer(upper) by {
-        have to_integer(removed) <= to_integer(whole) by close() using { removed <= whole; };
-        have to_integer(restored) <= to_integer(removed) by close() using { restored <= removed; };
-        have to_integer(whole) <= to_integer(upper) by close() using { whole <= upper; };
+        have to_integer(removed) <= to_integer(whole) by deduce(removed <= whole);
+        have to_integer(restored) <= to_integer(removed) by deduce(restored <= removed);
+        have to_integer(whole) <= to_integer(upper) by deduce(whole <= upper);
         apply(integer::uint64_subtract_to_integer(whole, removed));
-        have to_integer(whole - removed) + to_integer(restored) <= to_integer(upper) by close() using {
-            to_integer(whole - removed) == to_integer(whole) - to_integer(removed);
-            to_integer(restored) <= to_integer(removed);
-            to_integer(whole) <= to_integer(upper);
-        };
+        have to_integer(whole - removed) + to_integer(restored) <= to_integer(upper) by deduce(
+            to_integer(whole - removed) == to_integer(whole) - to_integer(removed),
+            to_integer(restored) <= to_integer(removed),
+            to_integer(whole) <= to_integer(upper)
+        );
         have to_integer(upper) <= 18446744073709551615 by close();
-        have to_integer(whole - removed) + to_integer(restored) <= 18446744073709551615 by close() using {
-            to_integer(whole - removed) + to_integer(restored) <= to_integer(upper);
-            to_integer(upper) <= 18446744073709551615;
-        };
+        have to_integer(whole - removed) + to_integer(restored) <= 18446744073709551615 by deduce(
+            to_integer(whole - removed) + to_integer(restored) <= to_integer(upper),
+            to_integer(upper) <= 18446744073709551615
+        );
         apply(integer::uint64_add_to_integer(whole - removed, restored));
         rewrite(to_integer((whole - removed) + (restored)), to_integer(whole - removed) + to_integer(restored));
         close();
     }
     ensures to_integer(restored + (whole - removed)) <= to_integer(upper) by {
-        have to_integer(removed) <= to_integer(whole) by close() using { removed <= whole; };
-        have to_integer(restored) <= to_integer(removed) by close() using { restored <= removed; };
-        have to_integer(whole) <= to_integer(upper) by close() using { whole <= upper; };
+        have to_integer(removed) <= to_integer(whole) by deduce(removed <= whole);
+        have to_integer(restored) <= to_integer(removed) by deduce(restored <= removed);
+        have to_integer(whole) <= to_integer(upper) by deduce(whole <= upper);
         apply(integer::uint64_subtract_to_integer(whole, removed));
-        have to_integer(restored) + to_integer(whole - removed) <= to_integer(upper) by close() using {
-            to_integer(whole - removed) == to_integer(whole) - to_integer(removed);
-            to_integer(restored) <= to_integer(removed);
-            to_integer(whole) <= to_integer(upper);
-        };
+        have to_integer(restored) + to_integer(whole - removed) <= to_integer(upper) by deduce(
+            to_integer(whole - removed) == to_integer(whole) - to_integer(removed),
+            to_integer(restored) <= to_integer(removed),
+            to_integer(whole) <= to_integer(upper)
+        );
         have to_integer(upper) <= 18446744073709551615 by close();
-        have to_integer(restored) + to_integer(whole - removed) <= 18446744073709551615 by close() using {
-            to_integer(restored) + to_integer(whole - removed) <= to_integer(upper);
-            to_integer(upper) <= 18446744073709551615;
-        };
+        have to_integer(restored) + to_integer(whole - removed) <= 18446744073709551615 by deduce(
+            to_integer(restored) + to_integer(whole - removed) <= to_integer(upper),
+            to_integer(upper) <= 18446744073709551615
+        );
         apply(integer::uint64_add_to_integer(restored, whole - removed));
         rewrite(to_integer((restored) + (whole - removed)), to_integer(restored) + to_integer(whole - removed));
         close();

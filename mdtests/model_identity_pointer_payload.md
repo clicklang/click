@@ -17,7 +17,7 @@ proposition can appear:
 - `rewrite(identity, p)`, which replaces the payload with the C pointer
   inside a goal, leaving a same-block pointer equality the listed premise
   `address(p) == address(q)` closes;
-- `close() using { address(identity) == address(q); }` inside a nested
+- `deduce(address(identity) == address(q))` inside a nested
   `branch` arm that can still use those bindings; and
 - the postcondition `result == cell_member(old(c.model), q)`, where
   `cell_member` compares the payload with a C pointer inside a pure function.
@@ -84,11 +84,11 @@ int cell_same(struct cell* p, struct cell* q) {
                 true => {
                     step();
                     let c = fold(cell_at(p), { model: old(c.model) });
-                    have address(identity) == address(q) by { rewrite(identity, p); close() using { address(p) == address(q); }; }
+                    have address(identity) == address(q) by { rewrite(identity, p); deduce(address(p) == address(q)); }
                     have result == cell_member(old(c.model), q) by {
                         rewrite(old(c.model), CellModel::Present(identity, value));
                         unfold(cell_member(CellModel::Present(identity, value), q));
-                        close() using { address(identity) == address(q); };
+                        deduce(address(identity) == address(q));
                     }
                     close();
                 }
@@ -96,11 +96,11 @@ int cell_same(struct cell* p, struct cell* q) {
             }
             step();
             let c = fold(cell_at(p), { model: old(c.model) });
-            have not(address(identity) == address(q)) by { rewrite(identity, p); close() using { not(address(p) == address(q)); }; }
+            have not(address(identity) == address(q)) by { rewrite(identity, p); deduce(not(address(p) == address(q))); }
             have result == cell_member(old(c.model), q) by {
                 rewrite(old(c.model), CellModel::Present(identity, value));
                 unfold(cell_member(CellModel::Present(identity, value), q));
-                close() using { not(address(identity) == address(q)); };
+                deduce(not(address(identity) == address(q)));
             }
             close();
         },

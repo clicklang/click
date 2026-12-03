@@ -6,11 +6,11 @@ theorem upper(x: int32, y: int32) {
     requires y < -1;
     requires x <= 2147483647 / y;
     ensures to_integer(x) * to_integer(y) <= 2147483647 by {
-        close() using { x < 0; y < -1; x <= 2147483647 / y; };
+        deduce(x < 0, y < -1, x <= 2147483647 / y);
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

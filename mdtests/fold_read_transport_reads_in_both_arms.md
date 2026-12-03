@@ -79,7 +79,7 @@ void set_end(int32 *v, int32 i, int32 n) {
                         apply(click::separation::separate_elements(v, i, k));
                     }
                     have separate(statement(0).footprint, memory(v[k])) by {
-                        close() using { separate(memory(v[i]), memory(v[k])); };
+                        deduce(separate(memory(v[i]), memory(v[k])));
                     }
                     preserve(memory(v[k]), statement(0));
                 }

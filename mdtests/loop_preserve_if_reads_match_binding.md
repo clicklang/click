@@ -43,8 +43,8 @@ void count_to(int32 n) {
 
         initialize by close();
         maintain by {
-            have 0 <= n - i - 1 by { close() using { i < n; i >= 0; n >= 0; }; }
-            have n - i - 1 < n - i by { close() using { i < n; i >= 0; n >= 0; }; }
+            have 0 <= n - i - 1 by { deduce(i < n, i >= 0, n >= 0); }
+            have n - i - 1 < n - i by { deduce(i < n, i >= 0, n >= 0); }
             match m.model {
                 Bound::At(end) => {
                     if i < end {

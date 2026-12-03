@@ -1220,7 +1220,7 @@ theorem use_format_signed_length(v: int32) {
     ensures stdio::signed_length(v) == stdio::decimal_length(stdio::magnitude(v)) by {
         have not (v < 0) by { close(); }
         have (if v < 0 { 1u64 + stdio::decimal_length(stdio::magnitude(v)) } else { stdio::decimal_length(stdio::magnitude(v)) }) == stdio::decimal_length(stdio::magnitude(v)) by {
-            close() using { not (v < 0); };
+            deduce(not (v < 0));
         }
         unfold(stdio::signed_length(v));
         close();

@@ -929,7 +929,7 @@ fn rbtree_insert_refuses_a_skipped_recolour() {
         (message.contains("`have` failed for `node->__rb_parent_color == 1`")
             || message.contains("`have` failed for `load<uint64>(node) == 1`"))
             && message.contains(
-                "`close() using` could not prove the current goal from only its listed premises"
+                "`deduce` could not prove the current goal from only its listed premises"
             )
             && !message.contains("budget exhausted"),
         "unexpected refusal: {message}"

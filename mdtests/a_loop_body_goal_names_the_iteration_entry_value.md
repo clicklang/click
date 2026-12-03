@@ -35,7 +35,7 @@ int32 walk(int32 n) {
         initialize by { close(); }
         maintain by {
             step();
-            have i <= n by { close() using { }; }
+            have i <= n by { deduce(); }
         }
     }
 }

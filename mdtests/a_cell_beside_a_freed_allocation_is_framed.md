@@ -28,9 +28,9 @@ void dispose_beside(int32* data, int32 n, int32* r) {
     unfold(cell(data, n));
     step() by { close(); }
     have separate(statement(0).footprint, memory(r[0])) by {
-        close() using {
-            separate(memory((data as (uint8*))[0..(n * 4)]), memory(r[0..1]));
-        };
+        deduce(
+            separate(memory((data as (uint8*))[0..(n * 4)]), memory(r[0..1]))
+        );
     }
     have r[0] == at(statement(0).entry, r[0]) by {
         preserve(memory(r[0]), statement(0));

@@ -57,7 +57,7 @@ void spin(struct cell* node, int32 n) {
             match c.model {
                 Sign::Pos(value) => {
                     have Sign::Pos(value) == old(c.model) by {
-                        close() using { c.model == Sign::Pos(value); c.model == old(c.model); };
+                        deduce(c.model == Sign::Pos(value), c.model == old(c.model));
                     }
                     unfold(c);
                     step();

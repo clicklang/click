@@ -55,17 +55,17 @@ int32 zero3(int32 p[3]) {
                                 }, k);
                                 close();
                             }
-                            have at(iteration, j) != k by { close() using { k < at(iteration, j); }; }
+                            have at(iteration, j) != k by { deduce(k < at(iteration, j)); }
                             have at(iteration, separate(memory(p[j]), memory(p[k]))) by {
                                 apply(separation::separate_elements(p, at(iteration, j), k));
                             }
                             have separate(loop(0).statement(0).footprint, memory(p[k])) by {
-                                close() using { at(iteration, separate(memory(p[j]), memory(p[k]))); };
+                                deduce(at(iteration, separate(memory(p[j]), memory(p[k]))));
                             }
                             have at(loop(0).statement(0).exit, p[k]) == at(iteration, p[k]) by {
                                 preserve(memory(p[k]), loop(0).statement(0));
                             }
-                            have separate(loop(0).statement(1).footprint, memory(p[k])) by { close() using {}; }
+                            have separate(loop(0).statement(1).footprint, memory(p[k])) by { deduce(); }
                             have p[k] == at(loop(0).statement(1).entry, p[k]) by {
                                 preserve(memory(p[k]), loop(0).statement(1));
                             }

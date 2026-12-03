@@ -70,9 +70,9 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             unfold(left);
             have separate(memory(((old->rb.rb_left as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)) by close();
             have load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *)) as (struct sized_node *))->size)) == old(left.value) by close();
-            fold(left) by { close() using { load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *)) as (struct sized_node *))->size)) == old(left.value); }; }
+            fold(left) by { deduce(load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *)) as (struct sized_node *))->size)) == old(left.value)); }
             have &((old->rb.rb_left as (uint8 *)) as (struct sized_node *))->size != &((rb_old as (uint8 *)) as (struct sized_node *))->size by {
-                close() using { separate(memory(((old->rb.rb_left as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)); };
+                deduce(separate(memory(((old->rb.rb_left as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)));
             }
             have old->rb.rb_left != ((old as (uint8 *)) as (struct rb_node *)) by {
                 if old->rb.rb_left == ((old as (uint8 *)) as (struct rb_node *)) {
@@ -85,9 +85,9 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             unfold(right);
             have separate(memory(((old->rb.rb_right as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)) by close();
             have load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *)) as (struct sized_node *))->size)) == old(right.value) by close();
-            fold(right) by { close() using { load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *)) as (struct sized_node *))->size)) == old(right.value); }; }
+            fold(right) by { deduce(load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *)) as (struct sized_node *))->size)) == old(right.value)); }
             have &((old->rb.rb_right as (uint8 *)) as (struct sized_node *))->size != &((rb_old as (uint8 *)) as (struct sized_node *))->size by {
-                close() using { separate(memory(((old->rb.rb_right as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)); };
+                deduce(separate(memory(((old->rb.rb_right as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)));
             }
             have old->rb.rb_right != ((old as (uint8 *)) as (struct rb_node *)) by {
                 if old->rb.rb_right == ((old as (uint8 *)) as (struct rb_node *)) {
@@ -111,7 +111,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have defined(old->rb.rb_right) by close();
             have defined(old->rb.rb_left) by close();
             mark before_copy;
-            step() by { close() using { separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6])); }; }
+            step() by { deduce(separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6]))); }
             // The layout ranges include padding, while the copy accesses one int32 cell.
             have contains(memory(new->size), memory((&new->size)[0..1])) by apply(click::separation::contains_refl(memory(new->size)));
             have contains(memory(old->size), memory((&old->size)[0..1])) by apply(click::separation::contains_refl(memory(old->size)));
@@ -119,7 +119,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->size), memory(new->size), memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory((&old->size)[0..1])) by {
-                close() using { separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])); };
+                deduce(separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
             have old->size == at(before_copy, old->size) by {
                 preserve(memory((&old->size)[0..1]), statement(2));
@@ -134,7 +134,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->rb.rb_left), memory(new->size), memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory(old->rb.rb_left)) by {
-                close() using { separate(memory(old->rb.rb_left), memory((&new->size)[0..1])); };
+                deduce(separate(memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(2)); }
             have old->rb.rb_left == at(before_copy, old->rb.rb_left) by {
@@ -148,7 +148,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->rb.rb_right), memory(new->size), memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory(old->rb.rb_right)) by {
-                close() using { separate(memory(old->rb.rb_right), memory((&new->size)[0..1])); };
+                deduce(separate(memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(2)); }
             have old->rb.rb_right == at(before_copy, old->rb.rb_right) by {
@@ -203,9 +203,9 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             unfold(left);
             have separate(memory(((old->rb.rb_left as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)) by close();
             have load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *)) as (struct sized_node *))->size)) == old(left.value) by close();
-            fold(left) by { close() using { load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *)) as (struct sized_node *))->size)) == old(left.value); }; }
+            fold(left) by { deduce(load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_left as (uint8 *)) as (struct sized_node *))->size)) == old(left.value)); }
             have &((old->rb.rb_left as (uint8 *)) as (struct sized_node *))->size != &((rb_old as (uint8 *)) as (struct sized_node *))->size by {
-                close() using { separate(memory(((old->rb.rb_left as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)); };
+                deduce(separate(memory(((old->rb.rb_left as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)));
             }
             have old->rb.rb_left != ((old as (uint8 *)) as (struct rb_node *)) by {
                 if old->rb.rb_left == ((old as (uint8 *)) as (struct rb_node *)) {
@@ -230,7 +230,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have defined(old->rb.rb_right) by close();
             have defined(old->rb.rb_left) by close();
             mark before_copy;
-            step() by { close() using { separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6])); }; }
+            step() by { deduce(separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6]))); }
             // The layout ranges include padding, while the copy accesses one int32 cell.
             have contains(memory(new->size), memory((&new->size)[0..1])) by apply(click::separation::contains_refl(memory(new->size)));
             have contains(memory(old->size), memory((&old->size)[0..1])) by apply(click::separation::contains_refl(memory(old->size)));
@@ -238,7 +238,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->size), memory(new->size), memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory((&old->size)[0..1])) by {
-                close() using { separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])); };
+                deduce(separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
             have old->size == at(before_copy, old->size) by {
                 preserve(memory((&old->size)[0..1]), statement(2));
@@ -253,7 +253,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->rb.rb_left), memory(new->size), memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory(old->rb.rb_left)) by {
-                close() using { separate(memory(old->rb.rb_left), memory((&new->size)[0..1])); };
+                deduce(separate(memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(2)); }
             have old->rb.rb_left == at(before_copy, old->rb.rb_left) by {
@@ -267,7 +267,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->rb.rb_right), memory(new->size), memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory(old->rb.rb_right)) by {
-                close() using { separate(memory(old->rb.rb_right), memory((&new->size)[0..1])); };
+                deduce(separate(memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(2)); }
             have old->rb.rb_right == at(before_copy, old->rb.rb_right) by {
@@ -324,9 +324,9 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             unfold(right);
             have separate(memory(((old->rb.rb_right as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)) by close();
             have load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *)) as (struct sized_node *))->size)) == old(right.value) by close();
-            fold(right) by { close() using { load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *)) as (struct sized_node *))->size)) == old(right.value); }; }
+            fold(right) by { deduce(load<int32>(old(&(((rb_old as (uint8 *) as (struct sized_node *))->rb.rb_right as (uint8 *)) as (struct sized_node *))->size)) == old(right.value)); }
             have &((old->rb.rb_right as (uint8 *)) as (struct sized_node *))->size != &((rb_old as (uint8 *)) as (struct sized_node *))->size by {
-                close() using { separate(memory(((old->rb.rb_right as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)); };
+                deduce(separate(memory(((old->rb.rb_right as (uint8 *)) as (struct sized_node *))->size), memory(((rb_old as (uint8 *)) as (struct sized_node *))->size)));
             }
             have old->rb.rb_right != ((old as (uint8 *)) as (struct rb_node *)) by {
                 if old->rb.rb_right == ((old as (uint8 *)) as (struct rb_node *)) {
@@ -350,7 +350,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have defined(old->rb.rb_right) by close();
             have defined(old->rb.rb_left) by close();
             mark before_copy;
-            step() by { close() using { separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6])); }; }
+            step() by { deduce(separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6]))); }
             // The layout ranges include padding, while the copy accesses one int32 cell.
             have contains(memory(new->size), memory((&new->size)[0..1])) by apply(click::separation::contains_refl(memory(new->size)));
             have contains(memory(old->size), memory((&old->size)[0..1])) by apply(click::separation::contains_refl(memory(old->size)));
@@ -358,7 +358,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->size), memory(new->size), memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory((&old->size)[0..1])) by {
-                close() using { separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])); };
+                deduce(separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
             have old->size == at(before_copy, old->size) by {
                 preserve(memory((&old->size)[0..1]), statement(2));
@@ -373,7 +373,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->rb.rb_left), memory(new->size), memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory(old->rb.rb_left)) by {
-                close() using { separate(memory(old->rb.rb_left), memory((&new->size)[0..1])); };
+                deduce(separate(memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(2)); }
             have old->rb.rb_left == at(before_copy, old->rb.rb_left) by {
@@ -387,7 +387,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->rb.rb_right), memory(new->size), memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory(old->rb.rb_right)) by {
-                close() using { separate(memory(old->rb.rb_right), memory((&new->size)[0..1])); };
+                deduce(separate(memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(2)); }
             have old->rb.rb_right == at(before_copy, old->rb.rb_right) by {
@@ -442,7 +442,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
             have defined(old->rb.rb_right) by close();
             have defined(old->rb.rb_left) by close();
             mark before_copy;
-            step() by { close() using { separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6])); }; }
+            step() by { deduce(separate(memory((&new->size)[0..1]), memory((old as (int32 *))[2..6]))); }
             // The layout ranges include padding, while the copy accesses one int32 cell.
             have contains(memory(new->size), memory((&new->size)[0..1])) by apply(click::separation::contains_refl(memory(new->size)));
             have contains(memory(old->size), memory((&old->size)[0..1])) by apply(click::separation::contains_refl(memory(old->size)));
@@ -450,7 +450,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->size), memory(new->size), memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory((&old->size)[0..1])) by {
-                close() using { separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])); };
+                deduce(separate(memory((&old->size)[0..1]), memory((&new->size)[0..1])));
             }
             have old->size == at(before_copy, old->size) by {
                 preserve(memory((&old->size)[0..1]), statement(2));
@@ -465,7 +465,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->rb.rb_left), memory(new->size), memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory(old->rb.rb_left)) by {
-                close() using { separate(memory(old->rb.rb_left), memory((&new->size)[0..1])); };
+                deduce(separate(memory(old->rb.rb_left), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_left) by { preserve(memory(old->rb.rb_left), statement(2)); }
             have old->rb.rb_left == at(before_copy, old->rb.rb_left) by {
@@ -479,7 +479,7 @@ void sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                 apply(click::separation::separate_restrict(memory(old->rb.rb_right), memory(new->size), memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have separate(statement(2).footprint, memory(old->rb.rb_right)) by {
-                close() using { separate(memory(old->rb.rb_right), memory((&new->size)[0..1])); };
+                deduce(separate(memory(old->rb.rb_right), memory((&new->size)[0..1])));
             }
             have defined(old->rb.rb_right) by { preserve(memory(old->rb.rb_right), statement(2)); }
             have old->rb.rb_right == at(before_copy, old->rb.rb_right) by {

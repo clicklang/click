@@ -35,7 +35,7 @@ int128 read_signed(int128 value) {
     have *(&slot) == value by close();
     have separate(memory(*(&other)), memory(*(&slot))) by close();
     have separate(region(3).footprint, memory(*(&slot))) by {
-        close() using { separate(memory(*(&other)), memory(*(&slot))); };
+        deduce(separate(memory(*(&other)), memory(*(&slot))));
     }
     have *(&slot) == at(written, *(&slot)) by {
         preserve(memory(*(&slot)), region(3));
@@ -55,7 +55,7 @@ uint128 read_unsigned(uint128 value) {
     have *(&slot) == value by close();
     have separate(memory(*(&other)), memory(*(&slot))) by close();
     have separate(region(3).footprint, memory(*(&slot))) by {
-        close() using { separate(memory(*(&other)), memory(*(&slot))); };
+        deduce(separate(memory(*(&other)), memory(*(&slot))));
     }
     have *(&slot) == at(written, *(&slot)) by {
         preserve(memory(*(&slot)), region(3));

@@ -107,7 +107,7 @@ void pool_checkout(struct pool* pool, struct object* object) {
         have separate(memory(pool->checked_out), memory(object->value)) by { close(); }
         step();
         have separate(statement(0).footprint, memory(object->value)) by {
-            close() using { separate(memory(pool->checked_out), memory(object->value)); };
+            deduce(separate(memory(pool->checked_out), memory(object->value)));
         }
         have object->value == at(statement(0).entry, object->value) by {
             preserve(memory(object->value), statement(0));
@@ -139,7 +139,7 @@ void pool_return(struct pool* pool, struct object* object) {
         have separate(memory(pool->checked_out), memory(object->value)) by { close(); }
         step();
         have separate(statement(0).footprint, memory(object->value)) by {
-            close() using { separate(memory(pool->checked_out), memory(object->value)); };
+            deduce(separate(memory(pool->checked_out), memory(object->value)));
         }
         have object->value == at(statement(0).entry, object->value) by {
             preserve(memory(object->value), statement(0));
@@ -187,7 +187,7 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
         have separate(memory(second->value), memory(first->value)) by { close(); }
         step();
         have separate(statement(4).footprint, memory(first->value)) by {
-            close() using { separate(memory(second->value), memory(first->value)); };
+            deduce(separate(memory(second->value), memory(first->value)));
         }
         have first->value == at(statement(4).entry, first->value) by {
             preserve(memory(first->value), statement(4));
@@ -200,13 +200,13 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
     }
     step();
     have separate(statement(5).footprint, memory(first->value)) by {
-        close() using {
-            separate(memory(*pool), memory(first->value));
-            separate(memory(second->value), memory(first->value));
-            separate(pool_control(pool), memory(first->value));
-            separate(pool_object(pool, second), memory(first->value));
-            separate(pool_slot(pool), memory(first->value));
-        };
+        deduce(
+            separate(memory(*pool), memory(first->value)),
+            separate(memory(second->value), memory(first->value)),
+            separate(pool_control(pool), memory(first->value)),
+            separate(pool_object(pool, second), memory(first->value)),
+            separate(pool_slot(pool), memory(first->value))
+        );
     }
     have first->value == at(statement(5).entry, first->value) by {
         preserve(memory(first->value), statement(5));
@@ -219,13 +219,13 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
     have separate(pool_object(pool, first), memory(second->value)) by { close(); }
     step();
     have separate(statement(6).footprint, memory(second->value)) by {
-        close() using {
-            separate(memory(*pool), memory(second->value));
-            separate(memory(second->value), memory(first->value));
-            separate(pool_control(pool), memory(second->value));
-            separate(pool_object(pool, first), memory(second->value));
-            separate(pool_slot(pool), memory(second->value));
-        };
+        deduce(
+            separate(memory(*pool), memory(second->value)),
+            separate(memory(second->value), memory(first->value)),
+            separate(pool_control(pool), memory(second->value)),
+            separate(pool_object(pool, first), memory(second->value)),
+            separate(pool_slot(pool), memory(second->value))
+        );
     }
     have first->value == 11;
     have second->value == at(statement(6).entry, second->value) by {
@@ -258,11 +258,11 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
     fold(pool_control(pool));
     step();
     have separate(statement(7).footprint, memory(first->value)) by {
-        close() using {
-            separate(memory(*pool), memory(first->value));
-            separate(pool_control(pool), memory(first->value));
-            separate(pool_slot(pool), memory(first->value));
-        };
+        deduce(
+            separate(memory(*pool), memory(first->value)),
+            separate(pool_control(pool), memory(first->value)),
+            separate(pool_slot(pool), memory(first->value))
+        );
     }
     have first->value == at(statement(7).entry, first->value) by {
         preserve(memory(first->value), statement(7));
@@ -272,11 +272,11 @@ void pool_pipeline(struct pool* pool, struct object* first, struct object* secon
         close();
     }
     have separate(statement(7).footprint, memory(second->value)) by {
-        close() using {
-            separate(memory(*pool), memory(second->value));
-            separate(pool_control(pool), memory(second->value));
-            separate(pool_slot(pool), memory(second->value));
-        };
+        deduce(
+            separate(memory(*pool), memory(second->value)),
+            separate(pool_control(pool), memory(second->value)),
+            separate(pool_slot(pool), memory(second->value))
+        );
     }
     have second->value == at(statement(7).entry, second->value) by {
         preserve(memory(second->value), statement(7));
@@ -389,19 +389,19 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
             mark before_source_write;
             step();
             have separate(statement(0).footprint, memory(destination->checked_out)) by {
-                close() using { separate(memory(source->checked_out), memory(destination->checked_out)); };
+                deduce(separate(memory(source->checked_out), memory(destination->checked_out)));
             }
             have destination->checked_out == at(before_source_write, destination->checked_out) by {
                 preserve(memory(destination->checked_out), statement(0));
             }
             have separate(statement(0).footprint, memory(destination->capacity)) by {
-                close() using { separate(memory(source->checked_out), memory(destination->capacity)); };
+                deduce(separate(memory(source->checked_out), memory(destination->capacity)));
             }
             have destination->capacity == at(before_source_write, destination->capacity) by {
                 preserve(memory(destination->capacity), statement(0));
             }
             have separate(statement(0).footprint, memory(object->value)) by {
-                close() using { separate(memory(source->checked_out), memory(object->value)); };
+                deduce(separate(memory(source->checked_out), memory(object->value)));
             }
             have object->value == at(before_source_write, object->value) by {
                 preserve(memory(object->value), statement(0));
@@ -409,7 +409,7 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
             have separate(memory(destination->checked_out), memory(destination->capacity));
             step();
             have separate(statement(1).footprint, memory(destination->capacity)) by {
-                close() using { separate(memory(destination->checked_out), memory(destination->capacity)); };
+                deduce(separate(memory(destination->checked_out), memory(destination->capacity)));
             }
             have destination->capacity == at(statement(1).entry, destination->capacity) by {
                 preserve(memory(destination->capacity), statement(1));
@@ -418,7 +418,7 @@ void pool_transfer(struct pool* source, struct pool* destination, struct object*
                 close();
             }
             have separate(statement(1).footprint, memory(object->value)) by {
-                close() using { separate(memory(destination->checked_out), memory(object->value)); };
+                deduce(separate(memory(destination->checked_out), memory(object->value)));
             }
             have object->value == at(statement(1).entry, object->value) by {
                 preserve(memory(object->value), statement(1));
