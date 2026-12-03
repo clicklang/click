@@ -635,6 +635,42 @@ fn wide_arithmetic_unavailable_premise_returns_one_diagnostic() {
     assert!(error.message().contains("goal: x <= 1000u64"), "{error:?}");
 }
 
+/// A step that proof search planned is Click's construction. When the
+/// checker refuses it, Click failed: report an internal error naming the
+/// planned step, not a tactic error in the written proof. Here the implicit
+/// tail's Integer algebra plans an `apply` whose operand raises a byte read
+/// as a raw load, which does not lower back with its definedness in scope.
+#[test]
+fn a_refused_planned_step_is_an_internal_error_naming_the_step() {
+    let source = r#"
+import click::integer;
+
+function byte_sum(bytes: uint8[], end: int32) -> Integer {
+ (0..end).fold(0, |acc, k| { acc + to_integer(bytes[k] as int32) })
+}
+theorem planned(bytes: uint8[], n: int32, x: Integer) {
+ requires 0 < n;
+ ensures x * byte_sum(bytes, n - 1) + x * to_integer(bytes[n - 1] as int32) == x * (byte_sum(bytes, n - 1) + to_integer(bytes[n - 1] as int32)) by {
+  if n <= 0 {
+  } else {
+   have defined(n - 1) by { deduce(0 < n); }
+   close();
+  }
+ }
+}
+"#;
+    let error = verify_click_theorems(source).expect_err("the planned step is refused");
+    assert_eq!(
+        error.verification_diagnostic().outcome(),
+        VerificationOutcome::InternalError,
+        "{error:?}"
+    );
+    let report = error.concise_report();
+    assert!(report.starts_with("internal error:"), "{report}");
+    assert!(report.contains("this is a Click defect"), "{report}");
+    assert!(report.contains("planned step: apply("), "{report}");
+}
+
 /// A tiny budget stops `deduce` on a wide arithmetic goal before it
 /// finishes. Report one bounded diagnostic, with at most one stage, rather
 /// than panicking while wrapping the nested refusal.
