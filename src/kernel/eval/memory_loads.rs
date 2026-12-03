@@ -2363,11 +2363,6 @@ fn canonicalized_pointer_value_from_int_cell(
     site: &ProgramPoint,
 ) -> Option<ProgramValue> {
     value_type.pointee_type()?;
-    // `prefix_read`: the state and cell the cached prefix reads. A pointer
-    // covers the whole eight-byte cell, so it is never named by the prefix's
-    // own version, which a four-byte walk may select across a write to the
-    // cell's upper bytes (`held_pointer_cell_state`).
-    let mut prefix_read = None;
     let (fresh, defining_load) = match value {
         ProgramValue::Int8(bits @ OldMachineTerm::MemoryLoad(..)) => {
             return Some(ProgramValue::Int8(canonical_scalar_read(bits)));
@@ -2380,10 +2375,7 @@ fn canonicalized_pointer_value_from_int_cell(
                 let fresh = load_variable_for_term(bits)?.0;
                 (Some(fresh), registered_load_term_for_variable(&fresh))
             } else {
-                if let OldMachineTerm::MemoryLoad(state, address, _) = bits {
-                    prefix_read = Some((state.point().clone(), address.as_ref().clone()));
-                }
-                (None, Some(canonical_scalar_read(bits)))
+                (None, Some(bits.clone()))
             }
         }
         ProgramValue::Int32(OldMachineTerm::RetainedVariable(variable))
@@ -2421,13 +2413,18 @@ fn canonicalized_pointer_value_from_int_cell(
         Address::symbolic(fresh)
     } else if copied_prefix {
         Address::loaded_value_at(site, pointer)
-    } else if let Some((state, _)) = prefix_read.as_ref().filter(|(_, cell)| cell == pointer) {
-        // The whole cell's read: the prefix's state when the memory still
-        // holds both halves as that state's reads, else this memory.
-        let from = held_pointer_cell_state(memory, pointer, state);
-        Address::loaded_value_at(from.as_ref().unwrap_or(site), pointer)
     } else {
-        Address::loaded(defining_load.as_ref()?).expect("selected pointer read")
+        let OldMachineTerm::MemoryLoad(point, cell, _) = defining_load.as_ref()? else {
+            return None;
+        };
+        // The cached prefix may predate a write to the upper four bytes.
+        // Only a matched pair of halves carries the older full-cell read.
+        let source = if cell.as_ref() == pointer {
+            held_pointer_cell_state(memory, pointer, point.point())
+        } else {
+            None
+        };
+        Address::loaded_value_at(source.as_ref().unwrap_or(site), cell)
     };
     let result = Pointer::from_read_at(loaded.clone(), value_type, site, pointer);
     if purpose == LoadPurpose::Program
@@ -2435,14 +2432,9 @@ fn canonicalized_pointer_value_from_int_cell(
         && let Some(previous) =
             assumptions.pointer_read_source(&boundary.point, &boundary.defining_address)
     {
-        // The complete read already names the memoized fact-free stopping
-        // point. Check that one edge's frame; a scalar prefix alone cannot
-        // establish equality of complete pointer domains.
+        // The producer carries the point before this one separated store.
         let ProgramValue::Pointer(before) =
-            // The same read, one store edge back.
-            previous.symbolic_pointer_version_load(&boundary.defining_address,
-                value_type,
-            )
+            previous.symbolic_pointer_version_load(&boundary.defining_address, value_type)
         else {
             unreachable!("pointer version load")
         };
@@ -2471,23 +2463,9 @@ fn canonicalized_pointer_value_from_int_cell(
         if !copied_prefix
             && (matches!(purpose, LoadPurpose::Logical | LoadPurpose::Validity)
                 || purpose == LoadPurpose::Program && SpecificationReadScope::is_active())
-            && let OldMachineTerm::MemoryLoad(memory, address, _) = &load
+            && let Some(read) = loaded.as_loaded_value()
         {
-            // The read is registered at the state that names it.
-            match loaded.as_loaded_value() {
-                Some(read)
-                    if prefix_read
-                        .as_ref()
-                        .is_some_and(|(_, cell)| cell == pointer) =>
-                {
-                    assumptions.register_pointer_read_at(
-                        &loaded,
-                        &read.point,
-                        &read.defining_address,
-                    )
-                }
-                _ => assumptions.register_pointer_read_at(&loaded, memory, address),
-            }
+            assumptions.register_pointer_read_at(&loaded, &read.point, &read.defining_address);
         }
         // Volatile observations retain their legacy opaque value until their
         // event representation migrates. Ordinary descriptors need no equation.
@@ -10845,10 +10823,10 @@ mod tests {
         );
         let overwritten = observed.with_memory(overwritten);
         let changed = read(&overwritten, &context);
-        assert_eq!(
+        assert_ne!(
             changed.address(),
             original.address(),
-            "the cached numeric prefix is unchanged; it cannot supply bounds"
+            "changing the upper half changes the complete pointer read"
         );
         assert!(!context.pointer_provenance_match(&changed, &bounded));
         assert_eq!(

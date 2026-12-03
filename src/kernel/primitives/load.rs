@@ -413,7 +413,8 @@ pub(crate) fn legacy_pointer_word_read(load: &Load) -> crate::kernel::OldMachine
         .written_scalar(crate::kernel::LoadKind::Bits64)
 }
 
-/// The interned loads captured and restored with a reusable session.
+/// The interned loads, as one value a reusable session captures and
+/// restores with the rest of the load registry state.
 #[derive(Clone, Default)]
 pub(crate) struct LoadInternerState(std::collections::HashMap<u64, Load>);
 
