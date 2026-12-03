@@ -35,7 +35,7 @@ principle. This is a design rule, not a presentation goal.
 have written ([Expansion](../concepts/expansion.md)), and the [slow-part
 rule](verifier-design.md#the-slow-part-rule) admits a search only when its
 result can be written out that way. A simple step names what it cites and what
-it proves: a `have`, a `using { ... }` premise, a witness, an `instantiate`
+it proves: a `have`, a `deduce` premise, a witness, an `instantiate`
 argument. So every fact a smart step relies on, and every goal it leaves, must
 be writable, or the smart step cannot be expanded.
 

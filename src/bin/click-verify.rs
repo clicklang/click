@@ -2320,12 +2320,12 @@ int32 read_first(int32 m) {
         } else {
             step_until(statement(3).entry);
             have q[0] == 7 by close();
-            have (m - 1) != 0 by close() using { 2 <= m; m <= 1000; };
+            have (m - 1) != 0 by deduce(2 <= m, m <= 1000);
             apply(click::separation::separate_elements(q, m - 1, 0));
             mark before_store;
             step();
             have separate(statement(3).footprint, memory(q[0])) by {
-                close() using { separate(memory(q[m - 1]), memory(q[0])); };
+                deduce(separate(memory(q[m - 1]), memory(q[0])));
             }
             have q[0] == at(before_store, q[0]) by {
                 preserve(memory(q[0]), statement(3));
@@ -3036,7 +3036,7 @@ int32 read_first(int32 m) {
             r#"verifying "program.c";
                int32 f(int32 x) { ensures result == x; } by {
                    step();
-                   close() using { result == x; };
+                   deduce(result == x);
                }
             "#,
         );

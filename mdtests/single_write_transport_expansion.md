@@ -13,7 +13,7 @@ void keep(uint8* p, uint8* q) {
 } by {
     step();
     have separate(statement(0).footprint, memory(*q)) by {
-        close() using { separate(memory(*p), memory(*q)); };
+        deduce(separate(memory(*p), memory(*q)));
     }
     have *q == at(statement(0).entry, *q) by {
         close();

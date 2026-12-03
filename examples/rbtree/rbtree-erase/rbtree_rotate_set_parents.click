@@ -37,7 +37,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
             mark before_parent_store;
             step_until(function.exit);
             have separate(statement(0).statement(1).footprint, memory(old->__rb_parent_color)) by {
-                close() using { at(before_parent_store, separate(memory(root->rb_node), memory(old->__rb_parent_color))); };
+                deduce(at(before_parent_store, separate(memory(root->rb_node), memory(old->__rb_parent_color))));
             }
             have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
                 preserve(memory(old->__rb_parent_color), statement(0).statement(1));
@@ -69,7 +69,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
             mark before_parent_store;
             step_until(function.exit);
             have separate(statement(0).statement(0).statement(0).footprint, memory(old->__rb_parent_color)) by {
-                close() using { at(before_parent_store, separate(memory(parent->rb_left), memory(old->__rb_parent_color))); };
+                deduce(at(before_parent_store, separate(memory(parent->rb_left), memory(old->__rb_parent_color))));
             }
             have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
                 preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(0));
@@ -125,7 +125,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                     mark before_parent_store;
                     step_until(function.exit);
                     have separate(statement(0).statement(0).statement(1).footprint, memory(old->__rb_parent_color)) by {
-                        close() using { at(before_parent_store, separate(memory(parent->rb_right), memory(old->__rb_parent_color))); };
+                        deduce(at(before_parent_store, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
                     }
                     have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
                         preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
@@ -168,7 +168,7 @@ void __rb_change_child(struct rb_node* old, struct rb_node* new,
                     mark before_parent_store;
                     step_until(function.exit);
                     have separate(statement(0).statement(0).statement(1).footprint, memory(old->__rb_parent_color)) by {
-                        close() using { at(before_parent_store, separate(memory(parent->rb_right), memory(old->__rb_parent_color))); };
+                        deduce(at(before_parent_store, separate(memory(parent->rb_right), memory(old->__rb_parent_color))));
                     }
                     have old->__rb_parent_color == at(before_parent_store, old->__rb_parent_color) by {
                         preserve(memory(old->__rb_parent_color), statement(0).statement(0).statement(1));
@@ -239,7 +239,7 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
                         if old->__rb_parent_color == 1 { close(); } else {
                             have ctx_parent_word(d.model, old->__rb_parent_color) == 0 by {
                                 rewrite(d.model, Context::Top); unfold(ctx_parent_word(Context::Top, old->__rb_parent_color));
-                                close() using { not(old->__rb_parent_color == 0); not(old->__rb_parent_color == 1); };
+                                deduce(not(old->__rb_parent_color == 0), not(old->__rb_parent_color == 1));
                             }
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(ctx_parent_word(d.model, old->__rb_parent_color), 0); close(); }
                             close();
@@ -257,9 +257,9 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color));
                 if color == 0 { rewrite(color, 0); close(); } else {
-                    have color == 1 by { close() using { 0 <= color; color <= 1; not(color == 0); }; }
+                    have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
                     rewrite(color, 1);
-                    close() using { aligned(new, 8); };
+                    deduce(aligned(new, 8));
                 }
             }
             mark words;
@@ -278,19 +278,19 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have ctx_parent_word(d.model, old->__rb_parent_color) == 1 by { rewrite(d.model, Context::Left(id, above, pc, sibling, up)); rewrite(Context::Left(id, above, pc, sibling, up), old(c.model)); close(); }
             have (old->__rb_parent_color & ~3) == address(id) by {
                 if old->__rb_parent_color == address(id) {
-                    close() using { old->__rb_parent_color == address(id); aligned(id, 8); };
+                    deduce(old->__rb_parent_color == address(id), aligned(id, 8));
                 } else {
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have ctx_parent_word(d.model, old->__rb_parent_color) == 0 by {
                                 rewrite(d.model, Context::Left(id, above, pc, sibling, up)); unfold(ctx_parent_word(Context::Left(id, above, pc, sibling, up), old->__rb_parent_color));
-                                close() using { not(old->__rb_parent_color == address(id)); not(old->__rb_parent_color == address(id) + 1); };
+                                deduce(not(old->__rb_parent_color == address(id)), not(old->__rb_parent_color == address(id) + 1));
                             }
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(ctx_parent_word(d.model, old->__rb_parent_color), 0); close(); }
                             close();
                         }
                     }
-                    close() using { old->__rb_parent_color == address(id) + 1; aligned(id, 8); };
+                    deduce(old->__rb_parent_color == address(id) + 1, aligned(id, 8));
                 }
             }
             step_until(assignment(parent, 0).entry);
@@ -302,9 +302,9 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color));
                 if color == 0 { rewrite(color, 0); close(); } else {
-                    have color == 1 by { close() using { 0 <= color; color <= 1; not(color == 0); }; }
+                    have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
                     rewrite(color, 1);
-                    close() using { aligned(new, 8); };
+                    deduce(aligned(new, 8));
                 }
             }
             mark words;
@@ -323,19 +323,19 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have ctx_parent_word(d.model, old->__rb_parent_color) == 1 by { rewrite(d.model, Context::Right(id, above, pc, sibling, up)); rewrite(Context::Right(id, above, pc, sibling, up), old(c.model)); close(); }
             have (old->__rb_parent_color & ~3) == address(id) by {
                 if old->__rb_parent_color == address(id) {
-                    close() using { old->__rb_parent_color == address(id); aligned(id, 8); };
+                    deduce(old->__rb_parent_color == address(id), aligned(id, 8));
                 } else {
                     have old->__rb_parent_color == address(id) + 1 by {
                         if old->__rb_parent_color == address(id) + 1 { close(); } else {
                             have ctx_parent_word(d.model, old->__rb_parent_color) == 0 by {
                                 rewrite(d.model, Context::Right(id, above, pc, sibling, up)); unfold(ctx_parent_word(Context::Right(id, above, pc, sibling, up), old->__rb_parent_color));
-                                close() using { not(old->__rb_parent_color == address(id)); not(old->__rb_parent_color == address(id) + 1); };
+                                deduce(not(old->__rb_parent_color == address(id)), not(old->__rb_parent_color == address(id) + 1));
                             }
                             have not(ctx_parent_word(d.model, old->__rb_parent_color) == 1) by { rewrite(ctx_parent_word(d.model, old->__rb_parent_color), 0); close(); }
                             close();
                         }
                     }
-                    close() using { old->__rb_parent_color == address(id) + 1; aligned(id, 8); };
+                    deduce(old->__rb_parent_color == address(id) + 1, aligned(id, 8));
                 }
             }
             step_until(assignment(parent, 0).entry);
@@ -347,9 +347,9 @@ void __rb_rotate_set_parents(struct rb_node* old, struct rb_node* new,
             have old->__rb_parent_color == address(new) + color by {
                 rewrite(old->__rb_parent_color, (address(new) | color));
                 if color == 0 { rewrite(color, 0); close(); } else {
-                    have color == 1 by { close() using { 0 <= color; color <= 1; not(color == 0); }; }
+                    have color == 1 by { deduce(0 <= color, color <= 1, not(color == 0)); }
                     rewrite(color, 1);
-                    close() using { aligned(new, 8); };
+                    deduce(aligned(new, 8));
                 }
             }
             mark words;

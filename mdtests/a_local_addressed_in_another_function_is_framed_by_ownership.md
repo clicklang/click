@@ -71,17 +71,17 @@ int32 read_literal() {
     step();
     have r[1] == 'k' by { close(); }
     have message == r by { close(); }
-    have message[1] == 'k' by { close() using { message == r; r[1] == 'k'; }; }
+    have message[1] == 'k' by { deduce(message == r, r[1] == 'k'); }
     have separate(memory(guard), memory(message[1])) by { close(); }
     mark before;
     step();
     have separate(statement(3).footprint, memory(message[1])) by {
-        close() using { separate(memory(guard), memory(message[1])); };
+        deduce(separate(memory(guard), memory(message[1])));
     }
     have message[1] == at(before, message[1]) by {
         preserve(memory(message[1]), statement(3));
     }
-    have message[1] == 'k' by { close() using { message[1] == at(before, message[1]); at(before, message[1]) == 'k'; }; }
+    have message[1] == 'k' by { deduce(message[1] == at(before, message[1]), at(before, message[1]) == 'k'); }
     step();
 }
 ```

@@ -42,9 +42,9 @@ int32 ensure_premise_caller(int32 count, int32* cell) {
     step();
     have cell[0] == 1 by {
         have count > 0 by {
-            close() using {
-                1 <= count;
-            };
+            deduce(
+                1 <= count
+            );
         }
         have cell[0] == 1;
         close();

@@ -172,7 +172,7 @@ void inner(struct rb_node* node) {
                     have separate(memory(parent->rb_right), memory(node->rb_left)) by { close(); }
                     have separate(memory(parent->rb_right), memory(p->__rb_parent_color)) by { close(); }
                     have separate(statement(1).statement(4).footprint, at(after_store, memory(parent->rb_right))) by {
-                        close() using { separate(memory(parent->rb_right), memory(node->rb_left)); };
+                        deduce(separate(memory(parent->rb_right), memory(node->rb_left)));
                     }
                     have at(statement(1).statement(4).exit, separate(statement(1).statement(5).footprint, memory(parent->rb_right))) by {
                         close();

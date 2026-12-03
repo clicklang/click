@@ -16,11 +16,11 @@ theorem t(n: int32, c: Choice) {
     requires n >= 1;
     ensures n >= 0 by {
         if n <= 5 {
-            close() using { n >= 1; };
+            deduce(n >= 1);
         } else {
             match c {
-                Choice::A => { close() using { n >= 1; }; },
-                Choice::B => { close() using { n >= 1; }; },
+                Choice::A => { deduce(n >= 1); },
+                Choice::B => { deduce(n >= 1); },
             }
         }
     }

@@ -41,12 +41,12 @@ theorem zeros_frame(
             unfold(zeros(b, lo, hi));
             close();
         } else {
-            have 0 <= to_integer(hi - 1) by { close() using { 0 <= lo; lo < hi; }; }
-            have to_integer(hi - 1) < to_integer(hi) by { close() using { 0 <= lo; lo < hi; }; }
-            have to_integer(lo) <= to_integer(hi - 1) by { close() using { 0 <= lo; lo < hi; }; }
-            have to_integer(hi - 1) <= to_integer(m) by { close() using { 0 <= lo; lo < hi; hi <= m; }; }
-            have to_integer(hi - 1) < to_integer(m) by { close() using { 0 <= lo; lo < hi; hi <= m; }; }
-            have to_integer(hi - 1) < 2147483647 by { close() using { 0 <= lo; lo < hi; }; }
+            have 0 <= to_integer(hi - 1) by { deduce(0 <= lo, lo < hi); }
+            have to_integer(hi - 1) < to_integer(hi) by { deduce(0 <= lo, lo < hi); }
+            have to_integer(lo) <= to_integer(hi - 1) by { deduce(0 <= lo, lo < hi); }
+            have to_integer(hi - 1) <= to_integer(m) by { deduce(0 <= lo, lo < hi, hi <= m); }
+            have to_integer(hi - 1) < to_integer(m) by { deduce(0 <= lo, lo < hi, hi <= m); }
+            have to_integer(hi - 1) < 2147483647 by { deduce(0 <= lo, lo < hi); }
             apply(ih(hi - 1));
             have a[hi - 1] == b[hi - 1] by {
                 have lo <= (hi - 1) and (hi - 1) < m;
@@ -89,13 +89,13 @@ void set_end(int32 *v, int32 i, int32 n) {
     } by {
         intro() {
             intro() {
-                have k < n by { close() using { k < i; i < n; }; }
-                have i != k by { close() using { k < i; }; }
+                have k < n by { deduce(k < i, i < n); }
+                have i != k by { deduce(k < i); }
                 have separate(memory(v[i]), memory(v[k])) by {
                     apply(click::separation::separate_elements(v, i, k));
                 }
                 have separate(statement(0).footprint, memory(v[k])) by {
-                    close() using { separate(memory(v[i]), memory(v[k])); };
+                    deduce(separate(memory(v[i]), memory(v[k])));
                 }
                 preserve(memory(v[k]), statement(0));
             }

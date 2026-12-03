@@ -58,7 +58,7 @@ theorem chain_len_is_nonnegative(m: Chain) {
             Chain::Link(rest) => {
                 apply(ih(rest));
                 unfold(chain_len(Chain::Link(rest)));
-                close() using { 0 <= chain_len(rest); };
+                deduce(0 <= chain_len(rest));
             }
         }
     }
@@ -107,9 +107,9 @@ void countdown(int32 n) {
                                 close();
                             }
                             have chain_len(Chain::Nil) < chain_len(c.model) by {
-                                close() using {
-                                    chain_len(c.model) == chain_len(Chain::Nil) + 1;
-                                };
+                                deduce(
+                                    chain_len(c.model) == chain_len(Chain::Nil) + 1
+                                );
                             }
                             let { rest: r } = unfold(c);
                             unfold(r);
@@ -126,10 +126,10 @@ void countdown(int32 n) {
                                 close();
                             }
                             have chain_len(rest2_model) < chain_len(c.model) by {
-                                close() using {
-                                    chain_len(c.model) == chain_len(rest_model) + 1;
-                                    chain_len(rest_model) == chain_len(rest2_model) + 1;
-                                };
+                                deduce(
+                                    chain_len(c.model) == chain_len(rest_model) + 1,
+                                    chain_len(rest_model) == chain_len(rest2_model) + 1
+                                );
                             }
                             let { rest: r } = unfold(c);
                             let { rest: r2 } = unfold(r);

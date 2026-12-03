@@ -208,36 +208,36 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     unfold(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), far)));
                     unfold(sized_value(SizedTree::Empty));
                     have to_integer(pv) == 2 + to_integer(sized_value(far)) by {
-                        close() using {
-                            to_integer(pv) == 1 + to_integer(sized_value(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))) + to_integer(sized_value(far));
-                            to_integer(sized_value(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))) == 1;
-                        };
+                        deduce(
+                            to_integer(pv) == 1 + to_integer(sized_value(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))) + to_integer(sized_value(far)),
+                            to_integer(sized_value(SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty))) == 1
+                        );
                     }
                     have to_integer(gv) == 1 + to_integer(pv) by {
-                        close() using {
-                            to_integer(gv) == 1 + to_integer(sized_value(SizedTree::Empty)) + to_integer(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), far)));
-                            to_integer(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), far))) == to_integer(pv);
-                            to_integer(sized_value(SizedTree::Empty)) == 0;
-                        };
+                        deduce(
+                            to_integer(gv) == 1 + to_integer(sized_value(SizedTree::Empty)) + to_integer(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), far))),
+                            to_integer(sized_value(SizedTree::Node(p, g, Color::Red, pv, SizedTree::Node(node, p, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), far))) == to_integer(pv),
+                            to_integer(sized_value(SizedTree::Empty)) == 0
+                        );
                     }
                     have -2147483648 <= to_integer(pv);
                     have to_integer(pv) <= 2147483647;
-                    have to_integer(pv) - to_integer(1) >= -2147483648 by { close() using {
-                        to_integer(pv) == 2 + to_integer(sized_value(far));
-                        0 <= to_integer(sized_value(far));
-                    }; }
-                    have to_integer(pv) - to_integer(1) <= 2147483647 by { close() using { to_integer(pv) <= 2147483647; }; }
+                    have to_integer(pv) - to_integer(1) >= -2147483648 by { deduce(
+                        to_integer(pv) == 2 + to_integer(sized_value(far)),
+                        0 <= to_integer(sized_value(far))
+                    ); }
+                    have to_integer(pv) - to_integer(1) <= 2147483647 by { deduce(to_integer(pv) <= 2147483647); }
                     have defined(pv - 1);
                     have to_integer(pv - 1) == to_integer(pv) - to_integer(1);
-                    have to_integer(pv - 1) == 1 + to_integer(sized_value(SizedTree::Empty)) + to_integer(sized_value(far)) by { close() using {
-                        to_integer(pv - 1) == to_integer(pv) - to_integer(1);
-                        to_integer(pv) == 2 + to_integer(sized_value(far));
-                        to_integer(sized_value(SizedTree::Empty)) == 0;
-                    }; }
-                    have 1 + to_integer(0) + to_integer(sized_value(far)) <= 2147483647 by { close() using {
-                        to_integer(pv) == 2 + to_integer(sized_value(far));
-                        to_integer(pv) <= 2147483647;
-                    }; }
+                    have to_integer(pv - 1) == 1 + to_integer(sized_value(SizedTree::Empty)) + to_integer(sized_value(far)) by { deduce(
+                        to_integer(pv - 1) == to_integer(pv) - to_integer(1),
+                        to_integer(pv) == 2 + to_integer(sized_value(far)),
+                        to_integer(sized_value(SizedTree::Empty)) == 0
+                    ); }
+                    have 1 + to_integer(0) + to_integer(sized_value(far)) <= 2147483647 by { deduce(
+                        to_integer(pv) == 2 + to_integer(sized_value(far)),
+                        to_integer(pv) <= 2147483647
+                    ); }
                     apply(size_children_fit(0, sized_value(far)));
                     let { metadata: n_size, right: n_right, left: n_left } = unfold(focus);
                     have separate(memory(g->__rb_parent_color), memory(node->__rb_parent_color)) by close();
@@ -290,7 +290,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have p->__rb_parent_color == address(node) by close();
                     have ((p->__rb_parent_color & ~3) as (struct rb_node*)) == node by close();
                     have (p->__rb_parent_color & 1) == 0 by {
-                        rewrite(p->__rb_parent_color, address(node)); close() using { aligned(node, 8); };
+                        rewrite(p->__rb_parent_color, address(node)); deduce(aligned(node, 8));
                     }
                     have p->__rb_parent_color == address(node) + (p->__rb_parent_color & 1) by {
                         rewrite((p->__rb_parent_color & 1), 0);
@@ -324,7 +324,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have to_integer(pv) == 1 + to_integer(sized_value(SizedTree::Empty)) + to_integer(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Empty, far))) by {
                         rewrite(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Empty, far)), pv - 1);
                         rewrite(sized_value(SizedTree::Empty), 0);
-                        close() using { to_integer(pv - 1) == to_integer(pv) - to_integer(1); };
+                        deduce(to_integer(pv - 1) == to_integer(pv) - to_integer(1));
                     }
                     apply(sized_valid_node(node, p, Color::Red, pv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Empty, far)));
                     have sized_shape(first.model) == sized_shape(SizedTree::Node(node, p, Color::Red, pv, SizedTree::Empty, SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Empty, far))) by {
@@ -402,10 +402,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(sized_left(SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty)), SizedTree::Empty);
                         rewrite(sized_value(SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Empty, far)), pv - 1);
                         rewrite(sized_value(SizedTree::Empty), 0);
-                        close() using {
-                            to_integer(gv) == 1 + to_integer(pv);
-                            to_integer(pv - 1) == to_integer(pv) - to_integer(1);
-                        };
+                        deduce(
+                            to_integer(gv) == 1 + to_integer(pv),
+                            to_integer(pv - 1) == to_integer(pv) - to_integer(1)
+                        );
                     }
                     let second_rotated = fold(sized_rotation_left_at(g, node), {
                         model: SizedTree::Node(node, above, Color::Black, pv, SizedTree::Node(g, node, Color::Red, gv, SizedTree::Empty, SizedTree::Empty), SizedTree::Node(p, node, Color::Red, pv - 1, SizedTree::Empty, far)),
@@ -451,11 +451,11 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         unfold(rb_subtree_size(RbTree::Node(p, node, Color::Red, RbTree::Empty, sized_shape(far)))); unfold(rb_subtree_size(RbTree::Node(g, node, Color::Red, RbTree::Empty, RbTree::Empty)));
                         unfold(rb_subtree_size(RbTree::Empty));
                         apply(sized_valid_value_matches_size(far));
-                        close() using {
-                            to_integer(gv) == 1 + to_integer(pv);
-                            to_integer(pv) == 2 + to_integer(sized_value(far));
-                            to_integer(sized_value(far)) == rb_subtree_size(sized_shape(far));
-                        };
+                        deduce(
+                            to_integer(gv) == 1 + to_integer(pv),
+                            to_integer(pv) == 2 + to_integer(sized_value(far)),
+                            to_integer(sized_value(far)) == rb_subtree_size(sized_shape(far))
+                        );
                     }
                     have to_integer(sized_value(second.model)) == to_integer(gv) by {
                         rewrite(to_integer(sized_value(second.model)), rb_subtree_size(sized_shape(second.model)));

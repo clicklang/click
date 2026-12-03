@@ -7144,7 +7144,7 @@ uint8 probe(struct Bytes& bytes, uint8 value) {
  apply(separation::separate_star(memory(bytes.second), memory(bytes.tail), memory(bytes.first)));
  apply(separation::separate_symm(memory(bytes.second) * memory(bytes.tail), memory(bytes.first)));
  step() by {
-  close() using { separate(memory(bytes.first), memory(bytes.second) * memory(bytes.tail)); };
+  deduce(separate(memory(bytes.first), memory(bytes.second) * memory(bytes.tail)));
  }
  step_until(function.exit);
  close();
@@ -7946,20 +7946,20 @@ int64 rounded_divide(int64 n, int32 d, bool round_down) {{
  step();
  step();
  have quot == n / (d as int64);
- have (d as int64) == {d}i64 by close() using {{ d == {d}; }};
+ have (d as int64) == {d}i64 by deduce(d == {d});
  have quot == {quotient}i64 by {{
   rewrite(quot, n / (d as int64));
   rewrite(n, {n}i64);
   rewrite((d as int64), {d}i64);
-  close() using {{}};
+  deduce();
  }}
  mark before_return;
  step();
  have result == at(before_return, quot) + ({correction}i64);
- close() using {{
-  result == at(before_return, quot) + ({correction}i64);
-  at(before_return, quot) == {quotient}i64;
- }};
+ deduce(
+  result == at(before_return, quot) + ({correction}i64),
+  at(before_return, quot) == {quotient}i64
+ );
 }}
 "#
         );
@@ -13066,7 +13066,7 @@ const WIDE_NARROWING_SOURCE: &str =
     include_str!("fixtures/cpp-verification/wide-narrowing/narrow.cpp");
 
 fn cast_identity_proof(original: &str, lo: &str, hi: &str) -> String {
-    format!(r#"close() using {{ {lo} <= {original}; {original} <= {hi}; }};"#)
+    format!(r#"deduce({lo} <= {original}, {original} <= {hi});"#)
 }
 
 #[test]
@@ -14342,7 +14342,7 @@ fn wide_division_operand_bounds_certify_native_narrowing() {
         fs::remove_file(&project.exporter).unwrap();
         let import = load_import(&project.config()).unwrap();
         let certificate = |_goal: &str| {
-            r#"close() using { -9223372036854775808 <= to_integer(a); to_integer(a) <= 9223372036854775807; 1 <= to_integer(b); to_integer(b) <= 2147483647; };"#.to_owned()
+            r#"deduce(-9223372036854775808 <= to_integer(a), to_integer(a) <= 9223372036854775807, 1 <= to_integer(b), to_integer(b) <= 2147483647);"#.to_owned()
         };
         let expression = format!("{pure}(to_integer(a), to_integer(b))");
         let observed = format!("to_integer(a {op} b)");
@@ -14365,10 +14365,10 @@ fn wide_division_operand_bounds_certify_native_narrowing() {
     have {lower} by {{ {lower_cert} }}
     have {upper} by {{ {upper_cert} }}
     step_until(function.exit);
-    have {lo} <= {observed} by {{ close() using {{ {observed} == {expression}; {lower}; }}; }}
-    have {observed} <= {hi} by {{ close() using {{ {observed} == {expression}; {upper}; }}; }}
+    have {lo} <= {observed} by {{ deduce({observed} == {expression}, {lower}); }}
+    have {observed} <= {hi} by {{ deduce({observed} == {expression}, {upper}); }}
     have to_integer(result) == {observed} by {{ {cast_cert} }}
-    have to_integer(result) == {expression} by {{ close() using {{ {observed} == {expression}; to_integer(result) == {observed}; }}; }}
+    have to_integer(result) == {expression} by {{ deduce({observed} == {expression}, to_integer(result) == {observed}); }}
     close();
 }}
 "#
@@ -14409,8 +14409,8 @@ int128 {name}(int128 a, int128 b) {{
     requires 1 <= to_integer(b);
     ensures 0 == 0;
 }} by {{
-    have to_integer(b) != 0 by {{ close() using {{ 1 <= to_integer(b); }}; }}
-    have to_integer(b) != -1 by {{ close() using {{ 1 <= to_integer(b); }}; }}
+    have to_integer(b) != 0 by {{ deduce(1 <= to_integer(b)); }}
+    have to_integer(b) != -1 by {{ deduce(1 <= to_integer(b)); }}
     step_until(function.exit); close();
 }}"#
         );
@@ -14460,8 +14460,8 @@ verifying "narrow.cpp";
 }} by {{
     step_until(function.exit);
     have to_integer(result) == to_integer(a) by {{ {cert} }}
-    have -100 <= to_integer(result) by {{ close() using {{ to_integer(result) == to_integer(a); -100 <= to_integer(a); }}; }}
-    have to_integer(result) <= 100 by {{ close() using {{ to_integer(result) == to_integer(a); to_integer(a) <= 100; }}; }}
+    have -100 <= to_integer(result) by {{ deduce(to_integer(result) == to_integer(a), -100 <= to_integer(a)); }}
+    have to_integer(result) <= 100 by {{ deduce(to_integer(result) == to_integer(a), to_integer(a) <= 100); }}
     close();
 }}"#
         );
@@ -17229,7 +17229,7 @@ theorem read_application() executes read(const struct State& state) {
     ensures PositiveRead(&read) by {
         have state.child.value > 0 by {
             rewrite(state.child.value, 2);
-            close() using {};
+            deduce();
         }
         step_until(function.exit); close();
     }
@@ -17386,11 +17386,11 @@ fn check_converted_wide_call_results(initializer: bool) {
 }} by {{
  step_until(call(0).entry);
  let {{ result: captured }} = step(echo, {{}});
- have {lo} <= to_integer(captured) by {{ close() using {{ {lo} <= to_integer(value); to_integer(captured) == to_integer(value); }} }}
- have to_integer(captured) <= {hi} by {{ close() using {{ to_integer(value) <= {hi}; to_integer(captured) == to_integer(value); }} }}
+ have {lo} <= to_integer(captured) by {{ deduce({lo} <= to_integer(value), to_integer(captured) == to_integer(value)); }}
+ have to_integer(captured) <= {hi} by {{ deduce(to_integer(value) <= {hi}, to_integer(captured) == to_integer(value)); }}
  step_until(function.exit);
  have to_integer(result) == to_integer(captured) by {{ {cert} }}
- close() using {{ to_integer(result) == to_integer(captured); to_integer(captured) == to_integer(value); }}
+ deduce(to_integer(result) == to_integer(captured), to_integer(captured) == to_integer(value));
 }}
 "#
         );
@@ -17486,7 +17486,7 @@ uint128 echo(uint128 value) {{ ensures result == value; }}
 bool relay(uint128 value) {{ requires to_integer(value) == {point}; ensures result == {answer}; }} by {{
  step_until(call(0).entry);
  let {{ result: captured }} = step(echo, {{}});
- have to_integer(captured) == {point} by {{ close() using {{ to_integer(value) == {point}; to_integer(captured) == to_integer(value); }} }}
+ have to_integer(captured) == {point} by {{ deduce(to_integer(value) == {point}, to_integer(captured) == to_integer(value)); }}
  {zero_fact}
  step_until(function.exit); close();
 }}
@@ -18985,7 +18985,7 @@ uint64 probe(struct View& view, uint64 n) {
     have view.size == n by close();
     step();
     have separate(region(7).footprint, memory(view.size)) by {
-        close() using { at(region(7).entry, separate(memory(back), memory(view.size))); };
+        deduce(at(region(7).entry, separate(memory(back), memory(view.size))));
     }
     have view.size == at(region(7).entry, view.size) by {
         preserve(memory(view.size), region(7));
@@ -18995,7 +18995,7 @@ uint64 probe(struct View& view, uint64 n) {
         close();
     }
     have separate(region(7).footprint, memory(view.data)) by {
-        close() using { at(region(7).entry, separate(memory(back), memory(view.data))); };
+        deduce(at(region(7).entry, separate(memory(back), memory(view.data))));
     }
     have view.data == at(region(7).entry, view.data) by {
         preserve(memory(view.data), region(7));
@@ -19099,8 +19099,8 @@ int32& probe(struct View& view, uint64 n) {
  step_until(region(5).entry);
  have separate(memory((&view as (int32 *))[0..2]), memory(old(view.data)[0..1]));
  have separate(memory((&view as (uint64 *))[1..2]), memory(old(view.data)[0..1]));
- have separate(memory((&view as (uint8 *))[0..8]), memory(old(view.data)[0..1])) by close() using { separate(memory((&view as (int32 *))[0..2]), memory(old(view.data)[0..1])); };
- have separate(memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])) by close() using { separate(memory((&view as (uint64 *))[1..2]), memory(old(view.data)[0..1])); };
+ have separate(memory((&view as (uint8 *))[0..8]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (int32 *))[0..2]), memory(old(view.data)[0..1])));
+ have separate(memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])) by deduce(separate(memory((&view as (uint64 *))[1..2]), memory(old(view.data)[0..1])));
  apply(separation::separate_star(memory((&view as (uint8 *))[0..8]), memory((&view as (uint8 *))[8..16]), memory(old(view.data)[0..1])));
  apply(separation::contains_joined_ranges((&view as (uint8 *)), 0, 8, 16));
  apply(separation::contains_refl(memory(old(view.data)[0..1])));
@@ -19174,7 +19174,7 @@ int32& last(const struct View& view) {
  requires view.size <= 1073741823;
  ensures &result == old(view.data) + (old(view.size) - 1);
  ensures result == old(view.data[view.size - 1]);
-} by { have 0 <= view.size - 1 by { close() using { 1 <= view.size; view.size <= 1073741823; } } have view.size - 1 < view.size by { close() using { 1 <= view.size; view.size <= 1073741823; } } step_until(function.exit); close(); }
+} by { have 0 <= view.size - 1 by { deduce(1 <= view.size, view.size <= 1073741823); } have view.size - 1 < view.size by { deduce(1 <= view.size, view.size <= 1073741823); } step_until(function.exit); close(); }
 int32& probe(struct View& view, int32 n) {
  owns view.data;
  owns view.size;
@@ -19186,8 +19186,8 @@ int32& probe(struct View& view, int32 n) {
  ensures view.data == old(view.data);
  ensures view.size == old(view.size) - 1;
 } by {
- have 0 <= view.size - 1 by close() using { 1 <= view.size; view.size <= 1073741823; };
- have view.size - 1 < view.size by close() using { 1 <= view.size; view.size <= 1073741823; };
+ have 0 <= view.size - 1 by deduce(1 <= view.size, view.size <= 1073741823);
+ have view.size - 1 < view.size by deduce(1 <= view.size, view.size <= 1073741823);
  step_until(region(7).entry);
  have &back == old(view.data) + (old(view.size) - 1);
  have back == old(view.data[view.size - 1]);
@@ -19196,17 +19196,17 @@ int32& probe(struct View& view, int32 n) {
  have view.size == at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8)));
  have to_integer(at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8))))
   == to_integer(old(view.size) - 1);
- have to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1 by close() using {
-  1 <= old(view.size);
-  old(view.size) <= 1073741823;
- };
+ have to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1 by deduce(
+  1 <= old(view.size),
+  old(view.size) <= 1073741823
+ );
  have view.size == old(view.size) - 1 by {
   rewrite(view.size, at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8))));
-  close() using {
+  deduce(
    to_integer(at(region(7).entry, load<int32>(byte_offset(call(resize, 0).result, 8))))
-    == to_integer(old(view.size) - 1);
-   to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1;
-  };
+    == to_integer(old(view.size) - 1),
+   to_integer(old(view.size) - 1) == to_integer(old(view.size)) - 1
+  );
  }
  have separate(region(7).footprint, memory((&back)[0..1]));
  have back == at(region(7).entry, back) by {

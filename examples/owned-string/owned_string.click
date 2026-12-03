@@ -129,11 +129,11 @@ int32 owned_string_init(
         memory(*owner),
         memory(owner->data[0..owner->cap])
     ) by {
-        close() using {
-            separate(memory(*owner), memory(data[0..capacity]));
-            owner->data == data;
-            owner->cap == capacity;
-        };
+        deduce(
+            separate(memory(*owner), memory(data[0..capacity])),
+            owner->data == data,
+            owner->cap == capacity
+        );
     }
     fold(owned_string(owner));
     close();
@@ -182,9 +182,9 @@ int32 owned_string_set(
     mark before_write;
     step();
     have separate(statement(0).footprint, memory(owner->data[owner->len])) by {
-        close() using {
-            at(before_write, separate(memory(owner->data[index]), memory(owner->data[owner->len])));
-        };
+        deduce(
+            at(before_write, separate(memory(owner->data[index]), memory(owner->data[owner->len])))
+        );
     }
     have owner->data[owner->len] == at(before_write, owner->data[owner->len]) by {
         preserve(memory(owner->data[owner->len]), statement(0));

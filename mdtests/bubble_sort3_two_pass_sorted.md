@@ -110,7 +110,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                     apply(click::separation::separate_elements(p, at(region(4).entry, j), k));
                                 }
                                 have separate(statement(3).statement(0).statement(1).footprint, memory(p[k])) by {
-                                    close() using { at(region(4).entry, separate(memory(p[j]), memory(p[k]))); };
+                                    deduce(at(region(4).entry, separate(memory(p[j]), memory(p[k]))));
                                 }
                                 have at(statement(3).statement(0).statement(1).exit, p[k]) == at(statement(3).statement(0).statement(1).entry, p[k]) by {
                                     preserve(memory(p[k]), statement(3).statement(0).statement(1));
@@ -120,7 +120,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                     apply(click::separation::separate_elements(p, j, k));
                                 }
                                 have separate(statement(3).statement(0).statement(2).footprint, memory(p[k])) by {
-                                    close() using { separate(memory(p[j]), memory(p[k])); };
+                                    deduce(separate(memory(p[j]), memory(p[k])));
                                 }
                                 have at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k]) by {
                                     preserve(memory(p[k]), statement(3).statement(0).statement(2));
@@ -134,7 +134,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                     apply(click::separation::separate_elements(p, j, k));
                                 }
                                 have separate(statement(3).statement(0).statement(2).footprint, memory(p[k])) by {
-                                    close() using { separate(memory(p[j]), memory(p[k])); };
+                                    deduce(separate(memory(p[j]), memory(p[k])));
                                 }
                                 have at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k]) by {
                                     preserve(memory(p[k]), statement(3).statement(0).statement(2));
@@ -146,18 +146,18 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                     close();
                                 }
                                 have p[k] == at(statement(3).statement(0).statement(1).entry, p[j + 1]) by {
-                                    close() using {
-                                        at(statement(3).statement(0).statement(1).exit, p[k]) == at(statement(3).statement(0).statement(1).entry, p[j + 1]);
-                                        at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k]);
-                                    };
+                                    deduce(
+                                        at(statement(3).statement(0).statement(1).exit, p[k]) == at(statement(3).statement(0).statement(1).entry, p[j + 1]),
+                                        at(statement(3).statement(0).statement(2).exit, p[k]) == at(statement(3).statement(0).statement(2).entry, p[k])
+                                    );
                                 }
                                 have p[j] == at(region(7).entry, tmp) by { close(); }
-                                close() using {
-                                    k == at(region(4).entry, j);
-                                    p[k] == at(statement(3).statement(0).statement(1).entry, p[j + 1]);
-                                    p[j] == at(region(7).entry, tmp);
-                                    at(region(7).entry, p[(j + 1)]) < at(region(7).entry, tmp);
-                                };
+                                deduce(
+                                    k == at(region(4).entry, j),
+                                    p[k] == at(statement(3).statement(0).statement(1).entry, p[j + 1]),
+                                    p[j] == at(region(7).entry, tmp),
+                                    at(region(7).entry, p[(j + 1)]) < at(region(7).entry, tmp)
+                                );
                             }
                         }
                     }
@@ -184,9 +184,9 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                                 have to_integer(k) == to_integer(at(region(4).entry, j));
                                 rewrite(k, at(region(4).entry, j));
                                 have at(region(9).entry, p[(j + 1)]) >= at(region(9).entry, p[j]);
-                                close() using {
-                                    at(region(9).entry, p[(j + 1)]) >= at(region(9).entry, p[j]);
-                                };
+                                deduce(
+                                    at(region(9).entry, p[(j + 1)]) >= at(region(9).entry, p[j])
+                                );
                             }
                         }
                     }
@@ -223,14 +223,14 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                         }), k);
                         have separate(memory(j), memory(p[k])) by close();
                         have separate(statement(4).footprint, memory(p[k])) by {
-                            close() using { separate(memory(j), memory(p[k])); };
+                            deduce(separate(memory(j), memory(p[k])));
                         }
                         have p[k] == at(first_pass_done, p[k]) by {
                             preserve(memory(p[k]), statement(4));
                         }
                         have separate(memory(j), memory(p[2])) by close();
                         have separate(statement(4).footprint, memory(p[2])) by {
-                            close() using { separate(memory(j), memory(p[2])); };
+                            deduce(separate(memory(j), memory(p[2])));
                         }
                         have p[2] == at(first_pass_done, p[2]) by {
                             preserve(memory(p[2]), statement(4));
@@ -250,10 +250,10 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
             if p[(j + 1)] < p[j] {
                 have j == 0 by {
                     have j <= 0;
-                    close() using {
-                        j <= 0;
-                        j >= 0;
-                    };
+                    deduce(
+                        j <= 0,
+                        j >= 0
+                    );
                 }
                 have p[0] <= p[2] by {
                     instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 0);
@@ -283,7 +283,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     apply(click::separation::separate_elements(p, at(before_swap, j), 2));
                 }
                 have separate(statement(5).statement(0).statement(1).footprint, memory(p[2])) by {
-                    close() using { at(before_swap, separate(memory(p[j]), memory(p[2]))); };
+                    deduce(at(before_swap, separate(memory(p[j]), memory(p[2]))));
                 }
                 have at(statement(5).statement(0).statement(1).exit, p[2]) == at(statement(5).statement(0).statement(1).entry, p[2]) by {
                     preserve(memory(p[2]), statement(5).statement(0).statement(1));
@@ -293,7 +293,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     apply(click::separation::separate_elements(p, j, 2));
                 }
                 have separate(statement(5).statement(0).statement(2).footprint, memory(p[2])) by {
-                    close() using { separate(memory(p[j]), memory(p[2])); };
+                    deduce(separate(memory(p[j]), memory(p[2])));
                 }
                 have at(statement(5).statement(0).statement(2).exit, p[2]) == at(statement(5).statement(0).statement(2).entry, p[2]) by {
                     preserve(memory(p[2]), statement(5).statement(0).statement(2));
@@ -303,7 +303,7 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                     apply(click::separation::separate_elements(p, j, 0));
                 }
                 have separate(statement(5).statement(0).statement(2).footprint, memory(p[0])) by {
-                    close() using { separate(memory(p[j]), memory(p[0])); };
+                    deduce(separate(memory(p[j]), memory(p[0])));
                 }
                 have at(statement(5).statement(0).statement(2).exit, p[0]) == at(statement(5).statement(0).statement(2).entry, p[0]) by {
                     preserve(memory(p[0]), statement(5).statement(0).statement(2));
@@ -363,10 +363,10 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
             } else {
                 have j == 0 by {
                     have j <= 0;
-                    close() using {
-                        j <= 0;
-                        j >= 0;
-                    };
+                    deduce(
+                        j <= 0,
+                        j >= 0
+                    );
                 }
                 have p[0] <= p[2] by {
                     instantiate(forall (k: int32) { 0 <= k and 0 <= k and k < 2 implies p[k] <= p[2] }, 0);
@@ -387,18 +387,18 @@ int32 bubble_sort3_two_pass(int32 p[3]) {
                 have not p[1] < p[0] by { close(); }
                 have p[0] <= p[1] by {
                     have p[0] <= p[1] by {
-                        close() using {
-                            not p[1] < p[0];
-                        };
+                        deduce(
+                            not p[1] < p[0]
+                        );
                     }
                     have p[0] <= p[1] by {
-                        close() using {
-                            not at(region(18).entry, p[1]) < at(region(18).entry, p[0]);
-                        };
+                        deduce(
+                            not at(region(18).entry, p[1]) < at(region(18).entry, p[0])
+                        );
                     }
-                    close() using {
-                        at(region(18).entry, p[1]) >= at(region(18).entry, p[0]);
-                    };
+                    deduce(
+                        at(region(18).entry, p[1]) >= at(region(18).entry, p[0])
+                    );
                 }
                 have forall (k: int32) { 0 <= k and 0 <= k and k < j implies p[k] <= p[j] } by {
                     intro() {

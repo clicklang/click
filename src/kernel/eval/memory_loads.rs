@@ -1260,9 +1260,11 @@ fn evaluate_retained_memory_load_case(
         Default::default()
     };
     for source in candidates {
+        // A condition may read several cells. Transport it to the execution
+        // site even when this case is examining a reduced cache.
         let Some(theorem) = prove_program_condition_fact_transport(
             &source,
-            &ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), site),
+            &site.clone().for_exact_read(),
             assumptions,
         ) else {
             continue;
@@ -2760,12 +2762,11 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     purpose: LoadPurpose,
 ) -> Option<ExecutionValue> {
     let site = read.site;
-    let placed = || site.clone();
     // A slice read keeps the address it was written with and names the
     // read, whatever slice the cell holds (`design/rust-slice-values.md`,
     // step 2b-ii-b).
     if value_type.is_slice_pointer() {
-        return Some(symbolic_slice_read(memory, placed(), pointer, value_type, facts).into());
+        return Some(symbolic_slice_read(site, pointer, value_type, facts).into());
     }
     // A logical read keeps the address it was written with: lowering is
     // fact-stable (`docs/internals/raise-lower-principle.md`). The equality graph
@@ -2978,12 +2979,10 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     if purpose == LoadPurpose::VolatileProgram
         && matches!(pointer_value.address().base, AddressBase::Load(_))
     {
-        let retained_state = crate::kernel::intern_memory_ref(memory);
-        let bits = crate::kernel::KernelMemoryRead::at(
-            ProgramPoint::read_at(&retained_state, site),
-            &address,
-        )
-        .written_scalar(LoadKind::Int32);
+        // Each volatile observation belongs to its own execution point,
+        // even when there was no intervening write to the cell.
+        let bits = crate::kernel::KernelMemoryRead::at(site.clone().for_exact_read(), &address)
+            .written_scalar(LoadKind::Int32);
         let (fresh, load) = load_variable_for_term(&bits)?;
         record_load_variable_defining_fact_with_source_and_pointer(
             fresh, load, facts, source, None,
@@ -2992,7 +2991,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
             (ProgramValue::Pointer(Pointer::from_read_at(
                 Address::symbolic(fresh),
                 value_type,
-                &retained_state,
+                site.shared_memory(),
                 site,
                 &address,
             )))
@@ -3900,18 +3899,17 @@ fn slice_read_side_over_write_value(side: &Pointer) -> Option<Pointer> {
 /// memory alone shows a slice stored there, the read equation beside it
 /// relates the read to it; the read is never replaced by it.
 fn symbolic_slice_read(
-    memory: &SymbolicMemory,
-    point: ProgramPoint,
+    site: &ProgramPoint,
     address: &Address,
     value_type: ProgramType,
     facts: &mut ExecutionFacts,
 ) -> ProgramValue {
-    record_load_access_width(memory, address, crate::kernel::WIDE_POINTER_BYTE_WIDTH);
-    let read = Pointer::slice_read(
-        ProgramPoint::read_at(&crate::kernel::intern_memory_ref(memory), &point),
-        address,
-        value_type,
-    );
+    let bytes = crate::kernel::WIDE_POINTER_BYTE_WIDTH;
+    record_load_access_width(site.memory(), address, bytes);
+    let point = site
+        .unchanged_since(address, bytes)
+        .unwrap_or_else(|| site.clone().for_exact_read());
+    let read = Pointer::slice_read(point, address, value_type);
     if let Some(stored) = slice_read_over_write_value(&read) {
         facts.push(ExecutionPureFact::logical_pointer_value_equation(
             stored,
@@ -4919,21 +4917,17 @@ pub(crate) fn canonical_form_of_load(
     .written_scalar(kind)
 }
 
-/// [`canonical_form_of_load`] of the read made at `site`: named by `site`'s
-/// memory, as that function names it, and recording `site` as the read site
-/// (`ProgramPoint::at_read_site`). The term is the same.
+/// The scalar read named by the version of this cell at `site`.
 #[cfg_attr(test, track_caller)]
 pub(crate) fn canonical_form_of_load_at(
     site: &ProgramPoint,
     pointer: Address,
     kind: LoadKind,
 ) -> OldMachineTerm {
-    canonical_scalar_cell(ScalarReadDescriptor::new(
-        &ProgramPoint::read_at(site.shared_memory(), site),
-        &pointer,
-        kind,
-    ))
-    .written_scalar(kind)
+    let point = site
+        .point_for_read(&pointer, kind)
+        .unwrap_or_else(|| site.clone().for_exact_read());
+    OldMachineTerm::read_named(point, pointer, kind)
 }
 
 /// Name a resource cell by its indexed store or entry point when available.

@@ -82,7 +82,7 @@ fn omitted_finalization_steps_run_in_checked_only_replay() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_closing_batch_01")]
 fn written_close_closes_only_one_selected_closing_goal() {
-    let source = proof("close(); close(); close() using {};");
+    let source = proof("close(); close(); deduce();");
     let error = without_implicit_solve(|| verify_c_sources(&source, C)).unwrap_err();
     assert!(
         error
@@ -95,7 +95,7 @@ fn written_close_closes_only_one_selected_closing_goal() {
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_closing_batch_01")]
 fn expansion_omits_finalization_after_an_explicit_claim_proof() {
-    let source = proof("close() using {};");
+    let source = proof("deduce();");
     let expanded = expand_function_proof_source(&source, C, "value").unwrap();
     assert!(expanded.contains("have result == 7 by"), "{expanded}");
     assert_eq!(expanded.matches("close();").count(), 2, "{expanded}");
@@ -135,7 +135,7 @@ fn expansion_closes_each_rewritten_postcondition() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by contract_closing_batch_01")]
 fn proposition_closers_name_the_pending_closing_goal() {
     for closer in [
-        "close() using {};",
+        "deduce();",
         "all { true => { close(); } true => { close(); } }",
     ] {
         let source = proof(&format!("close(); {closer}"));

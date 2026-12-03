@@ -41,10 +41,10 @@ void join(int32* data, int32 cap) {
     let { lo: l, hi: h } = unfold(a);
     let { start: t } = unfold(b);
     have h <= cap by {
-        close() using {
-            h <= t;
-            t <= cap;
-        };
+        deduce(
+            h <= t,
+            t <= cap
+        );
     }
     have l < cap;
     have l <= cap;

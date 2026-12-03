@@ -16,7 +16,7 @@ impl adler2::Adler32 {
      ensures to_integer(self.a) == old(adler_spec_a(bytes.as_ptr(), 2, 1));
      ensures to_integer(self.b) == old(adler_spec_b(bytes.as_ptr(), 2, 1, 0));
     } by {
-     have old(bytes.len()) == 2u64 by close() using { old(bytes.len()) == 2u64; };
+     have old(bytes.len()) == 2u64 by deduce(old(bytes.len()) == 2u64);
      observe(bytes[0..2]);
      apply(adler_serial_two_result_spec(bytes.as_ptr()));
      // The empty chunk iterators execute no body. Prove the scalar reduction
@@ -54,10 +54,10 @@ impl adler2::Adler32 {
      have b_vec.0[1] == 0u32;
      have b_vec.0[2] == 0u32;
      have b_vec.0[3] == 0u32;
-     have b_vec.0[0] <= 1073741823u32 by close() using { b_vec.0[0] == 0u32; };
-     have b_vec.0[1] <= 1073741823u32 by close() using { b_vec.0[1] == 0u32; };
-     have b_vec.0[2] <= 1073741823u32 by close() using { b_vec.0[2] == 0u32; };
-     have b_vec.0[3] <= 1073741823u32 by close() using { b_vec.0[3] == 0u32; };
+     have b_vec.0[0] <= 1073741823u32 by deduce(b_vec.0[0] == 0u32);
+     have b_vec.0[1] <= 1073741823u32 by deduce(b_vec.0[1] == 0u32);
+     have b_vec.0[2] <= 1073741823u32 by deduce(b_vec.0[2] == 0u32);
+     have b_vec.0[3] <= 1073741823u32 by deduce(b_vec.0[3] == 0u32);
      // The three corrections add MOD, twice MOD, and three times MOD.
      step_until(statement(16).entry);
      have b_vec.0[0] == 0u32;
@@ -130,7 +130,7 @@ impl adler2::Adler32 {
      have to_integer(a) <= 1;
      have to_integer(byte as u32) <= 255;
      have to_integer(a) + to_integer(byte as u32) <= 4294967295 by {
-      close() using { to_integer(a) <= 1; to_integer(byte as u32) <= 255; };
+      deduce(to_integer(a) <= 1, to_integer(byte as u32) <= 255);
      }
      have a <= 4294967295u32 - (byte as u32);
      mark tail_0_a;
@@ -142,7 +142,7 @@ impl adler2::Adler32 {
      have b == 393126u32;
      have to_integer(b) <= 393126;
      have to_integer(b) + to_integer(a) <= 4294967295 by {
-      close() using { to_integer(b) <= 393126; to_integer(a) <= 256; };
+      deduce(to_integer(b) <= 393126, to_integer(a) <= 256);
      }
      have b <= 4294967295u32 - a;
      mark tail_0_b;
@@ -157,15 +157,15 @@ impl adler2::Adler32 {
      step_until(loop(5).statement(0).entry);
      have byte == remainder[1];
      have remainder[1] == old(bytes[1]);
-     have byte == old(bytes[1]) by close() using {
-      byte == remainder[1];
-      remainder[1] == old(bytes[1]);
-     };
+     have byte == old(bytes[1]) by deduce(
+      byte == remainder[1],
+      remainder[1] == old(bytes[1])
+     );
      have a == (1u32 + old((bytes[0] as u32)));
      have to_integer(a) <= 256;
      have to_integer(byte as u32) <= 255;
      have to_integer(a) + to_integer(byte as u32) <= 4294967295 by {
-      close() using { to_integer(a) <= 256; to_integer(byte as u32) <= 255; };
+      deduce(to_integer(a) <= 256, to_integer(byte as u32) <= 255);
      }
      have a <= 4294967295u32 - (byte as u32);
      mark tail_1_a;
@@ -177,7 +177,7 @@ impl adler2::Adler32 {
      have b == (393126u32 + (1u32 + old((bytes[0] as u32))));
      have to_integer(b) <= 393382;
      have to_integer(b) + to_integer(a) <= 4294967295 by {
-      close() using { to_integer(b) <= 393382; to_integer(a) <= 511; };
+      deduce(to_integer(b) <= 393382, to_integer(a) <= 511);
      }
      have b <= 4294967295u32 - a;
      mark tail_1_b;
@@ -196,7 +196,7 @@ impl adler2::Adler32 {
      have 0 <= to_integer((at(output_a, a) % 65521u32));
      have to_integer((at(output_a, a) % 65521u32)) <= 4294967295;
      have to_integer((at(output_a, a) % 65521u32)) < to_integer(65521u32);
-     have to_integer((at(output_a, a) % 65521u32)) <= 65535 by close() using { to_integer((at(output_a, a) % 65521u32)) < 65521; };
+     have to_integer((at(output_a, a) % 65521u32)) <= 65535 by deduce(to_integer((at(output_a, a) % 65521u32)) < 65521);
      step_until(statement(23).entry);
      mark output_b;
      have at(output_b, b) == ((393126u32 + (1u32 + old((bytes[0] as u32)))) + ((1u32 + old((bytes[0] as u32))) + old((bytes[1] as u32))));
@@ -208,18 +208,18 @@ impl adler2::Adler32 {
      have 0 <= to_integer((at(output_b, b) % 65521u32));
      have to_integer((at(output_b, b) % 65521u32)) <= 4294967295;
      have to_integer((at(output_b, b) % 65521u32)) < to_integer(65521u32);
-     have to_integer((at(output_b, b) % 65521u32)) <= 65535 by close() using { to_integer((at(output_b, b) % 65521u32)) < 65521; };
+     have to_integer((at(output_b, b) % 65521u32)) <= 65535 by deduce(to_integer((at(output_b, b) % 65521u32)) < 65521);
      step_until(function.exit);
      have statement(22).call(0).result == 65521u32 by close();
      have self.a == ((at(output_a, a) % statement(22).call(0).result) as u16) by close();
      have self.a == ((at(output_a, a) % 65521u32) as u16) by { rewrite(self.a, ((at(output_a, a) % statement(22).call(0).result) as u16)); rewrite(statement(22).call(0).result, 65521u32); close(); }
-     have to_integer(self.a) == to_integer((at(output_a, a) % 65521u32)) by { rewrite(self.a, ((at(output_a, a) % 65521u32) as u16)); close() using { 0 <= to_integer((at(output_a, a) % 65521u32)); to_integer((at(output_a, a) % 65521u32)) <= 65535; }; }
+     have to_integer(self.a) == to_integer((at(output_a, a) % 65521u32)) by { rewrite(self.a, ((at(output_a, a) % 65521u32) as u16)); deduce(0 <= to_integer((at(output_a, a) % 65521u32)), to_integer((at(output_a, a) % 65521u32)) <= 65535); }
      have statement(23).call(0).result == 65521u32 by close();
      have self.b == ((at(output_b, b) % statement(23).call(0).result) as u16) by close();
      have self.b == ((at(output_b, b) % 65521u32) as u16) by { rewrite(self.b, ((at(output_b, b) % statement(23).call(0).result) as u16)); rewrite(statement(23).call(0).result, 65521u32); close(); }
-     have to_integer(self.b) == to_integer((at(output_b, b) % 65521u32)) by { rewrite(self.b, ((at(output_b, b) % 65521u32) as u16)); close() using { 0 <= to_integer((at(output_b, b) % 65521u32)); to_integer((at(output_b, b) % 65521u32)) <= 65535; }; }
-     have bytes[0] == old(bytes[0]) by close() using {};
-     have bytes[1] == old(bytes[1]) by close() using {};
+     have to_integer(self.b) == to_integer((at(output_b, b) % 65521u32)) by { rewrite(self.b, ((at(output_b, b) % 65521u32) as u16)); deduce(0 <= to_integer((at(output_b, b) % 65521u32)), to_integer((at(output_b, b) % 65521u32)) <= 65535); }
+     have bytes[0] == old(bytes[0]) by deduce();
+     have bytes[1] == old(bytes[1]) by deduce();
      have to_integer(self.a) == to_integer((((1u32 + old((bytes[0] as u32))) + old((bytes[1] as u32)))) % 65521u32) by {
       rewrite(to_integer(self.a), to_integer((at(output_a, a) % 65521u32)));
       rewrite((at(output_a, a) % 65521u32), (((1u32 + old((bytes[0] as u32))) + old((bytes[1] as u32)))) % 65521u32); close();
@@ -239,11 +239,11 @@ impl adler2::Adler32 {
      // Close the owned fields and the checked output equalities.
      close();
      close();
-     close() using { to_integer(self.a) == to_integer((((1u32 + old((bytes[0] as u32))) + old((bytes[1] as u32)))) % 65521u32); };
-     close() using { bytes[0] == old(bytes[0]); };
-     close() using { bytes[1] == old(bytes[1]); };
-     close() using { to_integer(self.b) == to_integer((((393126u32 + (1u32 + old((bytes[0] as u32)))) + ((1u32 + old((bytes[0] as u32))) + old((bytes[1] as u32))))) % 65521u32); };
-     close() using { to_integer(self.a) == old(adler_spec_a(bytes.as_ptr(), 2, 1)); };
-     close() using { to_integer(self.b) == old(adler_spec_b(bytes.as_ptr(), 2, 1, 0)); };
+     deduce(to_integer(self.a) == to_integer((((1u32 + old((bytes[0] as u32))) + old((bytes[1] as u32)))) % 65521u32));
+     deduce(bytes[0] == old(bytes[0]));
+     deduce(bytes[1] == old(bytes[1]));
+     deduce(to_integer(self.b) == to_integer((((393126u32 + (1u32 + old((bytes[0] as u32)))) + ((1u32 + old((bytes[0] as u32))) + old((bytes[1] as u32))))) % 65521u32));
+     deduce(to_integer(self.a) == old(adler_spec_a(bytes.as_ptr(), 2, 1)));
+     deduce(to_integer(self.b) == old(adler_spec_b(bytes.as_ptr(), 2, 1, 0)));
     }
 }

@@ -727,7 +727,7 @@ prints, not a search the kernel
 performs. The back edge closes each of those members with `close()`, as it
 closes each invariant and as a function's exit closes each `ensures`; where
 `close()` misses one, prove it, or a fact it needs, with `have ... by { ... }`
-before the back edge, for example by `close() using { ... }` naming the guard,
+before the back edge, for example by `deduce(...)` naming the guard,
 precondition, and invariant facts it needs. A missed member's diagnostic
 names the ranking obligations the bundle carries.
 
@@ -984,7 +984,7 @@ not generate machine-overflow obligations.
 Integer is supported in specification bindings, typed `let` bindings, theorem
 and pure-function parameters and results, quantifiers, datatype fields and
 generic arguments, resource fields and patterns, and typed range folds.
-Applications support exact Integer guards, explicit `using` premises, and
+Applications support exact Integer guards, explicit proofs of premises, and
 mixed Integer/C parameters. Unsuffixed decimal literals take their type from
 an Integer expression, including values larger than 64 bits.
 Machine variables and suffixed machine literals require explicit conversions. The signed int64 minimum is
@@ -1395,7 +1395,7 @@ theorem countdown_is_zero(n: int32) {
         let ih = induct(n);
         if n <= 0 {
             unfold(countdown(n));
-            close() using { n <= 0; };
+            deduce(n <= 0);
         } else {
             have 0 <= to_integer(n - 1);
             have to_integer(n - 1) < to_integer(n);
@@ -2427,7 +2427,7 @@ cannot shadow resource parameters or fields.
 
 A pointer-typed payload is an ordinary C pointer value, so a proposition may
 compare it with any C pointer expression, in `requires`, `ensures`, `have`,
-`rewrite`, and `close() using`. A resource arm that records the owner's
+`rewrite`, and `deduce`. A resource arm that records the owner's
 own address, `fact p == identity`, is what connects the two: the C tests an
 address, the model tests its payload, and that fact is the bridge. Pointers
 stay pointers; there is no conversion to an integer and the payload carries no
@@ -4699,7 +4699,7 @@ when their pointers are distinct and both aligned past the bound. A mask
 must clear the whole tag: `& ~1` on a word tagged with 3 is refuted rather
 than producing a word that still carries bit 1.
 
-Explicit `close() using { aligned(p, 8); }` can also certify reading low
+Explicit `deduce(aligned(p, 8))` can also certify reading low
 tag bits: `((address(p) + word) & 7) == (word & 7)`, including unsigned
 wraparound. The read mask must be contiguous low bits, and the selected
 alignment must cover those bits. This also applies to a bounded tag packed

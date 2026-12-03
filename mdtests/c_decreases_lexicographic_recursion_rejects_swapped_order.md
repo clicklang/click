@@ -36,10 +36,10 @@ int32 ack(int32 m, int32 n) {
         false => {}
     }
     have m > 0 by {
-        close() using {
-            m >= 0;
-            m != 0;
-        };
+        deduce(
+            m >= 0,
+            m != 0
+        );
     }
     have 0 <= to_integer(m - 1);
     have to_integer(m - 1) < to_integer(m);
@@ -52,10 +52,10 @@ int32 ack(int32 m, int32 n) {
         false => {}
     }
     have n > 0 by {
-        close() using {
-            n >= 0;
-            n != 0;
-        };
+        deduce(
+            n >= 0,
+            n != 0
+        );
     }
     have 0 <= to_integer(n - 1);
     have to_integer(n - 1) < to_integer(n);

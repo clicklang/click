@@ -9,7 +9,7 @@ theorem derived_strict_observer(left: int32, right: int32) {
         if to_integer(right) <= to_integer(left) {
             close();
         } else {
-            close() using { not (to_integer(right) <= to_integer(left)); };
+            deduce(not (to_integer(right) <= to_integer(left)));
         }
     }
 }

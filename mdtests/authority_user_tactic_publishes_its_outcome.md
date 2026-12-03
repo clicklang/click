@@ -36,7 +36,7 @@ theorem links_len_is_nonnegative(m: Links) {
             Links::Cons(rest) => {
                 apply(ih(rest));
                 unfold(links_len(Links::Cons(rest)));
-                close() using { 0 <= links_len(rest); };
+                deduce(0 <= links_len(rest));
             }
         }
     }
@@ -94,7 +94,7 @@ tactic convert(p: struct node*) {
             }
             have links_len(r.model) < links_len(old(x.model)) by {
                 rewrite(r.model, rest_model);
-                close() using { links_len(old(x.model)) == links_len(rest_model) + 1; };
+                deduce(links_len(old(x.model)) == links_len(rest_model) + 1);
             }
             let { y: r2 } = convert(p->next, { x: r });
             have r2.model == rest_model;

@@ -28,7 +28,7 @@ int32 read_right(int32 value) {
     have pair.right == value by close();
     have separate(memory(pair.left), memory(pair.right)) by close();
     have separate(statement(2).footprint, memory(pair.right)) by {
-        close() using { separate(memory(pair.left), memory(pair.right)); };
+        deduce(separate(memory(pair.left), memory(pair.right)));
     }
     have pair.right == at(written, pair.right) by {
         preserve(memory(pair.right), statement(2));

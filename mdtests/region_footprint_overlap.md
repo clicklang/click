@@ -9,11 +9,11 @@ verifying "write.c";
 void write_cell(int *p) { owns *p; } by {
     step();
     have separate(statement(0).footprint, memory(*p)) by {
-        close() using {};
+        deduce();
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

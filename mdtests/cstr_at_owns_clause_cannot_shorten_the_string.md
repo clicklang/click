@@ -39,9 +39,9 @@ void cut(uint8* s, uint64 n) {
         intro() {
             intro() {
                 have k == 0u64 by {
-                    close() using {
-                        k < 1u64;
-                    };
+                    deduce(
+                        k < 1u64
+                    );
                 }
                 rewrite(k, 0u64);
                 close();

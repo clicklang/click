@@ -52,10 +52,10 @@ int32 shared_for(int32 n) {
                             close();
                         }
                         have statement(0).call(again, 0).result == 0 by {
-                            close() using {
-                                statement(0).call(again, 0).result == (if at(statement(0).call(again, 0).entry, n) > 0 { 1 } else { 0 });
-                                (if at(statement(0).call(again, 0).entry, n) > 0 { 1 } else { 0 }) == 0;
-                            };
+                            deduce(
+                                statement(0).call(again, 0).result == (if at(statement(0).call(again, 0).entry, n) > 0 { 1 } else { 0 }),
+                                (if at(statement(0).call(again, 0).entry, n) > 0 { 1 } else { 0 }) == 0
+                            );
                         }
                         close();
                     }
@@ -65,26 +65,26 @@ int32 shared_for(int32 n) {
                     have n >= 0 by close();
                     if n > 0 {
                         have to_integer(if n > 0 { 1 } else { 0 }) == 1 by {
-                            close() using { n > 0; };
+                            deduce(n > 0);
                         }
                         have to_integer(statement(0).call(again, 0).result) == 1 by {
-                            close() using {
-                                to_integer(statement(0).call(again, 0).result) == to_integer(if n > 0 { 1 } else { 0 });
-                                to_integer(if n > 0 { 1 } else { 0 }) == 1;
-                            };
+                            deduce(
+                                to_integer(statement(0).call(again, 0).result) == to_integer(if n > 0 { 1 } else { 0 }),
+                                to_integer(if n > 0 { 1 } else { 0 }) == 1
+                            );
                         }
                         have to_integer(statement(0).call(again, 0).result) == 0 by {
-                            close() using { statement(0).call(again, 0).result == 0; };
+                            deduce(statement(0).call(again, 0).result == 0);
                         }
                         have 0 == 1 by {
-                            close() using {
-                                to_integer(statement(0).call(again, 0).result) == 0;
-                                to_integer(statement(0).call(again, 0).result) == 1;
-                            };
+                            deduce(
+                                to_integer(statement(0).call(again, 0).result) == 0,
+                                to_integer(statement(0).call(again, 0).result) == 1
+                            );
                         }
                         close();
                     } else {
-                        close() using { n >= 0; not(n > 0); };
+                        deduce(n >= 0, not(n > 0));
                     }
                 }
             }
@@ -118,10 +118,10 @@ int32 shared_do(int32 n) {
                             close();
                         }
                         have statement(0).call(again, 0).result == 0 by {
-                            close() using {
-                                statement(0).call(again, 0).result == (if at(statement(0).call(again, 0).entry, n) > 0 { 1 } else { 0 });
-                                (if at(statement(0).call(again, 0).entry, n) > 0 { 1 } else { 0 }) == 0;
-                            };
+                            deduce(
+                                statement(0).call(again, 0).result == (if at(statement(0).call(again, 0).entry, n) > 0 { 1 } else { 0 }),
+                                (if at(statement(0).call(again, 0).entry, n) > 0 { 1 } else { 0 }) == 0
+                            );
                         }
                         close();
                     }
@@ -131,26 +131,26 @@ int32 shared_do(int32 n) {
                     have n >= 0 by close();
                     if n > 0 {
                         have to_integer(if n > 0 { 1 } else { 0 }) == 1 by {
-                            close() using { n > 0; };
+                            deduce(n > 0);
                         }
                         have to_integer(statement(0).call(again, 0).result) == 1 by {
-                            close() using {
-                                to_integer(statement(0).call(again, 0).result) == to_integer(if n > 0 { 1 } else { 0 });
-                                to_integer(if n > 0 { 1 } else { 0 }) == 1;
-                            };
+                            deduce(
+                                to_integer(statement(0).call(again, 0).result) == to_integer(if n > 0 { 1 } else { 0 }),
+                                to_integer(if n > 0 { 1 } else { 0 }) == 1
+                            );
                         }
                         have to_integer(statement(0).call(again, 0).result) == 0 by {
-                            close() using { statement(0).call(again, 0).result == 0; };
+                            deduce(statement(0).call(again, 0).result == 0);
                         }
                         have 0 == 1 by {
-                            close() using {
-                                to_integer(statement(0).call(again, 0).result) == 0;
-                                to_integer(statement(0).call(again, 0).result) == 1;
-                            };
+                            deduce(
+                                to_integer(statement(0).call(again, 0).result) == 0,
+                                to_integer(statement(0).call(again, 0).result) == 1
+                            );
                         }
                         close();
                     } else {
-                        close() using { n >= 0; not(n > 0); };
+                        deduce(n >= 0, not(n > 0));
                     }
                 }
             }

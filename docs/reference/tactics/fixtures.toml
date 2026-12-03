@@ -188,9 +188,9 @@ path = "mdtests/instantiate_propagates_known_guards.md"
 needle = "}, k);"
 
 [[form]]
-id = "close-using"
+id = "deduce"
 path = "mdtests/solve_closes_one_goal.md"
-needle = "close() using {"
+needle = "deduce("
 
 [[form]]
 id = "release-view"

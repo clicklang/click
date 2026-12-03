@@ -1268,7 +1268,7 @@ theorem unchecked_cast_bound(x: uint64) {
     requires x < y;
     requires y == 5;
     ensures (if x < y { if y == 5 { 8 } else { 3 } } else { 0 }) == 8 by {
-        close() using { x < y; y == 5; };
+        deduce(x < y, y == 5);
     }
 }
 "#,
@@ -1407,7 +1407,7 @@ int32 bad(int32 x) {
             .expect("fixture should contain the nested smart have")
             + 1;
         let solve = markdown.lines().nth(have_line).unwrap();
-        assert_eq!(solve.trim(), "close() using {", "{solve}");
+        assert_eq!(solve.trim(), "deduce(", "{solve}");
         let run_at = |line: usize, column: usize| {
             run(&Arguments {
                 click_path: path.clone(),
@@ -1421,12 +1421,12 @@ int32 bad(int32 x) {
             })
         };
 
-        let from_solve = run_at(have_line + 1, solve.find("close").unwrap() + 1)
+        let from_solve = run_at(have_line + 1, solve.find("deduce").unwrap() + 1)
             .expect("the nested solve should select its smart have");
         let from_have = run_at(have_line, 13).expect("the have keyword should select it");
 
         assert_eq!(from_solve, from_have);
-        // The selected have's `close() using` becomes an explicit closer.
+        // The selected have's `deduce` becomes an explicit closer.
         assert!(
             from_solve
                 .lines()
@@ -1435,15 +1435,15 @@ int32 bad(int32 x) {
                     && body.trim() == "close();"),
             "{from_solve}"
         );
-        // The written `close() using` is replaced, at whatever indentation.
+        // The written `deduce` is replaced, at whatever indentation.
         assert!(
             !from_solve
                 .lines()
                 .zip(from_solve.lines().skip(1))
                 .any(|(solve, premise)| {
-                    solve.trim() == "close() using {"
+                    solve.trim() == "deduce("
                         && premise.trim()
-                            == "to_integer(st.live) == to_integer(at(m, st.live) + got);"
+                            == "to_integer(st.live) == to_integer(at(m, st.live) + got)"
                 }),
             "{from_solve}"
         );
@@ -1539,11 +1539,11 @@ int32 bad(int32 x) {
             .unwrap()
             .replace(
                 "result == 18 => {\n                close();",
-                "result == 18 => {\n                close() using { result == 18; };",
+                "result == 18 => {\n                deduce(result == 18);",
             )
             .replace(
                 "have result < 0 by {\n                    close();",
-                "have result < 0 by {\n                    close() using { result == -1; };",
+                "have result < 0 by {\n                    deduce(result == -1);",
             );
         fs::write(&path, &original).unwrap();
         let original_lines = original.lines().collect::<Vec<_>>();
@@ -1556,14 +1556,8 @@ int32 bad(int32 x) {
         };
         let direct = line_of("result == 18 => {") + 1;
         let have = line_of("have result < 0 by {");
-        assert_eq!(
-            original_lines[direct - 1].trim(),
-            "close() using { result == 18; };"
-        );
-        assert_eq!(
-            original_lines[have].trim(),
-            "close() using { result == -1; };"
-        );
+        assert_eq!(original_lines[direct - 1].trim(), "deduce(result == 18);");
+        assert_eq!(original_lines[have].trim(), "deduce(result == -1);");
         assert_eq!(original_lines[have + 1].trim(), "}");
         // (selected line, first and last rewritten line): selecting the
         // closer in the nested `have` selects that whole `have`.
@@ -1664,9 +1658,9 @@ int32 bad(int32 x) {
             } by {\n\
             \x20   have x <= x by {\n\
             \x20       have x == x by { close(); }\n\
-            \x20       close() using {};\n\
+            \x20       deduce();\n\
             \x20   }\n\
-            \x20   have x >= x by { have x == x by close(); close() using {}; }\n\
+            \x20   have x >= x by { have x == x by close(); deduce(); }\n\
             \x20   step_until(function.exit);\n\
             \x20   close();\n\
             }\n";
@@ -1674,7 +1668,7 @@ int32 bad(int32 x) {
 
         // Selection controls the rewritten span, not the closer's strategy.
         let assert_selected_closer_changed = |expanded: &str, offset: usize| {
-            let suffix = &click_source[offset + "close() using {};".len()..];
+            let suffix = &click_source[offset + "deduce();".len()..];
             assert!(expanded.starts_with(&click_source[..offset]), "{expanded}");
             assert!(expanded.ends_with(suffix), "{expanded}");
             let replacement = &expanded[offset..expanded.len() - suffix.len()];
@@ -1682,7 +1676,7 @@ int32 bad(int32 x) {
             assert_ne!(expanded, click_source);
         };
         let expanded = run_location(&click_path, "7").unwrap();
-        let selected = click_source.find("        close() using {};\n").unwrap() + 8;
+        let selected = click_source.find("        deduce();\n").unwrap() + 8;
         assert_selected_closer_changed(&expanded, selected);
         let ambiguous = run_location(&click_path, "9").expect_err("line 9 is ambiguous");
         let path = click_path.display();
@@ -1693,7 +1687,7 @@ int32 bad(int32 x) {
             "{ambiguous}"
         );
         let expanded = run_location(&click_path, "9:46").unwrap();
-        let selected = click_source.rfind("close() using {}; }").unwrap();
+        let selected = click_source.rfind("deduce(); }").unwrap();
         assert_selected_closer_changed(&expanded, selected);
         let between =
             run_location(&click_path, "8:5").expect_err("a closing brace selects nothing");

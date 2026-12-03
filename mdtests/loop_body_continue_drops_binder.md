@@ -58,7 +58,7 @@ int32 spin(struct cell* node, int32 n) {
                 Maybe::None => { close(); },
                 Maybe::Some(value) => {
                     have Maybe::Some(value) == old(c.model) by {
-                        close() using { c.model == Maybe::Some(value); c.model == old(c.model); };
+                        deduce(c.model == Maybe::Some(value), c.model == old(c.model));
                     }
                     unfold(c);
                     step();

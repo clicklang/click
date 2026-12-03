@@ -65,8 +65,8 @@ verification work rather than appearing as selectable tactics.
 
 Function and claim rankings are two views of the same work and must not be
 added together. A `SMART` row covers a written smart tactic such as
-`close() using`, or implicit proof search. A `SIMPLE` row covers a checked
-operation. Profile rows for `close()` and `close() using` read `close`. Bare
+`deduce`, or implicit proof search. A `SIMPLE` row covers a checked
+operation. Profile rows show the tactic's own name, `close` or `deduce`. Bare
 `close()` charges its initial check as simple work and its fallback search
 as smart work. A `step_until` row reads `step_until`. The implicit tail
 at the end of a script or an omitted proof reads `implicit tail`. The implicit closer

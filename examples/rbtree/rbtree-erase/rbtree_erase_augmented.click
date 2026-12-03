@@ -116,7 +116,7 @@ tactic refold_erase_spine(focus: struct rb_node*, anchor: struct rb_node*) {
             }
             have erase_spine_depth(u.model) < erase_spine_depth(old(c.model)) by {
                 rewrite(u.model, up_model);
-                close() using { erase_spine_depth(old(c.model)) == erase_spine_depth(up_model) + 1; };
+                deduce(erase_spine_depth(old(c.model)) == erase_spine_depth(up_model) + 1);
             }
             have plug(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)), old(t.model)) == plug(erase_context(up_model), RbTree::Node(identity, grandparent, color, old(t.model), sibling_model)) by {
                 unfold(plug(Context::Left(identity, grandparent, color, sibling_model, erase_context(up_model)), old(t.model)));
@@ -722,7 +722,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have separate(memory(parent->rb_left), memory(node->__rb_parent_color)) by close();
                                                             step();
                                                             mark after_detaching_successor;
-                                                            have parent->rb_left == child2 by close() using {};
+                                                            have parent->rb_left == child2 by deduce();
                                                             have separate(region(36).footprint, memory(node->__rb_parent_color)) by {
                                                                 close();
                                                             }
@@ -734,7 +734,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have separate(memory(successor->rb_right), memory(node->__rb_parent_color)) by close();
                                                             step();
                                                             mark after_linking_successor;
-                                                            have successor->rb_right == child by close() using {};
+                                                            have successor->rb_right == child by deduce();
                                                             have separate(region(37).footprint, memory(node->__rb_parent_color)) by {
                                                                 close();
                                                             }
@@ -808,7 +808,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have separate(memory(successor->rb_left), memory(node->__rb_parent_color)) by close();
                                                             step();
                                                             mark after_linking_left_child;
-                                                            have successor->rb_left == tmp by close() using {};
+                                                            have successor->rb_left == tmp by deduce();
                                                             have separate(region(42).footprint, memory(node->__rb_parent_color)) by {
                                                                 close();
                                                             }
@@ -913,10 +913,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have aligned(successor, 8) by close();
                                                             have aligned(successor, 8) implies at(after_child_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
                                                             have at(after_child_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by {
-                                                                close() using {
-                                                                    aligned(successor, 8);
-                                                                    aligned(successor, 8) implies at(after_child_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor;
-                                                                };
+                                                                deduce(
+                                                                    aligned(successor, 8),
+                                                                    aligned(successor, 8) implies at(after_child_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor
+                                                                );
                                                             }
                                                             have at(before_copy, *((&child->__rb_parent_color) as (int32**))) == at(after_child_reparent, *((&child->__rb_parent_color) as (int32**))) by close();
                                                             have separate(region(39).footprint, memory(child->__rb_parent_color)) by {
@@ -1037,10 +1037,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             });
                                                             have aligned(successor, 8) by close();
                                                             have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor by {
-                                                                close() using {
-                                                                    aligned(successor, 8);
-                                                                    aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor;
-                                                                };
+                                                                deduce(
+                                                                    aligned(successor, 8),
+                                                                    aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor
+                                                                );
                                                             }
                                                             apply(packed_parent_word(successor, at(before_left_reparent, tmp->__rb_parent_color)));
                                                             have tmp->__rb_parent_color == address(successor) + (tmp->__rb_parent_color & 1) by {
@@ -1181,7 +1181,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 rewrite(color_bit(mc), 1); close();
                                                             }
                                                             step_until(statement(4).statement(5).statement(15).entry);
-                                                            have rebalance == parent by close() using {};
+                                                            have rebalance == parent by deduce();
                                                             mark before_copying_tag;
                                                             have parent->rb_left == 0 by close();
                                                             have separate(memory(successor->__rb_parent_color), memory(parent->rb_left)) by close();
@@ -1192,7 +1192,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                 preserve(memory(parent->rb_left), statement(4).statement(5).statement(15));
                                                             }
                                                             have parent->rb_left == 0 by close();
-                                                            have successor->__rb_parent_color == pc by close() using {};
+                                                            have successor->__rb_parent_color == pc by deduce();
                                                             have successor->__rb_parent_color == at(before_copying_tag, pc) by close();
                                                             have ((successor->__rb_parent_color & ~3) as (struct rb_node *)) == parent_model by close();
                                                             let transplanted_tag = fold(erase_saved_parent(successor, parent_model), {
@@ -1598,7 +1598,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have separate(memory(parent->rb_left), memory(node->__rb_parent_color)) by close();
                                                             step();
                                                             mark after_detaching_successor;
-                                                            have parent->rb_left == child2 by close() using {};
+                                                            have parent->rb_left == child2 by deduce();
                                                             have separate(region(36).footprint, memory(node->__rb_parent_color)) by {
                                                                 close();
                                                             }
@@ -1610,7 +1610,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have separate(memory(successor->rb_right), memory(node->__rb_parent_color)) by close();
                                                             step();
                                                             mark after_linking_successor;
-                                                            have successor->rb_right == child by close() using {};
+                                                            have successor->rb_right == child by deduce();
                                                             have separate(region(37).footprint, memory(node->__rb_parent_color)) by {
                                                                 close();
                                                             }
@@ -1681,7 +1681,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have separate(memory(successor->rb_left), memory(node->__rb_parent_color)) by close();
                                                             step();
                                                             mark after_linking_left_child;
-                                                            have successor->rb_left == tmp by close() using {};
+                                                            have successor->rb_left == tmp by deduce();
                                                             have separate(region(42).footprint, memory(node->__rb_parent_color)) by {
                                                                 close();
                                                             }
@@ -1787,10 +1787,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have aligned(successor, 8) by close();
                                                             have aligned(successor, 8) implies at(after_child_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by close();
                                                             have at(after_child_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor by {
-                                                                close() using {
-                                                                    aligned(successor, 8);
-                                                                    aligned(successor, 8) implies at(after_child_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor;
-                                                                };
+                                                                deduce(
+                                                                    aligned(successor, 8),
+                                                                    aligned(successor, 8) implies at(after_child_reparent, ((child->__rb_parent_color & ~3) as (struct rb_node *))) == successor
+                                                                );
                                                             }
                                                             have at(before_copy, *((&child->__rb_parent_color) as (int32**))) == at(after_child_reparent, *((&child->__rb_parent_color) as (int32**))) by close();
                                                             have separate(region(39).footprint, memory(child->__rb_parent_color)) by {
@@ -1912,10 +1912,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             });
                                                             have aligned(successor, 8) by close();
                                                             have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor by {
-                                                                close() using {
-                                                                    aligned(successor, 8);
-                                                                    aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor;
-                                                                };
+                                                                deduce(
+                                                                    aligned(successor, 8),
+                                                                    aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor
+                                                                );
                                                             }
                                                             apply(packed_parent_word(successor, at(before_left_reparent, tmp->__rb_parent_color)));
                                                             have tmp->__rb_parent_color == address(successor) + (tmp->__rb_parent_color & 1) by {
@@ -2088,7 +2088,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                     }
                                                                     have child2 == 0;
                                                                     step_until(statement(4).statement(5).statement(15).entry);
-                                                                    have rebalance == 0 by close() using {};
+                                                                    have rebalance == 0 by deduce();
                                                                     mark before_copying_tag;
                                                                     have ((pc & ~3) as (struct rb_node *)) == parent_model by close();
                                                                     step();
@@ -2121,15 +2121,15 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                                     have child_left.model == cl;
                                                                     have child_right.model == cr;
                                                                     step(); step();
-                                                                    have child2->__rb_parent_color == (address(parent) | 1) by close() using {};
+                                                                    have child2->__rb_parent_color == (address(parent) | 1) by deduce();
                                                                     have child2->__rb_parent_color == (address(mp) | 1) by { rewrite(mp, parent); close(); }
                                                                     have aligned(mp, 8);
-                                                                    have ((address(mp) | 1) & 1) == 1 by { close() using { aligned(mp, 8); }; }
+                                                                    have ((address(mp) | 1) & 1) == 1 by { deduce(aligned(mp, 8)); }
                                                                     have (child2->__rb_parent_color & 1) == color_bit(Color::Black) by {
                                                                         unfold(color_bit(Color::Black));
                                                                     }
                                                                     have (address(mp) | 1) == address(mp) + ((address(mp) | 1) & 1) by {
-                                                                        close() using { aligned(mp, 8); };
+                                                                        deduce(aligned(mp, 8));
                                                                     }
                                                                     have child2->__rb_parent_color == address(mp) + (child2->__rb_parent_color & 1) by {
                                                                         rewrite(child2->__rb_parent_color, (address(mp) | 1)); close();
@@ -2137,7 +2137,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
 
                                                                     let moved_child = fold(rb_at(child2), { model: RbTree::Node(cid, mp, Color::Black, cl, cr), left: child_left, right: child_right });
                                                                     step_until(statement(4).statement(5).statement(15).entry);
-                                                                    have rebalance == 0 by close() using {};
+                                                                    have rebalance == 0 by deduce();
                                                                     mark before_copying_tag;
                                                                     have ((pc & ~3) as (struct rb_node *)) == parent_model by close();
                                                                     step();
@@ -2831,7 +2831,7 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                             have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == erased_parent by close();
                             step_until(call(__rb_change_child, 1).entry);
                             have tmp == el_id by close();
-                            have tmp->__rb_parent_color == pc by close() using {};
+                            have tmp->__rb_parent_color == pc by deduce();
                             have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == erased_parent by close();
                             let replacement_tag = fold(erase_saved_parent(tmp, erased_parent), { word: pc, color: Color::Black });
                             have parent == erased_parent by close();
@@ -3025,10 +3025,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     let successor_links = fold(erase_saved_children(successor), { left: el_id, right: successor->rb_right });
                                                     have aligned(successor, 8) by close();
                                                     have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor by {
-                                                        close() using {
-                                                            aligned(successor, 8);
-                                                            aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor;
-                                                        };
+                                                        deduce(
+                                                            aligned(successor, 8),
+                                                            aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor
+                                                        );
                                                     }
                                                     apply(packed_parent_word(successor, at(before_left_reparent, tmp->__rb_parent_color)));
                                                     have tmp->__rb_parent_color == address(successor) + (tmp->__rb_parent_color & 1) by {
@@ -3288,10 +3288,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                     let successor_links = fold(erase_saved_children(successor), { left: el_id, right: successor->rb_right });
                                                     have aligned(successor, 8) by close();
                                                     have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor by {
-                                                        close() using {
-                                                            aligned(successor, 8);
-                                                            aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor;
-                                                        };
+                                                        deduce(
+                                                            aligned(successor, 8),
+                                                            aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor
+                                                        );
                                                     }
                                                     apply(packed_parent_word(successor, at(before_left_reparent, tmp->__rb_parent_color)));
                                                     have tmp->__rb_parent_color == address(successor) + (tmp->__rb_parent_color & 1) by {
@@ -3572,10 +3572,10 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                             let successor_links = fold(erase_saved_children(successor), { left: el_id, right: successor->rb_right });
                                             have aligned(successor, 8) by close();
                                             have ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor by {
-                                                close() using {
-                                                    aligned(successor, 8);
-                                                    aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor;
-                                                };
+                                                deduce(
+                                                    aligned(successor, 8),
+                                                    aligned(successor, 8) implies ((tmp->__rb_parent_color & ~3) as (struct rb_node *)) == successor
+                                                );
                                             }
                                             apply(packed_parent_word(successor, at(before_left_reparent, tmp->__rb_parent_color)));
                                             have tmp->__rb_parent_color == address(successor) + (tmp->__rb_parent_color & 1) by {

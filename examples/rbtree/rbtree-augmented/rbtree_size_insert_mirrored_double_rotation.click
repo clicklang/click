@@ -219,10 +219,10 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     mark before_parent_child_read;
                     step(); // Assign the left child of the parent to tmp.
                     have tmp == at(before_parent_child_read, parent->rb_left) by close();
-                    have tmp == node by close() using {
-                        tmp == at(before_parent_child_read, parent->rb_left);
-                        at(before_parent_child_read, parent->rb_left) == node;
-                    };
+                    have tmp == node by deduce(
+                        tmp == at(before_parent_child_read, parent->rb_left),
+                        at(before_parent_child_read, parent->rb_left) == node
+                    );
                     step();
                     let { metadata: n_size, right: n_right, left: n_left } = unfold(focus);
                     unfold(n_right); unfold(n_left);
@@ -239,7 +239,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     mark before_tmp_read;
                     step();
                     have tmp == at(before_tmp_read, node->rb_right) by close();
-                    have tmp == 0 by close() using { tmp == at(before_tmp_read, node->rb_right); at(before_tmp_read, node->rb_right) == 0; };
+                    have tmp == 0 by deduce(tmp == at(before_tmp_read, node->rb_right), at(before_tmp_read, node->rb_right) == 0);
                     have *((&node->__rb_parent_color) as (int32 **)) == at(before_tmp_read, *((&node->__rb_parent_color) as (int32 **))) by close();
                     have ((node->__rb_parent_color & ~3) as (struct rb_node *)) == p by { close(); }
                     mark before_inner_stores;
@@ -255,7 +255,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     mark after_inner_right_write;
                     step(); step(); step();
                     have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == node by {
-                        close() using { at(before_inner_stores, gparent->rb_right) == parent; aligned(node, 8); };
+                        deduce(at(before_inner_stores, gparent->rb_right) == parent, aligned(node, 8));
                     }
                     let written_parent = fold(mirrored_parent_word(parent, node), { bits: parent->__rb_parent_color });
                     unfold(saved_parent);
@@ -272,14 +272,14 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have at(before_inner_rotation, old(root->rb_node)->rb_right) == parent by { close(); }
                     unfold(written_parent);
                     have parent->__rb_parent_color == address(node) by {
-                        close() using { at(before_inner_stores, gparent->rb_right) == parent; };
+                        deduce(at(before_inner_stores, gparent->rb_right) == parent);
                     }
                     have p->__rb_parent_color == address(node) by {
-                        close() using { parent == p; at(before_inner_stores, gparent->rb_right) == parent; };
+                        deduce(parent == p, at(before_inner_stores, gparent->rb_right) == parent);
                     }
                     have (address(node) & 7) == 0 by { close(); }
                     have (p->__rb_parent_color & 1) == 0 by {
-                        rewrite(p->__rb_parent_color, address(node)); close() using { aligned(node, 8); };
+                        rewrite(p->__rb_parent_color, address(node)); deduce(aligned(node, 8));
                     }
                     have p->__rb_parent_color == address(node) + (p->__rb_parent_color & 1) by {
                         rewrite((p->__rb_parent_color & 1), 0);
@@ -376,7 +376,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have separate(memory(gparent->rb_right), memory(node->__rb_parent_color));
                     have separate(memory(gparent->rb_right), memory(root->rb_node));
                     have gparent != 0 by { close(); }
-                    have parent != 0 by { close() using { parent == node; node != 0; }; }
+                    have parent != 0 by { deduce(parent == node, node != 0); }
                     have aligned(parent, 8) by {
                         rewrite(parent, node); close();
                     }

@@ -49,15 +49,15 @@ uint64 seed(uint64 word, uint64 len) {
    have 0 <= to_integer(len);
    have to_integer(len) <= 18446744073709551615;
    have to_integer(0u64) < to_integer(len);
-   have to_integer(1u64) <= to_integer(len) by close() using { to_integer(0u64) < to_integer(len); };
+   have to_integer(1u64) <= to_integer(len) by deduce(to_integer(0u64) < to_integer(len));
    have 1u64 <= len;
    have to_integer(len - 1u64) == to_integer(len) - to_integer(1u64);
    mark before_decrement;
    step();
    have to_integer(len) == at(before_decrement, to_integer(len)) - 1 by close();
-   have to_integer(len) <= 15 by close() using { to_integer(len) == at(before_decrement, to_integer(len)) - 1; at(before_decrement, to_integer(len)) <= 15; };
-   have 0 <= to_integer(len) by close() using { to_integer(len) == at(before_decrement, to_integer(len)) - 1; to_integer(1u64) <= at(before_decrement, to_integer(len)); };
-   have to_integer(len) < at(before_decrement, to_integer(len)) by close() using { to_integer(len) == at(before_decrement, to_integer(len)) - 1; };
+   have to_integer(len) <= 15 by deduce(to_integer(len) == at(before_decrement, to_integer(len)) - 1, at(before_decrement, to_integer(len)) <= 15);
+   have 0 <= to_integer(len) by deduce(to_integer(len) == at(before_decrement, to_integer(len)) - 1, to_integer(1u64) <= at(before_decrement, to_integer(len)));
+   have to_integer(len) < at(before_decrement, to_integer(len)) by deduce(to_integer(len) == at(before_decrement, to_integer(len)) - 1);
   }
  }
 }

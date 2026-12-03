@@ -60,7 +60,7 @@ theorem length_nonnegative(xs: List<int32>) {
             List::Cons(value, rest) => {
                 apply(ih(rest));
                 unfold(length(List<int32>::Cons(value, rest)));
-                close() using { length(rest) >= 0; };
+                deduce(length(rest) >= 0);
             }
         }
     }
@@ -109,11 +109,11 @@ bool pop(struct stack* s, int32* out) {
                     let after = fold(nodes(s->head), { items: List<int32>::Nil });
                     unfold(length(List<int32>::Nil));
                     have length(tail_items) == 0 by close();
-                    have to_integer(old(s->count)) == 1 by close() using {
-                        to_integer(old(s->count)) == length(List::Cons(value, tail_items));
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1;
-                        length(tail_items) == 0;
-                    };
+                    have to_integer(old(s->count)) == 1 by deduce(
+                        to_integer(old(s->count)) == length(List::Cons(value, tail_items)),
+                        length(List::Cons(value, tail_items)) == length(tail_items) + 1,
+                        length(tail_items) == 0
+                    );
                     close();
                 },
                 List::Cons(next_value, next_items) => {
@@ -124,10 +124,10 @@ bool pop(struct stack* s, int32* out) {
                         close();
                     }
                     have to_integer(old(s->count) - 1u64) == to_integer(old(s->count)) - to_integer(1u64);
-                    have to_integer(old(s->count) - 1u64) == length(tail_items) by close() using {
-                        to_integer(old(s->count) - 1u64) == to_integer(old(s->count)) - to_integer(1u64);
-                        to_integer(old(s->count)) == length(tail_items) + 1;
-                    };
+                    have to_integer(old(s->count) - 1u64) == length(tail_items) by deduce(
+                        to_integer(old(s->count) - 1u64) == to_integer(old(s->count)) - to_integer(1u64),
+                        to_integer(old(s->count)) == length(tail_items) + 1
+                    );
                     close();
                 },
             }

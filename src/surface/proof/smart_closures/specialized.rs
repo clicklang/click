@@ -184,7 +184,7 @@ mod tests {
 
     fn replay(parameters: &str, requirements: &str, goal: &str, listed: &str) {
         let source = format!(
-            "theorem specialized({parameters}) {{ {requirements} ensures {goal} by {{ close() using {{ {listed} }}; }} }}"
+            "theorem specialized({parameters}) {{ {requirements} ensures {goal} by {{ deduce({listed}); }} }}"
         );
         let expanded = expand_c_claim_source_by_label(&source, &[], "specialized.ensures_0")
             .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
@@ -221,56 +221,56 @@ mod tests {
             (
                 "requires aligned(p,8);",
                 "(address(p + 2) & 7u64) == 0u64",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
             (
                 "requires aligned(p,8);",
                 "(address(p + 1) & 7u64) != 0u64",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
             (
                 "requires aligned(p,8);",
                 "(address(p) & 3u64) == 0u64",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
             (
                 "requires aligned(p,8);",
                 "(((word & 7u64) | address(p)) & 3u64) == (word & 3u64)",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
             (
                 "requires aligned(p,8);",
                 "((address(p) | 3u64) & 18446744073709551612u64) == address(p)",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
             (
                 "requires aligned(p,8);",
                 "((address(p) + 5u64) & 7u64) == 5u64",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
             (
                 "requires aligned(p,8);",
                 "((address(p) + 5u64) & 18446744073709551612u64) == ((address(p) + 4u64) as uint64)",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
             (
                 "requires aligned(p,8);",
                 "(address(p) | 1u64) != (address(p) | 2u64)",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
             (
                 "requires aligned(p,8); requires word == (address(p) | 3u64);",
                 "(word & 18446744073709551608u64) == address(p)",
-                "aligned(p,8); word == (address(p) | 3u64);",
+                "aligned(p,8), word == (address(p) | 3u64)",
             ),
             (
                 "requires aligned(p,8);",
                 "(address(p + -2) & 7u64) == 0u64",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
         ] {
             let source = format!(
-                "theorem tagged(p: int32*, word: uint64) {{ {requirements} ensures {goal} by {{ close() using {{ {listed} }}; }} }}"
+                "theorem tagged(p: int32*, word: uint64) {{ {requirements} ensures {goal} by {{ deduce({listed}); }} }}"
             );
             match expand_c_claim_source_by_label(&source, &[], "tagged.ensures_0") {
                 Ok(expanded) => {
@@ -292,7 +292,7 @@ mod tests {
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn returning_pointer_alignment_replays_without_normalize() {
         let c = [("bump.c", "int32* bump(int32* p) { return p + 2; }")];
-        let source = "verifying \"bump.c\"; int32* bump(int32* p) { requires viewable(p[0..3]); views p[0..3]; requires aligned(p,8); ensures aligned(result,8) by { step_until(function.exit); close() using { aligned(p,8); }; } }";
+        let source = "verifying \"bump.c\"; int32* bump(int32* p) { requires viewable(p[0..3]); views p[0..3]; requires aligned(p,8); ensures aligned(result,8) by { step_until(function.exit); deduce(aligned(p,8)); } }";
         let expanded = expand_c_claim_source_by_label(source, &c, "bump.ensures_0")
             .unwrap_or_else(|e| panic!("{}", e.message()));
         assert!(!expanded.contains("normalize("), "{expanded}");
@@ -316,7 +316,7 @@ mod tests {
             views node->word;
             ensures result == address(next) by {
                 step_until(function.exit);
-                close() using { node->word == address(next) + 3; aligned(next,8); };
+                deduce(node->word == address(next) + 3, aligned(next,8));
             }
         }"#;
         let expanded = expand_c_claim_source_by_label(source, &c, "untag.ensures_0")
@@ -339,21 +339,21 @@ mod tests {
             (
                 "requires aligned(q,8);",
                 "((address(p) + 5u64) & 7u64) == 5u64",
-                "aligned(q,8);",
+                "aligned(q,8)",
             ),
             (
                 "requires aligned(p,4);",
                 "((address(p) + 5u64) & 7u64) == 5u64",
-                "aligned(p,4);",
+                "aligned(p,4)",
             ),
             (
                 "requires aligned(p,8);",
                 "((address(p) + 5u64) & 7u64) == 6u64",
-                "aligned(p,8);",
+                "aligned(p,8)",
             ),
         ] {
             let source = format!(
-                "theorem bad(p: int32*,q: int32*) {{ {requires} ensures {goal} by {{ close() using {{ {listed} }}; }} }}"
+                "theorem bad(p: int32*,q: int32*) {{ {requires} ensures {goal} by {{ deduce({listed}); }} }}"
             );
             assert!(verify_c_sources(&source, &[]).is_err(), "{source}");
         }
@@ -380,7 +380,7 @@ mod tests {
                 let alignment = width * 2;
                 let mask = width - 1;
                 let source = format!(
-                    "theorem offset(p: {ty}*,i: {index}) {{ requires aligned(p,{alignment}); ensures (address(p + i) & {mask}u64) == 0u64 by {{ close() using {{ aligned(p,{alignment}); }}; }} }}"
+                    "theorem offset(p: {ty}*,i: {index}) {{ requires aligned(p,{alignment}); ensures (address(p + i) & {mask}u64) == 0u64 by {{ deduce(aligned(p,{alignment})); }} }}"
                 );
                 let expanded = expand_c_claim_source_by_label(&source, &[], "offset.ensures_0")
                     .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
@@ -410,31 +410,31 @@ mod tests {
             "a: Integer, b: Integer, f: Integer",
             "requires a <= b; requires f <= 0;",
             "b * f <= a * f",
-            "a <= b; f <= 0;",
+            "a <= b, f <= 0",
         );
         replay(
             "n: Integer, d: Integer, b: Integer",
             "requires d != 0; requires 1 <= d; requires b * d <= n;",
             "b <= truncating_quotient(n,d)",
-            "b * d <= n; 1 <= d;",
+            "b * d <= n, 1 <= d",
         );
         replay(
             "x: Integer, k: Integer",
             "requires 0 <= x; requires 0 <= k;",
             "truncating_quotient(x + 3 * k,3) == truncating_quotient(x,3) + k",
-            "0 <= x; 0 <= k;",
+            "0 <= x, 0 <= k",
         );
         replay(
             "p: int32*, word: uint64",
             "requires aligned(p,8);",
             "(((word & 7) | address(p)) & 3) == (word & 3)",
-            "aligned(p,8);",
+            "aligned(p,8)",
         );
         replay(
             "x: Integer, y: Integer",
             "requires -5 <= x; requires x <= 7; requires 2 <= y; requires y <= 4;",
             "truncating_quotient(x,y) <= 3",
-            "-5 <= x; x <= 7; 2 <= y; y <= 4;",
+            "-5 <= x, x <= 7, 2 <= y, y <= 4",
         );
     }
     #[test]
@@ -442,10 +442,10 @@ mod tests {
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn specialized_normalization_refuses_missing_evidence_and_false_identities() {
         for source in [
-            "theorem bad(a: Integer,b: Integer,f: Integer) { requires a <= b; ensures b*f <= a*f by { close() using { a <= b; }; } }",
-            "theorem bad(x: Integer,k: Integer) { requires 0 <= k; ensures truncating_quotient(x + 3*k,3) == truncating_quotient(x,3)+k by { close() using { 0 <= k; }; } }",
+            "theorem bad(a: Integer,b: Integer,f: Integer) { requires a <= b; ensures b*f <= a*f by { deduce(a <= b); } }",
+            "theorem bad(x: Integer,k: Integer) { requires 0 <= k; ensures truncating_quotient(x + 3*k,3) == truncating_quotient(x,3)+k by { deduce(0 <= k); } }",
             "theorem bad(a: Integer,b: Integer) { ensures (a+b)*(a-b) == a*a+b*b by { close(); } }",
-            "theorem bad(p: int32*, q: int32*, r: int32*) { requires p == q; requires q == r; ensures p == r by { close() using { p == q; }; } }",
+            "theorem bad(p: int32*, q: int32*, r: int32*) { requires p == q; requires q == r; ensures p == r by { deduce(p == q); } }",
         ] {
             assert!(verify_c_sources(source, &[]).is_err(), "{source}");
         }

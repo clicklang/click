@@ -84,7 +84,7 @@ fn guarded_read(value: &mut i32, bytes: &[u8], index: usize) -> u32 {
     mark write_entry;
     step_until(statement(3).entry);
     have separate(statement(2).region(2).footprint, memory(bytes[index])) by {
-        close() using { at(write_entry, separate(memory(guard.slot[0..1]), memory(bytes[index]))); };
+        deduce(at(write_entry, separate(memory(guard.slot[0..1]), memory(bytes[index]))));
     }
     have bytes[index] == at(write_entry, bytes[index]) by {
         preserve(memory(bytes[index]), statement(2).region(2));
@@ -94,9 +94,9 @@ fn guarded_read(value: &mut i32, bytes: &[u8], index: usize) -> u32 {
         close();
     }
     step_until(function.exit);
-    have index <= 2147483647u64 by { close() using { index < bytes.len(); bytes.len() <= 2147483647u64; }; }
-    have 0 <= index as uint32 as int32 by { close() using { index <= 2147483647u64; }; }
-    have (index as uint32 as int32) < bytes.len() as uint32 as int32 by { close() using { index < bytes.len(); bytes.len() <= 2147483647u64; }; }
+    have index <= 2147483647u64 by { deduce(index < bytes.len(), bytes.len() <= 2147483647u64); }
+    have 0 <= index as uint32 as int32 by { deduce(index <= 2147483647u64); }
+    have (index as uint32 as int32) < bytes.len() as uint32 as int32 by { deduce(index < bytes.len(), bytes.len() <= 2147483647u64); }
     have at(statement(3).call(read, 0).entry, bytes[index]) == old(bytes[index]) by {
         close();
     }
