@@ -246,6 +246,7 @@ mod pointer_trace_tests {
             pointee_struct: None,
             base: Box::new(base_expression),
             field: "left".into(),
+            field_type: None,
             offset_bytes: 8.into(),
             lowered: ProgramExpression::TypedLoad {
                 pointer: Box::new(ProgramExpression::value(value.clone())),

@@ -3608,6 +3608,10 @@ pub enum SyntaxTerm {
         pointee_struct: Option<String>,
         base: Box<SyntaxTerm>,
         field: String,
+        /// The field's declared C type, as the front end resolved it. A
+        /// read of the field has this type, so elaboration types it from
+        /// the term alone.
+        field_type: Option<InterfaceType>,
         lowered: ProgramExpression,
         /// Byte offset of `field` from the address denoted by `base`.
         /// Keeping this separately lets lowering rebuild the field load when

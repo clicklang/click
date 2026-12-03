@@ -5187,6 +5187,7 @@ fn caller_embedded_record_argument(
         result = SyntaxTerm::Field {
             base: Box::new(result),
             field: name.to_owned(),
+            field_type: None,
             pointee_struct: None,
             lowered: crate::kernel::program_expression::pointer_offset_bytes(
                 source_root.clone(),
