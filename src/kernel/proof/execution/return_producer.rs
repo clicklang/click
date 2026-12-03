@@ -420,6 +420,23 @@ impl ExecutionProofCore {
         Ok(after)
     }
 
+    pub(crate) fn record_return_view_release(
+        &mut self,
+        index: usize,
+        outcome: &super::super::OutcomeProofCore,
+        facts: &PureFactStore,
+        view: &ResourceFact,
+    ) -> Result<ExecutionState, String> {
+        if outcome.is_exceptional || !self.has_return_producer(index, &outcome.identity) {
+            return Err("release_view requires a checked return outcome".into());
+        }
+        let after = outcome
+            .state
+            .release_produced_view(view, facts.assumptions())?;
+        self.retain_return_resource_exchange(index, outcome, &after, facts)?;
+        Ok(after)
+    }
+
     fn retain_return_resource_exchange(
         &mut self,
         index: usize,
