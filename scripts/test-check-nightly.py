@@ -95,5 +95,36 @@ esac
         assert f"charon={expected_charon}\n" in commands, commands
         assert ("not test(gate_tests::rust_import::)" in commands) == (not expected_charon), commands
         assert ("skipping tests/rust_import.rs" in result.stderr) == (not expected_charon), result.stderr
+
+    shutil.copyfile(Path(__file__).with_name("audit.sh"), scripts / "audit.sh")
+    release = root / "target" / "release"
+    release.mkdir(parents=True)
+    executable(release / "click", '''
+if [[ "$2" != expansion ]]; then
+    printf 'checked\\t12\\n' > "${CLICK_NIGHTLY_REPORT_DIR}/fact-stability.counts.tsv"
+fi
+exit "$CHECK_TEST_AUDIT_STATUS"
+''')
+    for audit, phase, status, counts in [
+        ("expansion", "expansion", 1, ""),
+        ("raise-lower", "raise-lower", 1, ""),
+        ("fact-stability", "fact-stability", 0, "fact-stability\tchecked\t12\n"),
+        (None, "audit", 1, "fact-stability\tchecked\t12\n"),
+    ]:
+        report = root / f"audit-{phase}"
+        arguments = [audit] if audit else []
+        result = subprocess.run(
+            ["bash", str(scripts / "audit.sh"), *arguments],
+            cwd=root, env=dict(env, CLICK_NIGHTLY_REPORT_DIR=str(report),
+                               CHECK_TEST_AUDIT_STATUS=str(status)),
+            capture_output=True, text=True,
+        )
+        assert result.returncode == status, result.stdout + result.stderr
+        name, seconds, recorded_status = (report / "phases.tsv").read_text().strip().split("\t")
+        assert (name, int(recorded_status)) == (phase, status)
+        assert int(seconds) >= 0
+        count_file = report / "counts.tsv"
+        assert (count_file.read_text() if count_file.exists() else "") == counts
 print("nightly driver: all four failure-aggregation and phase-record checks passed")
 print("local gate: Charon selection checks passed")
+print("audit driver: exit status and counts recorded independently")
