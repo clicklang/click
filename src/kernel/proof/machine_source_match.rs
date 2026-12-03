@@ -311,6 +311,39 @@ mod tests {
     }
 
     #[test]
+    fn source_matching_reads_mixed_machine_call_keys_without_built_output() {
+        use crate::kernel::{IntegerTerm, KernelTermImport, SharedIntegerTerm};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::UInt32;
+        let name = "checked_mixed_machine_source";
+        let variable = Variable(1_006_611);
+        let integer = |value| SharedIntegerTerm::from(IntegerTerm::constant_i64(value));
+        let native = OldMachineTerm::ClickFunctionApplication {
+            name: name.into(),
+            arguments: vec![
+                PureFunctionArgument::Value(ProgramValue::UInt32(OldMachineTerm::var(variable))),
+                PureFunctionArgument::Integer(integer(9)),
+            ],
+        };
+        let mut matcher = MachineSourceMatcher::new(MachineOperandView::Old(&native));
+        for (value, expected) in [(9, true), (8, false)] {
+            let integer = KernelTermImport::default().integer(&integer(value));
+            let root = KernelTerm::checked_call(
+                KernelType::Program(format.program_type()),
+                name.into(),
+                vec![
+                    KernelTerm::variable(KernelType::Program(format.program_type()), variable),
+                    integer,
+                ],
+            );
+            assert!(!root.has_cached_machine_leaf());
+            assert_eq!(matcher.matches(format, &root), Some(expected));
+            assert!(!root.has_cached_machine_leaf());
+        }
+    }
+
+    #[test]
     fn boolean_cast_sources_keep_native_argument_equality() {
         let _session = VerificationSession::enter();
         let pointer = Pointer::new(
