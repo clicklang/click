@@ -1654,6 +1654,9 @@ fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<V
     if let Some((_, word)) = value.written_machine() {
         return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);
     }
+    if let Some(word) = crate::surface::written_program_bool(value) {
+        return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);
+    }
     if let Some(float) = value.float() {
         return float.variable().or_else(|| {
             crate::surface::proof_diagnostics::render::diagnostic_machine_binder(
@@ -1712,6 +1715,12 @@ impl DiagnosticSourceValue {
         if let Some((format, word)) = value.written_machine() {
             if let Some(variable) = word.variable() {
                 return Some(Self::Variable(*variable, format.program_type()));
+            }
+            return word.written_cell().map(Self::Read);
+        }
+        if let Some(word) = crate::surface::written_program_bool(value) {
+            if let Some(variable) = word.variable() {
+                return Some(Self::Variable(*variable, ProgramType::Bool));
             }
             return word.written_cell().map(Self::Read);
         }

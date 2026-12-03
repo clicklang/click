@@ -1600,6 +1600,23 @@ impl Printer<'_> {
         }
         let depth = depth + 1;
         let view = Renderer::written_machine_view(view);
+        if let MachineOperandView::Shared(root) = view
+            && root.ty() == &crate::kernel::KernelType::Bool
+        {
+            let guard = BooleanOperandView::Shared(root);
+            if let Some(truth) = guard.constant() {
+                return self.machine_leaf(
+                    WrittenMachineLeaf::Literal(MachineIntegerType::UInt8, u128::from(truth)),
+                    hint,
+                    depth,
+                );
+            }
+            return if self.source_mode() {
+                self.condition_operand(guard, true, depth)
+            } else {
+                None
+            };
+        }
         if let Some(application) = view.counted_application() {
             return self.application_count(application, depth);
         }
@@ -2907,7 +2924,21 @@ impl Printer<'_> {
         }) {
             return spelling;
         }
+        if let Some(word) = crate::surface::written_program_bool(value.value()) {
+            if let Err(elided) = self.enter(depth) {
+                return elided;
+            }
+            return self.bool_cvalue(word, depth + 1);
+        }
         self.cvalue(value.old_form(), depth)
+    }
+
+    fn bool_cvalue(&mut self, word: MachineOperandView<'_>, depth: usize) -> Option<Spelled> {
+        if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) = word.written_literal_bits() {
+            return Some(atom(if bits == 0 { "false" } else { "true" }));
+        }
+        let hint = self.source_mode().then_some(Hint::Narrow { signed: false });
+        self.bitvector_operand(word, hint, depth)
     }
 
     fn machine_cvalue(
@@ -2956,13 +2987,9 @@ impl Printer<'_> {
         }
         if !self.source_mode() {
             return match value {
-                ProgramValue::Bool(value) if value.bool_constant_value() == Some(false) => {
-                    Some(atom("false"))
+                ProgramValue::Bool(value) => {
+                    self.bool_cvalue(MachineOperandView::Old(value), depth)
                 }
-                ProgramValue::Bool(value) if value.bool_constant_value() == Some(true) => {
-                    Some(atom("true"))
-                }
-                ProgramValue::Bool(value) => self.bitvector(value, None, depth),
                 ProgramValue::Pointer(pointer) => {
                     let naming = self.labels.naming.clone()?;
                     self.exact_pointer_value(pointer, &naming).map(atom)
@@ -2974,15 +3001,7 @@ impl Printer<'_> {
             ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
             ProgramValue::Parameter(term) => self.algebraic(term, depth),
             ProgramValue::Void => Some(atom("void")),
-            ProgramValue::Bool(value) if value.bool_constant_value() == Some(false) => {
-                Some(atom("false"))
-            }
-            ProgramValue::Bool(value) if value.bool_constant_value() == Some(true) => {
-                Some(atom("true"))
-            }
-            ProgramValue::Bool(value) => {
-                self.bitvector(value, Some(Hint::Narrow { signed: false }), depth)
-            }
+            ProgramValue::Bool(value) => self.bool_cvalue(MachineOperandView::Old(value), depth),
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_))
                 if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() =>

@@ -9,6 +9,49 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{IntegerRangeFoldIndex, IntegerTerm, LoweringIntroduction, SharedIntegerTerm};
 
 #[test]
+fn recorded_boolean_source_names_keep_raw_reads_without_exporting_matches() {
+    use crate::kernel::{
+        Address, AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTermExport,
+        KernelTermImport, LoadKind, MachineOperandView, PureFunctionArgument,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::symbolic(Variable(985_405));
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let written = OldMachineTerm::read_named(point, cell, LoadKind::UInt8);
+    let expected = MachineOperandView::Old(&written)
+        .written_cell()
+        .expect("a written read");
+    let mut import = KernelTermImport::default();
+    let read = import.argument(&PureFunctionArgument::Value(ProgramValue::Bool(
+        written.clone(),
+    )));
+    let matched = import.boolean_word_match(&OldMachineTerm::AlgebraicMatch {
+        scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
+        arms: vec![AlgebraicBitvectorMatchArm {
+            variant: "Arm".into(),
+            bindings: Vec::new(),
+            body: written,
+            binding_names: Default::default(),
+        }],
+    });
+    let exports = KernelTermExport::machine_export_count();
+    let Some(DiagnosticSourceValue::Read(actual)) =
+        DiagnosticSourceValue::of(&ExecutionValue::Shared(read.clone()))
+    else {
+        panic!("a recorded raw Boolean read");
+    };
+    assert_eq!(actual, expected);
+    let compound = ExecutionValue::Shared(matched.clone());
+    assert!(DiagnosticSourceValue::of(&compound).is_none());
+    assert!(diagnostic_result_variable(&compound).is_none());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!read.has_cached_native_argument());
+    assert!(!matched.has_cached_native_argument());
+}
+
+#[test]
 fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
     use crate::kernel::{
         Address, ExecutionValue, KernelFloatType, KernelTerm, KernelTermExport, KernelType,

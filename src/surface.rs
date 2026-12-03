@@ -3886,6 +3886,39 @@ const POINTER_POINTS_OFFERED: usize = 4;
 type ReadEventNames<T> =
     crate::persistent::PersistentMap<T, crate::persistent::PersistentSet<(usize, usize)>>;
 
+/// Borrow a raw C Boolean word. Logical Booleans have condition syntax.
+fn written_program_bool(
+    value: &crate::kernel::ExecutionValue,
+) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::{ExecutionValue, MachineOperandView};
+
+    match value {
+        ExecutionValue::Native(ProgramValue::Bool(word)) => Some(MachineOperandView::Old(word)),
+        ExecutionValue::Shared(root) => written_program_bool_root(root),
+        _ => None,
+    }
+}
+
+fn written_program_bool_root(
+    root: &crate::kernel::KernelTerm,
+) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::{KernelTermNode, KernelType, MachineOperandView, PureFunctionArgument};
+
+    if root.ty() != &KernelType::Program(ProgramType::Bool) {
+        return None;
+    }
+    let word = match root.node() {
+        KernelTermNode::ImportedScalar(input) => MachineOperandView::Old(input.value()),
+        _ => match root.written_argument() {
+            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => {
+                MachineOperandView::Old(word)
+            }
+            _ => MachineOperandView::Shared(root),
+        },
+    };
+    Some(word)
+}
+
 /// Recorded Boolean binders are named directly by the variable and cast that
 /// produced them. Other operands use the kernel's exact written scalar key.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -3896,7 +3929,15 @@ enum RecordedScalar {
 
 impl RecordedScalar {
     fn of(word: crate::kernel::MachineOperandView<'_>) -> Self {
+        use crate::kernel::{KernelTermNode, KernelType, MachineIntegerType, MachineOperandView};
+
         let word = word.written_input_view();
+        if let MachineOperandView::Shared(root) = word
+            && root.ty() == &KernelType::Bool
+            && let KernelTermNode::Variable(variable) = root.node()
+        {
+            return Self::BooleanVariable(MachineIntegerType::UInt8, *variable);
+        }
         if let Some((destination, condition)) = word.boolean_conversion()
             && let Some(variable) = condition.producer_view().variable()
         {
@@ -4520,17 +4561,20 @@ impl RecordedStates {
     }
 
     fn read_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {
-        if let Some((_, word)) = value.value().written_machine() {
+        use crate::kernel::{KernelType, MachineOperandView};
+
+        let value = value.value();
+        if let Some((_, word)) = value.written_machine() {
             return Some(RecordedScalar::of(word));
         }
-        if value.program_type() == ProgramType::Bool
-            && let ProgramValue::Bool(word) = value.old_form()
-        {
-            return Some(RecordedScalar::of(crate::kernel::MachineOperandView::Old(
-                word,
-            )));
-        }
-        None
+        written_program_bool(value)
+            .or_else(|| {
+                value
+                    .shared()
+                    .filter(|root| root.ty() == &KernelType::Bool)
+                    .map(MachineOperandView::Shared)
+            })
+            .map(RecordedScalar::of)
     }
 
     fn call_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {

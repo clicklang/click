@@ -10922,6 +10922,64 @@ fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
 }
 
 #[test]
+fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
+    use crate::kernel::{
+        AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTerm, KernelTermImport,
+        KernelType, MachineOperandView,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(1_083_995);
+    let logical = KernelTerm::variable(KernelType::Bool, variable);
+    let raw = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
+    let literal = KernelTerm::boolean_literal(true);
+    let guard = OldMachineTerm::BoolCast {
+        to: MachineIntegerType::UInt8,
+        value: StoredConditionTerm::variable(variable),
+    };
+    let raw_word = OldMachineTerm::var(variable);
+    let matched = OldMachineTerm::AlgebraicMatch {
+        scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
+        arms: vec![AlgebraicBitvectorMatchArm {
+            variant: "Arm".into(),
+            bindings: Vec::new(),
+            body: raw_word.clone(),
+            binding_names: Default::default(),
+        }],
+    };
+    let raw_match = KernelTermImport::default().boolean_word_match(&matched);
+    let ProgramValue::Bool(one) = ProgramValue::bool_constant(true) else {
+        unreachable!();
+    };
+    let ProgramValue::Bool(zero) = ProgramValue::bool_constant(false) else {
+        unreachable!();
+    };
+    let mut points = RecordedStates::new();
+    for (index, (root, written)) in [
+        (&logical, &guard),
+        (&raw, &raw_word),
+        (&literal, &one),
+        (&raw_match, &matched),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        points
+            .record_retained_call_result(index, Some(ExecutionValue::Shared(root.clone()).into()));
+        assert_eq!(
+            points.call_result_naming_integer(MachineOperandView::Old(written)),
+            Some(CodeRegionRef::Region(index))
+        );
+        assert!(!root.has_cached_native_argument());
+    }
+    assert!(
+        points
+            .call_result_naming_integer(MachineOperandView::Old(&zero))
+            .is_none()
+    );
+}
+
+#[test]
 fn recorded_algebraic_call_names_keep_the_selected_read_without_export() {
     use crate::kernel::{
         AlgebraicTerm, AlgebraicTermNode, ExecutionValue, KernelMatch, KernelTerm,
