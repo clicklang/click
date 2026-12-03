@@ -10031,13 +10031,40 @@ fn synthesize_surface_algebraic(
             if let Some(name) = proof_binder_name(*variable) {
                 return Some(name.reference());
             }
+            let matches_variable = |value: &crate::kernel::ExecutionValue| {
+                use crate::kernel::{
+                    ExecutionValue, KernelTermNode, KernelType, PureFunctionArgument,
+                };
+                if !matches!(value.program_type(), ProgramType::Parameter(_)) {
+                    return false;
+                }
+                let matches_written = |held: &ProgramValue| matches!(held, ProgramValue::Parameter(held) if held.as_ref() == term);
+                match value {
+                    ExecutionValue::Native(held) => matches_written(held),
+                    ExecutionValue::Shared(root) => {
+                        let root = match root.node() {
+                            KernelTermNode::ProgramParameter { operand } => operand,
+                            _ => root,
+                        };
+                        if let (KernelType::Algebraic(ty), KernelTermNode::Variable(held)) =
+                            (root.ty(), root.node())
+                        {
+                            return ty == &term.algebraic_type && held == variable;
+                        }
+                        matches!(
+                            root.written_argument(),
+                            Some(PureFunctionArgument::Value(held)) if matches_written(held)
+                        )
+                    }
+                }
+            };
             // A parameter's own algebraic value is spelled by its name.
             if let Some((parameter, _)) = parameter_binding
                 .parameters
                 .iter()
                 .zip(parameter_binding.arguments)
                 .find(|(_, argument)| {
-                    matches!(argument, ProgramExpression::Value(value) if matches!(value.program_type(), ProgramType::Parameter(_)) && matches!(value.old_form(), ProgramValue::Parameter(value) if value.as_ref() == term))
+                    matches!(argument, ProgramExpression::Value(value) if matches_variable(value.value()))
                 })
             {
                 return Some(program_operand(ProgramExpression::Variable(
@@ -10045,10 +10072,7 @@ fn synthesize_surface_algebraic(
                 )));
             }
             // A value a call returned is spelled by its call.
-            if let Some(result) = state_call_result(state, |value| {
-                matches!(value.program_type(), ProgramType::Parameter(_))
-                    && matches!(value.native().as_ref(), ProgramValue::Parameter(held) if held.as_ref() == term)
-            }) {
+            if let Some(result) = state_call_result(state, matches_variable) {
                 return Some(result);
             }
             if let Some(region) = SYNTHESIS_RECORDED_POINTS

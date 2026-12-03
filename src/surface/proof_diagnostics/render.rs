@@ -171,6 +171,16 @@ fn with_stored_machine_operand<T>(
     Some(render(format, word))
 }
 
+/// A Boolean query must leave compact non-Boolean words in their stored form.
+fn stored_bool_operand(
+    value: &crate::kernel::RetainedProgramValue,
+) -> Option<MachineOperandView<'_>> {
+    if value.program_type() != crate::kernel::ProgramType::Bool {
+        return None;
+    }
+    crate::surface::written_program_bool(value.value())
+}
+
 impl MemoryStateLabels {
     pub(crate) fn source_type(
         &mut self,
@@ -195,9 +205,26 @@ impl MemoryStateLabels {
                 value
                     .float()
                     .map(|float| (float.format().program_type(), float_label_operand(float)))
+            })
+            .or_else(|| {
+                if value.program_type() != crate::kernel::ProgramType::Bool {
+                    return None;
+                }
+                let word = match value.shared() {
+                    Some(root) => crate::surface::written_program_bool_root(root)?,
+                    None => {
+                        let ProgramValue::Bool(word) = value.native_payload()? else {
+                            return None;
+                        };
+                        MachineOperandView::Old(word)
+                    }
+                };
+                Some((crate::kernel::ProgramType::Bool, word))
             });
         let Some((ty, word)) = scalar else {
-            self.source_result(&value.native());
+            if value.program_type() != crate::kernel::ProgramType::Bool {
+                self.source_result(&value.native());
+            }
             return;
         };
         let widened = word
@@ -2447,9 +2474,11 @@ impl Renderer<'_> {
     /// determines its written literal or variable spelling.
     fn written_machine_view(operand: MachineOperandView<'_>) -> MachineOperandView<'_> {
         match operand {
-            MachineOperandView::Shared(root) if let Some(value) = root.written_machine_input() => {
-                MachineOperandView::Old(value)
-            }
+            MachineOperandView::Shared(root) => root
+                .written_machine_input()
+                .map(MachineOperandView::Old)
+                .or_else(|| crate::surface::written_program_bool_root(root))
+                .unwrap_or(operand),
             other => other,
         }
     }
@@ -2681,6 +2710,21 @@ impl Renderer<'_> {
         }
         self.depth += 1;
         let operand = Self::written_machine_view(operand);
+        if let MachineOperandView::Shared(root) = operand
+            && root.ty() == &crate::kernel::KernelType::Bool
+        {
+            let guard = BooleanOperandView::Shared(root);
+            if let Some(truth) = guard.constant() {
+                self.machine_leaf(WrittenMachineLeaf::Literal(
+                    MachineIntegerType::UInt8,
+                    u128::from(truth),
+                ));
+            } else {
+                self.condition_operand(guard);
+            }
+            self.depth -= 1;
+            return;
+        }
         if let Some(application) = operand.counted_application() {
             self.push(application.name());
             self.push("(");
@@ -3203,6 +3247,10 @@ impl Renderer<'_> {
         self.push(")");
     }
     fn stored_cvalue(&mut self, value: &crate::kernel::RetainedProgramValue) {
+        if let Some(word) = stored_bool_operand(value) {
+            self.bool_word(word);
+            return;
+        }
         if with_stored_machine_operand(value, |format, word| {
             self.push(format.name());
             self.push("(");
@@ -3214,16 +3262,17 @@ impl Renderer<'_> {
             self.cvalue(value.old_form());
         }
     }
+    fn bool_word(&mut self, word: MachineOperandView<'_>) {
+        self.push("bool(");
+        self.bitvector_operand(word);
+        self.push(")");
+    }
     fn cvalue(&mut self, value: &crate::kernel::ProgramValue) {
         match value.numeric_value() {
             crate::kernel::ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
             crate::kernel::ProgramValue::Parameter(term) => self.algebraic(term),
             crate::kernel::ProgramValue::Void => self.push("void"),
-            crate::kernel::ProgramValue::Bool(v) => {
-                self.push("bool(");
-                self.bitvector(v);
-                self.push(")");
-            }
+            crate::kernel::ProgramValue::Bool(v) => self.bool_word(MachineOperandView::Old(v)),
             crate::kernel::ProgramValue::Int128(v) => {
                 self.push("int128(");
                 self.bitvector(v);
@@ -3695,6 +3744,76 @@ mod tests {
                 assert!(!before.contains(b) && after.contains(b), "{text}");
             }
         }
+    }
+
+    #[test]
+    fn recorded_boolean_renderer_names_keep_raw_matches_and_reads_cold() {
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTerm, KernelTermExport,
+            KernelTermImport, KernelType, LoadKind, ProgramPoint, ProgramType,
+            PureFunctionArgument, StoredConditionTerm, StoredExecutionValue, StoredProgramValue,
+        };
+        let _session = crate::kernel::VerificationSession::enter();
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let read = OldMachineTerm::read_named(
+            point,
+            Address::symbolic(Variable(985_406)),
+            LoadKind::UInt8,
+        );
+        let matched = |body| OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: Vec::new(),
+                body,
+                binding_names: Default::default(),
+            }],
+        };
+        let condition = OldMachineTerm::BoolCast {
+            to: MachineIntegerType::UInt8,
+            value: StoredConditionTerm::variable(Variable(985_407)),
+        };
+        for word in [read.clone(), matched(read), matched(condition)] {
+            let written = ProgramValue::Bool(word);
+            let root =
+                KernelTermImport::default().argument(&PureFunctionArgument::Value(written.clone()));
+            let retained = StoredProgramValue::from(ExecutionValue::Shared(root.clone()));
+            let written = StoredProgramValue::from(written);
+            let exports = KernelTermExport::machine_export_count();
+            assert_eq!(
+                surface::source_stored_value(&retained, &mut MemoryStateLabels::ambient()),
+                surface::source_stored_value(&written, &mut MemoryStateLabels::ambient())
+            );
+            let report = |value| {
+                render_internal_proposition_labeled(
+                    &Proposition::Equal(
+                        Term::ProgramValue(value),
+                        Term::ProgramValue(ProgramValue::bool_constant(true).into()),
+                    ),
+                    &mut MemoryStateLabels::ambient(),
+                )
+            };
+            assert_eq!(report(retained), report(written));
+            let mut labels = MemoryStateLabels::ambient();
+            labels.source_retained_result(&StoredExecutionValue::from(ExecutionValue::Shared(
+                root.clone(),
+            )));
+            assert!(labels.source_names.is_empty() && labels.source_types.is_empty());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(!root.has_cached_native_argument());
+        }
+        let variable = Variable(985_408);
+        let root = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
+        let mut labels = MemoryStateLabels::ambient();
+        labels.source_retained_result(&StoredExecutionValue::from(ExecutionValue::Shared(
+            root.clone(),
+        )));
+        assert_eq!(
+            labels.source_names.get(&variable).map(String::as_str),
+            Some("result")
+        );
+        assert_eq!(labels.source_types.get(&variable), Some(&ProgramType::Bool));
+        assert!(!root.has_cached_native_argument());
     }
 
     #[test]
