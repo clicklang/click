@@ -2750,6 +2750,65 @@ fn owned_string_load_equation_round_trips_without_internal_names() {
     assert!(!format!("{spelled:?}").contains(&variable.0.to_string()));
 }
 
+/// A pointer load no place names raises as `load<Pointer>(address)`, at
+/// Click's untyped pointer type, whatever type the kernel decoded it at
+/// (`design/loads.md`, "Raising"), and lowers back to the same comparison.
+/// The read is named at the state's own point.
+#[test]
+fn an_unplaced_pointer_load_raises_untyped_and_round_trips() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let owner = Address::new(
+        AddressBase::Concrete("unplaced-pointer:owner".into()),
+        AddressOffset::constant(0),
+    );
+    let data = Address::new(
+        AddressBase::Concrete("unplaced-pointer:data".into()),
+        AddressOffset::constant(0),
+    );
+    let state = ExecutionState::new()
+        .with_memory(
+            SymbolicMemory::new()
+                .with_block("unplaced-pointer:owner", 8)
+                .with_block("unplaced-pointer:data", 4),
+        )
+        .with_local(
+            "owner",
+            ProgramValue::typed_pointer(owner.clone(), ProgramType::UInt8Pointer),
+        )
+        .with_local(
+            "data",
+            ProgramValue::typed_pointer(data.clone(), ProgramType::Int32Pointer),
+        );
+    let read = Address::loaded_value_at(&state.program_point(), &owner);
+    let requirement = Proposition::condition_is(
+        StoredConditionTerm::reduced_pointer_equal(
+            &crate::kernel::Pointer::new(read, ProgramType::Int32Pointer),
+            &crate::kernel::Pointer::new(data, ProgramType::Int32Pointer),
+        ),
+        true,
+    );
+    let spelled = synthesize_surface_proposition(&requirement, ParameterBinding::default(), &state)
+        .expect("the pointer comparison has a spelling");
+    let SyntaxProposition::Comparison { left, .. } = &spelled else {
+        panic!("a pointer comparison: {spelled:?}");
+    };
+    assert!(
+        matches!(
+            left,
+            SyntaxTerm::MemoryLoad {
+                value_type: ProgramType::Pointer,
+                ..
+            }
+        ),
+        "{spelled:?}"
+    );
+    let lowered = relower_written_proposition(&spelled, &state).unwrap();
+    assert_eq!(
+        crate::kernel::canonical_condition_fact(&lowered),
+        crate::kernel::canonical_condition_fact(&requirement)
+    );
+}
+
 #[test]
 fn load_equation_rejects_wrong_state_and_unresolvable_variable() {
     let (state, requirement, variable) =

@@ -6260,8 +6260,14 @@ fn synthesize_cell_place(
     }
     let address =
         synthesize_surface_pointer_expression(pointer, parameter_binding, state, bound_variables)?;
+    // A pointer load no place names spells at Click's untyped `Pointer`,
+    // whatever type the kernel decoded it at (`design/loads.md`, "Raising").
     let load_type = if untyped {
         declared_pointee_of_named_pointer(&address, parameter_binding, state)
+            .unwrap_or(ProgramType::Pointer)
+    } else if crate::kernel::PointerLoadCategory::of_type(value_type).is_some() {
+        declared_pointee_of_named_pointer(&address, parameter_binding, state)
+            .filter(|declared| *declared == value_type)
             .unwrap_or(ProgramType::Pointer)
     } else {
         value_type
