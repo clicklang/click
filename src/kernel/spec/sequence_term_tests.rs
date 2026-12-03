@@ -635,4 +635,21 @@ fn algebraic_membership_borrows_the_selected_calls_and_refuses_an_integer_slot()
     assert!(!left.has_cached_native_argument());
     assert!(!right.has_cached_native_argument());
     assert!(!word.has_cached_machine_leaf());
+
+    // Request written output after checking the retained path's cold caches.
+    let written = StoredProgramValue::from(ExecutionValue::Shared(right));
+    let expected = program_value_comparison_proposition(
+        element.old_form(),
+        ComparisonOperator::Equal,
+        written.old_form(),
+    )
+    .expect("written algebraic equality");
+    let Proposition::ConditionIs(expected, true) = expected else {
+        panic!("written algebraic equality");
+    };
+    assert!(
+        condition
+            .operand_view()
+            .syntax_equal(expected.operand_view())
+    );
 }
