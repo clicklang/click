@@ -741,28 +741,19 @@ fn checked_member_events_exchange_private_memory_and_reject_duplicate_birth() {
         )
         .open_population_body(name.clone(), arguments.clone())
         .unwrap();
-    CheckedResourceRewrite::check(
-        &function,
-        &one,
-        &facts,
-        &member,
-        &opened,
-        &facts,
-        &CheckedCallEvents::default(),
-    )
-    .unwrap();
-    assert!(
-        CheckedResourceRewrite::check(
+    let opening = PreparedResourceOpening::prepare(&function, &one, &member, &facts, true)
+        .unwrap()
+        .unwrap();
+    let checked = opening
+        .finish(
             &function,
-            &one,
             &facts,
-            &member,
-            &opened.clone().with_memory(SymbolicMemory::new()),
+            opened.resources(),
             &facts,
             &CheckedCallEvents::default(),
         )
-        .is_err()
-    );
+        .unwrap();
+    assert_eq!(checked.after_state.memory(), one.memory());
     assert!(
         CheckedResourceRewrite::check(
             &function,
@@ -848,12 +839,11 @@ fn generic_resource_observations_cannot_check_under_authority_history() {
         vec![],
     )]);
     assert!(
-        CheckedResourceObservation::check(
+        CheckedResourceObservation::certify(
             &function,
             &before,
             &facts,
             &selected,
-            &before,
             &facts,
             &PersistentOrderedSet::default(),
             &CheckedCallEvents::default(),

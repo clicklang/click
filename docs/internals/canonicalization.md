@@ -258,21 +258,16 @@ refers to one through a state form such as `at(region(3).entry, x)` or
   relates, and a state the execution has since written no longer relates
   them. That is how a resource body fact about a cell an execution did not
   write survives a write to a sibling cell of the same node.
-- **An `unfold` names the cells it exposes**, for the same reason and through
-  the same projection contract lowering runs
-  (`materialize_unfolded_instance_arm_cells` in
-  `src/surface/proof/resources.rs`, which calls
-  `project_selected_instance_arm_cells`). Contract lowering materializes the
-  cells of the arm a section selects for a held instance; an unfold exposes
-  the same cells one layer deeper and must adopt the same names, so the cell
-  layout and element types are the ones already chosen there rather than a
-  second convention. Arm selection uses the facts published by the rewrite.
+- **An `unfold` names the cells it exposes**. The definition retains the
+  typed storage layout of each memory clause. The kernel pairs each clause
+  of the selected instance body with its evaluated range and names those
+  cells at the input program point. Contract lowering uses the same layout
+  and cell constructors when it projects a held instance.
   Pointer naming uses the entry context plus the kernel's checked opening
   delta. For a parent with named children, that delta includes its direct
   pointer equalities between bare local names, established before naming the
   memory body and child arguments. Pure body facts retain their model bindings.
-  The surface materializer uses the same delta; facts introduced later must
-  not rename a scalar cell after its body equation was recorded. A fold still
+  This fixes each cell name before later body facts are introduced. A fold still
   has to prove its proposed body facts
   (`mdtests/unfold_parent_alias_before_child_read.md` and
   `mdtests/unfold_parent_alias_does_not_assume_fold_facts.md`).
@@ -289,15 +284,12 @@ refers to one through a state form such as `at(region(3).entry, x)` or
   `*new = *victim; rb_set_parent(victim->rb_left, new);` is exactly that shape:
   the child's word is read after the copy, and the fold's exact body-fact check
   needs it to be the variable the child's own arm spoke about
-  (`mdtests/rb_replace_node_with_children.md`). Certification
-  checks this without re-running the projection: an instance rewrite may change
-  memory only by adding cells, and each added cell must hold the canonical load
-  form of its own pointer at the pre-rewrite state
-  (`memory_only_adds_named_cells` in `src/kernel/proof/execution.rs`), which is
-  definitional and needs no search.
+  (`mdtests/rb_replace_node_with_children.md`). Each newly exposed cell holds its canonical read from
+  the input point. The kernel installs these cells as it constructs the
+  successor in `src/kernel/primitives/resource_cells.rs`.
 - **A checked guarded unfold names its exposed cells** through the same
-  projection as an unconditional unmatched body. The kernel returns the guard
-  case it checked; only an active body is materialized. Initial projection
+  operation as an unconditional unmatched body. The kernel materializes
+  the memory clauses of the active body. Initial projection
   still leaves guarded bodies opaque, and an unknown guard cannot authorize
   an unfold. Naming adds the cell's canonical pre-rewrite load, not its model
   value, so a later write to that cell still invalidates the old field fact

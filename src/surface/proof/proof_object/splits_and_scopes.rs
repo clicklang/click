@@ -1385,6 +1385,7 @@ impl<'a> Proof<'a> {
                 let before_facts = self.facts().clone();
                 let checked = open_composite_resource_for_proof(
                     context.resource_environment,
+                    Some((context.function, execution.core.reached_state())),
                     &resource,
                     &resource,
                     context.parameter_binding(),
@@ -1395,9 +1396,17 @@ impl<'a> Proof<'a> {
                     context.claim_label,
                     context.tactic_index,
                 )?;
-                execution
-                    .core
-                    .record_resource_rewrite(
+                let successor = if let Some(opening) = &checked.opening {
+                    execution.core.record_resource_opening(
+                        context.function,
+                        context.arguments,
+                        &before_facts,
+                        opening,
+                        checked.state.resources(),
+                        &checked.facts,
+                    )
+                } else {
+                    execution.core.record_resource_rewrite(
                         context.function,
                         context.arguments,
                         &before_facts,
@@ -1405,12 +1414,13 @@ impl<'a> Proof<'a> {
                         &checked.state,
                         &checked.facts,
                     )
-                    .map_err(|message| {
-                        self.step_error(format!(
-                            "kernel rejected checked resource `with`: {message}"
-                        ))
-                    })?;
-                execution.core.state = checked.state.into();
+                }
+                .map_err(|message| {
+                    self.step_error(format!(
+                        "kernel rejected checked resource `with`: {message}"
+                    ))
+                })?;
+                execution.core.state = successor.into();
                 let introduced_facts = checked.added_facts.clone();
                 let state = self
                     .state

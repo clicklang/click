@@ -289,6 +289,7 @@ pub use integer::{MachineIntegerType, SharedMachineIntegerTerm, SignedDefinedWid
 mod alias_candidates;
 pub(crate) use alias_candidates::{AliasCandidates, BlockKeyed};
 mod cell_store;
+mod resource_cells;
 #[cfg(debug_assertions)]
 pub(crate) use cell_store::CHECKED_RUN_SLOTS;
 pub use cell_store::CellRun;
@@ -296,6 +297,8 @@ pub(crate) use cell_store::{
     CellStore, DroppedRunSlots, IndexIntervals, RuleAnswer, RunValueMode, SlotSet, cell_run_value,
     offset_stem_and_constant,
 };
+pub(crate) use resource_cells::ResourceCellLayout;
+pub(in crate::kernel) use resource_cells::resource_body_cells;
 mod cell_version_intervals;
 mod derivations;
 mod heap_effective_types;
@@ -13698,6 +13701,7 @@ pub enum ResourceStateSource {
 
 #[derive(Clone, Debug)]
 pub struct ResourceSpec {
+    pub(crate) cell_layout: Option<Arc<ResourceCellLayout>>,
     /// Actual resource-reference binders, separate from C-valued arguments.
     /// Naming a binder here grants no ownership of its occurrence.
     resource_arguments: Arc<[InstanceId]>,
@@ -13856,6 +13860,7 @@ impl ResourceSpec {
     ) -> Result<Self, ResourceSpecError> {
         let spec = Self {
             term,
+            cell_layout: None,
             mutex_authority_binding: None,
             resource_arguments: Arc::from([]),
             access,
@@ -14374,6 +14379,7 @@ impl ResourceSpec {
 impl PartialEq for ResourceSpec {
     fn eq(&self, other: &Self) -> bool {
         self.term == other.term
+            && self.cell_layout == other.cell_layout
             && self.resource_arguments == other.resource_arguments
             && self.mutex_authority_binding == other.mutex_authority_binding
             && self.access == other.access
@@ -14391,6 +14397,7 @@ impl Eq for ResourceSpec {}
 impl Hash for ResourceSpec {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.term.hash(state);
+        self.cell_layout.hash(state);
         self.resource_arguments.hash(state);
         self.mutex_authority_binding.hash(state);
         self.access.hash(state);
@@ -14407,6 +14414,7 @@ impl Ord for ResourceSpec {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         (
             &self.term,
+            &self.cell_layout,
             &self.resource_arguments,
             &self.mutex_authority_binding,
             self.access,
@@ -14419,6 +14427,7 @@ impl Ord for ResourceSpec {
         )
             .cmp(&(
                 &other.term,
+                &other.cell_layout,
                 &other.resource_arguments,
                 &other.mutex_authority_binding,
                 other.access,

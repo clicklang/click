@@ -542,14 +542,6 @@ impl CellRun {
         }
     }
 
-    pub(crate) fn names_cells_at(&self, source: &ProgramPoint) -> bool {
-        matches!(self.mode, RunValueMode::Load)
-            && self.element_width >= self.value_width()
-            && (self.element_type != ProgramType::Bool || self.element_width == self.value_width())
-            && source.names_exact_read(self.reading_source())
-            && source.shared_memory().arena_id() == self.reading_source().shared_memory().arena_id()
-    }
-
     /// The memory range the run's elements span, element 0 up to `count`.
     pub(crate) fn range(&self) -> super::MemoryRange {
         super::MemoryRange::new_with_element_width(
@@ -591,7 +583,7 @@ impl CellRun {
     /// Where the run's slots lie: the block and the stem every slot's offset
     /// adds a constant to ([`offset_stem_and_constant`]), and the constant
     /// byte offsets of the first and last slot on that line.
-    fn slot_line_span(&self) -> (CoverLine, i64, i64) {
+    fn slot_line_span(&self, first: u32) -> (CoverLine, i64, i64) {
         let (stem, start) = offset_stem_and_constant(&self.base.offset);
         let span = i64::try_from(self.span()).unwrap_or(i64::MAX);
         (
@@ -599,7 +591,7 @@ impl CellRun {
                 block: AddressBlock::of(&self.base),
                 stem: stem.cloned(),
             },
-            start,
+            start.saturating_add_unsigned(u64::from(first) * u64::from(self.element_width)),
             start.saturating_add(span),
         )
     }
@@ -2030,6 +2022,37 @@ impl CellStore {
         &self.concrete
     }
 
+    pub(super) fn record_concrete_run_holes(
+        &self,
+        run: &CellRun,
+        first: u32,
+        holes: &mut IndexIntervals,
+    ) {
+        let candidates = run_slot_candidates_in(run, first, |low, high| {
+            self.concrete
+                .range::<_, Address>((low, high))
+                .map(|(pointer, _)| pointer)
+        });
+        let length = (run.count() - first) as usize;
+        for (visited, pointer) in candidates.enumerate() {
+            crate::instrumentation::record_deterministic_work(1);
+            // A wide stride can put many unrelated bytes between two slots.
+            // Once probing the slots is cheaper, stop walking the interval.
+            if visited == length {
+                for index in first..run.count() {
+                    crate::instrumentation::record_deterministic_work(1);
+                    if self.concrete.contains_key(&run.slot_pointer(index)) {
+                        holes.insert(index);
+                    }
+                }
+                break;
+            }
+            if let Some(index) = run.slot_index(pointer) {
+                holes.insert(index);
+            }
+        }
+    }
+
     /// Whether the store holds exactly this run: the same slots answered
     /// from the same source, with the same holes.
     pub(crate) fn holds_run(&self, run: &CellRun) -> bool {
@@ -2079,8 +2102,8 @@ impl CellStore {
     /// through facts still uses the ordinary memory reasoning and invalidation.
     /// Work follows the represented cover segments and candidate runs, never
     /// the numeric element count or runs on other symbolic address stems.
-    pub(crate) fn runs_meeting_slot_span(&self, probe: &CellRun) -> Vec<&CellRun> {
-        let (line, first, last) = probe.slot_line_span();
+    pub(crate) fn runs_meeting_slot_span(&self, probe: &CellRun, first_slot: u32) -> Vec<&CellRun> {
+        let (line, first, last) = probe.slot_line_span(first_slot);
         let leading = self
             .span_cover
             .range(..=(line.clone(), first))
@@ -2329,7 +2352,7 @@ impl CellStore {
     /// Files a newly held run under the bytes it spans on its line. Costs
     /// the segments its span meets.
     fn cover(&mut self, key: &RunKey, run: &CellRun) {
-        let (line, start, last) = run.slot_line_span();
+        let (line, start, last) = run.slot_line_span(0);
         let end = last.saturating_add(1);
         self.split_cover_at(&line, start);
         self.split_cover_at(&line, end);
@@ -2375,7 +2398,7 @@ impl CellStore {
     /// Withdraws a run no longer held from the bytes it spans on its line.
     /// Costs the segments its span meets.
     fn uncover(&mut self, key: &RunKey, run: &CellRun) {
-        let (line, start, last) = run.slot_line_span();
+        let (line, start, last) = run.slot_line_span(0);
         let end = last.saturating_add(1);
         let met = self
             .span_cover
@@ -2696,32 +2719,6 @@ impl CellStore {
         self.diff_cells(other, self.runs == other.runs)
     }
 
-    /// A run checked against its exact source is a descriptor for the added
-    /// cells. Those cells need no individual review. Live run slots are
-    /// disjoint from both the concrete map and every other run.
-    pub(crate) fn diff_after_naming<'a>(
-        &'a self,
-        other: &'a Self,
-        source: &ProgramPoint,
-    ) -> Result<impl Iterator<Item = HashedOrdMapChange<'a, Address>> + 'a, &'static str> {
-        let mut checked = true;
-        for (old, new) in self.run_diff(other) {
-            if let (None, Some(run)) = (old, new)
-                && matches!(run.value_mode(), RunValueMode::Load)
-                && run
-                    .source_point()
-                    .is_some_and(|source| source.read_version_id().is_some())
-            {
-                if !run.names_cells_at(source) {
-                    return Err("added a run without its selected source point");
-                }
-            } else {
-                checked = false;
-            }
-        }
-        Ok(self.diff_cells(other, checked))
-    }
-
     fn diff_cells<'a>(
         &'a self,
         other: &'a Self,
@@ -2863,7 +2860,7 @@ impl CellStore {
                 }
                 continue;
             }
-            for pointer in run_slot_candidates_in(&run, |low, high| {
+            for pointer in run_slot_candidates_in(&run, 0, |low, high| {
                 concrete_changes.range::<Address, _>((low, high))
             }) {
                 crate::instrumentation::record_deterministic_work(1);
@@ -3533,7 +3530,7 @@ impl CellStore {
                 .map(|index| run.slot_pointer(index))
                 .collect::<Vec<_>>()
         } else {
-            run_slot_candidates_in(run, |low, high| {
+            run_slot_candidates_in(run, 0, |low, high| {
                 self.concrete
                     .range::<_, Address>((low, high))
                     .map(|(pointer, _)| pointer)
@@ -3580,12 +3577,13 @@ impl CellStore {
 /// to the last's. Visits only entries in those intervals.
 fn run_slot_candidates_in<'a, I>(
     run: &CellRun,
+    first_slot: u32,
     mut range: impl FnMut(Bound<Address>, Bound<Address>) -> I,
 ) -> impl Iterator<Item = &'a Address> + 'a
 where
     I: Iterator<Item = &'a Address> + 'a,
 {
-    let (line, first, last) = run.slot_line_span();
+    let (line, first, last) = run.slot_line_span(first_slot);
     let at = |offset: AddressOffset| line.block.at(offset);
     let mut intervals = Vec::new();
     match &line.stem {
