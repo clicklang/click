@@ -22,7 +22,7 @@ impl KernelTerm {
                 .export()
                 .ok()
                 .and_then(|pointer| point.point_for_read(&pointer, format.load_kind()))
-                .unwrap_or(point),
+                .unwrap_or_else(|| point.for_exact_read()),
             Some(_) => point,
         };
         Self::intern(

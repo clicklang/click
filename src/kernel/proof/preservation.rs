@@ -1175,51 +1175,6 @@ mod tests {
     }
 
     #[test]
-    fn typed_read_observations_are_scoped_and_keep_the_selected_width() {
-        let _session = crate::kernel::VerificationSession::enter();
-        let memory = SymbolicMemory::new();
-        let address = Address::symbolic(Variable(8_399_010));
-        let kind = ReadType::Integer(MachineIntegerType::Int64);
-        observe(&memory, &address, ProgramType::UInt64);
-        assert!(typed_reads::get(&memory, &address, kind).is_none());
-        {
-            let _outer = typed_reads::ReadScope::enter();
-            let value = observe(&memory, &address, ProgramType::UInt64);
-            assert_eq!(
-                typed_reads::get(&memory, &address, kind),
-                Some(value.numeric_value().clone())
-            );
-            assert!(typed_reads::get(&memory, &address, ReadType::IntegerAddress).is_none());
-            assert!(
-                typed_reads::get(
-                    &memory,
-                    &address,
-                    ReadType::Integer(MachineIntegerType::Int32)
-                )
-                .is_none()
-            );
-            {
-                let _inner = typed_reads::ReadScope::enter();
-                assert!(typed_reads::get(&memory, &address, kind).is_none());
-                observe(&memory, &address, ProgramType::Int32);
-            }
-            assert_eq!(
-                typed_reads::get(&memory, &address, kind),
-                Some(value.numeric_value().clone())
-            );
-            assert!(
-                typed_reads::get(
-                    &memory,
-                    &address,
-                    ReadType::Integer(MachineIntegerType::Int32)
-                )
-                .is_none()
-            );
-        }
-        assert!(typed_reads::get(&memory, &address, kind).is_none());
-    }
-
-    #[test]
     fn preserve_uses_the_indexed_integer_version_of_each_selected_endpoint() {
         for (kind, format) in [
             (LoadKind::Int128, MachineIntegerType::Int128),

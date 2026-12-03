@@ -176,8 +176,7 @@ impl Load {
         self.node.id
     }
 
-    /// Whether a version point names the load, rather than a memory state's
-    /// unchanged-bytes source (`ReadKey::Memory`, the legacy form).
+    /// Whether a version point names the load.
     pub(crate) fn is_point_named(&self) -> bool {
         self.node.point.read_version_id().is_some()
     }

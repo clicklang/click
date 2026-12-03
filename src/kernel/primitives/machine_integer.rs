@@ -31,7 +31,9 @@ impl WrittenMachineRead {
         // A read named by a memory is named, as every read is, at the newest
         // point after which nothing on its path could have changed its bytes.
         let point = match point.read_version_id() {
-            None => point.point_for_read(&pointer, kind).unwrap_or(point),
+            None => point
+                .point_for_read(&pointer, kind)
+                .unwrap_or_else(|| point.for_exact_read()),
             Some(_) => point,
         };
         #[cfg(test)]
@@ -591,22 +593,6 @@ impl OldMachineTerm {
             pointer,
             kind,
         )
-    }
-
-    /// Whether this is the memory-named read of `kind` at `pointer` in
-    /// `memory`: the term a read made there would be, asked without
-    /// making a point for it.
-    pub(in crate::kernel) fn is_memory_named_read_of(
-        &self,
-        memory: &crate::kernel::SharedMemory,
-        pointer: &crate::kernel::Address,
-        kind: crate::kernel::LoadKind,
-    ) -> bool {
-        matches!(self, Self::MemoryLoad(_, cell, read_kind)
-            if *read_kind == kind
-                && cell.load().point().read_key()
-                    == crate::kernel::program_point::ReadKey::Memory(memory.arena_id())
-                && cell.load().cell() == pointer)
     }
 
     /// The read of `kind` at `pointer` named by `point`, as the caller

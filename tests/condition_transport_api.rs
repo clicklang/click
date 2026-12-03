@@ -5,6 +5,15 @@ fn true_source() -> Proposition {
     Proposition::condition_is(click::kernel::StoredConditionTerm::constant(true), true)
 }
 
+fn symbolic_target() -> Proposition {
+    let variable = StoredMachineTerm::variable(MachineIntegerType::Int32, Variable(777));
+    let zero = StoredMachineTerm::from(0u32);
+    Proposition::condition_is(
+        variable.compare(CompareRelation::Equal, &zero).unwrap(),
+        true,
+    )
+}
+
 #[test]
 fn inconsistent_context_retains_its_false_premise() {
     let source = true_source();
@@ -25,17 +34,7 @@ fn inconsistent_context_retains_its_false_premise() {
 #[test]
 fn consistent_context_retains_its_symbolic_premise() {
     let source = true_source();
-    let target = Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [
-                &OldMachineTerm::var(Variable(777)),
-                &OldMachineTerm::constant(0),
-            ],
-        ),
-        true,
-    );
+    let target = symbolic_target();
     assert!(
         prove_program_condition_fact_target_transport(&source, &target, &PureFactContext::new())
             .is_none()
@@ -84,17 +83,7 @@ fn context_free_disjoint_store_transport_stays_closed() {
 #[test]
 fn retained_premises_ignore_unrelated_ambient_context_at_scale() {
     let source = true_source();
-    let target = Proposition::condition_is(
-        StoredConditionTerm::from_written_machine_comparison(
-            MachineIntegerType::Int32,
-            CompareRelation::Equal,
-            [
-                &OldMachineTerm::var(Variable(777)),
-                &OldMachineTerm::constant(0),
-            ],
-        ),
-        true,
-    );
+    let target = symbolic_target();
     let expected = Proposition::Implies(
         Box::new(target.clone()),
         Box::new(Proposition::Implies(

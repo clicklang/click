@@ -27,7 +27,14 @@ fn unobserved_read_inspection_is_indexed_and_leaves_no_record() {
                 8
             );
         });
-        assert!(existing(&memory, &pointer, LoadKind::Int32).is_none());
+        assert!(
+            existing_at(
+                &MachineOperandView::Old(&read).read_point().unwrap().0,
+                &pointer,
+                LoadKind::Int32
+            )
+            .is_none()
+        );
         samples.push(work);
     }
     assert!(samples[0] > 0);

@@ -8919,58 +8919,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             return Ok(Some(proof));
         }
-        let Some(view) = search_input.premise_fixed_state_view() else {
-            return Ok(None);
-        };
-        // The cell as the current state reads it.
-        let current = crate::kernel::intern_memory_ref(view.fixed_state.state.memory());
-        // A memory-named read of the current memory, compared without
-        // making a point for it.
-        let reads_current = |point: &crate::kernel::ProgramPoint| {
-            point.read_version_id().is_none() && *point.shared_memory() == current
-        };
-        let current_side = if reads_current(right_memory.point()) {
-            right
-        } else if reads_current(left_memory.point()) {
-            left
-        } else {
-            return Ok(None);
-        };
-        let Some(cell) = super::surface_synthesis::synthesize_surface_machine_expression(
-            current_side,
-            view.parameter_binding,
-            view.fixed_state.state,
-        ) else {
-            return Ok(None);
-        };
-        let reflexive = SyntaxProposition::Comparison {
-            left: cell.clone(),
-            operator: ComparisonOperator::Equal,
-            right: cell,
-        };
-        let selectors = view
-            .fixed_state
-            .recorded_states
-            .recent(MAX_TRANSPORT_SOURCE_POINTS)
-            .into_iter()
-            .map(|(selector, _)| selector.clone())
-            .collect::<Vec<_>>();
-        for selector in selectors {
-            let source = SyntaxProposition::At {
-                selector,
-                proposition: Box::new(reflexive.clone()),
-            };
-            match crate::kernel::search::ProofSearch::try_fixed_state_fact_transport(
-                search_input,
-                &source,
-                surface_goal,
-                std::iter::empty(),
-            ) {
-                Ok(Some(proof)) if proof.is_complete() => return Ok(Some(proof)),
-                Ok(_) => {}
-                Err(_) => check_verification_deadline()?,
-            }
-        }
         Ok(None)
     }
 

@@ -3940,22 +3940,12 @@ pub(super) fn describe_read_memory(
             None
         }
     };
-    // A selected read names its version point. A memory-named read is
-    // looked up by its memory, as raising looks it up, so both name the
-    // same recorded point.
+    // A read names its version point.
     if let Some(name) = named(read.point.read_version_id()) {
         return Some(name);
     }
-    let Some((selector, state)) =
-        recorded.and_then(|recorded| recorded.point_reading_load(&read.point, &read.pointer))
-    else {
-        return read
-            .point
-            .read_version_id()
-            .is_none()
-            .then(|| named(read.point.memory_point_id()))
-            .flatten();
-    };
+    let (selector, state) =
+        recorded.and_then(|recorded| recorded.point_reading_load(&read.point, &read.pointer))?;
     if let Some(name) = named(state.observation_point_id()) {
         return Some(name);
     }
