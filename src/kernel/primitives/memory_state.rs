@@ -3805,15 +3805,6 @@ fn external_argument_offset_derives_from(base: &Address, pointer: &Address) -> b
     contains_base_offset(&pointer.offset, &base.offset)
 }
 
-/// The points an array copy reads its source at: `site`, where the copy
-/// runs, and `naming`, when present, a point whose versions may name the
-/// source cells.
-#[derive(Clone, Copy)]
-pub(in crate::kernel) struct ArrayCopyRead<'a> {
-    pub(in crate::kernel) naming: Option<&'a ProgramPoint>,
-    pub(in crate::kernel) site: &'a ProgramPoint,
-}
-
 impl SymbolicMemory {
     pub fn new() -> Self {
         Self::default()
@@ -6430,10 +6421,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
     ) -> Result<Self, RuntimeError> {
         let site = ProgramPoint::starting_at(&self);
-        let copy_read = copy.then_some(ArrayCopyRead {
-            naming: None,
-            site: &site,
-        });
+        let copy_read = copy.then_some(&site);
         self.write_scalar_array_region_at(
             base,
             element_type,
@@ -6456,7 +6444,7 @@ impl SymbolicMemory {
         copy: bool,
         fresh: bool,
         assumptions: &PureFactContext,
-        copy_read: Option<ArrayCopyRead<'_>>,
+        copy_read: Option<&ProgramPoint>,
     ) -> Result<Self, RuntimeError> {
         let bytes = count
             .checked_mul(element_type.byte_width())
@@ -6702,10 +6690,7 @@ impl SymbolicMemory {
         assumptions: &PureFactContext,
     ) -> Result<Self, RuntimeError> {
         let site = ProgramPoint::starting_at(&self);
-        let copy_read = copy.then_some(ArrayCopyRead {
-            naming: None,
-            site: &site,
-        });
+        let copy_read = copy.then_some(&site);
         self.write_scalar_array_state_at(
             base,
             element,
@@ -6728,7 +6713,7 @@ impl SymbolicMemory {
         copy: bool,
         fresh: bool,
         assumptions: &PureFactContext,
-        copy_read: Option<ArrayCopyRead<'_>>,
+        copy_read: Option<&ProgramPoint>,
     ) -> Result<Self, RuntimeError> {
         let bytes = count
             .checked_mul(element.byte_width())
@@ -6892,14 +6877,10 @@ impl SymbolicMemory {
                 ));
             }
             if represented != IndexIntervals::full(count) {
-                let read = copy_read.expect("an array copy names the point it reads at");
-                let source = read
-                    .naming
-                    .filter(|point| point.has_certified_read_view())
-                    .cloned()
-                    .unwrap_or_else(|| {
-                        ProgramPoint::read_at(&super::intern_memory_ref(&self), read.site)
-                    });
+                // Each lane selects its own version when the run is read.
+                let source = copy_read
+                    .expect("an array copy names the point it reads at")
+                    .clone();
                 captured_runs.push(CellRun::new_at(
                     base.clone(),
                     element.byte_width(),
@@ -8909,96 +8890,60 @@ impl SymbolicMemory {
             .is_some_and(|end| end <= block_size)
     }
 
-    /// The point a legacy symbolic read of this memory is named at: this
-    /// memory, recording `site` as the read site when the caller has one.
-    fn legacy_read_point(&self, site: &ProgramPoint) -> ProgramPoint {
-        ProgramPoint::read_at(&crate::kernel::intern_memory(self.clone()), site)
+    /// A read of this memory with no path, for memory-only fixtures.
+    #[cfg(test)]
+    pub(in crate::kernel) fn symbolic_pointer_load_here(
+        &self,
+        pointer: &Address,
+        value_type: ProgramType,
+    ) -> ProgramValue {
+        ProgramPoint::of_memory(self).symbolic_pointer_load(pointer, value_type)
+    }
+}
+
+impl ProgramPoint {
+    fn symbolic_scalar_read(&self, pointer: &Address, kind: LoadKind) -> OldMachineTerm {
+        let point = self
+            .point_for_read(pointer, kind)
+            .unwrap_or_else(|| self.clone().for_exact_read());
+        crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind)
     }
 
     #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_int32_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        int32(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::Int32),
-        )
+    pub(in crate::kernel) fn symbolic_int32_load(&self, pointer: &Address) -> ProgramValue {
+        int32(self.symbolic_scalar_read(pointer, LoadKind::Int32))
     }
 
     /// A signed byte read: the two's-complement conversion of the byte's
     /// one unsigned read ([`OldMachineTerm::memory_read`]).
     #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_int8_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        int8(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::Int8),
-        )
+    pub(in crate::kernel) fn symbolic_int8_load(&self, pointer: &Address) -> ProgramValue {
+        int8(self.symbolic_scalar_read(pointer, LoadKind::Int8))
     }
 
     #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_int16_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        int16(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::Int16),
-        )
+    pub(in crate::kernel) fn symbolic_int16_load(&self, pointer: &Address) -> ProgramValue {
+        int16(self.symbolic_scalar_read(pointer, LoadKind::Int16))
     }
 
     #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_uint8_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        uint8(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::UInt8),
-        )
+    pub(in crate::kernel) fn symbolic_uint8_load(&self, pointer: &Address) -> ProgramValue {
+        uint8(self.symbolic_scalar_read(pointer, LoadKind::UInt8))
     }
 
     #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_uint16_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        uint16(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::UInt16),
-        )
+    pub(in crate::kernel) fn symbolic_uint16_load(&self, pointer: &Address) -> ProgramValue {
+        uint16(self.symbolic_scalar_read(pointer, LoadKind::UInt16))
     }
 
     #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_uint32_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        uint32(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::UInt32),
-        )
+    pub(in crate::kernel) fn symbolic_uint32_load(&self, pointer: &Address) -> ProgramValue {
+        uint32(self.symbolic_scalar_read(pointer, LoadKind::UInt32))
     }
 
     #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_int64_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        ProgramValue::Int64(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::Bits64),
-        )
+    pub(in crate::kernel) fn symbolic_int64_load(&self, pointer: &Address) -> ProgramValue {
+        ProgramValue::Int64(self.symbolic_scalar_read(pointer, LoadKind::Bits64))
     }
 
     /// The value of algebraic type `parameter` this memory holds at
@@ -9006,41 +8951,34 @@ impl SymbolicMemory {
     /// stand-in of an algebraic read.
     pub(in crate::kernel) fn symbolic_algebraic_load(
         &self,
-        site: &ProgramPoint,
         pointer: &Address,
         parameter: crate::kernel::TypeParameterName,
     ) -> ProgramValue {
         crate::kernel::AlgebraicTermNode::parameter_load_at(
-            self.legacy_read_point(site),
+            AccessExtent::of_algebraic(&parameter.algebraic_type())
+                .bytes()
+                .and_then(|bytes| self.unchanged_since(pointer, bytes))
+                .unwrap_or_else(|| self.clone().for_exact_read()),
             pointer.clone(),
             parameter,
         )
     }
 
     #[cfg_attr(test, track_caller)]
-    pub(in crate::kernel) fn symbolic_uint64_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        ProgramValue::UInt64(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::Bits64),
-        )
+    pub(in crate::kernel) fn symbolic_uint64_load(&self, pointer: &Address) -> ProgramValue {
+        ProgramValue::UInt64(self.symbolic_scalar_read(pointer, LoadKind::Bits64))
     }
 
     #[cfg_attr(test, track_caller)]
     pub(in crate::kernel) fn symbolic_wide_integer_load(
         &self,
-        site: &ProgramPoint,
         pointer: &Address,
         ty: MachineIntegerType,
     ) -> Option<ProgramValue> {
         if ty.format().bits() != 128 {
             return None;
         }
-        let load = crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-            .written_scalar(LoadKind::of_type(ty.program_type())?);
+        let load = self.symbolic_scalar_read(pointer, LoadKind::of_type(ty.program_type())?);
         Some(match ty {
             MachineIntegerType::Int128 => ProgramValue::Int128(load),
             MachineIntegerType::UInt128 => ProgramValue::UInt128(load),
@@ -9048,89 +8986,53 @@ impl SymbolicMemory {
         })
     }
 
-    pub(in crate::kernel) fn symbolic_float32_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        ProgramValue::Float32(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::Float32),
-        )
+    pub(in crate::kernel) fn symbolic_float32_load(&self, pointer: &Address) -> ProgramValue {
+        ProgramValue::Float32(self.symbolic_scalar_read(pointer, LoadKind::Float32))
     }
 
-    pub(in crate::kernel) fn symbolic_float64_load(
-        &self,
-        site: &ProgramPoint,
-        pointer: &Address,
-    ) -> ProgramValue {
-        ProgramValue::Float64(
-            crate::kernel::KernelMemoryRead::at(self.legacy_read_point(site), pointer)
-                .written_scalar(LoadKind::Float64),
-        )
+    pub(in crate::kernel) fn symbolic_float64_load(&self, pointer: &Address) -> ProgramValue {
+        ProgramValue::Float64(self.symbolic_scalar_read(pointer, LoadKind::Float64))
     }
 
-    /// [`Self::symbolic_pointer_load`] for a logical read: the pointer read
-    /// is named by the cell's version ([`Address::version_read`]).
+    /// A logical pointer read retains the whole value when its own read
+    /// was materialized in the cell, including its provenance and bounds.
     pub(in crate::kernel) fn symbolic_pointer_version_load(
         &self,
-        site: &ProgramPoint,
         pointer: &Address,
         value_type: ProgramType,
     ) -> ProgramValue {
-        let retained_state = crate::kernel::intern_memory(self.clone());
-        // A version read is a named read, or a value the memory holds for the
-        // cell, either of which already carries its definition.
-        match Address::version_read_value(&retained_state, site, pointer) {
-            Ok(held) => ProgramValue::Pointer(held.with_type(value_type)),
-            Err(value) => ProgramValue::Pointer(Pointer::from_read_at(
-                value,
-                value_type,
-                &retained_state,
-                site,
-                pointer,
-            )),
+        // A cell holding its own read (a materialization), as a named read or
+        // as the load variable of its word, reads as that read.
+        match self.memory().known_value(pointer) {
+            Some(ProgramValue::Pointer(stored))
+                if stored.address().as_loaded_value().is_some_and(|read| {
+                    read.defining_address == *pointer
+                        && matches!(read.displacement.view(), OffsetView::Constant(0))
+                }) || matches!(
+                    &**stored.address(),
+                    AddressParts {
+                        base: AddressBase::Symbolic(variable),
+                        offset,
+                     .. } if matches!(offset.view(), OffsetView::Constant(0))
+                        && crate::kernel::registered_load_for_variable(variable)
+                        .is_some_and(|(_, registered)| registered == *pointer)
+                ) =>
+            {
+                ProgramValue::Pointer(stored.with_type(value_type))
+            }
+            _ => self.symbolic_pointer_load(pointer, value_type),
         }
     }
 
-    /// [`Self::symbolic_pointer_load`] read at this memory's own bare point,
-    /// for tests that build a memory with no path.
-    #[cfg(test)]
-    pub(in crate::kernel) fn symbolic_pointer_load_here(
-        &self,
-        pointer: &Address,
-        value_type: ProgramType,
-    ) -> ProgramValue {
-        self.symbolic_pointer_load(&ProgramPoint::of_memory(self), pointer, value_type)
-    }
-
-    /// The pointer read of `pointer` in this memory, recording `site` as the
-    /// read site, as the scalar loads above do.
+    /// Read the whole pointer cell at its version on this path.
     pub(in crate::kernel) fn symbolic_pointer_load(
         &self,
-        site: &ProgramPoint,
         pointer: &Address,
         value_type: ProgramType,
     ) -> ProgramValue {
-        let retained_state = crate::kernel::intern_memory(self.clone());
-        let value = Address::loaded(
-            &crate::kernel::KernelMemoryRead::at(
-                ProgramPoint::read_at(&retained_state, site),
-                pointer,
-            )
-            .written_scalar(LoadKind::Int32),
-        )
-        .expect("a memory load names its read");
-        // This factory constructs an exact typed read, just like the seeded
-        // cell producer. Keep its defining state and address even when a
-        // resource argument evaluator does not retain a C load's fact stream.
-        crate::kernel::equality_graph::EqualityGraph::default()
-            .register_pointer_read_definition_at(&value, &retained_state, site, pointer);
-        ProgramValue::Pointer(Pointer::from_read_at(
-            value,
+        ProgramValue::Pointer(Pointer::from_point_read(
+            self.pointer_read_point(pointer),
             value_type,
-            &retained_state,
-            site,
             pointer,
         ))
     }

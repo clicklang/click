@@ -293,10 +293,7 @@ fn scalar_array_state_region_does_not_scan_unrelated_sibling_cells() {
                     true,
                     false,
                     &PureFactContext::new(),
-                    Some(crate::kernel::ArrayCopyRead {
-                        naming: None,
-                        site: &site,
-                    }),
+                    Some(&site),
                 )
                 .unwrap()
         });

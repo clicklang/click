@@ -3251,31 +3251,12 @@ fn pointer_reads_share_recorded_cell(
         )
 }
 
-/// Select one exact complete pointer read's checked endpoint for address-index
-/// discovery. The result carries no object provenance or access authority.
-/// The caller must keep any numeric union local to its resource query.
-pub(in crate::kernel) fn checked_pointer_read_endpoint(
-    read: &Address,
-    assumptions: &PureFactContext,
-) -> Option<Address> {
-    checked_pointer_read_endpoint_and_kind(read, assumptions).map(|(endpoint, _)| endpoint)
-}
-
-/// [`checked_pointer_read_endpoint`] when the checked walk ends at a stored
-/// complete pointer, rather than at an older state's read of the cell.
+/// A complete stored pointer for address-index discovery. An unwritten walk
+/// endpoint supplies no value and carries no program point to name a read.
 pub(in crate::kernel) fn checked_pointer_read_stored_value(
     read: &Address,
     assumptions: &PureFactContext,
 ) -> Option<Address> {
-    checked_pointer_read_endpoint_and_kind(read, assumptions)
-        .and_then(|(endpoint, stored)| stored.then_some(endpoint))
-}
-
-/// The checked endpoint, and whether it is a stored complete pointer.
-fn checked_pointer_read_endpoint_and_kind(
-    read: &Address,
-    assumptions: &PureFactContext,
-) -> Option<(Address, bool)> {
     let (cell, kind) =
         if let Some(cell) = crate::kernel::equality_graph::logical_pointer_read_cell(read) {
             (cell, LoadKind::Int32)
@@ -3320,19 +3301,12 @@ fn checked_pointer_read_endpoint_and_kind(
         }
         match &cell {
             MemoryDagCell::Stored { value, .. } => match kind.read_cell(value.native()) {
-                Some(ProgramValue::Pointer(stored)) => Some((stored.into_pointer(), true)),
+                Some(ProgramValue::Pointer(stored)) => Some(stored.into_pointer()),
                 _ => None,
             },
             // A walk can stop at an unproved or affecting edge. Its cached
             // cell map is not a certificate for a value across that edge.
-            MemoryDagCell::Unwritten { .. } => {
-                // The read made at `memory`, of the state the walk found
-                // its bytes unchanged from.
-                Some((
-                    Address::loaded_value_read_at(cell.node(), memory, address),
-                    false,
-                ))
-            }
+            MemoryDagCell::Unwritten { .. } => None,
         }
     })
 }

@@ -2174,6 +2174,12 @@ impl ProgramPoint {
             .or_else(|| self.unchanged_since(pointer, kind.byte_width()))
     }
 
+    /// The version of the complete pointer cell, including its upper bytes.
+    pub(crate) fn pointer_read_point(&self, pointer: &Address) -> Self {
+        self.unchanged_since(pointer, crate::kernel::C_POINTER_BYTE_WIDTH)
+            .unwrap_or_else(|| self.clone().for_exact_read())
+    }
+
     /// A read of `bytes` at `pointer` made at the site this read was made at:
     /// the version the touch index names there, or this read's own version
     /// when the site or the width is unknown. Rewriting a read's address

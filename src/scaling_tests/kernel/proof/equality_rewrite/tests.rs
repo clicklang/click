@@ -1007,9 +1007,10 @@ fn pointer_read_chain_rewrite_work(
         );
     }
     let memory = crate::kernel::intern_memory(memory);
+    let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
     let read = |address: &Address| {
         if native {
-            Address::version_read(&memory, address)
+            Address::loaded_value_at(&point, address)
         } else {
             let term = OldMachineTerm::read_named(
                 ProgramPoint::at(&memory),

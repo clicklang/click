@@ -1187,12 +1187,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
             );
         let initial = ProgramPoint::starting_at(&memory);
         let initial_read = Address::loaded_value_at(&initial, &address);
-        context.register_checked_pointer_read_at(
-            &initial_read,
-            initial.shared_memory(),
-            &initial,
-            &address,
-        );
+        context.register_checked_pointer_read_at(&initial_read, &initial, &address);
         assert!(context.pointers_known_equal(&stored, &initial_read));
         for index in 0..count {
             let before = memory.clone();
@@ -1276,12 +1271,7 @@ fn cached_pointer_reads_retain_their_current_cell_identity() {
         let changed = logical_pointer_read(&later, &address, &context);
         let later_read = Address::symbolic(Variable(98_000 + count));
         let later_point = ProgramPoint::starting_at(&later);
-        context.register_checked_pointer_read_at(
-            &later_read,
-            later_point.shared_memory(),
-            &later_point,
-            &address,
-        );
+        context.register_checked_pointer_read_at(&later_read, &later_point, &address);
         assert!(proven_equal(&changed, &replacement, &context));
         assert!(!context.pointers_known_equal(&stored, &changed));
         assert!(context.pointers_known_equal(&replacement, &later_read));
@@ -1633,7 +1623,6 @@ fn querying_an_opaque_word_pointer_does_not_search_unrelated_call_resources() {
         // subsequent domain query of the already-produced complete value.
         let value = complete_loaded_word(
             ProgramValue::UInt64(OldMachineTerm::var(Variable(989_705))),
-            &memory,
             &crate::kernel::ProgramPoint::starting_at(&memory),
             &word,
         );
@@ -1748,11 +1737,11 @@ fn complete_pointer_read_definitions_scale_with_selected_reads() {
             let target = Address::symbolic(Variable(984_000 + i));
             let stored = Pointer::new(target.clone(), ProgramType::Int32Pointer)
                 .with_bounds(Some(SubobjectBounds::new(target, 4u32.into())));
-            let memory = intern_memory_ref(
-                &SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone())),
+            let state = ExecutionState::new().with_memory(
+                SymbolicMemory::new().store(slot.clone(), ProgramValue::Pointer(stored.clone())),
             );
             let read = Pointer::new(
-                Address::version_read(&memory, &slot),
+                Address::loaded_value_at(&state.program_point(), &slot),
                 ProgramType::Int32Pointer,
             );
             queries.push(StoredConditionTerm::written_pointer_equal(&read, &stored));
@@ -1804,31 +1793,28 @@ fn typed_pointer_read_store_frames_use_the_selected_edge_and_owners() {
         }
         let mut context =
             PureFactContext::new().assume_proposition(Proposition::ResourceComposition(resources));
-        let mut memory = SymbolicMemory::new();
+        let mut state = ExecutionState::new().begin_function_entry_memory();
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for n in 0..count {
-                let before = intern_memory_ref(&memory);
-                memory = memory.clone().store(
+                let before = state.program_point();
+                let memory = state.memory().clone().store(
                     write.clone(),
                     ProgramValue::UInt64(OldMachineTerm::uint64_constant(n.into())),
                 );
-                let after = intern_memory_ref(&memory);
+                state.set_memory(memory);
+                let after = state.program_point();
                 let source = context
                     .pointer_read_source(&after, &slot)
                     .expect("complete owned frame");
-                assert_eq!(source.read_identity(), before.read_identity());
-                let ProgramValue::Pointer(before_value) = source.symbolic_pointer_version_load(
-                    &crate::kernel::ProgramPoint::starting_at(&source),
-                    &slot,
-                    ProgramType::Int64Pointer,
-                ) else {
+                assert_eq!(source.id(), before.id());
+                let ProgramValue::Pointer(before_value) =
+                    source.symbolic_pointer_version_load(&slot, ProgramType::Int64Pointer)
+                else {
                     unreachable!()
                 };
-                let ProgramValue::Pointer(after_value) = memory.symbolic_pointer_version_load(
-                    &crate::kernel::ProgramPoint::starting_at(&memory),
-                    &slot,
-                    ProgramType::Int64Pointer,
-                ) else {
+                let ProgramValue::Pointer(after_value) =
+                    after.symbolic_pointer_version_load(&slot, ProgramType::Int64Pointer)
+                else {
                     unreachable!()
                 };
                 let fact =

@@ -227,16 +227,8 @@ fn address_bases_equal_with_load_atoms(
             // The rule compares integer reads; a pointer load reaches it
             // through the one legacy bridge (`legacy_pointer_word_read`).
             (AddressBase::Load(a), AddressBase::Load(b)) => loads_match(
-                &crate::kernel::legacy_pointer_word_read(
-                    a.point().shared_memory(),
-                    a.point(),
-                    a.cell(),
-                ),
-                &crate::kernel::legacy_pointer_word_read(
-                    b.point().shared_memory(),
-                    b.point(),
-                    b.cell(),
-                ),
+                &crate::kernel::legacy_pointer_word_read(a),
+                &crate::kernel::legacy_pointer_word_read(b),
             ),
             (AddressBase::Symbolic(_), AddressBase::Symbolic(_)) => {
                 let base =
@@ -4923,7 +4915,6 @@ impl PureFactContext {
     ) {
         self.register_pointer_read_at(
             value,
-            memory,
             &crate::kernel::ProgramPoint::starting_at((memory).memory()),
             address,
         );
@@ -4934,13 +4925,12 @@ impl PureFactContext {
     pub(in crate::kernel) fn register_pointer_read_at(
         &self,
         value: &Address,
-        memory: &SharedMemory,
         site: &ProgramPoint,
         address: &Address,
     ) {
         self.equality_graph
-            .register_pointer_read_definition_at(value, memory, site, address);
-        self.register_pointer_read_source(memory, site, address);
+            .register_pointer_read_definition_at(value, site, address);
+        self.register_pointer_read_source(site, address);
     }
 
     /// Reconcile a retained, checked pointer read with a cached alias value.
@@ -4950,27 +4940,22 @@ impl PureFactContext {
     pub(in crate::kernel) fn register_checked_pointer_read_at(
         &self,
         value: &Address,
-        memory: &SharedMemory,
         site: &ProgramPoint,
         address: &Address,
     ) {
-        self.register_pointer_read_at(value, memory, site, address);
-        self.register_cached_pointer_read_value(memory, site, address);
+        self.register_pointer_read_at(value, site, address);
+        self.register_cached_pointer_read_value(site, address);
     }
 
-    fn register_cached_pointer_read_value(
-        &self,
-        memory: &SharedMemory,
-        site: &ProgramPoint,
-        address: &Address,
-    ) {
+    fn register_cached_pointer_read_value(&self, site: &ProgramPoint, address: &Address) {
+        let memory = site.shared_memory();
         let start = crate::kernel::prelude::canonical_load_projection_source(memory, address)
             .unwrap_or_else(|| memory.clone());
         for spelling in self.equality_graph.pointer_spellings(address) {
             if let Some(ProgramValue::Pointer(value)) = start.known_value(&spelling) {
                 self.equality_graph.add_checked_pointer_equality(
                     &Pointer::new(
-                        Address::loaded_value_read_at(memory, site, address),
+                        Address::loaded_value_at(site, address),
                         value.program_type(),
                     ),
                     &value,
@@ -4982,31 +4967,24 @@ impl PureFactContext {
 
     /// This rule relates load applications only. An execution value's bridge
     /// remains scoped to its certified binding, including restricted contexts.
-    fn register_pointer_read_source(
-        &self,
-        memory: &SharedMemory,
-        site: &ProgramPoint,
-        address: &Address,
-    ) {
-        if let Some(source) = self.pointer_read_source(memory, address) {
+    fn register_pointer_read_source(&self, site: &ProgramPoint, address: &Address) {
+        if let Some(source) = self.pointer_read_source(site, address) {
             self.equality_graph.add_checked_pointer_read_equality(
-                &Address::loaded_value_read_at(memory, site, address),
-                &Address::loaded_value_read_at(&source, site, address),
+                &Address::loaded_value_at(site, address),
+                &Address::loaded_value_at(&source, address),
             );
         }
     }
 
     pub(in crate::kernel) fn pointer_read_source(
         &self,
-        memory: &SharedMemory,
+        site: &ProgramPoint,
         address: &Address,
-    ) -> Option<SharedMemory> {
+    ) -> Option<ProgramPoint> {
         // This producer names an LP64 pointer read, whose width is known
         // even when no scalar load was recorded at the same address.
         let bytes = crate::kernel::C_POINTER_BYTE_WIDTH;
-        let start = crate::kernel::prelude::canonical_load_projection_source(memory, address)
-            .unwrap_or_else(|| memory.clone());
-        let derivation = start.derivation()?;
+        let derivation = site.shared_memory().derivation()?;
         match derivation.as_ref() {
             MemoryDerivation::CellsSeeded { run, .. } => run.read_source(address, bytes),
             MemoryDerivation::Store {
@@ -5040,7 +5018,12 @@ impl PureFactContext {
                         self,
                     )
                     .is_some();
-                separate.then(|| base.clone())
+                let [before] = site.path_link().predecessors() else {
+                    return None;
+                };
+                let before_memory = before.memory()?;
+                (separate && before_memory.arena_id() == base.arena_id())
+                    .then(|| ProgramPoint::of_fact(before_memory.memory(), before))
             }
             _ => None,
         }
@@ -5076,9 +5059,9 @@ impl PureFactContext {
             .with_inserted(variable, definitions);
         self.content_fingerprint ^= Self::typed_pointer_read_fingerprint(variable, &key, value);
         self.equality_graph
-            .add_equality(value, &Address::loaded_value_read_at(memory, site, address));
-        self.register_pointer_read_source(memory, site, address);
-        self.register_cached_pointer_read_value(memory, site, address);
+            .add_equality(value, &Address::loaded_value_at(site, address));
+        self.register_pointer_read_source(site, address);
+        self.register_cached_pointer_read_value(site, address);
     }
 
     fn typed_pointer_read_fingerprint(
@@ -11932,7 +11915,7 @@ impl ExecutionPureFact {
             return;
         }
         if let Some((value, point, address)) = self.checked_pointer_read.as_deref() {
-            context.register_checked_pointer_read_at(value, point.shared_memory(), point, address);
+            context.register_checked_pointer_read_at(value, point, address);
         }
         if self.is_logical_read_equation()
             && let Proposition::ConditionIs(condition, true) = self.proposition()
@@ -11968,12 +11951,7 @@ impl ExecutionPureFact {
         if generated_load_binding_matches_proposition(binding, self.proposition())
             && crate::kernel::eval::typed_pointer_read_variable(value) == Some(*variable)
         {
-            context.register_checked_pointer_read_at(
-                value,
-                memory.shared_memory(),
-                memory,
-                address,
-            );
+            context.register_checked_pointer_read_at(value, memory, address);
             if let Some((observed_point, observed_address)) = observed_pointer_read {
                 context.equality_graph.add_checked_read_equality(
                     value,

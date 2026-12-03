@@ -885,7 +885,13 @@ fn rewrite_through_loaded_address_base(
         crate::instrumentation::record_deterministic_work(1);
         let memory = site.shared_memory();
         let Some(kind) = kind else {
-            return Some(Address::version_read_at(memory, site, &address));
+            return Some(
+                crate::kernel::Load::at(
+                    site.reread_at_site(&address, Some(crate::kernel::C_POINTER_BYTE_WIDTH)),
+                    &address,
+                )
+                .address(),
+            );
         };
         // Name the legacy scalar-carrier read, too: folding stored bits can
         // discard the rewritten read or cease to be a pointer carrier.
@@ -3014,6 +3020,7 @@ mod tests {
         let stored = ProgramValue::pointer(Address::symbolic(Variable(998_942)));
         let memory = SymbolicMemory::new().store(to.clone(), stored);
         let memory = crate::kernel::intern_memory(memory);
+        let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
         let cited = Proposition::condition_is(
             StoredConditionTerm::address_equal(&from.clone(), &to.clone()),
             true,
@@ -3022,8 +3029,8 @@ mod tests {
         let mut input = from.clone();
         let mut expected = to.clone();
         for depth in 1..=32 {
-            input = Address::version_read(&memory, &input);
-            expected = Address::version_read(&memory, &expected);
+            input = Address::loaded_value_at(&point, &input);
+            expected = Address::loaded_value_at(&point, &expected);
             let goal = Proposition::condition_is(
                 StoredConditionTerm::address_equal(&input.clone(), &from.clone()),
                 true,
@@ -3045,11 +3052,8 @@ mod tests {
             to.clone(),
             ProgramValue::pointer(Address::symbolic(Variable(998_943))),
         );
-        let _ = later.symbolic_pointer_version_load(
-            &crate::kernel::ProgramPoint::starting_at(&later),
-            &to,
-            ProgramType::Int32Pointer,
-        );
+        let _ = crate::kernel::ProgramPoint::starting_at(&later)
+            .symbolic_pointer_version_load(&to, ProgramType::Int32Pointer);
         let goal = Proposition::condition_is(
             StoredConditionTerm::address_equal(&input.offset_by_bytes(8), &from.clone()),
             true,

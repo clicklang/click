@@ -1753,7 +1753,7 @@ fn sibling_materialization_cells_must_not_launder_a_havoc() {
     let sibling = arc_pointer(4);
     let materialized = pristine.clone().store(
         sibling.clone(),
-        pristine.symbolic_int32_load(&crate::kernel::ProgramPoint::of_memory(&pristine), &sibling),
+        crate::kernel::ProgramPoint::of_memory(&pristine).symbolic_int32_load(&sibling),
     );
     let havocked = materialized.clone().with_call_memory_havoc(
         Variable(9000),
@@ -1790,7 +1790,7 @@ fn a_load_projection_jump_does_not_restore_a_havocked_cell() {
     );
     let materialized = source.clone().store(
         sibling.clone(),
-        source.symbolic_int32_load(&crate::kernel::ProgramPoint::of_memory(&source), &sibling),
+        crate::kernel::ProgramPoint::of_memory(&source).symbolic_int32_load(&sibling),
     );
     let separation = Proposition::ResourceSeparate {
         left: Box::new(Resource::Memory(memory_range(loaded.clone(), 0, 1))),
@@ -3441,10 +3441,7 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
                     true,
                     false,
                     &assumptions,
-                    Some(crate::kernel::ArrayCopyRead {
-                        naming: None,
-                        site: &site,
-                    }),
+                    Some(&site),
                 )
                 .unwrap();
             let capture = CheckedLoadEqualityCapture::start();
