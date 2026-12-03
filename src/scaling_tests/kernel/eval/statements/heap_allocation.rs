@@ -1,0 +1,94 @@
+use super::*;
+use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
+
+#[test]
+fn heap_allocation_refuses_a_wide_match_without_exporting_its_arms() {
+    for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+        for depth in [1, 4, 16] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let ty = KernelType::Program(format.program_type());
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+            let mut body = KernelTerm::variable(ty.clone(), Variable(996_017));
+            for _ in 0..depth {
+                body = KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Add,
+                    [body.clone(), body],
+                );
+            }
+            let selector = KernelMatch::new(
+                ty,
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![],
+                        binding_names: BindingNames::default(),
+                    },
+                    body,
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let expression = ProgramExpression::value(ExecutionValue::Shared(selector));
+            let exports = KernelTermExport::machine_export_count();
+            let outputs = KernelMatch::scalar_output_count();
+            let paths = execute_program_heap_allocate_to_paths(
+                &ExecutionState::new(),
+                AllocationDestination::Value(ProgramType::UInt8Pointer),
+                &expression,
+                false,
+                None,
+                false,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::for_new_execution(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            assert!(matches!(
+                paths[0].outcome,
+                StatementOutcome::RuntimeError(RuntimeError::TypeMismatch)
+            ));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), outputs);
+        }
+    }
+}
+
+#[test]
+fn heap_size_can_borrow_a_match_fixed_by_an_exact_wide_fact() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::UInt64;
+    let ty = KernelType::Program(format.program_type());
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let body = KernelTerm::variable(ty.clone(), Variable(996_018));
+    let size = KernelMatch::new(
+        ty,
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: BindingNames::default(),
+            },
+            body,
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let bytes = KernelTerm::written_machine_literal(format, 12);
+    let condition = StoredConditionTerm::machine_compare_views(
+        format,
+        CompareRelation::Equal,
+        [&size, &bytes].map(MachineOperandView::Shared),
+    );
+    let assumptions = PureFactContext::new().assume_condition_field(condition, true);
+    let exports = KernelTermExport::machine_export_count();
+    let outputs = KernelMatch::scalar_output_count();
+    let size = requested_allocation_input(ExecutionValue::Shared(size), &assumptions).unwrap();
+    assert_eq!(size.kind, AllocationSizeKind::Int32);
+    assert_eq!(size.constant_bytes(), Some(12));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), outputs);
+}
