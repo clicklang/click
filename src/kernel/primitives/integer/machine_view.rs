@@ -589,7 +589,12 @@ impl SharedMachineIntegerTerm {
                 if matches!(
                     term.node(),
                     KernelTermNode::Call { .. } | KernelTermNode::ApplicationCount(_)
-                ) || term.node().written_word_slots().is_some() =>
+                ) || term.node().written_word_slots().is_some()
+                    || matches!(
+                        term.node(),
+                        KernelTermNode::MachineObservationInput { observation, .. }
+                            if observation.written_call_parts().is_some()
+                    ) =>
             {
                 MachineOperandView::Shared(term)
             }

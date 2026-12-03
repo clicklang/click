@@ -613,9 +613,20 @@ fn cast_through_readings(
 }
 
 fn matches_word(machine: &crate::kernel::SharedMachineIntegerTerm, word: &OldMachineTerm) -> bool {
-    match machine.operand_view_preserving_casts() {
-        crate::kernel::MachineOperandView::Old(actual) => actual == word,
-        crate::kernel::MachineOperandView::Shared(_) => {
+    use crate::kernel::{KernelTermNode, MachineOperandView as V};
+    let actual = machine.operand_view_preserving_casts();
+    match actual {
+        V::Old(actual) => actual == word,
+        V::Shared(root)
+            if matches!(root.node(), KernelTermNode::MachineObservationInput { observation, .. }
+                if observation.written_call_parts().is_some()) =>
+        {
+            // A sign cast can read an observed call at the opposite
+            // signedness. Its ordered written arguments still name the word.
+            matches!(word, OldMachineTerm::PureFunctionApplication { .. })
+                && actual.same_predicate_operand(V::Old(word))
+        }
+        V::Shared(_) => {
             let expected = crate::kernel::KernelTerm::retained_machine_operand(
                 machine.ty(),
                 crate::kernel::MachineOperandView::Old(word),
