@@ -2991,32 +2991,67 @@ impl MemoryRange {
         if zero {
             return self.base.clone();
         }
-        match self.kind {
-            RangeIndexKind::Int32 => self
-                .base
-                .offset_by_elements(self.start_bound.old_form().clone(), self.element_width),
-            RangeIndexKind::UInt64 => self.base.offset_by_typed_elements(
-                self.start_bound.old_form().clone(),
-                self.element_width,
-                true,
-                true,
-            ),
-        }
+        self.pointer_at_bound(&self.start_bound)
     }
 
     /// The address one past the range's last element, in its own kind.
     pub(crate) fn end_pointer(&self) -> Address {
-        match self.kind {
-            RangeIndexKind::Int32 => self
-                .base
-                .offset_by_elements(self.end_bound.old_form().clone(), self.element_width),
-            RangeIndexKind::UInt64 => self.base.offset_by_typed_elements(
-                self.end_bound.old_form().clone(),
-                self.element_width,
-                true,
-                true,
-            ),
-        }
+        self.pointer_at_bound(&self.end_bound)
+    }
+
+    fn pointer_at_bound(&self, bound: &StoredMachineTerm) -> Address {
+        let word = bound.operand_view();
+        let root = match word {
+            MachineOperandView::Shared(root) => root,
+            MachineOperandView::Old(input) => {
+                return match self.kind {
+                    RangeIndexKind::Int32 => self
+                        .base
+                        .offset_by_elements(input.clone(), self.element_width),
+                    RangeIndexKind::UInt64 => self.base.offset_by_typed_elements(
+                        input.clone(),
+                        self.element_width,
+                        true,
+                        true,
+                    ),
+                };
+            }
+        };
+        let width = i64::from(self.element_width);
+        let displacement = match self.kind {
+            RangeIndexKind::Int32 => {
+                if let Some(value) = word.written_word32().or_else(|| word.word32_constant()) {
+                    AddressOffset::constant(i64::from(value as i32) * width)
+                } else {
+                    AddressOffset::int32_scaled(
+                        super::SharedAddressOffset::exact_index(
+                            &root.with_machine_observation_type(MachineIntegerType::Int32),
+                        ),
+                        width,
+                    )
+                }
+            }
+            RangeIndexKind::UInt64 => {
+                if let Some(bytes) = word
+                    .uint64_constant()
+                    .and_then(|value| i64::try_from(value).ok())
+                    .and_then(|value| value.checked_mul(width))
+                {
+                    AddressOffset::constant(bytes)
+                } else {
+                    // The address carrier is int64. Its unsigned flag keeps the complete index.
+                    AddressOffset::int64_scaled(
+                        super::SharedAddressOffset::exact_index(
+                            &root.with_machine_observation_type(MachineIntegerType::Int64),
+                        ),
+                        width,
+                        true,
+                    )
+                }
+            }
+        };
+        self.base
+            .with_offset(AddressOffset::add(self.base.offset.clone(), displacement))
     }
 
     /// The bounds as signed 32-bit indices, or nothing for a wide range: for
