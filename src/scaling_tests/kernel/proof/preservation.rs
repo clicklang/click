@@ -77,10 +77,13 @@ fn preservation_does_not_walk_prior_memory_history() {
         let costs = [4, 16, 64, 256].map(|history| {
             let _session = crate::kernel::VerificationSession::enter();
             let _reads = typed_reads::ReadScope::enter();
-            let (preservation, goal) = tests::fixture(history, cached);
-            let (result, cost) =
-                crate::instrumentation::measure_deterministic_work(|| preservation.apply(|_| true));
-            assert_eq!(result.unwrap(), goal);
+            let (mut preservation, goal) = tests::fixture(history, cached);
+            let reversed = mirrored_equality_leaf(&goal).expect("pointer equality");
+            let (_, cost) = crate::instrumentation::measure_deterministic_work(|| {
+                assert_eq!(preservation.apply(|_| true).unwrap(), goal);
+                preservation.result = reversed.clone();
+                assert_eq!(preservation.apply(|_| true).unwrap(), reversed);
+            });
             assert!(cost > 0);
             cost
         });

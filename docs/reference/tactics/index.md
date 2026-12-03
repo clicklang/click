@@ -2075,9 +2075,9 @@ either order. For evidence at a saved snapshot, write
 resource descriptor evaluated at the saved snapshot, just as in `separate` or
 `contains`. Parentheses only group: `(at(mark, resource))` has the same meaning.
 The tactic applies one primitive using the recorded region endpoints and exact
-facts. For equality goals, it constructs equality of the selected read at the
-exit and entry, in that order. The goal selects the read type or named-resource
-field and must match the constructed equality.
+facts. For equality goals, it proves that the selected read or named resource
+field has the same value at entry and exit. Either endpoint may appear on
+the left of `==`.
 
 For `defined(read)`, the separated resource must be the complete typed cell.
 The tactic looks up the exact `defined(read)` fact at the footprint's entry
@@ -2162,8 +2162,7 @@ abstract C values, pointers, and 8/16/32/64-bit integers.
 Byte and 16-bit reads retain their storage widths when C promotes the
 comparison to `int32`. For a promoted comparison, both operands must
 widen from the same byte or 16-bit type. A 128-bit equality retains both
-operands' signed or unsigned Integer observations. The result is oriented
-after-to-before. Logical read producers
+operands' signed or unsigned Integer observations. Logical read producers
 retain their complete typed values under the exact version point, address, and read
 type. `preserve` looks up the selected observations and constructs their equality;
 it does not reconstruct values from cached cells or memory derivations. This

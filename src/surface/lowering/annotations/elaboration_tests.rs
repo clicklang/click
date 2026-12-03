@@ -240,7 +240,7 @@ fn algebraic_binders_elaborate_to_an_algebraic_equality_and_refuse_ordering() {
 }
 
 #[test]
-fn connectives_elaborate_around_each_comparison_and_a_refused_one_stays_untyped() {
+fn connectives_elaborate_around_each_comparison_and_a_refused_one_carries_its_reason() {
     let declared = Declared {
         binders: vec![("n", ClickType::Integer)],
         c_parameters: vec![("x", ProgramType::Int32)],
@@ -256,7 +256,7 @@ fn connectives_elaborate_around_each_comparison_and_a_refused_one_stays_untyped(
             operator: ComparisonOperator::GreaterThan,
             right: literal("0"),
         }),
-        Box::new(SyntaxProposition::Not(Box::new(refused.clone()))),
+        Box::new(SyntaxProposition::Not(Box::new(refused))),
     );
     let SurfaceProposition::And(left, right) = declared.elaborate(&proposition) else {
         panic!("a conjunction elaborates to a conjunction");
@@ -273,12 +273,13 @@ fn connectives_elaborate_around_each_comparison_and_a_refused_one_stays_untyped(
             },
         }
     );
-    // Lowering reaches the refused comparison and reports its error there.
+    // Lowering reaches the refused comparison and reports its reason there.
     assert_eq!(
         *right,
-        SurfaceProposition::Not(Box::new(SurfaceProposition::Untyped(
-            std::borrow::Cow::Borrowed(&refused)
-        )))
+        SurfaceProposition::Not(Box::new(SurfaceProposition::Refused {
+            message: "mathematical Integer expressions cannot be compared with C values"
+                .to_string(),
+        }))
     );
 }
 

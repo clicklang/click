@@ -198,3 +198,84 @@ fn retained_algebraic_match_rewrite_keeps_shared_nested_bodies() {
         assert!(work < 100 * size + 100, "size={size}, work={work}");
     }
 }
+
+#[test]
+fn machine_match_guard_carriers_keep_the_first_read_and_visit_shared_bodies_once() {
+    for exact_first in [false, true] {
+        for depth in [1, 4, 16] {
+            let _session = VerificationSession::enter();
+            let format = MachineIntegerType::Int32;
+            let ty = KernelType::Program(ProgramType::Int32);
+            let point = ExecutionState::new()
+                .begin_function_entry_memory()
+                .program_point();
+            let cell = Address::symbolic(Variable(992071));
+            let [first, mut body] = [exact_first, !exact_first].map(|exact| {
+                let selected = if exact {
+                    point.clone().for_exact_read()
+                } else {
+                    point.clone().for_indexed_cell_read()
+                };
+                KernelTerm::shared_scalar_read_descriptor(
+                    format,
+                    &selected,
+                    cell.shared(),
+                    LoadKind::Int32,
+                )
+            });
+            let datatype =
+                KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+            let scrutinee = KernelConstructor {
+                algebraic_type: datatype.algebraic_type,
+                variant: "Arm".into(),
+                fields: vec![first],
+            }
+            .into_term();
+            let binding = Variable(992072);
+            for _ in 0..depth {
+                body = KernelTerm::machine_binary_shared(
+                    format,
+                    MachineBinaryOp::Add,
+                    [body.clone(), body],
+                );
+            }
+            let matched = KernelMatch::new(
+                ty.clone(),
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![KernelTerm::variable(ty, binding)],
+                        binding_names: Default::default(),
+                    },
+                    body,
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let guard = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [matched, KernelTerm::written_machine_literal(format, 7)],
+            ))
+            .unwrap();
+            let fact = Proposition::condition_is(guard, true);
+            let mut collector = IntegerSubstitutionVariableCollector::checked();
+            collector.collect_read_terms();
+            let exports = KernelTermExport::machine_export_count();
+            let (_, work) =
+                crate::instrumentation::measure_deterministic_work(|| collector.collect(&fact));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(work <= 10 * depth + 80, "depth={depth}, work={work}");
+            let mut variables = BTreeSet::new();
+            collector.extend_into(&mut variables);
+            assert!(variables.contains(&binding));
+            let mut reads = collector.take_read_inputs();
+            let (read, kind) = reads.next().unwrap();
+            assert!(reads.next().is_none());
+            assert_eq!(kind, LoadKind::Int32);
+            assert_eq!(read.parts().0.is_exact_read(), exact_first);
+            assert_eq!(read.parts().1, cell.shared());
+        }
+    }
+}
