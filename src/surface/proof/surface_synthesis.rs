@@ -10148,10 +10148,14 @@ fn synthesize_surface_pointer_expression_routes(
             .pointee_type()
             .map(ProgramType::byte_width)
             .filter(|width| *width != 0)
-            && let Some(index) = pointer.element_index_from_base_with_width(&origin, width)
+            && let Some(index) = synthesis_element_index(pointer, &origin, width)
         {
-            let index =
-                synthesize_surface_bitvector(&index, parameter_binding, state, bound_variables)?;
+            let index = pointer_indices::raise(
+                index.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?;
             return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
         }
         // The address holds a byte displacement: a constant one is
@@ -10165,7 +10169,7 @@ fn synthesize_surface_pointer_expression_routes(
             _ => return None,
         };
         // `read.displacement` is the pointer's offset from its load base,
-        // the same offset `element_index_from_base_with_width` divides by
+        // the same offset `synthesis_element_index` divides by
         // the stride below: the load base is the undisplaced `origin`.
         let stride_type = match stride {
             1 => ProgramType::UInt8Pointer,
@@ -10175,9 +10179,13 @@ fn synthesize_surface_pointer_expression_routes(
             16 => ProgramType::UInt128Pointer,
             _ => return None,
         };
-        let index = pointer.element_index_from_base_with_width(&origin, stride as u32)?;
-        let index =
-            synthesize_surface_bitvector(&index, parameter_binding, state, bound_variables)?;
+        let index = synthesis_element_index(pointer, &origin, stride as u32)?;
+        let index = pointer_indices::raise(
+            index.operand_view(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
         let base = synthesize_observation_operand(base, stride_type)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }

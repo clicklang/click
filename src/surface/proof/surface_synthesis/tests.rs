@@ -253,6 +253,66 @@ fn selected_scalar_reads_raise_at_each_recorded_point_with_cold_leaves() {
 }
 
 #[test]
+fn point_named_pointer_raises_its_retained_displacement_at_either_stride() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let function =
+        syntax::parse_function("struct Cursor { int32* data; }; void read(struct Cursor* c) {}")
+            .unwrap();
+    let parameter = Address::symbolic(Variable(997_105));
+    let variable = Variable(997_106);
+    let arguments = [ProgramExpression::value(ProgramValue::pointer(
+        parameter.clone(),
+    ))];
+    let state = ExecutionState::new()
+        .with_local("c", ProgramValue::pointer(parameter.clone()))
+        .with_local("index", int32(OldMachineTerm::var(variable)))
+        .begin_function_entry_memory();
+    let loaded = Address::loaded_value_at(&state.program_point(), &parameter);
+    assert!(loaded.as_loaded_value().unwrap().identity.is_point_named());
+
+    let format = MachineIntegerType::Int32;
+    let index = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable),
+            KernelTerm::int32_literal(1),
+        ],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    for stride in [4, 2] {
+        let pointer = loaded.with_offset(AddressOffset::int32_scaled(
+            MachineOperandView::Shared(&index).retain(format),
+            stride,
+        ));
+        let _scope = SurfaceSynthesisScope::enter();
+        let raised = synthesize_surface_pointer_expression_routes(
+            &pointer,
+            ParameterBinding::new(function.parameters(), &arguments),
+            &state,
+            &BTreeMap::new(),
+        )
+        .expect("the point-named field and its scaled displacement have source spellings");
+        let SyntaxTerm::Add(base, offset) = raised else {
+            panic!("the loaded pointer offset must be additive");
+        };
+        let base = diagnostics::describe_contract_expression(&base);
+        let offset = diagnostics::describe_contract_expression(&offset);
+        assert!(base.contains("c->data"), "{base}");
+        assert_eq!(base.contains("uint16*"), stride == 2, "{base}");
+        assert!(
+            offset.contains("index") && offset.contains("+ 1"),
+            "{offset}"
+        );
+        assert!(!index.has_cached_native_argument());
+        assert!(!index.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn separate_round_trips_without_generating_span_obligations() {
     use crate::kernel::{MemoryRange, Pointer, Resource};
     for wide in [false, true] {
