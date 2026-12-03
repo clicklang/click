@@ -274,6 +274,28 @@ impl TouchIndex {
         }
     }
 
+    /// [`Self::last_change`] for every byte of the object `base` names.
+    pub(super) fn last_block_change(&self, base: &AddressBase) -> Touch {
+        let own = match touch_bucket(base) {
+            None => self.latest.clone(),
+            Some(bucket) => self
+                .blocks
+                .get(bucket)
+                .map_or_else(|| self.barrier.clone(), |block| block.latest.clone()),
+        };
+        if caller_storage(base) {
+            own.newer(&self.visible_latest)
+        } else if caller_visible(base) {
+            let callers = self
+                .blocks
+                .get(&AddressBase::ExternalArgument)
+                .map_or(&self.barrier, |block| &block.latest);
+            own.newer(callers)
+        } else {
+            own
+        }
+    }
+
     /// [`Self::last_change`] counting only changes made through the cell's
     /// own bucket.
     fn object_change(&self, pointer: &Address, bytes: u32) -> Touch {
