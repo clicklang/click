@@ -5,8 +5,17 @@ pub(crate) fn normalize_node(node: &KernelTerm, children: &[KernelTerm]) -> Opti
     normalize_node_comparing(node, children, crate::kernel::shared_machine_syntax_equal)
 }
 
-/// Rebuild a selected operator using the caller's written operand equality.
-pub(crate) fn normalize_node_comparing(
+/// Rebuild a selected operator using the retained predicate's operand equality.
+pub(crate) fn normalize_selected_node(
+    node: &KernelTerm,
+    children: &[KernelTerm],
+) -> Option<KernelTerm> {
+    normalize_node_comparing(node, children, |left, right| {
+        MachineOperandView::Shared(left).same_predicate_operand(MachineOperandView::Shared(right))
+    })
+}
+
+fn normalize_node_comparing(
     node: &KernelTerm,
     children: &[KernelTerm],
     equal: fn(&KernelTerm, &KernelTerm) -> bool,
