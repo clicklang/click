@@ -59,7 +59,7 @@ fn loop_head_havoc_ignores_private_scalar_slots() {
         let entry = entry.with_memory(memory);
         let mut variables = KernelVariableGenerator::fresh_for_execution(BTreeSet::new());
         let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let escaped = address_escaped_scalar_locals(&entry, &body);
+            let escaped = address_escaped_locals(&entry, &body);
             havoc_loop_modified_locals(
                 &entry,
                 &body,
