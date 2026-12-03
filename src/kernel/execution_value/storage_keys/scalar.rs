@@ -246,7 +246,7 @@ impl ArgumentKey {
         }
     }
 
-    pub(super) fn shared(root: &KernelTerm) -> Self {
+    pub(in crate::kernel) fn shared(root: &KernelTerm) -> Self {
         if let Some(producer) = root.written_machine_slot() {
             return Self::Program(producer.storage_key().clone());
         }

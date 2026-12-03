@@ -830,6 +830,19 @@ impl AnnotationLowerer<'_> {
                 let pointer = self.lower_surface_native(base, environment)?;
                 self.program_point_field_read(pointer, read, *offset_bytes, environment)
             }
+            // As the Syntax lowering reads a resolved member offset or
+            // subobject of its lowered operand.
+            SurfaceTerm::PointerOffsetBytes { pointer, bytes } => {
+                Ok(SpecExpression::PointerOffset {
+                    pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                    elements: Box::new(super::layout_offset_elements(*bytes)),
+                    byte_width: 1,
+                })
+            }
+            SurfaceTerm::Subobject { pointer, width } => Ok(SpecExpression::Subobject {
+                pointer: Box::new(self.lower_surface_native(pointer, environment)?),
+                width: *width,
+            }),
             SurfaceTerm::Exact { operand, place } => {
                 let read = self.lower_surface_native(operand, environment)?;
                 super::exact_memory_read(read, place)
@@ -1635,6 +1648,8 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::NativeMatch { .. }
             | SurfaceTerm::NativeRangeFold { .. }
             | SurfaceTerm::Exact { .. }
+            | SurfaceTerm::PointerOffsetBytes { .. }
+            | SurfaceTerm::Subobject { .. }
             | SurfaceTerm::StateField { .. }
             | SurfaceTerm::AddChain { .. }
             | SurfaceTerm::SequenceConcat { .. }
@@ -2820,6 +2835,31 @@ impl Elaborator<'_> {
                 integer_mode: *integer_mode,
             };
         }
+        // A member offset or subobject the front end resolved, of a native
+        // pointer operand.
+        if let SyntaxTerm::CUnary {
+            operand,
+            lowered:
+                lowered @ (ProgramExpression::PointerOffsetBytes { .. }
+                | ProgramExpression::Subobject { .. }),
+        } = &term
+            && let Some(pointer) = self.native_operand(operand, typing)
+        {
+            let pointer = Box::new(pointer);
+            return match lowered {
+                ProgramExpression::PointerOffsetBytes { bytes, .. } => {
+                    SurfaceTerm::PointerOffsetBytes {
+                        pointer,
+                        bytes: *bytes,
+                    }
+                }
+                ProgramExpression::Subobject { width, .. } => SurfaceTerm::Subobject {
+                    pointer,
+                    width: *width,
+                },
+                _ => unreachable!("matched above"),
+            };
+        }
         // `&operand` reads the address the front end resolved, with
         // `result` naming the contract result where it is in scope.
         if let SyntaxTerm::CUnary {
@@ -3190,7 +3230,10 @@ impl Elaborator<'_> {
             // with no known type stays `Untyped`.
             SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
                 crate::kernel::BindingName::Named(name),
-            )) => match self.program_name_type(name.as_str(), typing) {
+            )) => match self
+                .program_name_type(name.as_str(), typing)
+                .or_else(|| typing.point_local_type(&name))
+            {
                 Some(ty) => SurfaceTerm::Name {
                     name,
                     ty: LeafType::Program(ty),
@@ -3518,12 +3561,18 @@ impl Elaborator<'_> {
             return None;
         }
         let term = self.native_operand(value, typing)?;
+        // The body sees the name at its stated type, or else at its C
+        // value's, as an algebraic `let`'s body does.
+        let declared = click_type.cloned().or_else(|| {
+            self.contract_expression_click_type_in_scope(value, typing, &mut Vec::new())
+                .filter(|click_type| click_type.interface_type().is_some())
+        });
         Some((
             crate::surface::SurfaceLetValue::Native {
                 term,
                 click_type: click_type.cloned(),
             },
-            click_type.cloned(),
+            declared,
         ))
     }
 

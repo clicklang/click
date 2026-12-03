@@ -21472,6 +21472,42 @@ fn unreturned_allocation_from_projection(
                 .unchecked_with_fact(supporting.clone());
         }
     }
+    // The returned clause may name the same folded owner as the live state.
+    // Keep that owner's checked expansion: re-reading a pointer in its body
+    // at function exit can give the same cell a later load name than the
+    // allocation token installed by an opaque call. The exact, unique owned
+    // occurrence is required on each side so unrelated or duplicate owners
+    // cannot discharge an allocation obligation.
+    for fact in checked_return_frontier
+        .composite_facts()
+        .filter(|fact| fact.is_own())
+        .cloned()
+        .collect::<Vec<_>>()
+    {
+        if !checked_return_frontier
+            .cached_supported_expansions(&fact)
+            .is_empty()
+        {
+            continue;
+        }
+        if actual_state
+            .resources()
+            .unique_owned_occurrence_for_fact(&fact)
+            .is_none()
+        {
+            continue;
+        }
+        let expansions = actual_state.resources().cached_supported_expansions(&fact);
+        let [(_, expansion)] = expansions.as_slice() else {
+            continue;
+        };
+        let Some((occurrence, _)) = checked_return_frontier.unique_owned_occurrence_for_fact(&fact)
+        else {
+            continue;
+        };
+        checked_return_frontier = checked_return_frontier
+            .with_cached_supported_expansion_for_occurrence(occurrence, &fact, expansion.clone());
+    }
     let returned_resources = &checked_return_frontier;
     let mut returned_read_state = actual_state.clone();
     {

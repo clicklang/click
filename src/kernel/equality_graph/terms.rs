@@ -324,9 +324,6 @@ enum Node {
     PointerRead(ReadKey, u64, crate::kernel::LoadKind),
     Footprint(u64, u64),
     Int32(MachineAtom),
-    Int32Read(ReadKey, u64),
-    /// An 8- or 16-bit read of a state at an address, of its load kind.
-    NarrowRead(ReadKey, u64, crate::kernel::LoadKind),
     Int32Add(u64, u64),
     Int32Binary(Int32Binary, u64, u64),
     Int32Unary(Int32Unary, u64),
@@ -1748,12 +1745,6 @@ impl TermClasses {
             Node::PointerRead(retained_state, address, kind) => {
                 Some(Application::PointerRead(*retained_state, *address, *kind))
             }
-            Node::Int32Read(retained_state, address) => {
-                Some(Application::Int32Load(*retained_state, *address))
-            }
-            Node::NarrowRead(retained_state, address, kind) => {
-                Some(Application::NarrowLoad(*retained_state, *address, *kind))
-            }
             Node::Footprint(start, end) => Some(Application::Footprint(*start, *end)),
             Node::Add(left, right) => Some(Application::Add(*left, *right)),
             Node::Int32Add(left, right) => Some(Application::Int32Add(*left, *right)),
@@ -1986,21 +1977,6 @@ impl TermClasses {
                     id,
                     Application::NarrowLoad(point.congruence_read_key(), address, kind),
                 );
-                // The read's recorded projection source at the same address,
-                // as for a four-byte read: one indexed edge, no history walk.
-                if point.read_version_id().is_none()
-                    && let Some(source) = crate::kernel::prelude::canonical_load_projection_source(
-                        point.shared_memory(),
-                        &pointer,
-                    )
-                {
-                    let source_read = self.intern_node(Node::NarrowRead(
-                        ReadKey::Memory(source.read_identity()),
-                        address,
-                        kind,
-                    ));
-                    self.close_with_affine_definition(vec![(id, source_read)], true);
-                }
                 // Value equalities come from explicit producer equations.
                 continue;
             }
@@ -2023,22 +1999,6 @@ impl TermClasses {
                 id,
                 Application::Int32Load(point.congruence_read_key(), address),
             );
-            // Canonicalization recorded this exact cell projection when it
-            // constructed the read. Retain both applications: the named read
-            // and its source at the same address. This is one indexed edge,
-            // not the mutable observation origin or a walk through history.
-            if point.read_version_id().is_none()
-                && let Some(source) = crate::kernel::prelude::canonical_load_projection_source(
-                    point.shared_memory(),
-                    &pointer,
-                )
-            {
-                let source_read = self.intern_node(Node::Int32Read(
-                    ReadKey::Memory(source.read_identity()),
-                    address,
-                ));
-                self.close_with_affine_definition(vec![(id, source_read)], true);
-            }
             // The store's explicit equation supplies a word read's value.
             // Registering a read only establishes its address/state application;
             // it must not import additional equalities from cached memory.

@@ -58,17 +58,6 @@ pub(in crate::kernel) fn is_active() -> bool {
     READS.with(|reads| reads.borrow().is_some())
 }
 
-#[cfg(test)]
-pub(super) fn record(memory: &SymbolicMemory, address: &Address, value: &ProgramValue) {
-    if is_active() {
-        record_read(
-            ReadKey::Memory(crate::kernel::intern_memory_ref(memory).arena_id()),
-            address,
-            value.numeric_value().clone().into(),
-        );
-    }
-}
-
 pub(in crate::kernel) fn record_at(point: &ProgramPoint, address: &Address, value: &ProgramValue) {
     if is_active() {
         record_read(
@@ -118,20 +107,6 @@ fn record_read(point: ReadKey, address: &Address, value: RetainedProgramValue) {
 /// Only the producer can file observations. A missing entry is not permission
 /// to evaluate a read here. The preservation goal names its reads by lowering
 /// them before applying the primitive.
-#[cfg(test)]
-pub(in crate::kernel) fn get(
-    memory: &SymbolicMemory,
-    address: &Address,
-    kind: ReadType,
-) -> Option<ProgramValue> {
-    get_read(
-        ReadKey::Memory(crate::kernel::intern_memory_ref(memory).arena_id()),
-        address,
-        kind,
-    )
-    .map(|value| value.old_form().clone())
-}
-
 pub(in crate::kernel) fn get_at(
     point: &ProgramPoint,
     address: &Address,

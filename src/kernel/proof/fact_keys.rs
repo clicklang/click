@@ -1092,16 +1092,24 @@ enum AlphaAlgebraicValueKey {
 /// states deliberately compare unequal: structural equality there would
 /// scan the complete memory, so the exact authority falls back to its normal
 /// proof path instead of consulting unrelated heap/history state.
+/// What an alpha state key compares by: a memory's identity in its arena,
+/// or the version that names a read.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+enum AlphaStateIdentity {
+    Memory((u32, u32)),
+    Read(crate::kernel::program_point::ReadKey),
+}
+
 #[derive(Clone)]
 struct AlphaStateKey {
-    key: crate::kernel::program_point::ReadKey,
+    key: AlphaStateIdentity,
     _state: SharedMemory,
 }
 
 impl AlphaStateKey {
     fn new(retained_state: &SharedMemory) -> Self {
         Self {
-            key: crate::kernel::program_point::ReadKey::Memory(retained_state.arena_id()),
+            key: AlphaStateIdentity::Memory(retained_state.arena_id()),
             _state: retained_state.clone(),
         }
     }
@@ -1909,7 +1917,7 @@ fn alpha_read_state_key(
     bindings: &mut AlphaBindings,
 ) -> Option<AlphaStateKey> {
     let mut state = alpha_retained_state_key(point.shared_memory(), bindings)?;
-    state.key = point.read_key();
+    state.key = AlphaStateIdentity::Read(point.read_key());
     Some(state)
 }
 
@@ -2270,7 +2278,7 @@ fn alpha_pointer_load_with_bindings<const ALLOW_LOADS: bool>(
         let mut retained_state = alpha_retained_state_key(point.shared_memory(), bindings)?;
         // Keyed like the load itself: its read key and cell, never a
         // decoding category, pointee type or selection kind.
-        retained_state.key = point.read_key();
+        retained_state.key = AlphaStateIdentity::Read(point.read_key());
         let address =
             alpha_pointer_key_with_bindings::<ALLOW_LOADS>(load.cell(), bindings, next_binder)?;
         let interner = match bindings.load_interner.clone() {
@@ -2658,7 +2666,7 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
                 Some(point) => {
                     let mut key = alpha_retained_state_key(point.shared_memory(), bindings)?;
                     if point.read_version_id().is_some() {
-                        key.key = point.read_key();
+                        key.key = AlphaStateIdentity::Read(point.read_key());
                     }
                     Some(key)
                 }
@@ -2936,7 +2944,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         OldMachineTerm::MemoryLoad(point, pointer, kind) if point.read_version_id().is_some() => {
             bindings.raw_state_load_seen = true;
             let mut state = AlphaStateKey::new(point.shared_memory());
-            state.key = point.read_key();
+            state.key = AlphaStateIdentity::Read(point.read_key());
             AlphaBitvectorKey::IndexedLoad(
                 state,
                 Box::new(alpha_pointer_key_with_bindings::<ALLOW_LOADS>(
@@ -4015,7 +4023,7 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
                             let mut key =
                                 alpha_retained_state_key(point.shared_memory(), bindings)?;
                             if point.read_version_id().is_some() {
-                                key.key = point.read_key();
+                                key.key = AlphaStateIdentity::Read(point.read_key());
                             }
                             AlphaPredicateArgumentKey::Memory(key)
                         }
@@ -4070,7 +4078,7 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
                 let retained_state = crate::kernel::intern_memory_ref(memory);
                 Some(AlphaPropositionKey::MemoryReadDefined {
                     memory: AlphaStateKey {
-                        key: crate::kernel::program_point::ReadKey::Memory(
+                        key: AlphaStateIdentity::Memory(
                             retained_state.local_read_definedness_identity(pointer),
                         ),
                         _state: retained_state.clone(),

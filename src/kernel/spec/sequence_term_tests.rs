@@ -598,3 +598,113 @@ fn float_sequence_membership_preserves_read_points_and_ieee_reductions() {
         );
     }
 }
+
+#[test]
+fn algebraic_membership_borrows_the_selected_calls_and_refuses_an_integer_slot() {
+    let _session = VerificationSession::enter();
+    let ty = crate::kernel::KernelMatch::test_scrutinee(vec![]).algebraic_type;
+    let cell = Address::symbolic(Variable(10_993_437));
+    let state = ExecutionState::new();
+    let read = StoredMachineTerm::read_at(&state, &cell, MachineIntegerType::Int32);
+    let word = read.root().unwrap().clone();
+    let left =
+        KernelTerm::algebraic_call(ty.clone(), "left_member".into(), vec![(word.clone(), None)]);
+    let right = KernelTerm::algebraic_call(ty, "right_member".into(), vec![(word.clone(), None)]);
+    let element = StoredProgramValue::from(ExecutionValue::Shared(left.clone()));
+    let sequence = SequenceTerm {
+        element_type: Some(element.program_type()),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+            ExecutionValue::Native(int32(0)),
+            ExecutionValue::Shared(right.clone()),
+        ]))),
+    };
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let mut comparisons = sequence_member_comparisons(&element, &sequence);
+    let Some(Proposition::ConditionIs(condition, true)) = comparisons.next() else {
+        panic!("an algebraic equality");
+    };
+    assert_eq!(
+        condition.operand_view().algebraic_equality(),
+        Some([left.clone(), right.clone()])
+    );
+    assert!(comparisons.next().is_none());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+    assert!(!left.has_cached_native_argument());
+    assert!(!right.has_cached_native_argument());
+    assert!(!word.has_cached_machine_leaf());
+
+    // Request written output after checking the retained path's cold caches.
+    let written = StoredProgramValue::from(ExecutionValue::Shared(right));
+    let expected = program_value_comparison_proposition(
+        element.old_form(),
+        ComparisonOperator::Equal,
+        written.old_form(),
+    )
+    .expect("written algebraic equality");
+    let Proposition::ConditionIs(expected, true) = expected else {
+        panic!("written algebraic equality");
+    };
+    assert!(
+        condition
+            .operand_view()
+            .syntax_equal(expected.operand_view())
+    );
+}
+
+#[test]
+fn wide_pointer_membership_keeps_both_counts_cold() {
+    let _session = VerificationSession::enter();
+    let base = Address::symbolic(Variable(10_993_438));
+    let thin = ProgramValue::typed_pointer(base, ProgramType::UInt8Pointer);
+    let ProgramValue::Pointer(thin) = thin else {
+        panic!("thin pointer");
+    };
+    let format = MachineIntegerType::UInt64;
+    let guard = KernelTerm::variable(KernelType::Bool, Variable(10_993_439));
+    let count = |bits| {
+        KernelTerm::machine_if_shared(
+            format,
+            [
+                guard.clone(),
+                KernelTerm::written_machine_literal(format, bits),
+                KernelTerm::written_machine_literal(format, 0),
+            ],
+        )
+    };
+    let counts = [count(1), count(2)];
+    let pointers = counts
+        .each_ref()
+        .map(|count| thin.shared().with_element_count(count.clone()));
+    let [left, right] = pointers
+        .clone()
+        .map(|pointer| ExecutionValue::Shared(KernelTerm::shared_pointer_value(pointer)));
+    let element = StoredProgramValue::from(left);
+    let sequence = SequenceTerm {
+        element_type: Some(element.program_type()),
+        node: std::sync::Arc::new(SequenceTermNode::Literal(SequenceValues::from_values([
+            right,
+        ]))),
+    };
+    let exports = crate::kernel::KernelTermExport::machine_export_count();
+    let mut comparisons = sequence_member_comparisons(&element, &sequence);
+    let Some(Proposition::ConditionIs(condition, true)) = comparisons.next() else {
+        panic!("complete pointer equality");
+    };
+    let Some(crate::kernel::PointerEquality::Pointer([left, right])) = condition.pointer_equality()
+    else {
+        panic!("complete pointer operands");
+    };
+    for ((pointer, expected), count) in [left, right].into_iter().zip(&pointers).zip(&counts) {
+        assert!(pointer.same_source_payload(expected));
+        assert_eq!(pointer.len(), Some(count));
+        assert!(!count.has_cached_machine_leaf());
+    }
+    assert!(comparisons.next().is_none());
+    assert_eq!(
+        crate::kernel::KernelTermExport::machine_export_count(),
+        exports
+    );
+}

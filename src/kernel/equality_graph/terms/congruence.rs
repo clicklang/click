@@ -63,19 +63,7 @@ pub(super) enum ArgumentTag {
 }
 
 fn pointer_domain_read_key(read: &crate::kernel::LoadedPointerView) -> ReadKey {
-    if read.point.read_version_id().is_some() {
-        return read.point.congruence_read_key();
-    }
-    let source = crate::kernel::prelude::canonical_load_projection_source(
-        &read.defining_memory,
-        &read.defining_address,
-    );
-    ReadKey::Memory(
-        source
-            .as_ref()
-            .unwrap_or(&read.defining_memory)
-            .read_identity(),
-    )
+    read.point.congruence_read_key()
 }
 
 /// The head an interned call gets: a pointer function's value, its
@@ -966,30 +954,7 @@ impl TermClasses {
                                 memory.congruence_read_key(),
                             ));
                             let address = self.numeric_address(pointer);
-                            let node = Node::Apply(head, address);
-                            let read = self.intern_node(node.clone());
-                            if memory.read_version_id().is_none() {
-                                // A projection's selected-cell equation is producer
-                                // metadata. Consult its exact key, without walking
-                                // the memory history or choosing a term from facts.
-                                if let Some(source) =
-                                    crate::kernel::prelude::canonical_load_projection_source(
-                                        memory.shared_memory(),
-                                        pointer,
-                                    )
-                                {
-                                    let source_head = self.intern_node(Node::AlgebraicMemoryRead(
-                                        ty,
-                                        crate::kernel::program_point::ReadKey::Memory(
-                                            source.read_identity(),
-                                        ),
-                                    ));
-                                    let source_read =
-                                        self.intern_node(Node::Apply(source_head, address));
-                                    self.close(vec![(read, source_read)]);
-                                }
-                            }
-                            node
+                            Node::Apply(head, address)
                         }
                         // Match binds payload variables. Do not equate bodies
                         // by a signature that would forget their binding scope.

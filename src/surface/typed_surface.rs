@@ -324,6 +324,18 @@ pub(crate) enum SurfaceTerm {
         pointer: Box<SurfaceTerm>,
         value_type: super::ProgramType,
     },
+    /// A member access the front end resolved as `bytes` past `pointer`, a
+    /// native operand.
+    PointerOffsetBytes {
+        pointer: Box<SurfaceTerm>,
+        bytes: crate::kernel::LayoutOffset,
+    },
+    /// A subobject of `width` bytes at `pointer`, a native operand, as the
+    /// front end resolved an access to it.
+    Subobject {
+        pointer: Box<SurfaceTerm>,
+        width: u32,
+    },
     /// A C expression the front end resolved, such as a constant or a
     /// multidimensional array element: its read has the type it resolved.
     Program {
@@ -1910,6 +1922,20 @@ where
                 value_type: context_value_type,
             },
         ) if value_type == context_value_type => pair(pointer, context_pointer),
+        (
+            T::PointerOffsetBytes { pointer, bytes },
+            T::PointerOffsetBytes {
+                pointer: context_pointer,
+                bytes: context_bytes,
+            },
+        ) if bytes == context_bytes => pair(pointer, context_pointer),
+        (
+            T::Subobject { pointer, width },
+            T::Subobject {
+                pointer: context_pointer,
+                width: context_width,
+            },
+        ) if width == context_width => pair(pointer, context_pointer),
         (
             T::SliceLength { slice },
             T::SliceLength {

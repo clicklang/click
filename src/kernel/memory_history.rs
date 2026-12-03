@@ -2945,24 +2945,7 @@ pub(in crate::kernel) fn touch_load_equality(
     };
     let left_value = shown(left);
     let right_value = shown(right);
-    if left_value.is_some() && left_value == right_value {
-        return Some(AtomicMemoryLoadEqualityEvidence::ShownValue);
-    }
-    // A load-caching store (`cells[p] := load(older, p)`) shows the other
-    // read itself. Outside the loadable prover only the comparisons above
-    // apply, because certified forms and case-split structure check
-    // against them.
-    if !extended_dag_bridging_active() {
-        return None;
-    }
-    let pins = |value: &Option<ProgramValue>, other: &ProgramPoint| {
-        matches!(
-            value,
-            Some(crate::kernel::integer32_c_value!(value))
-                if value.is_memory_named_read_of(other.shared_memory(), pointer, kind)
-        )
-    };
-    (pins(&left_value, right) || pins(&right_value, left))
+    (left_value.is_some() && left_value == right_value)
         .then_some(AtomicMemoryLoadEqualityEvidence::ShownValue)
 }
 
@@ -3243,10 +3226,7 @@ pub(in crate::kernel) fn memories_directly_match_for_pointer_load(
     // `shared_pointer_byte_offset_from_base(...) != 0` — is the plainest statement of
     // the confusion, calling a cell four bytes into an eight-byte read
     // separate from it.
-    let load_bytes = crate::kernel::load_access_width_or_widest(
-        &crate::kernel::intern_memory(left.clone()),
-        pointer,
-    );
+    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     differing_cell_pointers_possibly_aliasing(left, right, &pointer.base)
         .into_iter()
         .all(|cell| {
@@ -4830,7 +4810,7 @@ pub(super) fn store_value_equation_at(
     // Record the width before naming the read, as a typed load
     // producer does. Every other kind's fallback is its own width.
     if kind.is_word32() {
-        crate::kernel::eval::record_load_access_width(after.memory(), pointer, value.byte_width());
+        crate::kernel::eval::record_load_access_width(pointer, value.byte_width());
     }
     // For an indexed store, publish the same typed read that ordinary
     // lowering selects at the written point.
@@ -4994,8 +4974,15 @@ fn collect_float_read_points(
     predicate: FloatCondition<FloatOperandView<'_>>,
     points: &mut Vec<ProgramPoint>,
 ) {
-    let mut pending: Vec<_> = predicate.operands().rev().collect();
-    let mut seen = BTreeSet::new();
+    collect_float_operand_read_points(predicate.operands(), points, &mut BTreeSet::new());
+}
+
+fn collect_float_operand_read_points<'a>(
+    operands: impl DoubleEndedIterator<Item = FloatOperandView<'a>>,
+    points: &mut Vec<ProgramPoint>,
+    seen: &mut BTreeSet<u64>,
+) {
+    let mut pending: Vec<_> = operands.rev().collect();
     while let Some(operand) = pending.pop() {
         crate::instrumentation::record_deterministic_work(1);
         if let FloatOperandView::Shared(root) = operand {
@@ -5021,13 +5008,25 @@ fn collect_float_read_points(
                     pending.extend(arguments.iter().rev().map(FloatOperandView::Shared));
                     continue;
                 }
+                KernelTermNode::Match(matched) => {
+                    // Candidate search visits the written arm bodies, in order.
+                    pending.extend(
+                        matched.arguments[1..]
+                            .iter()
+                            .rev()
+                            .map(FloatOperandView::Shared),
+                    );
+                    continue;
+                }
                 KernelTermNode::FloatConvert { operand, .. } => {
                     if let Some(source) = FloatOperandView::from_shared(operand) {
                         pending.push(source);
                     } else {
-                        let written =
-                            KernelTermExport::machine(operand).expect("integer conversion source");
-                        collect_bitvector_read_points(&written, points);
+                        collect_operand_read_points(
+                            MachineOperandView::Shared(operand),
+                            points,
+                            seen,
+                        );
                     }
                     continue;
                 }
@@ -5151,11 +5150,17 @@ fn collect_operand_read_points(
                 node => node.written_word_slots(),
             } {
                 collect_written_call_read_points(slots, points, seen);
-            } else if root.captured_machine_application().is_some() {
+            } else if root.captured_machine_application().is_some()
+                || matches!(root.node(), KernelTermNode::Call { .. })
+            {
                 // The written mixed application is opaque to this search.
                 continue;
-            } else if let crate::kernel::KernelTermNode::Match(matched) = root.node() {
+            } else if let KernelTermNode::Match(matched) = root.node() {
                 pending.extend(matched.arguments[1..].iter().rev().map(V::Shared));
+            } else if let KernelTermNode::FloatConvert { operand, .. } = root.node()
+                && let Some(source) = FloatOperandView::from_shared(operand)
+            {
+                collect_float_operand_read_points(std::iter::once(source), points, seen);
             } else if let Some((_, _, children)) = operand.fold() {
                 pending.extend(children.into_iter().rev());
             } else if let Some(leaf) = root.machine_conversion_leaf() {
@@ -7508,8 +7513,8 @@ fn a_store_equation_admitted_before_a_typed_read_joins_reads_at_equal_indexes() 
             true,
         );
     let after = crate::kernel::intern_memory(after);
-    crate::kernel::eval::record_load_access_width(after.memory(), &cell(stored), 4);
-    crate::kernel::eval::record_load_access_width(after.memory(), &cell(read), 4);
+    crate::kernel::eval::record_load_access_width(&cell(stored), 4);
+    crate::kernel::eval::record_load_access_width(&cell(read), 4);
     let goal = Proposition::condition_is(
         StoredConditionTerm::int32_equal(
             crate::kernel::canonical_form_of_load(after, cell(read), LoadKind::Int32),
@@ -8057,6 +8062,79 @@ fn retained_pure_call_read_candidates_keep_the_written_order() {
     assert!(!root.node().written_call_has_native_output());
     assert_eq!(KernelTermExport::machine_export_count(), before);
     assert_eq!(KernelMatch::scalar_output_count(), outputs);
+}
+
+#[test]
+fn retained_float_match_and_conversion_keep_the_written_read_points() {
+    use crate::kernel::{KernelFloatType, KernelMatch, KernelMatchArm, KernelType};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let memory = SymbolicMemory::new();
+    let first = ProgramPoint::starting_at(&memory).for_exact_read();
+    let second = ProgramPoint::starting_at(&memory).for_indexed_cell_read();
+    let third = ProgramPoint::starting_at(&memory).for_exact_read();
+    let cell = Address::symbolic(Variable(989_796));
+    let mut import = KernelTermImport::default();
+    let first_read = OldMachineTerm::read_named(first.clone(), cell.clone(), LoadKind::Float32);
+    let second_read = OldMachineTerm::read_named(second.clone(), cell.clone(), LoadKind::Int32);
+    let third_read = OldMachineTerm::read_named(third.clone(), cell, LoadKind::Float32);
+    let first_body = import.float(KernelFloatType::Float32, &first_read);
+    let from_float = KernelTerm::numeric_float_convert(
+        ProgramType::Int32,
+        ProgramType::Float32,
+        import.float(KernelFloatType::Float32, &third_read),
+    )
+    .unwrap();
+    let second_body = KernelTerm::machine_binary_shared(
+        MachineIntegerType::Int32,
+        crate::kernel::MachineBinaryOp::Add,
+        [
+            import.machine(MachineIntegerType::Int32, &second_read),
+            from_float,
+        ],
+    );
+    let scrutinee = import.algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = |body: KernelTerm| {
+        KernelMatch::new(
+            body.ty().clone(),
+            scrutinee.clone(),
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                body,
+            )],
+        )
+        .unwrap()
+        .into_term()
+    };
+    let left = matched(first_body);
+    let machine = matched(second_body);
+    assert_eq!(machine.ty(), &KernelType::Program(ProgramType::Int32));
+    let right = KernelTerm::numeric_float_convert(
+        ProgramType::Float32,
+        ProgramType::Int32,
+        machine.clone(),
+    )
+    .unwrap();
+    let predicate = FloatCondition::Comparison {
+        operator: ComparisonOperator::LessThan,
+        left: FloatOperandView::Shared(&left),
+        right: FloatOperandView::Shared(&right),
+    };
+    let before = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    let mut actual = Vec::new();
+    collect_float_read_points(predicate, &mut actual);
+    assert_eq!(actual, [first, second, third]);
+    assert!(actual[0].is_exact_read());
+    assert!(!actual[1].is_exact_read());
+    assert!(!left.has_cached_native_argument());
+    assert!(!machine.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::machine_export_count(), before);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
 }
 
 #[test]

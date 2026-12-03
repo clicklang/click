@@ -1362,7 +1362,7 @@ mod tests {
         };
         let _session = crate::kernel::VerificationSession::enter();
         let memory = SymbolicMemory::new();
-        let point = ProgramPoint::starting_at(&memory);
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
         let root = |id, ty| {
             let pointer = Pointer::new(Address::symbolic(Variable(id)), ty);
             KernelTerm::shared_pointer_read(

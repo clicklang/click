@@ -34,6 +34,7 @@ void probe(struct node *g, struct node *n) {
 ```
 
 ```click
+import click::separation;
 verifying "retained_child_read.c";
 
 resource word_at(p: struct node*) {
@@ -104,9 +105,14 @@ void probe(struct node* g, struct node* n) {
 
                     have n == old(n) by { close(); }
 
+                    have separate(at(before_call, w), memory(n->right)) by close();
+                    have contains(at(before_call, w), loop(0).statement(4).footprint) by close();
+                    apply(separation::contains_refl(memory(n->right)));
+                    apply(separation::separate_restrict(at(before_call, w), memory(n->right),
+                        loop(0).statement(4).footprint, memory(n->right)));
                     have n->right == at(before_call,n->right) by {
                         have n->right == at(before_call, n->right) by {
-                            close();
+                            preserve(memory(n->right), loop(0).statement(4));
                         }
                         close();
                     }

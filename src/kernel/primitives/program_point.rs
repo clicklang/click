@@ -1706,15 +1706,15 @@ impl Ord for PathLink {
 /// back to which the recorded steps show the cell unchanged, and holds that
 /// point.
 ///
-/// Exact reads and indexed reads include the point they name in the term key.
-/// Legacy reads still use the interned memory as their key.
+/// Every read includes the version point it names in its term key.
+
 /// Where a point's memory is held. A point whose memory is the state its
 /// node recorded holds none of its own (`design/point-named-reads.md`, "Plan":
 /// a read term holds a point and a cell, and no memory snapshot).
 #[derive(Clone)]
 enum PointMemory {
-    /// A memory the point carries: a view of its node's state, a state the
-    /// legacy walk found, or the memory of a point with no node.
+    /// A memory the point carries: a view of its node's state, or the
+    /// memory of a test point with no node.
     Snapshot(SharedMemory),
     /// The state the point's node recorded.
     OfPoint,
@@ -1729,9 +1729,9 @@ pub struct ProgramPoint {
 
 #[derive(Clone)]
 enum ReadSelection {
-    /// Named by its memory (`ReadKey::Memory`). Reads through it still use
-    /// its path's recorded cell versions.
-    Legacy,
+    /// A state's point, before a read selects its version: a read built
+    /// here is named at the version the path selects for its cell.
+    Unselected,
     Exact,
     /// Selected for one cell by its last possible write on the observation path.
     CellVersion,
@@ -1758,7 +1758,6 @@ impl std::fmt::Debug for ProgramPoint {
 /// Identity of a read, separate from the memory view retained for checking.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub(in crate::kernel) enum ReadKey {
-    Memory((u32, u32)),
     Point(ProgramPointId),
     /// A rewritten or unverified view has no evidence it still names the
     /// recorded bytes. Keep its explicit view in the key.
@@ -1769,7 +1768,9 @@ impl PartialEq for ProgramPoint {
     fn eq(&self, other: &Self) -> bool {
         match (self.read_version_id(), other.read_version_id()) {
             (None, None) => self.shared_memory() == other.shared_memory(),
-            _ => self.read_key() == other.read_key(),
+            (Some(_), Some(_)) => self.read_key() == other.read_key(),
+            // A point that names a read is never a state's unselected point.
+            _ => false,
         }
     }
 }
@@ -1796,7 +1797,9 @@ impl Ord for ProgramPoint {
     fn cmp(&self, other: &Self) -> std::cmp::Ordering {
         match (self.read_version_id(), other.read_version_id()) {
             (None, None) => self.shared_memory().cmp(other.shared_memory()),
-            _ => self.read_key().cmp(&other.read_key()),
+            (None, Some(_)) => std::cmp::Ordering::Less,
+            (Some(_), None) => std::cmp::Ordering::Greater,
+            (Some(_), Some(_)) => self.read_key().cmp(&other.read_key()),
         }
     }
 }
@@ -1808,7 +1811,7 @@ impl ProgramPoint {
         Self {
             memory: PointMemory::Snapshot(memory.clone()),
             path: PathLink::default(),
-            read: ReadSelection::Legacy,
+            read: ReadSelection::Unselected,
         }
     }
 
@@ -1820,7 +1823,7 @@ impl ProgramPoint {
             Some(node) => Self {
                 memory: PointMemory::Snapshot(memory.clone()),
                 path: PathLink(Some(node), IndexedView::Recorded),
-                read: ReadSelection::Legacy,
+                read: ReadSelection::Unselected,
             }
             .settled(),
             None => Self::starting_at(memory.memory()),
@@ -1873,7 +1876,7 @@ impl ProgramPoint {
         Self {
             memory: PointMemory::Snapshot(shared),
             path,
-            read: ReadSelection::Legacy,
+            read: ReadSelection::Unselected,
         }
         .settled()
     }
@@ -1884,7 +1887,7 @@ impl ProgramPoint {
         Self {
             memory: PointMemory::Snapshot(intern_memory_ref(memory)),
             path: path.clone(),
-            read: ReadSelection::Legacy,
+            read: ReadSelection::Unselected,
         }
         .settled()
     }
@@ -1904,7 +1907,7 @@ impl ProgramPoint {
         Self {
             memory: PointMemory::Snapshot(intern_memory_ref(memory)),
             path: path.clone(),
-            read: ReadSelection::Legacy,
+            read: ReadSelection::Unselected,
         }
         .settled()
     }
@@ -1980,18 +1983,20 @@ impl ProgramPoint {
 
     /// The point in a read's key, whether selected exactly or as a version.
     pub(crate) fn read_version_id(&self) -> Option<ProgramPointId> {
-        if !matches!(self.read, ReadSelection::Legacy) {
+        if !matches!(self.read, ReadSelection::Unselected) {
             self.id()
         } else {
             None
         }
     }
 
+    /// The key of the read this point names. Every read is named by a
+    /// version, selected when its term is built.
     pub(in crate::kernel) fn read_key(&self) -> ReadKey {
-        match self.read_version_id() {
-            Some(id) => self.read_key_at(id),
-            None => ReadKey::Memory(self.shared_memory().arena_id()),
-        }
+        self.read_key_at(
+            self.read_version_id()
+                .expect("a read is named by a version"),
+        )
     }
 
     /// A retained read can be raised back into a proof with its producer's
@@ -2010,20 +2015,16 @@ impl ProgramPoint {
         )
     }
 
-    /// Read applications use the execution version when known. Legacy views
-    /// retain their existing read identity across pure memory materialization.
+    /// The key a read application is congruent under: its version's.
     pub(in crate::kernel) fn congruence_read_key(&self) -> ReadKey {
-        match self.read_version_id() {
-            Some(id) => self.read_key_at(id),
-            None => ReadKey::Memory(self.shared_memory().read_identity()),
-        }
+        self.read_key()
     }
 
     pub(in crate::kernel) fn observation_key(&self) -> ReadKey {
-        match self.id() {
-            Some(id) => self.read_key_at(id),
-            None => ReadKey::Memory(self.shared_memory().arena_id()),
-        }
+        self.read_key_at(
+            self.id()
+                .expect("an observation is made at a point on a path"),
+        )
     }
 
     /// The read can be identified by the point alone, including through a
@@ -2053,7 +2054,7 @@ impl ProgramPoint {
         let at = Self {
             memory: PointMemory::OfPoint,
             path: node,
-            read: ReadSelection::Legacy,
+            read: ReadSelection::Unselected,
         };
         kind.scalar_read_type()
             .and_then(|value_type| at.read_version(pointer, value_type))
@@ -2077,7 +2078,7 @@ impl ProgramPoint {
         let at = Self {
             memory: PointMemory::OfPoint,
             path: site,
-            read: ReadSelection::Legacy,
+            read: ReadSelection::Unselected,
         };
         bytes
             .and_then(|bytes| at.unchanged_since(pointer, bytes))
@@ -2155,9 +2156,8 @@ impl ProgramPoint {
 
     /// An exact read keeps the selected point even if another point has equal
     /// memory or supplies the cell's ordinary version.
-    pub(in crate::kernel) fn for_exact_read(mut self) -> Self {
-        // A point with no path has no point to keep: an exact selection of it
-        // reads as a legacy one. Keep the legacy read site it recorded.
+    pub(crate) fn for_exact_read(mut self) -> Self {
+        // Only a test's detached point has no path, and so no point to keep.
         if self.id().is_none() {
             return self;
         }
@@ -2201,7 +2201,7 @@ impl ProgramPoint {
             return Self {
                 memory: PointMemory::Snapshot(anchor.memory.clone()),
                 path: PathLink(Some(point), anchor.view.clone()),
-                read: ReadSelection::Legacy,
+                read: ReadSelection::Unselected,
             }
             .settled();
         }

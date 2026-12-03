@@ -47,16 +47,6 @@ pub(super) fn clear() {
     STATE.with(|state| *state.borrow_mut() = State::default());
 }
 
-/// The observation of the memory-named read of `pointer` in `memory`,
-/// found by its read key alone: no point is made, so none is claimed.
-pub(super) fn existing(memory: &SharedMemory, pointer: &Address, kind: LoadKind) -> Option<Id> {
-    existing_by_key(
-        crate::kernel::program_point::ReadKey::Memory(memory.arena_id()),
-        pointer,
-        kind,
-    )
-}
-
 pub(super) fn existing_at(point: &ProgramPoint, pointer: &Address, kind: LoadKind) -> Option<Id> {
     existing_by_key(point.read_key(), pointer, kind)
 }
@@ -555,7 +545,7 @@ mod tests {
                 .bytes,
             8
         );
-        record_load_access_width(memory.memory(), &pointer, 4);
+        record_load_access_width(&pointer, 4);
         let typed = canonical_scalar_read(&crate::kernel::OldMachineTerm::read_named(
             ProgramPoint::at(&memory),
             pointer.clone(),
@@ -592,7 +582,14 @@ mod tests {
             for_operand(MachineOperandView::Old(&read)).unwrap().bytes,
             8
         );
-        assert!(existing(&memory, &pointer, LoadKind::Int32).is_none());
+        assert!(
+            existing_at(
+                &MachineOperandView::Old(&read).read_point().unwrap().0,
+                &pointer,
+                LoadKind::Int32
+            )
+            .is_none()
+        );
         let live = intern_memory(memory.memory().clone().store(
             pointer.offset_by_bytes(16),
             ProgramValue::Int32(1u32.into()),

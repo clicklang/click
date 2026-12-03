@@ -10,6 +10,7 @@ void caller(struct Node *p, struct Node *q, struct Root *root) {
 }
 ```
 ```click
+import click::separation;
 verifying "store_before_resource_call.c";
 spec enum Tag { Here, }
 resource link(p: struct Node*, root: struct Root*) {
@@ -40,7 +41,14 @@ void caller(struct Node* p, struct Node* q, struct Root* root) {
     have (q->tag & 1) == 1;
     mark call_entry;
     let {after: after} = step(helper, {before: before});
-    have q->tag == at(call_entry, q->tag) by close();
+    have separate(at(call_entry, before) * memory(p->tag), memory(q->tag)) by close();
+    have contains(at(call_entry, before) * memory(p->tag), statement(1).footprint) by close();
+    apply(separation::contains_refl(memory(q->tag)));
+    apply(separation::separate_restrict(at(call_entry, before) * memory(p->tag),
+        memory(q->tag), statement(1).footprint, memory(q->tag)));
+    have q->tag == at(call_entry, q->tag) by {
+        preserve(memory(q->tag), statement(1));
+    }
     have (q->tag & 1) == 1;
 }
 ```

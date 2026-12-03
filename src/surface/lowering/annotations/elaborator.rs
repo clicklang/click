@@ -1539,7 +1539,11 @@ impl Elaborator<'_> {
         proposition: &'s SyntaxProposition,
         context: &SpecElaborationContext,
     ) -> (SurfaceProposition<'s>, Option<String>) {
-        let scope = super::declared_scope::DeclaredScope::of_context(&self.declarations, context);
+        let scope = super::declared_scope::DeclaredScope::of_context(
+            &self.declarations,
+            context,
+            self.retained_states,
+        );
         let surface = self.elaborate_clause(proposition, &TypingEnvironment::in_scope(&scope));
         (surface, self.type_inference_failure.take())
     }
@@ -1583,6 +1587,8 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
         values: &values,
         contract_result_in_scope: result_in_scope,
         contract_exception_type: None,
+        retained_states,
+        point: None,
     };
     let mut captures = BTreeSet::<QuantifierCapture>::new();
     collect_click_proposition_referenced_bindings(proposition, &mut captures);

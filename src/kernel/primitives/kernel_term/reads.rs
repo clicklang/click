@@ -265,7 +265,7 @@ impl KernelTerm {
                 .export()
                 .ok()
                 .and_then(|pointer| point.point_for_read(&pointer, kind))
-                .unwrap_or_else(|| point.clone()),
+                .unwrap_or_else(|| point.clone().for_exact_read()),
             Some(_) => point.clone(),
         };
         Self::intern(

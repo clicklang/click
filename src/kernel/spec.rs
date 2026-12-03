@@ -4874,6 +4874,49 @@ fn lower_spec_sequence_membership_at_state_in(
     Ok(paths)
 }
 
+fn sequence_member_algebraic(value: &ExecutionValue) -> Option<KernelTerm> {
+    match value {
+        ExecutionValue::Native(ProgramValue::Parameter(term)) => {
+            Some(KernelTermImport::for_exact_field_inputs().algebraic(term))
+        }
+        ExecutionValue::Shared(_) => value.algebraic(),
+        _ => None,
+    }
+}
+
+/// A non-null wide pointer participates as a complete value, including its
+/// count. The other pointer comparisons retain their existing address rules.
+fn sequence_member_wide_pointer_equality(
+    element: &StoredProgramValue,
+    values: &SequenceValues,
+    index: usize,
+) -> Option<Proposition> {
+    let left = element.value().shared_pointer()?;
+    let right = if let Some(value) = values.retained_value_ref(index) {
+        value.shared_pointer()?
+    } else {
+        let ProgramValue::Pointer(pointer) = values.get(index)? else {
+            return None;
+        };
+        pointer.shared()
+    };
+    if left.node().address.is_null()
+        || right.node().address.is_null()
+        || !left
+            .node()
+            .program_type
+            .pointer_types_compatible(right.node().program_type)
+        || (left.element_count_operand().is_none() && right.element_count_operand().is_none())
+    {
+        return None;
+    }
+    let equality = KernelTerm::pointer_equal_raw([left.clone(), right.clone()]);
+    Some(Proposition::condition_is(
+        StoredConditionTerm::from_root(equality)?,
+        true,
+    ))
+}
+
 fn sequence_member_comparisons<'a>(
     element: &'a StoredProgramValue,
     sequence: &'a SequenceTerm,
@@ -4891,6 +4934,28 @@ fn sequence_member_comparisons<'a>(
             && left.format() == right.format()
         {
             return program_float_comparison(left, ComparisonOperator::Equal, right);
+        }
+        if matches!(element.program_type(), ProgramType::Parameter(_)) {
+            let left = sequence_member_algebraic(element.value())?;
+            let right = if let Some(value) = values.retained_value_ref(index) {
+                sequence_member_algebraic(value)?
+            } else {
+                let ProgramValue::Parameter(term) = values.get(index)? else {
+                    return None;
+                };
+                KernelTermImport::for_exact_field_inputs().algebraic(term)
+            };
+            if left.ty() != right.ty() {
+                return None;
+            }
+            let equality = KernelTerm::algebraic_equal_raw([left, right]);
+            return Some(Proposition::condition_is(
+                StoredConditionTerm::from_root(equality)?,
+                true,
+            ));
+        }
+        if let Some(equality) = sequence_member_wide_pointer_equality(element, values, index) {
+            return Some(equality);
         }
         program_value_comparison_proposition(
             element.old_form(),
@@ -6901,6 +6966,23 @@ fn aggregate_projection_pointer(
 #[cfg(test)]
 mod aggregate_value_tests;
 
+fn combine_resource_count(
+    operator: MachineBinaryOp,
+    operands: [MachineOperandView<'_>; 2],
+) -> KernelTerm {
+    let format = MachineIntegerType::Int32;
+    let children = operands.map(|operand| match operand {
+        MachineOperandView::Shared(root) => root.clone(),
+        MachineOperandView::Old(word) => {
+            let word = OldMachineTerm::operand32(format, word.clone());
+            KernelTerm::retained_native_machine_operand(format, &word)
+        }
+    });
+    let written = KernelTerm::machine_binary_shared(format, operator, children.clone());
+    crate::kernel::proof::equality_rewrite::rebuild_selected_machine_node(&written, &children)
+        .expect("signed count addition or subtraction")
+}
+
 /// Keep the optional Count-state selection off the recursive expression
 /// evaluator's stack. Ordinary expressions do not need an owned ExecutionState.
 fn evaluate_resource_count_paths(
@@ -7150,18 +7232,20 @@ fn evaluate_resource_count_paths(
                             obligations,
                         });
                     };
-                    let entry = symbolic.entry_count.old_form().clone();
-                    let count = match produce {
+                    let operands = [symbolic.entry_count.operand_view(), (&quantity).into()];
+                    let [entry, quantity] = operands;
+                    let operator = match produce {
                         true => {
-                            let overflow = StoredConditionTerm::signed_add_overflows(
-                                entry.clone(),
-                                quantity.clone(),
+                            let overflow = StoredConditionTerm::machine_overflows_views(
+                                MachineIntegerType::Int32,
+                                OverflowOperation::Add,
+                                operands,
                             );
-                            let no_overflow = Proposition::signed_arithmetic_domain(
+                            let no_overflow = Proposition::signed_arithmetic_domain_views(
                                 MachineIntegerType::Int32,
                                 MachineBinaryOp::Add,
-                                &entry,
-                                &quantity,
+                                entry,
+                                quantity,
                             );
                             let bounded = path_assumptions.assume_proposition(minimum);
                             if !bounded.proves_exact(&no_overflow)
@@ -7180,11 +7264,11 @@ fn evaluate_resource_count_paths(
                                         .with_context("count(reference) fits in int32"),
                                 );
                             }
-                            OldMachineTerm::add(entry, quantity)
+                            MachineBinaryOp::Add
                         }
                         false => {
                             let condition =
-                                StoredConditionTerm::signed_int32_at_least(&entry, &quantity);
+                                StoredConditionTerm::signed_int32_at_least_views(entry, quantity);
                             let within = Proposition::condition_is(condition.clone(), true);
                             let bounded = path_assumptions.assume_proposition(minimum);
                             if !bounded.proves_exact(&within)
@@ -7196,11 +7280,17 @@ fn evaluate_resource_count_paths(
                                         .with_context("count(reference) contains consumed members"),
                                 );
                             }
-                            OldMachineTerm::subtract(entry, quantity)
+                            MachineBinaryOp::Subtract
                         }
                     };
+                    let count = combine_resource_count(operator, operands);
+                    let value = ExecutionValue::Shared(count);
                     return Ok(SpecExpressionPath {
-                        value: ProgramValue::Int32(count).into(),
+                        value: if budget.machine_result_production_disabled {
+                            value.into_native().into()
+                        } else {
+                            value
+                        },
                         facts,
                         obligations,
                     });
@@ -11851,6 +11941,7 @@ mod arithmetic_domain_scaling_tests {
     include!("../scaling_tests/kernel/spec/rust_shifts.rs");
     include!("../scaling_tests/kernel/spec/call_arguments.rs");
     include!("../scaling_tests/kernel/spec/guarded_definedness.rs");
+    include!("../scaling_tests/kernel/spec/resource_count.rs");
 }
 
 #[cfg(test)]
