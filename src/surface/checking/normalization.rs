@@ -599,9 +599,9 @@ mod tests {
             MachineIntegerType as T,
         };
         let _session = crate::kernel::VerificationSession::enter();
-        let state = ExecutionState::new();
+        let state = crate::kernel::ExecutionState::new();
         let cell = Address::symbolic(Variable(985_680));
-        let read = KernelMemoryRead::at(state.program_point().for_exact_read(), &cell)
+        let read = KernelMemoryRead::at(state.program_point(), &cell)
             .scalar_operand(T::Int32, LoadKind::Int32);
         let one = KernelTerm::int32_literal(1);
         let unsigned_one = KernelTerm::written_machine_literal(T::UInt32, 1);
