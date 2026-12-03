@@ -127,6 +127,36 @@ fn normalize_integer_conversion_keeps_its_operand_at_every_depth() {
 }
 
 #[test]
+fn subtracting_sums_with_shared_offsets_visits_each_level_once() {
+    use crate::kernel::{KernelTermExport, KernelType, MachineBinaryOp, ProgramType};
+    for depth in [8, 32, 96] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let declared =
+            |id| KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(id));
+        let (left, right, offset) = (declared(985_695), declared(985_696), declared(985_697));
+        let raw = |op, a, b| KernelTerm::machine_binary_shared(format, op, [a, b]);
+        let expected = raw(MachineBinaryOp::Subtract, left.clone(), right.clone());
+        let (mut a, mut b) = (left, right);
+        for _ in 0..depth {
+            a = raw(MachineBinaryOp::Add, offset.clone(), a);
+            b = raw(MachineBinaryOp::Add, offset.clone(), b);
+        }
+        let field = StoredMachineTerm::from_root(raw(MachineBinaryOp::Subtract, a, b)).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            normalize_stored_bitvector(&field)
+        });
+        assert_eq!(result.root(), Some(&expected));
+        assert!(
+            work <= 20 * depth + 24,
+            "{depth} sum pairs took {work} units"
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
 fn normalize_machine_choice_only_visits_selected_distinct_arms() {
     use crate::kernel::{KernelTermExport, KernelType};
     let mut samples = Vec::new();
@@ -200,4 +230,32 @@ fn normalizing_nested_machine_folds_visits_shared_seeds_and_bodies_once() {
         samples.windows(2).all(|pair| pair[1] <= 2 * pair[0] + 4),
         "{samples:?}"
     );
+}
+
+#[test]
+fn reading_a_closed_machine_word_visits_each_shared_sum_once() {
+    use crate::kernel::{KernelTermExport, MachineBinaryOp, MachineIntegerType};
+    for depth in [8, 32, 96] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let mut sum = KernelTerm::int32_literal(1);
+        for _ in 0..depth {
+            sum = KernelTerm::machine_binary_shared(
+                MachineIntegerType::Int32,
+                MachineBinaryOp::Add,
+                [sum.clone(), sum],
+            );
+        }
+        let field = StoredMachineTerm::from_root(sum.clone()).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let (value, work) = crate::instrumentation::measure_deterministic_work(|| {
+            read_normalized_word_constant(&field)
+        });
+        assert_eq!(value, Some(1u32.checked_shl(depth).unwrap_or(0)));
+        assert!(
+            work <= 4 * depth as usize + 8,
+            "{depth} sums took {work} units"
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!sum.has_cached_native_argument());
+    }
 }
