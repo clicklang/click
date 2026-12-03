@@ -158,7 +158,7 @@ fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> 
 }
 
 fn normalize_stored_bitvector(term: &StoredMachineTerm) -> StoredMachineTerm {
-    if let Some(normalized) = term.root().and_then(machine::normalize) {
+    if let Some(normalized) = term.producer_root().as_ref().and_then(machine::normalize) {
         return StoredMachineTerm::from_root(normalized).expect("machine conversion");
     }
     term.map_native(normalize_bitvector)
@@ -183,7 +183,7 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
             if !normalizes_word {
                 return Term::ProgramValue(value.into());
             }
-            if let Some(root) = value.root().and_then(machine::normalize) {
+            if let Some(root) = value.producer_root().as_ref().and_then(machine::normalize) {
                 return Term::ProgramValue(ExecutionValue::Shared(root).into());
             }
             match value.old_form() {
@@ -549,6 +549,54 @@ mod tests {
 
     mod scaling_tests {
         include!("../../scaling_tests/surface/checking/normalization/tests.rs");
+    }
+
+    #[test]
+    fn normalization_borrows_written_reads_before_they_have_a_shared_result() {
+        use crate::kernel::{AddressBase, AddressOffset, ExecutionState, LoadKind};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let first = ExecutionState::new().begin_function_entry_memory();
+        let second = first.clone().begin_function_entry_memory();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
+            let points = [&first, &second]
+                .map(|state| state.program_point().point_for_read(&cell, kind).unwrap());
+            assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+            for point in points {
+                assert!(point.read_version_id().is_some());
+                let word = OldMachineTerm::read_named(point.clone(), Box::new(cell.clone()), kind);
+                let bits = StoredMachineTerm::new(format, word.clone());
+                let value: crate::kernel::StoredProgramValue = format.value_from_term(word).into();
+                assert!(bits.root().is_none());
+                assert!(value.root().is_none());
+                let normalized_bits = normalize_stored_bitvector(&bits);
+                let Term::ProgramValue(normalized_value) =
+                    normalize_term(&Term::ProgramValue(value.clone()))
+                else {
+                    panic!("the normalized read keeps its program carrier");
+                };
+                for root in [normalized_bits.root(), normalized_value.root()] {
+                    let root = root.expect("retained normalization result");
+                    let (read_point, address, read_kind) = root.borrowed_read_descriptor().unwrap();
+                    assert_eq!(read_point.read_version_id(), point.read_version_id());
+                    assert_eq!(address, &cell);
+                    assert_eq!(read_kind, kind);
+                    assert_eq!(
+                        root.ty(),
+                        &crate::kernel::KernelType::Program(format.program_type())
+                    );
+                    assert!(!root.has_cached_machine_leaf());
+                }
+                assert!(!bits.has_written_output());
+                assert!(!value.retained().has_written_machine_output());
+            }
+        }
     }
 
     #[test]

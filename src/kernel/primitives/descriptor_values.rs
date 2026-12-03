@@ -121,12 +121,12 @@ impl StoredMachineTerm {
 
     /// Recover an exact retained producer, including an input read whose
     /// native compatibility result has not been requested.
-    pub(in crate::kernel) fn producer_root(&self) -> Option<KernelTerm> {
+    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
         self.0.producer_root()
     }
 
     #[cfg(test)]
-    pub(in crate::kernel) fn has_written_output(&self) -> bool {
+    pub(crate) fn has_written_output(&self) -> bool {
         self.0.has_written_machine_output()
     }
     pub(in crate::kernel) fn storage_key(
