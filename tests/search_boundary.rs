@@ -1194,7 +1194,7 @@ fn implicit_obligations_cannot_restore_private_solver_strategies() {
         "try_solve_closure_with_surfaces",
         "try_direct_caller_requirement_closure",
         "Witness",
-        "try_restricted_solve_closure",
+        "try_deduce",
     ] {
         let source = format!(
             "fn prove_obligations_by_solve_or_name_the_first_missed() {{ hidden!({method}); }}"

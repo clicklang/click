@@ -740,10 +740,10 @@ fn parses_expanded_typed_loads_and_old_loadability() {
     else {
         panic!("expected a proof script");
     };
-    let ProofTactic::SolveUsing(solve_using) = &tactics[0] else {
+    let ProofTactic::Deduce(deduce) = &tactics[0] else {
         panic!("expected a deduce tactic");
     };
-    let premises = &solve_using.premises;
+    let premises = &deduce.premises;
     assert!(matches!(
         &premises[0],
         SyntaxProposition::Loadable { segment }
@@ -1266,7 +1266,7 @@ fn rejects_removed_fold_tactic_syntax() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_07")]
-fn parses_and_prints_solve_using_premise_lists() {
+fn parses_and_prints_deduce_premise_lists() {
     let source = r#"
         theorem arithmetic_forms(n: int32) {
             requires 1 < n;
@@ -1290,11 +1290,11 @@ fn parses_and_prints_solve_using_premise_lists() {
     };
     assert!(matches!(
         have_tactics.as_slice(),
-        [ProofTactic::SolveUsing(solve)] if solve.premises.is_empty()
+        [ProofTactic::Deduce(deduce)] if deduce.premises.is_empty()
     ));
     assert!(matches!(
         &tactics[1],
-        ProofTactic::SolveUsing(solve) if solve.premises.len() == 1
+        ProofTactic::Deduce(deduce) if deduce.premises.len() == 1
     ));
 
     let printed = super::printing::format_partial_tactic_sequence(tactics);
@@ -2691,7 +2691,7 @@ fn parses_memory_separate_requirement() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_20")]
-fn restricted_solve_premises_retain_declared_resource_argument_types() {
+fn deduce_premises_retain_declared_resource_argument_types() {
     let source = r#"
         resource wrapper(owner: int32*) {}
 
@@ -2705,7 +2705,7 @@ fn restricted_solve_premises_retain_declared_resource_argument_types() {
             }
         }
     "#;
-    let file = parse(source).expect("restricted solve resource premise should parse");
+    let file = parse(source).expect("deduce resource premise should parse");
     let SourceProof::Script(tactics) = file.function_blocks()[0].grouped_proof().unwrap() else {
         panic!("expected grouped proof script");
     };
@@ -2716,8 +2716,8 @@ fn restricted_solve_premises_retain_declared_resource_argument_types() {
     else {
         panic!("expected have proof");
     };
-    let ProofTactic::SolveUsing(ProofSolveUsing { premises }) = &have_tactics[0] else {
-        panic!("expected restricted solve");
+    let ProofTactic::Deduce(ProofDeduce { premises }) = &have_tactics[0] else {
+        panic!("expected deduce");
     };
     assert!(matches!(
         &premises[0],
@@ -5629,7 +5629,7 @@ test_batches! {
         parses_and_prints_structural_induction_arms,
         parses_and_prints_pure_function_unfold,
         rejects_removed_fold_tactic_syntax,
-        parses_and_prints_solve_using_premise_lists,
+        parses_and_prints_deduce_premise_lists,
     ],
     surface_syntax_batch_11: [
         float_reflexive_smart_expansion_replays_as_known,
@@ -5683,7 +5683,7 @@ test_batches! {
     surface_syntax_batch_20: [
         parses_resource_relation_propositions,
         parses_memory_separate_requirement,
-        restricted_solve_premises_retain_declared_resource_argument_types,
+        deduce_premises_retain_declared_resource_argument_types,
     ],
     surface_syntax_batch_21: [
         rejects_reversed_constant_loadable_segment,

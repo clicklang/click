@@ -2133,8 +2133,7 @@ fn close_claim_directly_from_outcome<'a>(
     }
     let mut search = super::attempt::search_scope("claim outcome closure");
     if let ClaimClosureSearch::Restricted(premises) = closure_search {
-        let selected =
-            crate::kernel::search::ProofSearch::try_restricted_solve_closure(&(proof), premises);
+        let selected = crate::kernel::search::ProofSearch::try_deduce(&(proof), premises);
         check_verification_deadline()?;
         if let Some(completed) = selected
             && completed.is_complete()
@@ -2868,7 +2867,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
     path_deferred_capture_tactics: &mut Vec<ProofTactic>,
 ) -> Result<(), ClickError> {
     let restricted_premises = match post_tactic {
-        PostExecutionTactic::SolveUsing(solve) => Some(solve.premises.as_slice()),
+        PostExecutionTactic::Deduce(deduce) => Some(deduce.premises.as_slice()),
         _ => None,
     };
     let closer_name = if restricted_premises.is_some() {
@@ -3052,10 +3051,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
             // only what follows them.
             let before_solve = proof.checkpoint();
             let selected = if let Some(premises) = restricted_premises {
-                let selected = crate::kernel::search::ProofSearch::try_restricted_solve_closure(
-                    &(proof),
-                    premises,
-                );
+                let selected = crate::kernel::search::ProofSearch::try_deduce(&(proof), premises);
                 check_verification_deadline()?;
                 selected
             } else if let Some(completed) =
@@ -3367,7 +3363,7 @@ fn close_post_execution_claims_with_solve<'a, 'e>(
                 let mut search = attempt::search_scope("checked outcome closure");
                 let (selected_scope, checks) = crate::surface::proof_diagnostics::capture_check_observations(|| -> Result<_, ClickError> {
                     Ok(if let Some(premises) = restricted_premises {
-                    let selected = (scope).driver().try_restricted_solve_closure(premises);
+                    let selected = (scope).driver().try_deduce(premises);
                     check_verification_deadline()?;
                     selected
                 } else if let Some(scope) = (scope).driver().try_direct_logical_closure()? {
@@ -4566,7 +4562,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::Match { .. }
                                 | PostExecutionTactic::Solve
                                 | PostExecutionTactic::ImplicitSolve
-                                | PostExecutionTactic::SolveUsing(_)
+                                | PostExecutionTactic::Deduce(_)
                                 | PostExecutionTactic::Leaf(
                                     ProofTactic::FoldResource(_)
                                         | ProofTactic::Iterated(_)
@@ -4801,7 +4797,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             closing_input = None;
                         }
                         let proposition_closer = match post_tactic {
-                            PostExecutionTactic::SolveUsing(_) => Some("deduce"),
+                            PostExecutionTactic::Deduce(_) => Some("deduce"),
                             PostExecutionTactic::Leaf(
                                 tactic @ (ProofTactic::ArithmeticUsing(_)
                                 | ProofTactic::Preserve(_)),
@@ -5861,7 +5857,7 @@ pub(super) fn finish_ordered_proof<'a>(
                             ),
                             PostExecutionTactic::Solve
                             | PostExecutionTactic::ImplicitSolve
-                            | PostExecutionTactic::SolveUsing(_) => {
+                            | PostExecutionTactic::Deduce(_) => {
                                 solve_outcome!();
                                 continue;
                             }

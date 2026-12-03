@@ -1,7 +1,7 @@
 # A `deduce` premise inside a `have` body names an arm binding
 
 The uniform-scoping slices resolve a proof `match` arm's bindings the way a
-`have` goal resolves them: in theorem arguments and `apply ... using` premises,
+`have` goal resolves them: in theorem arguments,
 in `instantiate`, in `have`
 ([`theorem_argument_arm_binding.md`](theorem_argument_arm_binding.md)), in a
 `loop` written inside the arm
@@ -29,7 +29,7 @@ A premise must still be an exactly available fact. Naming the binding does
 not make a premise true: `color_bit(color) == color_bit(color)` is refused as
 not available.
 
-```c filename=solve_using_binding.c
+```c filename=deduce_binding.c
 struct node { unsigned long word; struct node *left; };
 
 unsigned long peek(struct node *p) {
@@ -47,7 +47,7 @@ unsigned long spin(struct node *p, int n) {
 ```
 
 ```click
-verifying "solve_using_binding.c";
+verifying "deduce_binding.c";
 
 spec enum Color { Red, Black }
 

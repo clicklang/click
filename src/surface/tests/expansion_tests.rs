@@ -10539,7 +10539,7 @@ fn pure_structural_solve_builds_recursive_conjunction_on_proof() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_34")]
-fn post_execution_restricted_solve_retains_selected_premises_and_expansion() {
+fn post_execution_deduce_retains_selected_premises_and_expansion() {
     let c_source = "int32 identity(int32 x) { return x; }";
     let click_source = r#"
         verifying "identity.c";
@@ -10581,7 +10581,7 @@ fn post_execution_restricted_solve_retains_selected_premises_and_expansion() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_34")]
-fn post_execution_restricted_solve_checks_each_return_path() {
+fn post_execution_deduce_checks_each_return_path() {
     let sources = [(
         "choose.c",
         "int32 choose(int32 flag, int32 x, int32 y) { if (flag) { return x; } else { return y; } }",
@@ -10613,7 +10613,7 @@ fn post_execution_restricted_solve_checks_each_return_path() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_35")]
-fn post_execution_restricted_solve_continues_an_introduced_claim() {
+fn post_execution_deduce_continues_an_introduced_claim() {
     let sources = [("forall_scope.c", "int32 forall_scope(void) { return 0; }")];
     let click_source = r#"
         verifying "forall_scope.c";
@@ -10629,7 +10629,7 @@ fn post_execution_restricted_solve_continues_an_introduced_claim() {
         }
     "#;
     verify_c_sources(click_source, &sources)
-        .expect("restricted solve must continue the claim's introduced binder");
+        .expect("deduce must continue the claim's introduced binder");
     let position =
         expansion::position_at_offset(click_source, click_source.find("deduce").unwrap());
     let expanded =
@@ -10647,7 +10647,7 @@ fn post_execution_restricted_solve_continues_an_introduced_claim() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_35")]
-fn post_execution_restricted_solve_checks_grouped_ownership_and_value_claims() {
+fn post_execution_deduce_checks_grouped_ownership_and_value_claims() {
     let sources = [("put.c", "void put(int32* p, int32 x) { *p = x; }")];
     let click_source = r#"
         verifying "put.c";
@@ -10682,7 +10682,7 @@ fn post_execution_restricted_solve_checks_grouped_ownership_and_value_claims() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_35")]
-fn restricted_solve_expands_to_graph_known() {
+fn deduce_expands_to_graph_known() {
     let click_source = r#"
             theorem equality_transitive(x: int32, y: int32, z: int32) {
                 requires x == y;
@@ -10699,7 +10699,7 @@ fn restricted_solve_expands_to_graph_known() {
     verified.expect("restricted equality solve should build its typed path through Proof");
     let offset = click_source
         .find("deduce")
-        .expect("proof should contain restricted solve");
+        .expect("proof should contain deduce");
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -10712,8 +10712,8 @@ fn restricted_solve_expands_to_graph_known() {
             .unwrap_or(0)
         + 1;
 
-    let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
-        .expect("restricted solve should expand");
+    let expanded =
+        expand_c_tactic_source_at(click_source, &[], line, column).expect("deduce should expand");
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize("), "{expanded}");
     assert!(!expanded.contains("deduce"), "{expanded}");
@@ -10829,7 +10829,7 @@ fn pure_rewrite_retains_a_structural_surface_successor_for_solve() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_36")]
-fn restricted_solve_after_unfold_expands_explicit_conjunction_extraction() {
+fn deduce_after_unfold_expands_explicit_conjunction_extraction() {
     let click_source = r#"
             predicate equality_chain(x: int32, y: int32, z: int32) {
                 x == y and y == z
@@ -10881,7 +10881,7 @@ fn restricted_solve_after_unfold_expands_explicit_conjunction_extraction() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_36")]
-fn restricted_solve_expands_strict_order_to_nonstrict_arithmetic() {
+fn deduce_expands_strict_order_to_nonstrict_arithmetic() {
     let click_source = r#"
             theorem strict_order_implies_nonstrict(x: int32, y: int32) {
                 requires x < y;
@@ -10964,7 +10964,7 @@ fn post_execution_solve_applies_strict_order_rule() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_37")]
-fn restricted_solve_expands_negated_strict_order_to_greater_equal() {
+fn deduce_expands_negated_strict_order_to_greater_equal() {
     let click_source = r#"
         theorem not_negative_is_nonnegative(x: int32) {
             requires not (x < 0);
@@ -11177,7 +11177,7 @@ fn post_execution_solve_expands_order_equality_closure() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_38")]
-fn restricted_solve_expands_nonstrict_unequal_order() {
+fn deduce_expands_nonstrict_unequal_order() {
     let click_source = r#"
         theorem nonstrict_unequal_is_strict(left: int32, right: int32) {
             requires left <= right;
@@ -11547,7 +11547,7 @@ fn post_execution_solve_composes_negated_successor_bound() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_40")]
-fn restricted_solve_composes_negated_successor_bound() {
+fn deduce_composes_negated_successor_bound() {
     let click_source = r#"
         theorem not_below_two_is_at_least_one(value: int32) {
             requires not (value < 2);
@@ -11686,7 +11686,7 @@ fn pure_solve_retains_one_selected_equality_rewrite_before_known() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.1s in the parallel gate"]
-fn restricted_solve_expands_increment_upper_bound_to_ordinary_arithmetic() {
+fn deduce_expands_increment_upper_bound_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem increment_stays_bounded(value: int32, upper: int32) {
             requires value < upper;
@@ -11723,7 +11723,7 @@ fn restricted_solve_expands_increment_upper_bound_to_ordinary_arithmetic() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_41")]
 fn restricted_field_increment_definedness_expands_with_discrete_order() {
     let (source, sources) =
-        mdtest_sources("mdtests/restricted_solve_of_field_sum_definedness_raises_its_conjuncts.md");
+        mdtest_sources("mdtests/deduce_of_field_sum_definedness_raises_its_conjuncts.md");
     let sources = crate::cli::source_refs(&sources);
     let claim = "bump.contract";
     let expanded = expand_c_claim_source_by_label(&source, &sources, claim)
@@ -11738,7 +11738,7 @@ fn restricted_field_increment_definedness_expands_with_discrete_order() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_41")]
-fn restricted_solve_expands_positive_to_nonnegative_arithmetic_steps() {
+fn deduce_expands_positive_to_nonnegative_arithmetic_steps() {
     let click_source = r#"
         theorem positive_is_nonnegative(value: int32) {
             requires 0 < value;
@@ -11780,7 +11780,7 @@ fn restricted_solve_expands_positive_to_nonnegative_arithmetic_steps() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
-fn restricted_solve_expands_positive_predecessor_to_ordinary_arithmetic() {
+fn deduce_expands_positive_predecessor_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem positive_predecessor_is_nonnegative(value: int32) {
             requires 0 < value;
@@ -11818,7 +11818,7 @@ fn restricted_solve_expands_positive_predecessor_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.2s in the parallel gate"]
-fn restricted_solve_expands_positive_predecessor_decrease_to_ordinary_arithmetic() {
+fn deduce_expands_positive_predecessor_decrease_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem positive_predecessor_decreases(value: int32) {
             requires 0 < value;
@@ -11855,7 +11855,7 @@ fn restricted_solve_expands_positive_predecessor_decrease_to_ordinary_arithmetic
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_42")]
-fn restricted_solve_expands_predecessor_upper_bound_to_ordinary_arithmetic() {
+fn deduce_expands_predecessor_upper_bound_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem predecessor_keeps_upper_bound(value: int32, bound: int32) {
             requires 0 <= value;
@@ -11885,7 +11885,7 @@ fn restricted_solve_expands_predecessor_upper_bound_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
-fn restricted_solve_retains_nested_one_le_predecessor_nonnegative_proof() {
+fn deduce_retains_nested_one_le_predecessor_nonnegative_proof() {
     let click_source = r#"
         theorem one_le_predecessor_is_nonnegative(value: int32) {
             requires 1 <= value;
@@ -11910,7 +11910,7 @@ fn restricted_solve_retains_nested_one_le_predecessor_nonnegative_proof() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn restricted_solve_retains_nested_one_le_predecessor_decrease_proof() {
+fn deduce_retains_nested_one_le_predecessor_decrease_proof() {
     let click_source = r#"
         theorem one_le_predecessor_decreases(value: int32) {
             requires 1 <= value;
@@ -11936,7 +11936,7 @@ fn restricted_solve_retains_nested_one_le_predecessor_decrease_proof() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
-fn restricted_solve_retains_equal_one_predecessor_path() {
+fn deduce_retains_equal_one_predecessor_path() {
     let click_source = r#"
         theorem equal_one_predecessor_is_nonnegative(value: int32) {
             requires 1 == value;
@@ -11963,7 +11963,7 @@ fn restricted_solve_retains_equal_one_predecessor_path() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_43")]
-fn restricted_solve_retains_equal_one_predecessor_zero_path() {
+fn deduce_retains_equal_one_predecessor_zero_path() {
     let click_source = r#"
         theorem equal_one_predecessor_is_zero(value: int32) {
             requires 1 == value;
@@ -11992,7 +11992,7 @@ fn restricted_solve_retains_equal_one_predecessor_zero_path() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn restricted_solve_expands_strict_increment_to_ordinary_arithmetic() {
+fn deduce_expands_strict_increment_to_ordinary_arithmetic() {
     let click_source = r#"
             theorem increment_is_greater(value: int32, upper: int32) {
                 requires value < upper;
@@ -12048,7 +12048,7 @@ fn solve_expands_increment_definedness_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 3.1s per case in a parallel fast-gate batch"]
-fn restricted_solve_expands_increment_lower_bound_to_ordinary_arithmetic() {
+fn deduce_expands_increment_lower_bound_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem increment_preserves_lower_bound(
             value: int32,
@@ -12091,7 +12091,7 @@ fn restricted_solve_expands_increment_lower_bound_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 4.9s per case in a parallel fast-gate batch"]
-fn restricted_solve_expands_increment_order_to_ordinary_arithmetic() {
+fn deduce_expands_increment_order_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem increment_preserves_order(
             value: int32,
@@ -12134,7 +12134,7 @@ fn restricted_solve_expands_increment_order_to_ordinary_arithmetic() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
-fn restricted_solve_expands_named_successor_order() {
+fn deduce_expands_named_successor_order() {
     let c_source = r#"
         int32 named_successor(int32 value) {
             int32 successor;
@@ -12183,7 +12183,7 @@ fn restricted_solve_expands_named_successor_order() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.0s in the parallel gate"]
-fn restricted_solve_certifies_unchanged_prefix_after_indexed_store() {
+fn deduce_certifies_unchanged_prefix_after_indexed_store() {
     let c_source = r#"
         struct vector {
             int32 len;
@@ -12267,7 +12267,7 @@ fn restricted_solve_certifies_unchanged_prefix_after_indexed_store() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_44")]
-fn restricted_solve_expands_adjacent_order_to_ordinary_arithmetic() {
+fn deduce_expands_adjacent_order_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem two_at_most_implies_one_below(value: int32) {
             requires 2 <= value;
@@ -12931,7 +12931,7 @@ fn outcome_solve_closes_its_recorded_order_path_by_arithmetic() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_46")]
-fn restricted_solve_expands_constant_order_weakening_to_ordinary_arithmetic() {
+fn deduce_expands_constant_order_weakening_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem three_at_least_implies_nonnegative(value: int32) {
             requires 3 <= value;
@@ -12972,7 +12972,7 @@ fn restricted_solve_expands_constant_order_weakening_to_ordinary_arithmetic() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_46")]
-fn restricted_solve_expands_constant_strict_upper_bound_to_ordinary_arithmetic() {
+fn deduce_expands_constant_strict_upper_bound_to_ordinary_arithmetic() {
     let click_source = r#"
         theorem three_at_most_implies_below_five(value: int32) {
             requires value <= 3;
@@ -13002,7 +13002,7 @@ fn restricted_solve_expands_constant_strict_upper_bound_to_ordinary_arithmetic()
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn restricted_solve_retains_increment_under_a_larger_constant() {
+fn deduce_retains_increment_under_a_larger_constant() {
     let click_source = r#"
         theorem increment_three_at_most_is_five_at_most(value: int32) {
             requires value <= 3;
@@ -13025,7 +13025,7 @@ fn restricted_solve_retains_increment_under_a_larger_constant() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn restricted_solve_retains_symbolic_add_definedness_theorem() {
+fn deduce_retains_symbolic_add_definedness_theorem() {
     let click_source = r#"
         theorem symbolic_add_is_defined(value: int32, amount: int32) {
             requires amount >= 0;
@@ -13058,7 +13058,7 @@ fn restricted_solve_retains_symbolic_add_definedness_theorem() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_47")]
-fn restricted_solve_retains_symbolic_subtract_definedness_by_integer_bounds() {
+fn deduce_retains_symbolic_subtract_definedness_by_integer_bounds() {
     let click_source = r#"
         theorem symbolic_subtract_is_defined(value: int32, amount: int32) {
             requires amount >= 0;
@@ -13087,7 +13087,7 @@ fn restricted_solve_retains_symbolic_subtract_definedness_by_integer_bounds() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.8s in the parallel gate"]
-fn restricted_solve_retains_one_plus_operand_specific_certificates() {
+fn deduce_retains_one_plus_operand_specific_certificates() {
     let cases = [
         (
             r#"
@@ -13132,7 +13132,7 @@ fn restricted_solve_retains_one_plus_operand_specific_certificates() {
 
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by expansion_batch_47")]
-fn restricted_solve_composes_equalities_with_adjacent_order() {
+fn deduce_composes_equalities_with_adjacent_order() {
     let click_source = r#"
         theorem aliased_positive_bound(
             position: int32,
@@ -13179,7 +13179,7 @@ fn restricted_solve_composes_equalities_with_adjacent_order() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn restricted_solve_inside_have_expands_to_graph_known() {
+fn deduce_inside_have_expands_to_graph_known() {
     let c_source = r#"
             int32 identity(int32 x, int32 y, int32 z) {
                 return x;
@@ -13205,7 +13205,7 @@ fn restricted_solve_inside_have_expands_to_graph_known() {
         "#;
     let offset = click_source
         .find("have x == z")
-        .expect("proof should contain restricted solve have");
+        .expect("proof should contain deduce have");
     let line = click_source[..offset]
         .bytes()
         .filter(|byte| *byte == b'\n')
@@ -13222,7 +13222,7 @@ fn restricted_solve_inside_have_expands_to_graph_known() {
         .expect("restricted have should verify");
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
-            .expect("restricted solve have should expand");
+            .expect("deduce have should expand");
     let expanded_have = &expanded[expanded.find("have x == z").unwrap()
         ..expanded.find("step_until(function.exit);").unwrap()];
     assert!(expanded_have.contains("close();"), "{expanded_have}");
@@ -13241,7 +13241,7 @@ fn restricted_solve_inside_have_expands_to_graph_known() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.0s in the parallel gate"]
-fn restricted_solve_expands_computed_subrange_to_ordinary_steps() {
+fn deduce_expands_computed_subrange_to_ordinary_steps() {
     let c_source = r#"
         int32 read_at(int32 data[], int32 index, int32 length) {
             return data[index];
@@ -13289,7 +13289,7 @@ fn restricted_solve_expands_computed_subrange_to_ordinary_steps() {
     assert_eq!(flat_units, 1, "the grouped proof should retain one Proof");
 
     let expanded = expand_c_tactic_source_at(click_source, &sources, line, column)
-        .expect("restricted solve viewability proof should expand");
+        .expect("deduce viewability proof should expand");
     let expanded_have_start = expanded.find("have viewable(").unwrap();
     let expanded_have_end = expanded[expanded_have_start..]
         .find("step_until(function.exit);")
@@ -13321,7 +13321,7 @@ fn restricted_solve_expands_computed_subrange_to_ordinary_steps() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.3s in the parallel gate"]
-fn restricted_solve_rewrites_pointer_aliases_inside_memory_loads() {
+fn deduce_rewrites_pointer_aliases_inside_memory_loads() {
     let c_source = r#"
         int32 alias_value(
             int32 original[],
@@ -13422,7 +13422,7 @@ fn restricted_solve_rewrites_pointer_aliases_inside_memory_loads() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
-fn post_execution_restricted_solve_expands_without_derive() {
+fn post_execution_deduce_expands_without_derive() {
     let c_source = r#"
         int32 identity(int32 x, int32 y, int32 z) {
             return x;
@@ -13462,7 +13462,7 @@ fn post_execution_restricted_solve_expands_without_derive() {
             .unwrap_or(0)
         + 1;
     let sources = [("identity.c", c_source)];
-    verify_c_sources(click_source, &sources).expect("restricted solve should verify");
+    verify_c_sources(click_source, &sources).expect("deduce should verify");
     let expanded = expand_c_tactic_source_at(click_source, &sources, line, column).unwrap();
     let selected = &expanded[offset..expanded.rfind("close();").unwrap()];
     assert!(selected.contains("close();"), "{selected}");
@@ -18899,7 +18899,7 @@ fn source_expander_extracts_unfolded_conjuncts_inside_have() {
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("identity.c", c_source)], line, column)
-            .expect("restricted solve should extract its unfolded conjunct premises");
+            .expect("deduce should extract its unfolded conjunct premises");
     assert!(expanded.contains("have x == y by"), "{expanded}");
     assert!(expanded.contains("have y == z by"), "{expanded}");
     assert!(!expanded.contains("deduce"), "{expanded}");
@@ -22001,7 +22001,7 @@ fn int32_equality_expands_and_rechecks() {
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
-fn restricted_solve_does_not_borrow_the_ambient_equality_graph() {
+fn deduce_does_not_borrow_the_ambient_equality_graph() {
     let source = r#"
         theorem restricted(a: int32, b: int32, c: int32) {
             requires a == b;
@@ -27351,50 +27351,50 @@ test_batches! {
     ],
     expansion_batch_34: [
         smart_tactic_selection_by_line_is_unique_or_lists_candidates,
-        post_execution_restricted_solve_retains_selected_premises_and_expansion,
-        post_execution_restricted_solve_checks_each_return_path,
+        post_execution_deduce_retains_selected_premises_and_expansion,
+        post_execution_deduce_checks_each_return_path,
     ],
     expansion_batch_35: [
-        post_execution_restricted_solve_continues_an_introduced_claim,
-        post_execution_restricted_solve_checks_grouped_ownership_and_value_claims,
-        restricted_solve_expands_to_graph_known,
+        post_execution_deduce_continues_an_introduced_claim,
+        post_execution_deduce_checks_grouped_ownership_and_value_claims,
+        deduce_expands_to_graph_known,
         uint64_bit_test_inequality_expands_to_rewrite_and_known,
     ],
     expansion_batch_36: [
         uint64_bit_test_inequality_rejects_missing_false_and_malformed_evidence,
         pure_rewrite_retains_a_structural_surface_successor_for_solve,
-        restricted_solve_after_unfold_expands_explicit_conjunction_extraction,
-        restricted_solve_expands_strict_order_to_nonstrict_arithmetic,
+        deduce_after_unfold_expands_explicit_conjunction_extraction,
+        deduce_expands_strict_order_to_nonstrict_arithmetic,
     ],
     expansion_batch_37: [
-        restricted_solve_expands_negated_strict_order_to_greater_equal,
+        deduce_expands_negated_strict_order_to_greater_equal,
         post_execution_solve_expands_increment_definedness,
     ],
     expansion_batch_38: [
         post_execution_solve_expands_order_equality_closure,
-        restricted_solve_expands_nonstrict_unequal_order,
+        deduce_expands_nonstrict_unequal_order,
     ],
     expansion_batch_39: [
         post_execution_solve_expands_greater_equal_transitivity,
     ],
     expansion_batch_40: [
         post_execution_solve_composes_negated_successor_bound,
-        restricted_solve_composes_negated_successor_bound,
+        deduce_composes_negated_successor_bound,
     ],
     expansion_batch_41: [
         pure_solve_retains_one_selected_equality_rewrite_before_known,
         restricted_field_increment_definedness_expands_with_discrete_order,
-        restricted_solve_expands_positive_to_nonnegative_arithmetic_steps,
+        deduce_expands_positive_to_nonnegative_arithmetic_steps,
     ],
     expansion_batch_42: [
-        restricted_solve_expands_predecessor_upper_bound_to_ordinary_arithmetic,
+        deduce_expands_predecessor_upper_bound_to_ordinary_arithmetic,
     ],
     expansion_batch_43: [
-        restricted_solve_retains_equal_one_predecessor_zero_path,
+        deduce_retains_equal_one_predecessor_zero_path,
         solve_expands_increment_definedness_to_ordinary_arithmetic,
     ],
     expansion_batch_44: [
-        restricted_solve_expands_adjacent_order_to_ordinary_arithmetic,
+        deduce_expands_adjacent_order_to_ordinary_arithmetic,
     ],
     expansion_batch_45: [
         smart_solve_transcribes_a_three_edge_bitvector_equality_path,
@@ -27402,12 +27402,12 @@ test_batches! {
         outcome_solve_consumes_its_recorded_bitvector_equality_path,
     ],
     expansion_batch_46: [
-        restricted_solve_expands_constant_order_weakening_to_ordinary_arithmetic,
-        restricted_solve_expands_constant_strict_upper_bound_to_ordinary_arithmetic,
+        deduce_expands_constant_order_weakening_to_ordinary_arithmetic,
+        deduce_expands_constant_strict_upper_bound_to_ordinary_arithmetic,
     ],
     expansion_batch_47: [
-        restricted_solve_retains_symbolic_subtract_definedness_by_integer_bounds,
-        restricted_solve_composes_equalities_with_adjacent_order,
+        deduce_retains_symbolic_subtract_definedness_by_integer_bounds,
+        deduce_composes_equalities_with_adjacent_order,
     ],
     expansion_batch_49: [
         source_expander_lowers_smart_apply_inside_have,
@@ -27714,7 +27714,7 @@ fn pure_apply_obligations_expand_to_explicit_have_and_bare_application() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn solve_discovered_theorem_expands_to_a_bare_application() {
-    let (source, _) = mdtest_sources("mdtests/solve_using_discovers_one_theorem.md");
+    let (source, _) = mdtest_sources("mdtests/deduce_discovers_one_theorem.md");
     let claim = "use_bound.ensures_0";
     let expanded = expand_c_claim_source_by_label(&source, &[], claim).unwrap();
     assert!(

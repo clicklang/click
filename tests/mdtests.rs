@@ -365,7 +365,7 @@ const NIGHTLY: &[&str] = &[
     "fork_join_worker_direct_contract.md",                                     // 4.9s
     "global_array_resource_element_types.md",                                  // 0.5s
     "guarded_quantified_postcondition_after_loop_expands.md",                  // 0.6s
-    "have_body_solve_using_names_an_arm_binding.md",                           // 0.6s
+    "have_body_deduce_names_an_arm_binding.md",                                // 0.6s
     "heap_free_matching_allocation_authority.md",                              // 0.7s
     "holder_drop_exchanges_two_separately_held_references.md",                 // 1.2s
     "initialized_aggregate_static_arrays.md",                                  // 0.8s
@@ -1201,7 +1201,7 @@ const NIGHTLY: &[&str] = &[
     "open_named_resource_requires_restoration.md",           // 0.7s
     "open_scope_model_match_rejects_bad_arm.md",             // 0.7s
     "operand_bounds_define_a_bounded_difference_and_product.md", // 1.1s
-    "operation_and_excluded_bounds_in_solve_using.md",       // 0.7s
+    "operation_and_excluded_bounds_in_deduce.md",            // 0.7s
     "order_bounds_place_a_store_off_a_constant_element.md",  // 1.2s
     "order_chains_of_three_facts_close.md",                  // 1.6s
     "ordered_index_sibling_store_rejects_stale_read.md",     // 0.9s

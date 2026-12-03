@@ -657,15 +657,12 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
         Ok(Some(next))
     }
 
-    pub(in crate::surface::proof) fn try_restricted_solve_closure(
+    pub(in crate::surface::proof) fn try_deduce(
         &self,
         surfaces: &[SyntaxProposition],
     ) -> Option<ProofScope<'a>> {
         let driver_proof = self.proof;
-        let body = crate::kernel::search::ProofSearch::try_restricted_solve_closure(
-            &(driver_proof.body),
-            surfaces,
-        )?;
+        let body = crate::kernel::search::ProofSearch::try_deduce(&(driver_proof.body), surfaces)?;
         let mut next = driver_proof.clone();
         next.body = body;
         Some(next)

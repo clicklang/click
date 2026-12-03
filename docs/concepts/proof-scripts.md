@@ -46,7 +46,7 @@ Before that, `by close();` is
 refused: execution has not reached function exit. Omit the proof, or step to
 exit first:
 
-<!-- verified-example: mdtests/proof_script_execute_and_solve_using.md -->
+<!-- verified-example: mdtests/proof_script_step_until_and_deduce.md -->
 ```click
 ensures result == x by {
     step_until(function.exit);
@@ -88,7 +88,7 @@ can search for frame evidence when using facts from an earlier point.
 Simple tactics request one deterministic checked operation without planning or
 search, and their checkers must be fast and output-sensitive. Pass propositions to `deduce` to select the premises for search.
 
-<!-- verified-example: mdtests/proof_script_execute_and_solve_using.md -->
+<!-- verified-example: mdtests/proof_script_step_until_and_deduce.md -->
 ```click
 deduce(
     i >= 0,
@@ -218,7 +218,7 @@ at unchanged function entry, after executed statements, and inside a loop's
 
 An arm's bindings are in scope in every term the arm writes: `have` goals,
 theorem arguments and `deduce` premises, `instantiate`, `rewrite`,
-and the premises of a `deduce` inside a `have` body (`mdtests/have_body_solve_using_names_an_arm_binding.md`),
+and the premises of a `deduce` inside a `have` body (`mdtests/have_body_deduce_names_an_arm_binding.md`),
 the clauses of a `loop` written inside the arm
 (`mdtests/loop_clause_reads_arm_bindings.md`), and that loop's `initialize` and
 `maintain` bodies (`mdtests/loop_phase_body_reads_arm_bindings.md`). A name that a `have` goal can see is a theorem

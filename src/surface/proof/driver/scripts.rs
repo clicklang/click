@@ -1169,13 +1169,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     search.succeed();
                     proof = closed;
                 }
-                ProofTactic::SolveUsing(solve) => {
+                ProofTactic::Deduce(deduce) => {
                     let mut search = attempt::search_scope("written deduce");
                     let (selected, checks) =
                         crate::surface::proof_diagnostics::capture_check_observations(|| {
-                            crate::kernel::search::ProofSearch::try_restricted_solve_closure(
+                            crate::kernel::search::ProofSearch::try_deduce(
                                 &(proof),
-                                &solve.premises,
+                                &deduce.premises,
                             )
                         });
                     check_verification_deadline()?;
@@ -1193,7 +1193,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         // reported it.
                         let arithmetic = match proof
                             .driver()
-                            .apply_step(ProofStep::ArithmeticUsing(solve.premises.clone()))
+                            .apply_step(ProofStep::ArithmeticUsing(deduce.premises.clone()))
                         {
                             Err(error) => {
                                 // The reason without its location prefix,

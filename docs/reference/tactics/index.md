@@ -1535,7 +1535,7 @@ and premises directly match the goal and the cited facts. The supported matching
 fragment and search budget are described below.
 
 The listed premises must supply the branch condition. The rejection fixture
-`mdtests/close_using_rejects_ambient_condition.md` shows a condition held in
+`mdtests/deduce_rejects_ambient_condition.md` shows a condition held in
 the surrounding proof and omitted from the list.
 
 **Specialized.** Write it when `close()` picks the wrong premises or searches too
@@ -1572,7 +1572,7 @@ between strict and non-strict orders or between negated and complementary
 float comparisons, where NaNs matter. Expansion still cites the original
 theorem with its inferred arguments.
 
-<!-- verified-example: mdtests/solve_using_equivalent_comparisons.md -->
+<!-- verified-example: mdtests/deduce_equivalent_comparisons.md -->
 ```click
 function fixed(x: Integer) -> Integer { 7 }
 
@@ -1602,7 +1602,7 @@ runs under the normal solve work budget, and expands to
 `apply(theorem(args))` when its obligations can be checked from the facts in
 scope. Expansion retains separate proofs for open obligations.
 
-<!-- verified-example: mdtests/solve_using_discovers_one_theorem.md -->
+<!-- verified-example: mdtests/deduce_discovers_one_theorem.md -->
 ```click
 function shifted(x: Integer) -> Integer { x + 7 }
 
@@ -1927,7 +1927,7 @@ plan. All supported arithmetic families expand to ordinary proof steps.
 **Specialized.** Write it when `close()` misses an integer bound or equality,
 listing the premises the bound follows from. `deduce` tries the
 engine this section describes last, and a miss adds the engine's reason
-(`mdtests/a_solve_using_miss_reports_arithmetic_s_reason.md`). The engine
+(`mdtests/a_deduce_miss_reports_arithmetic_s_reason.md`). The engine
 plans and checks a bounded
 certificate using only the exact listed premises; no ambient fact participates,
 and a listed premise outside the goal's family is skipped rather than refused.

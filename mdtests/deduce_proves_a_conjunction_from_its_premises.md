@@ -1,4 +1,4 @@
-# a restricted solve proves a conjunction from its listed premises
+# `deduce` proves a conjunction from its listed premises
 
 `deduce(...)` proves a conjunction one conjunct at a time, each from
 the same listed premises, and then closes the conjunction from the conjuncts.
