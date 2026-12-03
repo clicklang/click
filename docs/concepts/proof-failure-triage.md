@@ -245,11 +245,11 @@ When `close()` needs to reconstruct a premise at an earlier point, its
 automatic fallback probes at most 256 statement-entry points nearest the
 current anchor. A premise that does not raise at the anchor therefore cannot
 trigger a scan of the whole execution history. Name a relevant older point with
-`at(...)`, or provide a small `using { ... }` list, when this bounded search
+`at(...)`, or provide a small list of premises to `deduce`, when this bounded search
 misses. Each candidate still has to lower to the exact retained kernel fact.
 The automatic atomic fallback also declines components with more than 64
 premises before rendering them; it first tries the derivation's recorded path.
-This limit does not restrict an explicit `using` list. A refused written view
+This limit does not restrict the arguments to `deduce`. A refused written view
 `close()` retains the failing construction stage, including the actual selected
 premise count when it exceeds this limit, in the ordinary error and trace.
 The native kernel view query and source-certificate construction are distinct:

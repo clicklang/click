@@ -11,7 +11,7 @@ theorem pointer_association(base: const uint8*, p: uint64, q: uint64) {
     requires to_integer(p) + to_integer(q) <= 18446744073709551615;
     ensures (base + p) + q == base + (p + q) by {
         apply(integer::uint64_add_to_integer(p, q));
-        close() using { to_integer(p + q) == to_integer(p) + to_integer(q); };
+        deduce(to_integer(p + q) == to_integer(p) + to_integer(q));
     }
 }
 theorem read_same_byte(base: const uint8*, alias: const uint8*) {
@@ -53,11 +53,11 @@ fn sum(bytes: &[u8]) -> i32 {
                 mark iteration;
                 have bytes.len() - iter.len() < bytes.len();
                 apply(integer::uint64_subtract_to_integer(bytes.len(), iter.len()));
-                have to_integer(bytes.len()) <= 1000 by close() using { bytes.len() <= 1000u64; };
+                have to_integer(bytes.len()) <= 1000 by deduce(bytes.len() <= 1000u64);
                 have 0 <= to_integer(iter.len());
                 have to_integer(bytes.len() - iter.len()) <= 1000 by {
                     rewrite(to_integer(bytes.len() - iter.len()), to_integer(bytes.len()) - to_integer(iter.len()));
-                    close() using { to_integer(bytes.len()) <= 1000; 0 <= to_integer(iter.len()); };
+                    deduce(to_integer(bytes.len()) <= 1000, 0 <= to_integer(iter.len()));
                 }
                 have (bytes.len() - iter.len()) < 1000u64;
                 have (bytes.len() - iter.len()) < 18446744073709551615u64;

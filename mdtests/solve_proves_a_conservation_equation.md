@@ -54,10 +54,10 @@ theorem grow_conservation(capacity: int32, used: int32, available: int32, amount
         capacity + amount == used + (available + amount) by {
         have to_integer(capacity) + to_integer(amount) <= 2147483647 by close();
         have to_integer(available) + to_integer(amount) <= 2147483647 by {
-            close() using { 0 <= used; capacity == used + available; to_integer(capacity) + to_integer(amount) <= 2147483647; };
+            deduce(0 <= used, capacity == used + available, to_integer(capacity) + to_integer(amount) <= 2147483647);
         }
         have -2147483648 <= to_integer(available) + to_integer(amount) by {
-            close() using { 0 <= available; 0 <= amount; };
+            deduce(0 <= available, 0 <= amount);
         }
         have defined(available + amount) by close();
         have defined(used + (available + amount)) by close();

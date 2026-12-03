@@ -4,7 +4,7 @@
 the branch fact and the callee's guarantee are about a value the proof cannot
 spell. `let { result: r } = step(classify);` names that value through the explicit `result` key, independently of whether
 the callee also produces resources. The name then works in `have`,
-`rewrite`, and `close() using` premises on either side of the branch.
+`rewrite`, and `deduce` premises on either side of the branch.
 
 `return classify(x);` is the same shape with the result flowing to `result`.
 
@@ -43,7 +43,7 @@ int classify(int x) {
             step();
             have result == classified(x) by {
                 unfold(classified(x));
-                close() using { x == 0; };
+                deduce(x == 0);
             }
             close();
         }
@@ -52,7 +52,7 @@ int classify(int x) {
     step();
     have result == classified(x) by {
         unfold(classified(x));
-        close() using { not(x == 0); };
+        deduce(not(x == 0));
     }
     close();
 }
@@ -66,7 +66,7 @@ int has_class(int x) {
         true => {
             step();
             have classified(x) != 0 by {
-                close() using { r != 0; r == classified(x); };
+                deduce(r != 0, r == classified(x));
             }
             close();
         }
@@ -74,7 +74,7 @@ int has_class(int x) {
     }
     step();
     have classified(x) == 0 by {
-        close() using { r == 0; r == classified(x); };
+        deduce(r == 0, r == classified(x));
     }
     close();
 }

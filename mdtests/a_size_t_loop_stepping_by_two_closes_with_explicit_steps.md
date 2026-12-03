@@ -34,28 +34,28 @@ theorem step_two(i: uint64, length: uint64) {
         have to_integer(length) <= to_integer(2147483647u64);
         have to_integer(i) <= to_integer(length);
         have to_integer(i) + to_integer(1u64) <= 18446744073709551615 by {
-            close() using { to_integer(i) <= to_integer(length); to_integer(length) <= to_integer(2147483647u64); };
+            deduce(to_integer(i) <= to_integer(length), to_integer(length) <= to_integer(2147483647u64));
         }
         have to_integer(i + 1u64) == to_integer(i) + to_integer(1u64);
         have to_integer(i + 1u64) < to_integer(length);
         have to_integer(i) + to_integer(2u64) <= 18446744073709551615 by {
-            close() using { to_integer(i) <= to_integer(length); to_integer(length) <= to_integer(2147483647u64); };
+            deduce(to_integer(i) <= to_integer(length), to_integer(length) <= to_integer(2147483647u64));
         }
         have to_integer(i + 2u64) == to_integer(i) + to_integer(2u64);
         have to_integer(i + 2u64) == to_integer(i + 1u64) + 1 by {
-            close() using {
-                to_integer(i + 2u64) == to_integer(i) + to_integer(2u64);
-                to_integer(i + 1u64) == to_integer(i) + to_integer(1u64);
-            };
+            deduce(
+                to_integer(i + 2u64) == to_integer(i) + to_integer(2u64),
+                to_integer(i + 1u64) == to_integer(i) + to_integer(1u64)
+            );
         }
         have to_integer(i + 1u64) + 1 <= to_integer(length) by {
-            close() using { to_integer(i + 1u64) < to_integer(length); };
+            deduce(to_integer(i + 1u64) < to_integer(length));
         }
         have to_integer(i + 2u64) <= to_integer(length) by {
-            close() using {
-                to_integer(i + 2u64) == to_integer(i + 1u64) + 1;
-                to_integer(i + 1u64) + 1 <= to_integer(length);
-            };
+            deduce(
+                to_integer(i + 2u64) == to_integer(i + 1u64) + 1,
+                to_integer(i + 1u64) + 1 <= to_integer(length)
+            );
         }
         close();
     }
@@ -70,17 +70,17 @@ theorem step_two_decreases(i: uint64, length: uint64) {
         have to_integer(i) <= to_integer(length);
         have to_integer(i + 2u64) <= to_integer(length);
         have to_integer(i) + to_integer(2u64) <= 18446744073709551615 by {
-            close() using { to_integer(i) <= to_integer(length); to_integer(length) <= to_integer(2147483647u64); };
+            deduce(to_integer(i) <= to_integer(length), to_integer(length) <= to_integer(2147483647u64));
         }
         have to_integer(i + 2u64) == to_integer(i) + to_integer(2u64);
         have to_integer(length - i) == to_integer(length) - to_integer(i);
         have to_integer(length - (i + 2u64)) == to_integer(length) - to_integer(i + 2u64);
         have to_integer(length - (i + 2u64)) < to_integer(length - i) by {
-            close() using {
-                to_integer(length - (i + 2u64)) == to_integer(length) - to_integer(i + 2u64);
-                to_integer(length - i) == to_integer(length) - to_integer(i);
-                to_integer(i + 2u64) == to_integer(i) + to_integer(2u64);
-            };
+            deduce(
+                to_integer(length - (i + 2u64)) == to_integer(length) - to_integer(i + 2u64),
+                to_integer(length - i) == to_integer(length) - to_integer(i),
+                to_integer(i + 2u64) == to_integer(i) + to_integer(2u64)
+            );
         }
         close();
     }

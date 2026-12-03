@@ -2953,43 +2953,43 @@ uint64 nested(uint64 total) {
     invariant 16u64 <= total;
     invariant total <= 64u64;
     initialize by {
-     have remaining <= total - 16u64 by close() using {
-      at(before_subtract, remaining) <= total;
-      16u64 <= at(before_subtract, remaining); total <= 64u64;
-      remaining == at(before_subtract, remaining) - 16u64;
-     };
-     have 16u64 <= total by close() using { 16u64 <= at(before_subtract, remaining); at(before_subtract, remaining) <= total; };
+     have remaining <= total - 16u64 by deduce(
+      at(before_subtract, remaining) <= total,
+      16u64 <= at(before_subtract, remaining), total <= 64u64,
+      remaining == at(before_subtract, remaining) - 16u64
+     );
+     have 16u64 <= total by deduce(16u64 <= at(before_subtract, remaining), at(before_subtract, remaining) <= total);
      close();
     }
     maintain by {
      have remaining <= total - 16u64 by close();
-     have 1u32 <= n by close() using { n > 0u32; n <= 2u32; };
+     have 1u32 <= n by deduce(n > 0u32, n <= 2u32);
      have to_integer(n - 1u32) == to_integer(n) - 1;
      mark before_inner;
      step();
-     have to_integer(n) == at(before_inner, to_integer(n)) - 1 by close() using {
-      n == at(before_inner, n) - 1u32;
-      at(before_inner, to_integer(n - 1u32)) == at(before_inner, to_integer(n)) - 1;
-     };
-     have to_integer(n) <= 2 by close() using {
-      to_integer(n) == at(before_inner, to_integer(n)) - 1;
-      at(before_inner, to_integer(n)) <= 2;
-     };
+     have to_integer(n) == at(before_inner, to_integer(n)) - 1 by deduce(
+      n == at(before_inner, n) - 1u32,
+      at(before_inner, to_integer(n - 1u32)) == at(before_inner, to_integer(n)) - 1
+     );
+     have to_integer(n) <= 2 by deduce(
+      to_integer(n) == at(before_inner, to_integer(n)) - 1,
+      at(before_inner, to_integer(n)) <= 2
+     );
      have 0 <= to_integer(n);
-     have to_integer(n) < at(before_inner, to_integer(n)) by close() using {
-      to_integer(n) == at(before_inner, to_integer(n)) - 1;
-     };
+     have to_integer(n) < at(before_inner, to_integer(n)) by deduce(
+      to_integer(n) == at(before_inner, to_integer(n)) - 1
+     );
     }
    }
-   have remaining <= total by close() using { remaining <= total - 16u64; 16u64 <= total; total <= 64u64; };
-   have to_integer(remaining) == at(before_subtract, to_integer(remaining)) - 16 by close() using {
-    remaining == at(before_subtract, remaining) - 16u64;
-    at(before_subtract, to_integer(remaining - 16u64)) == at(before_subtract, to_integer(remaining)) - 16;
-   };
+   have remaining <= total by deduce(remaining <= total - 16u64, 16u64 <= total, total <= 64u64);
+   have to_integer(remaining) == at(before_subtract, to_integer(remaining)) - 16 by deduce(
+    remaining == at(before_subtract, remaining) - 16u64,
+    at(before_subtract, to_integer(remaining - 16u64)) == at(before_subtract, to_integer(remaining)) - 16
+   );
    have 0 <= to_integer(remaining);
-   have to_integer(remaining) < at(before_subtract, to_integer(remaining)) by close() using {
-    to_integer(remaining) == at(before_subtract, to_integer(remaining)) - 16;
-   };
+   have to_integer(remaining) < at(before_subtract, to_integer(remaining)) by deduce(
+    to_integer(remaining) == at(before_subtract, to_integer(remaining)) - 16
+   );
    close();
   }
  }

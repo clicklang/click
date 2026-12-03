@@ -193,7 +193,7 @@ primitive rather than merely demonstrating a short successful proof.
 For a multi-step transport, discovering the intermediate transitions or
 premises may be search. Its expansion must name the transitions and premises
 used by the primitive applications, so replay costs roughly the written proof
-size and does not rediscover history. An explicit `using` list only selects
+size and does not rediscover history. An explicit `deduce` argument list only selects
 premises; it does not by itself certify that checking is fast.
 
 ## The procedure
@@ -255,7 +255,7 @@ is not a new attempt. Do not edit `close()` or the implicit closer, raise a
 budget, or change the C to get past a link.
 
 Before reporting a refused simple link, shrink the link itself, not only the
-program around it. Drop each `using` premise, alias, and earlier `have` it does
+program around it. Drop each `deduce` premise, alias, and earlier `have` it does
 not need while the refusal stays; write it with the C local the statement uses
 rather than a spec alias; and find the nearest link that passes, such as the
 same transport of another field across the same store, noting what differs

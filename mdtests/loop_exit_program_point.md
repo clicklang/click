@@ -31,10 +31,10 @@ int32 count_from_to(int32 i, int32 n) {
         invariant 0 <= i and i <= n;
     }
     have at(count.exit, i) == n by {
-        close() using {
-            at(count.exit, i) <= n;
-            not (at(count.exit, i) < n);
-        };
+        deduce(
+            at(count.exit, i) <= n,
+            not (at(count.exit, i) < n)
+        );
     }
     step();
     close();

@@ -696,7 +696,7 @@ fn grouped_arithmetic_using_expands_to_checked_certificate() {
     let click = fixture.click_source.unwrap();
     let verified = verify_c_sources(&click, &sources).unwrap();
     let expanded = expand_checked_grouped_claim(&click, &verified, "bump").unwrap();
-    assert!(!expanded.contains("close() using"), "{expanded}");
+    assert!(!expanded.contains("deduce"), "{expanded}");
     let (result, planning) = crate::surface::proof::count_planning_statement_transitions(|| {
         verify_c_sources(&expanded, &sources)
     });
@@ -796,11 +796,11 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
                 mark first_written;
                 step();
                 have to_integer($index) != to_integer($index + 1) by {
-                    close() using { j == 0; };
+                    deduce(j == 0);
                 }
                 apply(separation::separate_elements(p, $index, $index + 1));
                 have separate(statement(3).footprint, memory(p[$index])) by {
-                    close() using { separate(memory(p[$index]), memory(p[$index + 1])); };
+                    deduce(separate(memory(p[$index]), memory(p[$index + 1])));
                 }
                 have p[$index] == at(first_written, p[$index]) by {
                     preserve(memory(p[$index]), statement(3));
@@ -870,13 +870,13 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
         apply(click::separation::separate_elements(p, j + 1, 2));
         apply(click::separation::separate_elements(p, j + 1, 0));
         have separate(statement(3).statement(0).statement(1).footprint, memory(p[2])) by {
-            close() using { separate(memory(p[j]), memory(p[2])); };
+            deduce(separate(memory(p[j]), memory(p[2])));
         }
         have at(statement(3).statement(0).statement(1).exit, p[2]) == at(statement(3).statement(0).statement(1).entry, p[2]) by {
             preserve(memory(p[2]), statement(3).statement(0).statement(1));
         }
         have separate(statement(3).statement(0).statement(2).footprint, memory(p[2])) by {
-            close() using { separate(memory(p[j + 1]), memory(p[2])); };
+            deduce(separate(memory(p[j + 1]), memory(p[2])));
         }
         have p[2] == at(statement(3).statement(0).statement(1).exit, p[2]) by {
             preserve(memory(p[2]), statement(3).statement(0).statement(2));
@@ -886,7 +886,7 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
             close();
         }
         have separate(statement(3).statement(0).statement(2).footprint, memory(p[0])) by {
-            close() using { separate(memory(p[j + 1]), memory(p[0])); };
+            deduce(separate(memory(p[j + 1]), memory(p[0])));
         }
         have p[0] == at(statement(3).statement(0).statement(1).exit, p[0]) by {
             preserve(memory(p[0]), statement(3).statement(0).statement(2));
@@ -943,7 +943,7 @@ fn explicit_swap_loop_fixture() -> (&'static str, String) {
                 initialize by close();
                 maintain by {{
                     have j == 0 by {{
-                        close() using {{ j < 1; j >= 0; }}
+                        deduce(j < 1, j >= 0);
                     }}
                     mark before_swap;
                     if p[j + 1] < p[j] {{
@@ -1767,7 +1767,7 @@ fn frontier_local_loop_checks_an_optional_decreases_measure() {
                     initialize by close();
                     maintain by {
                         have 0 <= to_integer(n - 1) by {
-                            close() using { n > 0; }
+                            deduce(n > 0);
                         }
                         step();
                     }
@@ -2075,7 +2075,7 @@ fn frontier_local_loop_at_function_entry_keeps_initialization_capture_separate()
                     initialize by close();
                     maintain by {
                         have 0 <= to_integer(n - 1) by {
-                            close() using { n > 0; }
+                            deduce(n > 0);
                         }
                         step();
                     }

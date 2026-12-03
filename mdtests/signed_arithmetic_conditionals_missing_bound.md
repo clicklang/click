@@ -4,7 +4,7 @@
 theorem unknown_sum(flag: Bool, z: int64, w: int64) {
     requires flag;
     ensures (if flag { (z + w) as int64 } else { z }) == z by {
-        close() using { flag; };
+        deduce(flag);
     }
 }
 ```

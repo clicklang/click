@@ -40,7 +40,7 @@ void touch(int32 n) {
                 close();
             }
             have wd == 3 by {
-                close() using { depth(c.model) == wd; depth(c.model) == 3; };
+                deduce(depth(c.model) == wd, depth(c.model) == 3);
             }
             step();
             step();

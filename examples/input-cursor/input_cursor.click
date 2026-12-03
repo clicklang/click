@@ -163,19 +163,19 @@ int32 input_cursor_clone(
     mark before_copy;
     step();
     have separate(statement(0).footprint, memory(source->pos)) by {
-        close() using { separate(memory(target->pos), memory(source->pos)); };
+        deduce(separate(memory(target->pos), memory(source->pos)));
     }
     have at(statement(0).exit, source->pos) == at(statement(0).entry, source->pos) by {
         preserve(memory(source->pos), statement(0));
     }
     have separate(statement(0).footprint, memory(source->len)) by {
-        close() using { separate(memory(target->pos), memory(source->len)); };
+        deduce(separate(memory(target->pos), memory(source->len)));
     }
     have at(statement(0).exit, source->len) == at(statement(0).entry, source->len) by {
         preserve(memory(source->len), statement(0));
     }
     have separate(statement(0).footprint, memory(source->data)) by {
-        close() using { separate(memory(target->pos), memory(source->data)); };
+        deduce(separate(memory(target->pos), memory(source->data)));
     }
     have source->data == at(before_copy, source->data) by {
         preserve(memory(source->data), statement(0));
@@ -183,19 +183,19 @@ int32 input_cursor_clone(
     mark after_pos;
     step();
     have separate(statement(1).footprint, memory(source->pos)) by {
-        close() using { separate(memory(target->len), memory(source->pos)); };
+        deduce(separate(memory(target->len), memory(source->pos)));
     }
     have at(statement(1).exit, source->pos) == at(statement(1).entry, source->pos) by {
         preserve(memory(source->pos), statement(1));
     }
     have separate(statement(1).footprint, memory(source->len)) by {
-        close() using { separate(memory(target->len), memory(source->len)); };
+        deduce(separate(memory(target->len), memory(source->len)));
     }
     have at(statement(1).exit, source->len) == at(statement(1).entry, source->len) by {
         preserve(memory(source->len), statement(1));
     }
     have separate(statement(1).footprint, memory(source->data)) by {
-        close() using { separate(memory(target->len), memory(source->data)); };
+        deduce(separate(memory(target->len), memory(source->data)));
     }
     have source->data == at(before_copy, source->data) by {
         have source->data == at(after_pos, source->data) by {
@@ -207,19 +207,19 @@ int32 input_cursor_clone(
     mark after_len;
     step();
     have separate(statement(2).footprint, memory(source->pos)) by {
-        close() using { separate(memory(target->data), memory(source->pos)); };
+        deduce(separate(memory(target->data), memory(source->pos)));
     }
     have at(statement(2).exit, source->pos) == at(statement(2).entry, source->pos) by {
         preserve(memory(source->pos), statement(2));
     }
     have separate(statement(2).footprint, memory(source->len)) by {
-        close() using { separate(memory(target->data), memory(source->len)); };
+        deduce(separate(memory(target->data), memory(source->len)));
     }
     have at(statement(2).exit, source->len) == at(statement(2).entry, source->len) by {
         preserve(memory(source->len), statement(2));
     }
     have separate(statement(2).footprint, memory(source->data)) by {
-        close() using { separate(memory(target->data), memory(source->data)); };
+        deduce(separate(memory(target->data), memory(source->data)));
     }
     have source->data == at(before_copy, source->data) by {
         have source->data == at(after_len, source->data) by {
@@ -262,19 +262,19 @@ int32 input_cursor_shared_pipeline(
     step_until(statement(4).entry);
     have separate(input_cursor(left), memory(*right)) by close();
     have separate(memory(*right), memory(left->data[0..left->len])) by {
-        close() using {
-            left->len == length;
-            left->data == data;
-            separate(memory(*right), memory(data[0..length]));
-        };
+        deduce(
+            left->len == length,
+            left->data == data,
+            separate(memory(*right), memory(data[0..length]))
+        );
     }
     have left->pos == 0;
     have left->pos < left->len by {
-        close() using {
-            1 <= length;
-            left->len == length;
-            left->pos == 0;
-        };
+        deduce(
+            1 <= length,
+            left->len == length,
+            left->pos == 0
+        );
     }
     have left->data == data;
     step();
@@ -306,11 +306,11 @@ int32 input_cursor_shared_pipeline(
     step();
     have left->pos < left->len by { close(); }
     have right->pos < right->len by {
-        close() using {
-            1 <= length;
-            right->len == length;
-            right->pos == 0;
-        };
+        deduce(
+            1 <= length,
+            right->len == length,
+            right->pos == 0
+        );
     }
     have right->pos == 0;
     have right->data == data;
@@ -347,10 +347,10 @@ int32 input_cursor_shared_pipeline(
     have left->len == length by { close(); }
     have right->pos == 0 by { close(); }
     have 0 < right->len by {
-        close() using {
-            right->len == length;
-            1 <= length;
-        };
+        deduce(
+            right->len == length,
+            1 <= length
+        );
     }
     apply(incremented_zero_is_one(
         at(statement(5).entry, left->pos),
@@ -365,10 +365,10 @@ int32 input_cursor_shared_pipeline(
     have right->data == data;
     have right_value == right->data[right->pos];
     have right->data[right->pos] == data[0] by {
-        close() using {
-            right->pos == 0;
-            right->data == data;
-        };
+        deduce(
+            right->pos == 0,
+            right->data == data
+        );
     }
     apply(int32_equality_transitive(right_value, right->data[right->pos], data[0]));
     step();

@@ -4083,7 +4083,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CheckTerminationComponent { .. } => "check_termination_component",
         ProofStep::CheckTerminationCallbacks => "check_termination_callbacks",
         ProofStep::Known => "close()",
-        ProofStep::ArithmeticUsing(_) => "close() using",
+        ProofStep::ArithmeticUsing(_) => "deduce",
         ProofStep::Preserve(_) => "preserve",
 
         ProofStep::Intro

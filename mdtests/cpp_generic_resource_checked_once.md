@@ -115,7 +115,7 @@ theorem length_nonnegative<T>(xs: List<T>) {
             List::Cons(value, rest) => {
                 apply(ih(rest));
                 unfold(length(List<T>::Cons(value, rest)));
-                close() using { length(rest) >= 0; };
+                deduce(length(rest) >= 0);
             }
         }
     }
@@ -199,11 +199,11 @@ template<class T> bool Stack<T>::pop(T& out) {
                     let after = fold(nodes<T>(this->head), { items: List<T>::Nil });
                     unfold(length(List<T>::Nil));
                     have length(tail_items) == 0 by close();
-                    have to_integer(old(this->count)) == 1 by close() using {
-                        to_integer(old(this->count)) == length(List::Cons(value, tail_items));
-                        length(List::Cons(value, tail_items)) == length(tail_items) + 1;
-                        length(tail_items) == 0;
-                    };
+                    have to_integer(old(this->count)) == 1 by deduce(
+                        to_integer(old(this->count)) == length(List::Cons(value, tail_items)),
+                        length(List::Cons(value, tail_items)) == length(tail_items) + 1,
+                        length(tail_items) == 0
+                    );
                     close();
                 },
                 List::Cons(next_value, next_items) => {
@@ -213,15 +213,15 @@ template<class T> bool Stack<T>::pop(T& out) {
                         rewrite(to_integer(old(this->count)), length(List::Cons(value, tail_items)));
                         close();
                     }
-                    have to_integer(1u64) <= to_integer(old(this->count)) by close() using {
-                        to_integer(old(this->count)) == length(tail_items) + 1;
-                        length(tail_items) >= 0;
-                    };
+                    have to_integer(1u64) <= to_integer(old(this->count)) by deduce(
+                        to_integer(old(this->count)) == length(tail_items) + 1,
+                        length(tail_items) >= 0
+                    );
                     have to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
-                    have to_integer(old(this->count) - 1u64) == length(tail_items) by close() using {
-                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64);
-                        to_integer(old(this->count)) == length(tail_items) + 1;
-                    };
+                    have to_integer(old(this->count) - 1u64) == length(tail_items) by deduce(
+                        to_integer(old(this->count) - 1u64) == to_integer(old(this->count)) - to_integer(1u64),
+                        to_integer(old(this->count)) == length(tail_items) + 1
+                    );
                     close();
                 },
             }
@@ -247,10 +247,10 @@ template<class T> Stack<T>::~Stack() {
                     unfold(length(List::Cons(value, rest)));
                     apply(length_nonnegative(rest));
                     have 0 <= length(tail.items) by close();
-                    have length(tail.items) < length(List::Cons(value, rest)) by close() using {
-                        length(List::Cons(value, rest)) == length(rest) + 1;
-                        tail.items == rest;
-                    };
+                    have length(tail.items) < length(List::Cons(value, rest)) by deduce(
+                        length(List::Cons(value, rest)) == length(rest) + 1,
+                        tail.items == rest
+                    );
                     step();
                     step();
                     step();
@@ -274,7 +274,7 @@ int round_trip(int x) {
     step_until(region(2).entry);
     let empty = fold(nodes<int>(stack.head), { items: List<int32>::Nil });
     unfold(length(List<int32>::Nil));
-    have length(List<int32>::Nil) < 1000000 by close() using { length(List<int32>::Nil) == 0; };
+    have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
     step();
     let { after: pushed } = step(Stack<int>::push, { before: empty });
     step_until(function.exit);
@@ -289,21 +289,21 @@ unsigned long pushed_size(int x) {
     step_until(region(2).entry);
     let empty = fold(nodes<int>(stack.head), { items: List<int32>::Nil });
     unfold(length(List<int32>::Nil));
-    have length(List<int32>::Nil) < 1000000 by close() using { length(List<int32>::Nil) == 0; };
+    have length(List<int32>::Nil) < 1000000 by deduce(length(List<int32>::Nil) == 0);
     step();
     let { after: one } = step(Stack<int>::push, { before: empty });
     unfold(length(List<int32>::Cons(x, List<int32>::Nil)));
-    have length(List<int32>::Cons(x, List<int32>::Nil)) < 1000000 by close() using {
-        length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1;
-        length(List<int32>::Nil) == 0;
-    };
+    have length(List<int32>::Cons(x, List<int32>::Nil)) < 1000000 by deduce(
+        length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1,
+        length(List<int32>::Nil) == 0
+    );
     step_until(function.exit);
     unfold(length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))));
-    have length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == 2 by close() using {
-        length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == length(List<int32>::Cons(x, List<int32>::Nil)) + 1;
-        length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1;
-        length(List<int32>::Nil) == 0;
-    };
+    have length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == 2 by deduce(
+        length(List<int32>::Cons(x, List<int32>::Cons(x, List<int32>::Nil))) == length(List<int32>::Cons(x, List<int32>::Nil)) + 1,
+        length(List<int32>::Cons(x, List<int32>::Nil)) == length(List<int32>::Nil) + 1,
+        length(List<int32>::Nil) == 0
+    );
     close();
 }
 ```

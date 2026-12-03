@@ -51,14 +51,19 @@ impl KernelMemoryRead {
     pub(crate) fn parts(&self) -> (&ProgramPoint, &SharedAddress) {
         (&self.point, &self.address)
     }
+    #[cfg_attr(test, track_caller)]
+    pub(crate) fn written_read(&self, kind: LoadKind) -> WrittenMachineRead {
+        WrittenMachineRead::named(
+            self.point.clone(),
+            Box::new(self.address.export().expect("written read address")),
+            kind,
+        )
+    }
+
     /// Explicit output for callers that still return a native machine value.
     #[cfg_attr(test, track_caller)]
     pub(crate) fn written_scalar(&self, kind: LoadKind) -> OldMachineTerm {
-        OldMachineTerm::read_named(
-            self.point.clone(),
-            self.address.export().expect("written read address"),
-            kind,
-        )
+        self.written_read(kind).into_word()
     }
 
     pub(crate) fn scalar_operand(&self, format: MachineIntegerType, kind: LoadKind) -> KernelTerm {

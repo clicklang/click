@@ -115,7 +115,7 @@ void rb_set_root(struct rb_node* node, struct rb_root* root) {
             }) {
                 requires (address(root->rb_node) & 7u64) == 0u64 by {
                     have (address(node) & 7u64) == 0u64 by {
-                        close() using { at(function.entry, aligned(node, 8)); };
+                        deduce(at(function.entry, aligned(node, 8)));
                     }
                     rewrite(root->rb_node, node);
                     close();

@@ -4,11 +4,11 @@
 theorem unsafe_bound(y: float) {
     requires y >= float32_from_bits(0);
     ensures float32_from_bits(0x3f800000) / y <= float32_from_bits(0x3f800000) by {
-        close() using { y >= float32_from_bits(0); };
+        deduce(y >= float32_from_bits(0));
     }
 }
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```

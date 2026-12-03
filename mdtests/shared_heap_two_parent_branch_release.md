@@ -117,7 +117,7 @@ void child_release(struct child* obj) {
     } else {
         unfold(child_ref(obj));
         have 1 < obj->refs by {
-            close() using { 1 <= obj->refs; obj->refs != 1; };
+            deduce(1 <= obj->refs, obj->refs != 1);
         }
         have to_integer(obj->refs - 1) >= 1;
         step();
@@ -197,7 +197,7 @@ void parent_detach(struct parent* p) {
                 mark before_clear;
                 step();
                 have separate(statement(2).footprint, memory(kid->refs)) by {
-                    close() using { at(before_clear, separate(memory(kid->refs), memory(p->kid))); };
+                    deduce(at(before_clear, separate(memory(kid->refs), memory(p->kid))));
                 }
                 have kid->refs == at(before_clear, kid->refs) by { preserve(memory(kid->refs), statement(2)); }
                 have to_integer(old(p->kid)->refs) == to_integer(old(p->kid->refs)) - 1 by {

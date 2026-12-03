@@ -8,7 +8,7 @@ theorem law(x: Integer, y: Integer) {
 }
 theorem test(a: Integer, b: Integer) {
     requires a < b;
-    ensures image(b) == image(a) and b > a by { close() using { a < b; }; }
+    ensures image(b) == image(a) and b > a by { deduce(a < b); }
 }
 ```
 ```expect

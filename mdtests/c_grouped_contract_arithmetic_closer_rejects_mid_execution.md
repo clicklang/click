@@ -1,6 +1,6 @@
-# `close() using` before the function exit names itself in the decline
+# `deduce` before the function exit names itself in the decline
 
-`close() using` closes a focused proposition goal. Between execution steps
+`deduce` closes a focused proposition goal. Between execution steps
 there is no such goal, only the execution, so the refusal names the tactic and
 where the frontier stands, and says to step to the function exit first. A
 `have ... by { ... }` also has a goal for it.
@@ -17,10 +17,10 @@ int32 bump(int32 n) {
     requires n <= 100;
     ensures result <= 101;
 } by {
-    close() using { 0 <= n; n <= 100; };
+    deduce(0 <= n, n <= 100);
 }
 ```
 
 ```expect
-fail: `close` works on the outcome claims at function exit and does not execute
+fail: `deduce` works on the outcome claims at function exit and does not execute
 ```

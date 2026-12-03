@@ -18,7 +18,7 @@ candidate.
 The implicit tail that ends every script, an omitted proof included, is smart
 work charged to the smart budget at the site after the script's last tactic.
 Profile rows name the tail, its execution and its closer, `implicit tail`,
-and a written `close()` or `close() using` `close`. A bare closer charges
+and a written `close()` or `deduce` `close`. A bare closer charges
 its initial check as simple work and any fallback search as smart work. The
 implicit closer that proves a simple tactic's open requirement, such as a bare
 `step()`'s obligation or a bare `fold`'s body fact, is reported as its own

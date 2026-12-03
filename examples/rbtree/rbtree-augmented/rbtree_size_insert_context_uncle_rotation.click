@@ -225,12 +225,12 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         rewrite(sized_value(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)), mv); close();
                     }
                     have to_integer(gv) == 2 + to_integer(nv) + to_integer(mv) + to_integer(uv) by {
-                        close() using {
-                            to_integer(gv) == 1 + to_integer(pv) + to_integer(sized_value(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right)));
-                            to_integer(pv) == 1 + to_integer(nv) + to_integer(sized_value(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right)));
-                            to_integer(sized_value(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))) == to_integer(mv);
-                            to_integer(sized_value(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))) == to_integer(uv);
-                        };
+                        deduce(
+                            to_integer(gv) == 1 + to_integer(pv) + to_integer(sized_value(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))),
+                            to_integer(pv) == 1 + to_integer(nv) + to_integer(sized_value(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))),
+                            to_integer(sized_value(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))) == to_integer(mv),
+                            to_integer(sized_value(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))) == to_integer(uv)
+                        );
                     }
                     have rb_subtree_size(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right))) == to_integer(nv) by close();
                     have rb_subtree_size(sized_shape(left)) + rb_subtree_size(sized_shape(right)) + 1 == to_integer(nv) by {
@@ -247,14 +247,14 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     }
                     apply(rb_subtree_size_nonnegative(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right))));
                     apply(rb_subtree_size_nonnegative(sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))));
-                    have 0 <= to_integer(nv) by { close() using {
-                        rb_subtree_size(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right))) == to_integer(nv);
-                        rb_subtree_size(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right))) >= 0;
-                    }; }
-                    have 0 <= to_integer(mv) by { close() using {
-                        rb_subtree_size(sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))) == to_integer(mv);
-                        rb_subtree_size(sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))) >= 0;
-                    }; }
+                    have 0 <= to_integer(nv) by { deduce(
+                        rb_subtree_size(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right))) == to_integer(nv),
+                        rb_subtree_size(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right))) >= 0
+                    ); }
+                    have 0 <= to_integer(mv) by { deduce(
+                        rb_subtree_size(sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))) == to_integer(mv),
+                        rb_subtree_size(sized_shape(SizedTree::Node(m, p, Color::Black, mv, middle_left, middle_right))) >= 0
+                    ); }
                     have rb_subtree_size(sized_shape(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))) == to_integer(uv) by { close(); }
                     have rb_subtree_size(sized_shape(uncle_left)) + rb_subtree_size(sized_shape(uncle_right)) + 1 == to_integer(uv) by {
                         rewrite(to_integer(uv), rb_subtree_size(sized_shape(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))));
@@ -262,17 +262,17 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         unfold(rb_subtree_size(RbTree::Node(u, g, Color::Black, sized_shape(uncle_left), sized_shape(uncle_right)))); close();
                     }
                     apply(rb_subtree_size_nonnegative(sized_shape(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))));
-                    have 0 <= to_integer(uv) by { close() using {
-                        rb_subtree_size(sized_shape(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))) == to_integer(uv);
-                        rb_subtree_size(sized_shape(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))) >= 0;
-                    }; }
+                    have 0 <= to_integer(uv) by { deduce(
+                        rb_subtree_size(sized_shape(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))) == to_integer(uv),
+                        rb_subtree_size(sized_shape(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right))) >= 0
+                    ); }
                     have -2147483648 <= to_integer(gv);
                     have to_integer(gv) <= 2147483647;
-                    have 1 + to_integer(mv) + to_integer(uv) <= 2147483647 by { close() using {
-                        to_integer(gv) == 2 + to_integer(nv) + to_integer(mv) + to_integer(uv);
-                        to_integer(nv) >= 0;
-                        to_integer(gv) <= 2147483647;
-                    }; }
+                    have 1 + to_integer(mv) + to_integer(uv) <= 2147483647 by { deduce(
+                        to_integer(gv) == 2 + to_integer(nv) + to_integer(mv) + to_integer(uv),
+                        to_integer(nv) >= 0,
+                        to_integer(gv) <= 2147483647
+                    ); }
                     apply(size_children_fit(mv, uv));
                     unfold(color_bit(Color::Red)); unfold(color_bit(Color::Black));
                     have p->__rb_parent_color == address(g) by {
@@ -371,7 +371,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         unfold(sized_value(SizedTree::Node(m, g, Color::Black, mv, middle_left, middle_right)));
                         unfold(sized_value(SizedTree::Node(u, g, Color::Black, uv, uncle_left, uncle_right)));
                         unfold(sized_value(SizedTree::Node(node, p, Color::Red, nv, left, right)));
-                        close() using { to_integer(gv) == 2 + to_integer(nv) + to_integer(mv) + to_integer(uv); };
+                        deduce(to_integer(gv) == 2 + to_integer(nv) + to_integer(mv) + to_integer(uv));
                     }
                     let rotated = fold(sized_rotation_right_at(g, p), {
                         model: SizedTree::Node(p, above, Color::Black, pv,
@@ -423,12 +423,12 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         unfold(rb_subtree_size(RbTree::Node(m, g, Color::Black, sized_shape(middle_left), sized_shape(middle_right))));
                         unfold(rb_subtree_size(RbTree::Node(u, g, Color::Black, sized_shape(uncle_left), sized_shape(uncle_right))));
                         unfold(sized_shape(SizedTree::Node(node, p, Color::Red, nv, left, right)));
-                        close() using {
-                            to_integer(gv) == 2 + to_integer(nv) + to_integer(mv) + to_integer(uv);
-                            rb_subtree_size(sized_shape(left)) + rb_subtree_size(sized_shape(right)) + 1 == to_integer(nv);
-                            rb_subtree_size(sized_shape(middle_left)) + rb_subtree_size(sized_shape(middle_right)) + 1 == to_integer(mv);
-                            rb_subtree_size(sized_shape(uncle_left)) + rb_subtree_size(sized_shape(uncle_right)) + 1 == to_integer(uv);
-                        };
+                        deduce(
+                            to_integer(gv) == 2 + to_integer(nv) + to_integer(mv) + to_integer(uv),
+                            rb_subtree_size(sized_shape(left)) + rb_subtree_size(sized_shape(right)) + 1 == to_integer(nv),
+                            rb_subtree_size(sized_shape(middle_left)) + rb_subtree_size(sized_shape(middle_right)) + 1 == to_integer(mv),
+                            rb_subtree_size(sized_shape(uncle_left)) + rb_subtree_size(sized_shape(uncle_right)) + 1 == to_integer(uv)
+                        );
                     }
                     have to_integer(sized_value(checked.model)) == to_integer(gv) by {
                         rewrite(to_integer(sized_value(checked.model)), rb_subtree_size(sized_shape(checked.model)));

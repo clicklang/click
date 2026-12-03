@@ -1570,10 +1570,10 @@ struct node* unpack(struct node* node) {
     step_until(function.exit);
     fold(packed(node));
     close();
-    close() using {
-        aligned(result, 8);
-        node->word == address(result) + (node->word & 1);
-    };
+    deduce(
+        aligned(result, 8),
+        node->word == address(result) + (node->word & 1)
+    );
 }
 "#;
     let click_path = directory.join("witness.click");
@@ -1584,7 +1584,7 @@ struct node* unpack(struct node* node) {
 
     let closer_line = click_source
         .lines()
-        .position(|line| line.trim() == "close() using {")
+        .position(|line| line.trim() == "deduce(")
         .expect("proof should contain the closer")
         + 1;
     let sites = inventory_sites(std::slice::from_ref(&click_path)).unwrap();
@@ -1662,7 +1662,7 @@ uint32 count_live(struct cell* node) {
         mark before_local;
         step();
         have separate(statement(1).region(0).footprint, memory(node->word)) by {
-            close() using {};
+            deduce();
         }
         have *((&node->word) as (int32 **)) == at(before_local, *((&node->word) as (int32 **))) by {
             preserve(memory(node->word), statement(1).region(0));
@@ -1681,7 +1681,7 @@ uint32 count_live(struct cell* node) {
         mark before_assignment;
         step();
         have separate(statement(1).assignment(rest, 0).footprint, memory(node->word)) by {
-            close() using {};
+            deduce();
         }
         have *((&node->word) as (int32 **)) == at(before_assignment, *((&node->word) as (int32 **))) by {
             preserve(memory(node->word), statement(1).assignment(rest, 0));

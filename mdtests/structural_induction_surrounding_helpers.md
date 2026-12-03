@@ -21,7 +21,7 @@ theorem surrounding(xs: Chain, n: int32) {
         have before: n >= 0 by close();
         apply(ih(n));
         let ih = induct(xs);
-        have between: n >= 0 by close() using { before; };
+        have between: n >= 0 by deduce(before);
         match xs {
             Chain::Nil => {
                 finish();

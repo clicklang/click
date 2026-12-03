@@ -9,10 +9,10 @@ theorem allocation_range_fits(length: int32) {
     requires 0 <= length;
     requires length <= 536870911;
     ensures (length as uint32) <= 1073741823u32 by {
-        close() using {
-            0 <= length;
-            length <= 536870911;
-        };
+        deduce(
+            0 <= length,
+            length <= 536870911
+        );
     }
 }
 ```

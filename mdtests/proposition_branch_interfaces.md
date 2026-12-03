@@ -14,7 +14,7 @@ theorem via_if(n: int32) {
             have n <= 1;
             have n >= 0;
         }
-        close() using { n <= 1; };
+        deduce(n <= 1);
     }
 }
 
@@ -25,7 +25,7 @@ theorem via_cases(n: int32) {
             n == 0 => { have n <= 1; have n >= 0; },
             n == 1 => { have n <= 1; have n >= 0; },
         }
-        close() using { n <= 1; };
+        deduce(n <= 1);
     }
 }
 
@@ -49,7 +49,7 @@ theorem via_match(choice: Choice) {
                 }
             },
         }
-        close() using { value(choice) == 0; };
+        deduce(value(choice) == 0);
     }
 }
 ```

@@ -58,7 +58,7 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
             have address(rb) != address(stop) by { rewrite(rb, old(rb)); close(); }
             have propagate_remaining(rb, stop) == 1 by {
                 unfold(propagate_remaining(rb, stop));
-                close() using { address(rb) != address(stop); };
+                deduce(address(rb) != address(stop));
             }
             // Expose the child links and keep the packed parent word folded across compute_size.
             mark leaf;

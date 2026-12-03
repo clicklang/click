@@ -54,8 +54,7 @@ A pointer or reference that can designate storage also designated by another
 A fact available in the current proof context but not named as an explicit
 premise of the current tactic. Smart tactics may search ambient facts. A simple
 tactic can instead make only the deterministic, rule-specific ambient lookups
-documented for that operation; forms with `using` name their premises
-explicitly.
+documented for that operation; `deduce(P, Q)` names its premises explicitly.
 
 ### Antecedent
 
@@ -1009,7 +1008,7 @@ tactics](../concepts/smart-and-simple-tactics.md).
 
 A tactic that searches by trying checked simple or structural operations on
 persistent proof states. Written proof search includes the fallback in `close()`,
-`close() using`, and `step_until`. The [implicit tail](#implicit-tail), a
+`deduce`, and `step_until`. The [implicit tail](#implicit-tail), a
 simple tactic written with an elided argument that a search fills, and a
 loop back edge's `close()` closure of its bundle are smart sites too.
 Search is untrusted and can succeed only with a completed checked state. See [Smart and simple

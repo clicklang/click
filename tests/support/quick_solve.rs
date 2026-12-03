@@ -30,7 +30,8 @@ pub fn check_quick_solve_with_limit(
     // The direct check and its fallback can both have a work sample at one
     // source site. Prefer the search sample when the tactic needed search.
     let closers = samples.iter().filter(|sample| {
-        sample.tactic.tactic_name == "close" && sample.tactic.claim != "program.termination"
+        matches!(sample.tactic.tactic_name.as_str(), "close" | "deduce")
+            && sample.tactic.claim != "program.termination"
     });
     let class = if closers.clone().any(|sample| sample.tactic.class == "smart") {
         "smart"
@@ -39,10 +40,10 @@ pub fn check_quick_solve_with_limit(
     };
     let mut measured = closers.filter(|sample| sample.tactic.class == class);
     let Some(closer) = measured.next() else {
-        return Err("Quick Solve Test must reach one explicit `close()`".into());
+        return Err("Quick Solve Test must reach one explicit `close` or `deduce`".into());
     };
     if measured.next().is_some() {
-        return Err("Quick Solve Test ran more than one measured `close()`".into());
+        return Err("Quick Solve Test ran more than one measured closer".into());
     }
     let work = closer.inclusive_work;
     if let Some(limit) = work_limit

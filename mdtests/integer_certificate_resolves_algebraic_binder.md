@@ -12,7 +12,7 @@ theorem local_count_arithmetic() {
     } by {
         intro() {
             intro() {
-                close() using { to_integer(count_value(count)) == 3; };
+                deduce(to_integer(count_value(count)) == 3);
             }
         }
     }

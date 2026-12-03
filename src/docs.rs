@@ -251,7 +251,8 @@ pub fn lookup(name: &str) -> Result<String, String> {
     // The parser refuses these older spellings; their docs are the
     // replacement's.
     let name = match name {
-        "assumption" | "arithmetic" | "known" | "solve" => "close",
+        "assumption" | "known" | "solve" => "close",
+        "arithmetic" => "deduce",
         "execute_until" => "step_until",
         "auto" | "execute" => "implicit",
         name => name,
@@ -522,10 +523,10 @@ mod tests {
     fn tactic_help_uses_the_form_class() {
         let apply = lookup("apply").unwrap();
         assert!(apply.contains("- `apply(fact)`: simple;"), "{apply}");
-        let close = lookup("close").unwrap();
+        let deduce = lookup("deduce").unwrap();
         assert!(
-            close.contains("- `close() using { P; ... }`: smart; it may miss;"),
-            "{close}"
+            deduce.contains("- `deduce(P, ...)`: smart; it may miss;"),
+            "{deduce}"
         );
     }
 

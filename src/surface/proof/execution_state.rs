@@ -2409,7 +2409,7 @@ pub(super) fn post_execution_tactic_timing(
             },
         ),
         PostExecutionTactic::Solve => ("solve", "smart"),
-        PostExecutionTactic::SolveUsing(_) => ("close", "smart"),
+        PostExecutionTactic::SolveUsing(_) => ("deduce", "smart"),
         PostExecutionTactic::ImplicitSolve => ("implicit tail", "smart"),
         // `arithmetic()` searches for its certificate.
         PostExecutionTactic::Leaf(tactic @ ProofTactic::ArithmeticUsing(_)) => {

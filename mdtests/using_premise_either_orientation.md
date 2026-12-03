@@ -1,4 +1,4 @@
-# A `using` premise names an equality in either orientation
+# A `deduce` premise names an equality in either orientation
 
 `have a == b` and `have b == a` establish one fact, and `rewrite` already
 accepts either spelling of an equality it needs. The exact lookup that

@@ -1762,6 +1762,10 @@ fn quick_solve_caps_inclusive_work() {
     let error = quick_solve::check_quick_solve_with_limit(&samples, &Ok(()), Some(9)).unwrap_err();
     assert!(error.contains("10 deterministic work units (limit 9)"));
 
+    let mut deduce = samples[0].clone();
+    deduce.tactic.tactic_name = "deduce".into();
+    quick_solve::check_quick_solve_with_limit(&[deduce], &Ok(()), Some(10)).unwrap();
+
     let direct_only = &samples[2..];
     quick_solve::check_quick_solve_with_limit(direct_only, &Ok(()), Some(10)).unwrap();
 }

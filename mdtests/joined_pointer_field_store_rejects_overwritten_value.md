@@ -78,7 +78,7 @@ void inspect(struct node* parent) {
                 Parent::At(pid, sm, fm) => {
                     have tree_context.model == Parent::At(pid, sm, fm);
                     have parent == parent_identity(Parent::At(pid, sm, fm)) by {
-                        close() using { parent == parent_identity(tree_context.model); tree_context.model == Parent::At(pid, sm, fm); };
+                        deduce(parent == parent_identity(tree_context.model), tree_context.model == Parent::At(pid, sm, fm));
                     }
                     have parent == pid by { unfold(parent_identity(Parent::At(pid, sm, fm))); close(); }
                     let { c: c, f: f } = unfold(tree_context);
@@ -112,13 +112,13 @@ void inspect(struct node* parent) {
                             have child == leaf;
                             have sibling->left == child;
                             have model->left == leaf by {
-                                close() using { sibling == model; sibling->left == child; child == leaf; };
+                                deduce(sibling == model, sibling->left == child, child == leaf);
                             }
                             step();
                             step();
                             have sibling->right == child;
                             have model->right == parent by {
-                                close() using { sibling == model; sibling->right == child; };
+                                deduce(sibling == model, sibling->right == child);
                             }
                             let l = fold(leaf_at(parent->left->left), { model: Identity::At(leaf) });
                             let c = fold(cell(parent->left), { model: Pair::At(model, Identity::At(leaf)), l: l });
@@ -137,5 +137,5 @@ void inspect(struct node* parent) {
 ```
 
 ```expect
-fail: `close() using` could not prove the current goal from only its listed premises
+fail: `deduce` could not prove the current goal from only its listed premises
 ```
