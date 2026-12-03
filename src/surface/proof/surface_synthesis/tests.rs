@@ -1795,8 +1795,12 @@ fn named_range_raises_a_retained_compound_constant_as_its_written_start() {
         panic!("memory loadability");
     };
     assert_eq!(base.base, origin.base);
-    assert!(matches!(base.offset.view(), OffsetView::Constant(11)));
-    assert_eq!(bytes.as_const(), Some(2));
+    assert_eq!(
+        base.shared_element_index_from_base_with_width(&origin, 1)
+            .and_then(|index| index.operand_view().word32_constant()),
+        Some(3)
+    );
+    assert_eq!(bytes.operand_view().word32_constant(), Some(2));
 }
 
 #[test]
