@@ -4909,6 +4909,23 @@ fn equal_machine_reads_raise_and_replay_each_branches_local_declaration() {
             )
         });
         assert_eq!(branches[0].0, branches[1].0);
+        // The diagnostic can relate branches by the common load identity while
+        // each fact still raises with its own written declaration below.
+        let [left, right] = branches
+            .each_ref()
+            .map(|(value, _, name)| Proposition::Predicate {
+                name: (*name).into(),
+                arguments: vec![crate::kernel::Term::Integer(
+                    crate::kernel::IntegerTerm::Machine(value.clone()).into(),
+                )],
+            });
+        assert_eq!(
+            crate::surface::diagnostics::pure_facts_relevant_to(
+                &left,
+                std::slice::from_ref(&right)
+            ),
+            [right]
+        );
         for (value, branch, name) in branches.into_iter().rev() {
             let base = Address::symbolic(Variable(1_008_521));
             let indexed = Address::new(
