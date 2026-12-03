@@ -21,5 +21,5 @@ void dispose(struct packet input) {
 ```
 
 ```expect
-fail: an allocation was released in between
+fail: `input->data` may have changed since function entry
 ```
