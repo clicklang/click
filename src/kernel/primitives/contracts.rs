@@ -2725,6 +2725,25 @@ impl MemoryRange {
         (&self.start_bound, &self.end_bound)
     }
 
+    /// Constructs a range of four-byte elements from retained Int32 bounds.
+    /// Returns `None` when either bound has a different machine format.
+    pub fn from_int32_bounds(
+        base: Address,
+        start: StoredMachineTerm,
+        end: StoredMachineTerm,
+    ) -> Option<Self> {
+        (start.format() == MachineIntegerType::Int32 && end.format() == MachineIntegerType::Int32)
+            .then(|| {
+                Self::from_bound_operands(
+                    base,
+                    start,
+                    end,
+                    ProgramType::Int32.byte_width(),
+                    RangeIndexKind::Int32,
+                )
+            })
+    }
+
     pub fn new(base: Address, start: OldMachineTerm, end: OldMachineTerm) -> Self {
         Self::new_with_element_width(base, start, end, 4)
     }
