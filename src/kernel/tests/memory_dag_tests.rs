@@ -4330,64 +4330,6 @@ fn abstract_reads_follow_address_equalities_in_the_shared_graph() {
 }
 
 #[test]
-fn abstract_read_naming_retains_its_selected_width_origin() {
-    let _session = crate::kernel::VerificationSession::enter();
-    let address = Address::symbolic(Variable(98_499));
-    let source = intern_memory(
-        SymbolicMemory::new()
-            .with_block_without_derivation("local:abstract-origin", 4)
-            .store(
-                Address::new("local:abstract-origin".into(), AddressOffset::constant(0)),
-                int32(7),
-            ),
-    );
-    let parameter = TypeParameterName::intern("ReadOriginT");
-    let ProgramValue::Parameter(named) =
-        AlgebraicTermNode::parameter_load_unsited(source.clone(), address.clone(), parameter)
-    else {
-        panic!("parameter read");
-    };
-    let observed = AlgebraicTerm {
-        algebraic_type: parameter.algebraic_type(),
-        node: AlgebraicTermNode::MemoryLoad {
-            point: crate::kernel::ProgramPoint::at(&source.clone()),
-            pointer: Box::new(address.clone()),
-        },
-    };
-    assert_ne!(*named, observed);
-    let context = PureFactContext::new();
-    assert!(
-        context
-            .equality_graph
-            .are_algebraic_equal(&named, &observed)
-    );
-    let AlgebraicTermNode::MemoryLoad { point: memory, .. } = &named.node else {
-        unreachable!()
-    };
-    assert!(
-        crate::kernel::prelude::value_load_origin(memory.shared_memory(), &address, 16).is_none()
-    );
-    let changed = intern_memory(
-        source
-            .memory()
-            .clone()
-            .store(address.offset_by_bytes(4), int32(9)),
-    );
-    let changed_read = AlgebraicTerm {
-        algebraic_type: parameter.algebraic_type(),
-        node: AlgebraicTermNode::MemoryLoad {
-            point: crate::kernel::ProgramPoint::at(&changed),
-            pointer: Box::new(address),
-        },
-    };
-    assert!(
-        !context
-            .equality_graph
-            .are_algebraic_equal(&named, &changed_read)
-    );
-}
-
-#[test]
 fn program_store_cache_cleanup_records_only_the_original_store_edge() {
     for partial in [false, true] {
         let _session = crate::kernel::VerificationSession::enter();

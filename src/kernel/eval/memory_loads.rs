@@ -8658,7 +8658,7 @@ mod tests {
     }
 
     #[test]
-    fn ancestor_named_load_does_not_cross_into_an_aliasing_fact_context() {
+    fn a_distinct_load_keeps_its_site_and_does_not_leak_into_an_aliasing_context() {
         let retained_index = OldMachineTerm::var(Variable(812));
         let written_index = OldMachineTerm::var(Variable(813));
         let read_index = OldMachineTerm::var(Variable(814));
@@ -8672,12 +8672,13 @@ mod tests {
         let written = at(written_index.clone());
         let read = at(read_index.clone());
 
-        // Keep one unresolved cell so the reduced load is still symbolic.
-        // Dropping only the later, proven-distinct write then makes the
-        // reduced memory structurally equal to this already-interned ancestor.
-        let ancestor_memory = SymbolicMemory::new().store(retained, int32(1));
-        let ancestor = intern_memory_ref(&ancestor_memory);
-        let current = ancestor_memory.store(written.clone(), int32(2));
+        // Keep an unresolved cell after the distinct write is ruled out.
+        let state =
+            ExecutionState::new().with_memory(SymbolicMemory::new().store(retained, int32(1)));
+        let current = state
+            .clone()
+            .with_memory(state.memory().clone().store(written.clone(), int32(2)));
+        let site = current.program_point();
         let distinct = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::int32_equal(read_index.clone(), written_index.clone()),
             false,
@@ -8689,7 +8690,7 @@ mod tests {
         let mut cache = MemoryLoadAliasCache::default();
 
         let distinct_paths = evaluate_memory_load_paths_with_alias_cache(
-            &current,
+            current.memory(),
             read.clone(),
             ProgramType::Int32,
             Vec::new().into(),
@@ -8700,7 +8701,7 @@ mod tests {
             &mut cache,
             None,
             None,
-            ReadContext::at(&ProgramPoint::of_memory(&current)),
+            ReadContext::at(&site),
         );
         let [distinct_path] = distinct_paths.as_slice() else {
             panic!("the decided distinct load should have one path");
@@ -8713,14 +8714,13 @@ mod tests {
         else {
             panic!("the unresolved distinct load should have a symbolic identity");
         };
-        assert_eq!(*named_memory.point(), ProgramPoint::at(&ancestor));
+        assert_eq!(named_memory.point().read_version_id(), site.id());
         assert_eq!(*named_pointer.address(), read);
 
         // Reuse the same per-load cache deliberately. Its assumption-context
-        // key must prevent the distinct answer, and therefore the ancestor
-        // name, from leaking into the sibling context where the write aliases.
+        // key must keep the distinct answer out of the sibling context.
         let aliasing_paths = evaluate_memory_load_paths_with_alias_cache(
-            &current,
+            current.memory(),
             read,
             ProgramType::Int32,
             Vec::new().into(),
@@ -8731,7 +8731,7 @@ mod tests {
             &mut cache,
             None,
             None,
-            ReadContext::at(&ProgramPoint::of_memory(&current)),
+            ReadContext::at(&site),
         );
         let [aliasing_path] = aliasing_paths.as_slice() else {
             panic!("the decided aliasing load should have one path");

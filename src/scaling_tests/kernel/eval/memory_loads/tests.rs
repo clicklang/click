@@ -2339,7 +2339,7 @@ fn symbolic_storage_reads_use_the_last_write_within_their_width() {
     let write = |state: &ExecutionState, offset, value| {
         state.clone().with_memory(state.memory().clone().store(
             cell.offset_by_bytes(offset),
-            ProgramValue::UInt8(OldMachineTerm::constant(value)),
+            crate::kernel::uint8(OldMachineTerm::constant(value)),
         ))
     };
     let low = write(&start, 0, 1);
