@@ -1,5 +1,6 @@
 //! Preserve one selected observation across an explicitly separated footprint.
 //! No history, read reconstruction, or premise discovery belongs here.
+use super::fact_reasoning::mirrored_equality_leaf;
 use crate::kernel::eval::typed_reads::{self, ReadType};
 use crate::kernel::prelude::*;
 use crate::kernel::{IntegerComparisonOperator, KernelTerm, KernelTermImport, StoredConditionTerm};
@@ -59,7 +60,7 @@ pub(crate) fn apply(
             "preserve requires a region footprint separated from the selected complete observation",
         )?
     };
-    if &derived != result {
+    if &derived != result && mirrored_equality_leaf(&derived).as_ref() != Some(result) {
         return Err("preserve's constructed result does not match the goal".into());
     }
     Ok(())
