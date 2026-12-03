@@ -74,9 +74,11 @@ int32 alternate_mutex(struct parity_mutex *object, int32 n) {
                 have i < 2147483647 by { close() using { i < n; }; }
                 if i % 2 == 0 {
                     have (i + 1) % 2 == 1 by apply(even_successor(i));
+                    have i % 2 != 1 by close();
                     step();
                     step();
                     step();
+                    have i % 2 == 1 by close();
                 } else {
                     have (i + 1) % 2 == 0 by apply(odd_successor(i));
                     have 0 <= i % 2 by { close() using { 0 <= i; }; }
@@ -86,10 +88,12 @@ int32 alternate_mutex(struct parity_mutex *object, int32 n) {
                     step();
                     step();
                     step();
+                    have i % 2 != 1 by close();
                 }
             }
         }
         if i % 2 == 0 {
+            have i % 2 != 1 by close();
             step_until(function.exit);
             close();
         } else {
