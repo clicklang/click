@@ -297,14 +297,23 @@ mod tests {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
-        for (case, kind) in [
-            ("equal", "equal:algebraic"),
-            ("not_equal", "not/not/equal:algebraic"),
+        for (written, rewritten, kind) in [
+            (
+                "{ Flag::Up == Flag::Up }",
+                "ensures f == Flag::Up by {",
+                "equal:algebraic",
+            ),
+            (
+                "{ not (Flag::Up != Flag::Up) }",
+                "ensures not (f != Flag::Up) by {",
+                "not/not/equal:algebraic",
+            ),
         ] {
-            let written =
-                format!("raised\tgoal\t{kind}\twritten_{case}.ensures_0\tintro()\twritten\t");
+            let written_case_claim = crate::surface::claim_labels::claim(source, &[], written);
+            let written = format!("raised\tgoal\t{kind}\t{written_case_claim}\tintro()\twritten\t");
+            let rewritten_case_claim = crate::surface::claim_labels::claim(source, &[], rewritten);
             let rewritten =
-                format!("raised\tgoal\t{kind}\trewritten_{case}.ensures_0\trewrite\twritten\t");
+                format!("raised\tgoal\t{kind}\t{rewritten_case_claim}\trewrite\twritten\t");
             let raised = |prefix: &str| {
                 lines
                     .iter()
@@ -335,8 +344,22 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing {prefix:?}: {lines:#?}"))
         };
         assert_eq!(
-            raised("raised\tgoal\tequal:algebraic\twritten.ensures_0\tintro()\twritten\t"),
-            raised("raised\tgoal\tequal:algebraic\trewritten.ensures_0\trewrite\twritten\t"),
+            raised(&format!(
+                "raised\tgoal\tequal:algebraic\t{}\tintro()\twritten\t",
+                crate::surface::claim_labels::claim(
+                    source,
+                    &[],
+                    "ensures forall (unused: Integer) {"
+                )
+            )),
+            raised(&format!(
+                "raised\tgoal\tequal:algebraic\t{}\trewrite\twritten\t",
+                crate::surface::claim_labels::claim(
+                    source,
+                    &[],
+                    "ensures (match p { Packet::Empty => Packet::Empty, Packet::Value(v) => Packet::Value(v), }) == q by {"
+                )
+            )),
         );
         let error = crate::surface::verify_c_sources(
             "spec enum Pair { Both(int32, int32) }
@@ -368,10 +391,14 @@ mod tests {
                 .find_map(|line| line.strip_prefix(prefix))
                 .unwrap_or_else(|| panic!("missing {prefix:?}: {lines:#?}"))
         };
-        let written =
-            raised("raised\tgoal\tequal:algebraic\twritten.ensures_0\tintro()\twritten\t");
-        let rewritten =
-            raised("raised\tgoal\tequal:algebraic\trewritten.ensures_0\trewrite\twritten\t");
+        let written = raised(&format!(
+            "raised\tgoal\tequal:algebraic\t{}\tintro()\twritten\t",
+            crate::surface::claim_labels::claim(source, &[], "ensures forall (unused: Integer)")
+        ));
+        let rewritten = raised(&format!(
+            "raised\tgoal\tequal:algebraic\t{}\trewrite\twritten\t",
+            crate::surface::claim_labels::claim(source, &[], "rewrite(p, Packet::Full(7));")
+        ));
         assert!(written.contains("match Packet::Full(7)"), "{written}");
         assert_eq!(written, rewritten);
     }
@@ -395,12 +422,14 @@ mod tests {
                 .find_map(|line| line.strip_prefix(prefix))
                 .unwrap_or_else(|| panic!("missing {prefix:?}: {lines:#?}"))
         };
-        let written = raised(
-            "raised\tgoal\tcondition:Compare(int32 ==)\twritten.ensures_0\tintro()\twritten\t",
-        );
-        let rewritten = raised(
-            "raised\tgoal\tcondition:Compare(int32 ==)\trewritten.ensures_0\trewrite\twritten\t",
-        );
+        let written = raised(&format!(
+            "raised\tgoal\tcondition:Compare(int32 ==)\t{}\tintro()\twritten\t",
+            crate::surface::claim_labels::claim(source, &[], "ensures forall (unused: Integer)")
+        ));
+        let rewritten = raised(&format!(
+            "raised\tgoal\tcondition:Compare(int32 ==)\t{}\trewrite\twritten\t",
+            crate::surface::claim_labels::claim(source, &[], "rewrite(p, Packet::Full(7));")
+        ));
         assert!(written.contains("match Packet::Full(7)"), "{written}");
         assert_eq!(written, rewritten);
     }
@@ -427,8 +456,10 @@ mod tests {
                 });
                 assert!(
                     lines.iter().any(|line| {
-                        line.starts_with("raised\tgoal\tcondition:Compare(int32 ==)\treflexive.ensures_0\tintro()\t")
-                            && line.matches(&format!("match {scrutinee}")).count() == 2
+                        line.starts_with(&format!(
+                            "raised\tgoal\tcondition:Compare(int32 ==)\t{}\tintro()\t",
+                            crate::surface::claim_labels::claim(&source, &[], "ensures")
+                        )) && line.matches(&format!("match {scrutinee}")).count() == 2
                     }),
                     "{lines:#?}"
                 );
@@ -450,22 +481,23 @@ mod tests {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         let raised = |claim, tactic, operator| {
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
             let prefix = format!(
-                "raised\tgoal\tcondition:Compare(int32 {operator})\t{claim}.ensures_0\t{tactic}\twritten\t"
+                "raised\tgoal\tcondition:Compare(int32 {operator})\t{claim}\t{tactic}\twritten\t"
             );
             lines
                 .iter()
                 .find_map(|line| line.strip_prefix(&prefix))
                 .unwrap_or_else(|| panic!("missing {prefix:?}: {lines:#?}"))
         };
-        let written = raised("written", "intro()", "<");
+        let written = raised("}) < 0\n    } by { intro() { close(); } }", "intro()", "<");
         assert!(written.contains("match Packet::Full(-7)"), "{written}");
-        assert_eq!(written, raised("rewritten", "rewrite", "<"));
-        let right = raised("right_operand", "intro()", "<=");
+        assert_eq!(written, raised("(match p {", "rewrite", "<"));
+        let right = raised("0 <= (match Packet::Empty {", "intro()", "<=");
         assert!(right.starts_with("0 <= match Packet::Empty"), "{right}");
-        let both = raised("both_operands", "intro()", ">");
+        let both = raised("}) > (match Packet::Empty {", "intro()", ">");
         assert_eq!(both.matches("match Packet::").count(), 2, "{both}");
-        let non_strict = raised("non_strict", "intro()", ">=");
+        let non_strict = raised("}) >= -7", "intro()", ">=");
         assert!(
             non_strict.contains("match Packet::Full(-7)"),
             "{non_strict}"
@@ -494,16 +526,24 @@ mod tests {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         let raised = |claim: &str, tactic: &str, kind: &str| {
-            let prefix =
-                format!("raised\tgoal\tcondition:{kind}\t{claim}.ensures_0\t{tactic}\twritten\t");
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let prefix = format!("raised\tgoal\tcondition:{kind}\t{claim}\t{tactic}\twritten\t");
             lines
                 .iter()
                 .find_map(|line| line.strip_prefix(&prefix))
                 .unwrap_or_else(|| panic!("missing {prefix:?}: {lines:#?}"))
         };
         for (name, datatype) in [("machine", "MachinePacket"), ("integer", "IntegerPacket")] {
-            let written = raised(&format!("{name}_written"), "intro()", "IntegerEqual");
-            let rewritten = raised(&format!("{name}_rewritten"), "rewrite", "IntegerEqual");
+            let written = raised(
+                &format!("{name}_written() {{\n    ‸ensures"),
+                "intro()",
+                "IntegerEqual",
+            );
+            let rewritten = raised(
+                &format!("{datatype}::Full(7);\n    ‸ensures"),
+                "rewrite",
+                "IntegerEqual",
+            );
             assert!(
                 written.contains(&format!("match {datatype}::Full(7)")),
                 "{written}"
@@ -511,12 +551,16 @@ mod tests {
             assert_eq!(written, rewritten);
         }
         assert!(
-            raised("mixed_unselected", "intro()", "IntegerEqual")
+            raised("(match MachinePacket::Empty {", "intro()", "IntegerEqual")
                 .contains("match MachinePacket::Empty")
         );
         assert!(
-            raised("machine_disequal", "intro()", "IntegerNotEqual")
-                .contains("match MachinePacket::Full(7)")
+            raised(
+                "MachinePacket::Full(n) => to_integer(n) - 1,",
+                "intro()",
+                "IntegerNotEqual"
+            )
+            .contains("match MachinePacket::Full(7)")
         );
         let wrong = source.replacen("}) == 8", "}) == 9", 1);
         let error = crate::surface::verify_c_sources(&wrong, &[]).unwrap_err();
@@ -544,8 +588,8 @@ mod tests {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         let raised = |claim: &str, tactic: &str, kind: &str| {
-            let prefix =
-                format!("raised\tgoal\tcondition:{kind}\t{claim}.ensures_0\t{tactic}\twritten\t");
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let prefix = format!("raised\tgoal\tcondition:{kind}\t{claim}\t{tactic}\twritten\t");
             lines
                 .iter()
                 .find_map(|line| line.strip_prefix(&prefix))
@@ -561,9 +605,9 @@ mod tests {
             assert_eq!(written, rewritten);
         }
         for (claim, kind) in [
-            ("integer_written_le", "IntegerLessEqual"),
-            ("integer_written_gt", "IntegerGreaterThan"),
-            ("machine_empty_ge", "IntegerGreaterEqual"),
+            ("8 <= (match IntegerPacket::Full(7) {", "IntegerLessEqual"),
+            ("}) > 7", "IntegerGreaterThan"),
+            ("(match MachinePacket::Empty {", "IntegerGreaterEqual"),
         ] {
             let goal = raised(claim, "intro()", kind);
             assert!(goal.contains("match "), "{goal}");
@@ -592,17 +636,28 @@ mod tests {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         for (claim, guard, then_arm, else_arm) in [
-            ("integer_order", "1 < 2", "x", "y"),
-            ("integer_equality", "false", "x", "y"),
             (
-                "algebraic_equality",
+                "((if 1 < 2 { x } else { y }) : Integer) <= x",
+                "1 < 2",
+                "x",
+                "y",
+            ),
+            (
+                "((if false { x } else { y }) : Integer) == y",
+                "false",
+                "x",
+                "y",
+            ),
+            (
+                "(if 1 == 2 { Choice::Left } else { Choice::Right }) == Choice::Right",
                 "1 == 2",
                 "Choice::Left",
                 "Choice::Right",
             ),
-            ("algebraic_argument", "true", "a", "b"),
+            ("(if true { a } else { b }) == a", "true", "a", "b"),
         ] {
-            let marker = format!("\t{claim}.ensures_0\tintro()\twritten\t");
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             let written = lines
                 .iter()
                 .filter(|line| line.starts_with("raised\tgoal\t"))
@@ -645,8 +700,15 @@ mod tests {
             ("signed_words", ["x", "y"]),
             ("unsigned_words", ["9u32", "3u32"]),
         ] {
-            for index in 0..2 {
-                let claim = format!("\t{theorem}.ensures_{index}\tintro()\twritten\t");
+            let start = source.find(&format!("theorem {theorem}(")).unwrap();
+            let clauses = source[start..]
+                .match_indices("ensures")
+                .map(|(offset, _)| start + offset)
+                .take(2);
+            for clause in clauses {
+                let pointer = format!("{}‸ensures", &source[start..clause]);
+                let label = crate::surface::claim_labels::claim(source, &[], &pointer);
+                let claim = format!("\t{label}\tintro()\twritten\t");
                 let written = lines
                     .iter()
                     .filter(|line| line.starts_with("raised\tgoal\t"))
@@ -686,11 +748,24 @@ mod tests {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         for (claim, operator) in [
-            ("round_once_per_operation.ensures_0", " + "),
-            ("round_once_per_operation.ensures_1", " - "),
-            ("exceptional_results.ensures_0", " / "),
-            ("exceptional_results.ensures_1", " / "),
+            (
+                "((float32_from_bits(0x3f800000u32) + float32_from_bits(0x33800000u32)) as float)",
+                " + ",
+            ),
+            (
+                "((float64_from_bits(0x3ff0000000000000u64) - float64_from_bits(0x3ff0000000000000u64)) as double)",
+                " - ",
+            ),
+            (
+                "isnan(float32_from_bits(0u32) / float32_from_bits(0u32))",
+                " / ",
+            ),
+            (
+                "not (((float64_from_bits(0u64) / float64_from_bits(0u64)) as double) <= float64_from_bits(0u64))",
+                " / ",
+            ),
         ] {
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
             let marker = format!("\t{claim}\tintro()\twritten\t");
             assert!(
                 lines.iter().any(|line| line.starts_with("raised\tgoal\t")
@@ -725,7 +800,8 @@ mod tests {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         let raised = |claim: &str| {
-            let marker = format!("\t{claim}.ensures_0\tintro()\twritten\t");
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             lines
                 .iter()
                 .find_map(|line| {
@@ -736,14 +812,49 @@ mod tests {
                 .unwrap_or_else(|| panic!("{claim}: {lines:#?}"))
         };
         for (claim, bounds, seed, body) in [
-            ("literal_empty", "3..3", "5", "k"),
-            ("symbolic_empty", "n..n", "5", "k"),
-            ("descending_empty", "3..1", "5", "k"),
-            ("symbolic_seed", "n..n", "seed", "acc + k"),
-            ("longer_literal_nonempty", "1..4", "5", "k"),
-            ("literal_body", "1..3", "5", "7"),
-            ("accumulator_projection", "1..3", "seed", "acc"),
-            ("symbolic_control", "lo..hi", "5", "k"),
+            (
+                "(3..3).fold(5, |acc: int32, k: int32| -> int32 { k }) == 5",
+                "3..3",
+                "5",
+                "k",
+            ),
+            (
+                "(n..n).fold(5, |acc: int32, k: int32| -> int32 { k }) == 5",
+                "n..n",
+                "5",
+                "k",
+            ),
+            (
+                "(3..1).fold(5, |acc: int32, k: int32| -> int32 { k }) == 5",
+                "3..1",
+                "5",
+                "k",
+            ),
+            (
+                "(n..n).fold(seed, |acc: int32, k: int32| -> int32 { acc + k }) == seed",
+                "n..n",
+                "seed",
+                "acc + k",
+            ),
+            (
+                "(1..4).fold(5, |acc: int32, k: int32| -> int32 { k }) == 3",
+                "1..4",
+                "5",
+                "k",
+            ),
+            (
+                "(1..3).fold(5, |acc: int32, k: int32| -> int32 { 7 }) == 7",
+                "1..3",
+                "5",
+                "7",
+            ),
+            (
+                "(1..3).fold(seed, |acc: int32, k: int32| -> int32 { acc }) == seed",
+                "1..3",
+                "seed",
+                "acc",
+            ),
+            ("== (lo..hi).fold(5", "lo..hi", "5", "k"),
         ] {
             let written = raised(claim);
             assert!(written.contains(bounds), "{written}");
@@ -777,10 +888,17 @@ mod tests {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         for (claim, expression) in [
-            ("short_fold_seed", "(1..2).fold(seed, |acc, k| { acc })"),
-            ("short_fold_sum", "(1..3).fold(5, |acc, k| { acc + k })"),
+            (
+                "(1..2).fold(seed, |acc: int32, k: int32| -> int32 { acc }) == seed",
+                "(1..2).fold(seed, |acc, k| { acc })",
+            ),
+            (
+                "(1..3).fold(5, |acc: int32, k: int32| -> int32 { acc + k }) == 8",
+                "(1..3).fold(5, |acc, k| { acc + k })",
+            ),
         ] {
-            let marker = format!("\t{claim}.ensures_0\tintro()\twritten\t");
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             assert!(
                 lines.iter().any(|line| {
                     line.split_once(&marker)
@@ -821,26 +939,32 @@ mod tests {
         });
         for (claim, tactic, kind, written) in [
             (
-                "membership_with_concat",
+                "a in [] ++ ([b] ++ [a])",
                 "intro()",
                 "sequence-membership",
                 "a in [] ++ ([b] ++ [a])",
             ),
-            ("singleton", "intro()", "sequence-membership", "a in [a]"),
             (
-                "empty",
+                "ensures forall (unused: Integer) { a in [a] }",
+                "intro()",
+                "sequence-membership",
+                "a in [a]",
+            ),
+            (
+                "ensures forall (unused: Integer) { not (a in []) }",
                 "intro()",
                 "not/sequence-membership",
                 "not (a in [])",
             ),
             (
-                "rewrite_membership",
+                "ensures a in [] ++ [b] by { rewrite(a, b); close(); }",
                 "rewrite",
                 "sequence-membership",
                 "b in [] ++ [b]",
             ),
         ] {
-            let prefix = format!("raised\tgoal\t{kind}\t{claim}.ensures_0\t{tactic}\twritten\t");
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let prefix = format!("raised\tgoal\t{kind}\t{claim}\t{tactic}\twritten\t");
             assert!(
                 lines
                     .iter()
@@ -868,17 +992,18 @@ mod tests {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         let raised = |claim: &str, tactic: &str| {
-            let prefix =
-                format!("raised\tgoal\tequal:sequence\t{claim}.ensures_0\t{tactic}\twritten\t");
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let prefix = format!("raised\tgoal\tequal:sequence\t{claim}\t{tactic}\twritten\t");
             lines
                 .iter()
                 .find_map(|line| line.strip_prefix(&prefix))
                 .unwrap_or_else(|| panic!("missing {prefix:?}: {lines:#?}"))
         };
         assert!(
-            raised("keeps_concatenation", "intro()").contains("[] ++ [a] ++ [b] == [a, b] ++ []")
+            raised("[] ++ [a] ++ [b] == [a, b] ++ []", "intro()")
+                .contains("[] ++ [a] ++ [b] == [a, b] ++ []")
         );
-        assert!(raised("keeps_rewritten_concatenation", "rewrite").contains("[b] ++ [] == [b]"));
+        assert!(raised("[a] ++ [] == [b]", "rewrite").contains("[b] ++ [] == [b]"));
 
         let wrong = source.replacen("[a, b] ++ []", "[b, a] ++ []", 1);
         let error = crate::surface::verify_c_sources(&wrong, &[]).unwrap_err();
@@ -907,37 +1032,38 @@ mod tests {
         });
         for (claim, tactic, kind, written) in [
             (
-                "wide_sequence_equality",
+                "[] ++ [a] ++ [b] == [a, b] ++ []",
                 "intro()",
                 "equal:sequence",
                 "[] ++ [a] ++ [b] == [a, b] ++ []",
             ),
             (
-                "wide_literal_membership",
+                "18446744073709551615u64 in [] ++ [0u64, 18446744073709551615u64]",
                 "intro()",
                 "sequence-membership",
                 "18446744073709551615u64 in [] ++ [0u64, 18446744073709551615u64]",
             ),
             (
-                "wide_empty_membership",
+                "not (a in [])",
                 "intro()",
                 "not/sequence-membership",
                 "not (a in [])",
             ),
             (
-                "wide_rewritten_membership",
+                "ensures a in [] ++ [b] by { rewrite(a, b); close(); }",
                 "rewrite",
                 "sequence-membership",
                 "b in [] ++ [b]",
             ),
             (
-                "wide_rewritten_equality",
+                "ensures [a] ++ [] == [b] by { rewrite(a, b); close(); }",
                 "rewrite",
                 "equal:sequence",
                 "[b] ++ [] == [b]",
             ),
         ] {
-            let prefix = format!("raised\tgoal\t{kind}\t{claim}.ensures_0\t{tactic}\twritten\t");
+            let claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let prefix = format!("raised\tgoal\t{kind}\t{claim}\t{tactic}\twritten\t");
             assert!(
                 lines
                     .iter()
@@ -1083,7 +1209,7 @@ theorem only_element(v: int32, x: int32) {
         let expanded = crate::surface::expansion::expand_c_claim_source_by_label(
             source,
             &[],
-            "only_element.ensures_0",
+            &crate::surface::claim_labels::claim(source, &[], "ensures v == x;"),
         )
         .unwrap();
         crate::surface::proof::without_implicit_solve(|| {
@@ -1132,7 +1258,7 @@ theorem only_element(v: int32, x: int32) {
         let expanded = crate::surface::expansion::expand_c_claim_source_by_label(
             source,
             &[],
-            "chosen_positive.ensures_0",
+            &crate::surface::claim_labels::claim(source, &[], "ensures choose(flag, x) by {"),
         )
         .unwrap();
         crate::surface::proof::without_implicit_solve(|| {

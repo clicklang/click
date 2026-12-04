@@ -646,7 +646,11 @@ fn authority_control_survives_balanced_helper_calls() {
     let expanded = expand_project_claim_source_by_label(
         &project(click_source),
         &ProgramInputs::Bundle([("private_body.c", c_source)].to_vec()),
-        "value.contract",
+        &crate::surface::claim_in_project(
+            &project(click_source),
+            &ProgramInputs::Bundle([("private_body.c", c_source)].to_vec()),
+            "step(); step();",
+        ),
     )
     .expect("the caller expands with checked unselected helper contracts");
     verify_c_project(&project(&expanded), &[("private_body.c", c_source)])

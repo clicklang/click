@@ -1015,8 +1015,13 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 Ok(Some(proof))
             } else if implicit_tail && close_on_end {
                 check_verification_deadline()?;
-                let _timing =
-                    TacticTiming::new(proof.claim_label(), 0, 0, &ProofTactic::ImplicitSolve, 0);
+                let _timing = TacticTiming::new(
+                    proof.claim_label().as_str(),
+                    0,
+                    0,
+                    &ProofTactic::ImplicitSolve,
+                    0,
+                );
                 let _origin =
                     crate::surface::proof_trace::TraceOrigin::enter_implicit("implicit tail");
                 let mut search = attempt::search_scope("implicit script tail");
@@ -1065,10 +1070,9 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         for (index, tactic) in tactics.iter().enumerate() {
             proof = proof.at_site(&sites[index]);
             let _timing = if pure_source {
-                proof
-                    .site()
-                    .written_source_tactic_path()
-                    .and_then(|path| TacticTiming::pure_source(proof.claim_label(), path, tactic))
+                proof.site().written_source_tactic_path().and_then(|path| {
+                    TacticTiming::pure_source(proof.claim_label().as_str(), path, tactic)
+                })
             } else {
                 None
             };

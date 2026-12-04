@@ -363,19 +363,19 @@ that the addition does not overflow. It ends with the goal and how to prove it
 
 ```text
 unsuccessful search:
-  `frame.ensures_0` tactic 0
-  `step()` produced undefined behavior
-  signed overflow
+  `tracing_a_nonlinear_bound_is_the_refused_goal.md:31:5 (in frame)` tactic 0
+  `step()` requires proof excluding signed overflow
   ...
   `return inner + 1;`
 
 tactic: step
   ...
-goal: inner <= 2147483646
+goal: to_integer(inner) + 1 <= 2147483647 and to_integer(inner) + 1 >= -2147483648
 help: to prove the goal explicitly, step to this statement and prove it there with `have <goal> by { ... }`
 ```
 
-1. **Goal.** `inner <= 2147483646` before `return inner + 1;`. The trace's
+1. **Goal.** `to_integer(inner) + 1 <= 2147483647` (the upper half) before
+   `return inner + 1;`. The trace's
    proof refusal lists the bounds on `w` and `h`, and the call step added
    `inner == w * h`.
 2. **True?** Yes: `w * h` is at most `1000 * 1000`.

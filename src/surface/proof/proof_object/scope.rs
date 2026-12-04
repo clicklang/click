@@ -1154,7 +1154,7 @@ impl<'a> ProofScope<'a> {
                 let checked = close_open_resource_for_proof(
                     context.resource_environment,
                     resource,
-                    context.claim_label,
+                    context.claim_label.printed(),
                     context.tactic_index,
                     facts.clone(),
                     context.parameter_binding(),

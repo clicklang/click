@@ -49,5 +49,5 @@ int caller(int32& out, int scale) {
 ```
 
 ```expect
-fail: `ensures out == 3` failed for `caller.ensures_1`
+fail: `ensures out == 3` failed for `cpp_polymorphic_destructor_rejects_overclaim.md:47:5 (in caller)`
 ```

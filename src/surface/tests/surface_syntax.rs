@@ -4864,8 +4864,17 @@ fn a_rust_trait_implementation_inherits_its_interface() {
             interface.ensures()[0].ensure()
         );
         assert_eq!(
-            crate::languages::rust::names::display_rust_names(&circle.ensure_claim_label(1)),
-            "<shapes::Circle as shapes::Shape>::area.contract"
+            circle.ensure_claim_label(1),
+            // The implementation's contract has no grouped proof: its
+            // claims are at the brace that closes it.
+            {
+                // Resolving through `claim_at` would parse the Rust unit, which
+                // needs the Rust frontend; name the closing brace directly.
+                let brace =
+                    source.find("scale + scale + 1; }").unwrap() + "scale + scale + 1; ".len();
+                let brace = crate::surface::expansion::position_at_offset(&source, brace);
+                format!("{}:{}", brace.line, brace.column)
+            }
         );
         let inherited = circle.ensures()[1].refinement.as_ref().unwrap();
         assert!(matches!(
@@ -4874,7 +4883,7 @@ fn a_rust_trait_implementation_inherits_its_interface() {
                 if crate::languages::display_source_names(method) == "shapes::Shape::area"
         ));
         assert_eq!(
-            circle.claim_by_label(&circle.contract_claim_label()),
+            circle.claim_by_label(circle.contract_claim_label().as_str()),
             Some(crate::surface::expansion::ContractProofClaim::Grouped)
         );
     }
@@ -4890,7 +4899,7 @@ fn a_rust_trait_implementation_inherits_its_interface() {
         .unwrap();
     assert_eq!(implementation_block.ensures().len(), 1);
     assert_eq!(
-        implementation_block.claim_by_label(&implementation_block.contract_claim_label()),
+        implementation_block.claim_by_label(implementation_block.contract_claim_label().as_str()),
         Some(crate::surface::expansion::ContractProofClaim::Grouped)
     );
     // An implementation naming its parameters otherwise reads the
@@ -5281,12 +5290,12 @@ fn a_rust_trait_function_is_its_object_field() {
             .any(|requirement| matches!(requirement, Requirement::Resource(_)))
     );
     let labels = (0..area.ensures().len())
-        .map(|index| display(&area.ensure_claim_label(index)))
+        .map(|index| display(area.ensure_claim_label(index).as_str()))
         .collect::<Vec<_>>();
     assert!(
         labels
             .iter()
-            .any(|label| label == "<shapes::Square as shapes::Shape>::area.contract"),
+            .any(|label| *label == display(area.contract_claim_label().as_str())),
         "{labels:?}"
     );
     assert!(file.contract_definitions().is_empty());

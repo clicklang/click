@@ -57,7 +57,7 @@ int32 planned(int32 u) {
 ```
 
 ```expect
-fail: `ensures result == 8` failed for `planned.ensures_0` path 1: unclosed goal: result == 8; left side evaluated to at(statement(1).exit, g[0]) + 1, right side evaluated to 8
+fail: `ensures result == 8` failed for `8:5 (in planned)` path 1: unclosed goal: result == 8; left side evaluated to at(statement(1).exit, g[0]) + 1, right side evaluated to 8
 proof context for the goal:
   case: [0 != u, at(statement(1).exit, g[0]) == old(g[0])]
 ```

@@ -2003,12 +2003,16 @@ mod tests {
                     close();
                 }}"#
             );
-            let label = "same_byte.contract";
-            let expanded =
-                super::super::expansion::expand_c_claim_source_by_label(&source, &c, label)
-                    .unwrap_or_else(|error| panic!("{}", error.report()));
+            let label = "mark first;";
+            let selected_claim = crate::surface::claim_labels::claim(&source, &c, label);
+            let expanded = super::super::expansion::expand_c_claim_source_by_label(
+                &source,
+                &c,
+                &selected_claim,
+            )
+            .unwrap_or_else(|error| panic!("{}", error.report()));
             assert!(!expanded.contains("as uint64"), "{expanded}");
-            super::super::check_audit_claim(label, true, || {
+            super::super::check_audit_claim(&selected_claim, true, || {
                 verify_c_sources(&expanded, &c).map_err(|error| error.report())
             })
             .unwrap_or_else(|error| panic!("{error}\n{expanded}"));

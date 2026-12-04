@@ -23,6 +23,8 @@ use click::surface::{
     verify_c_project, verify_c_sources, verify_program_prepared_project,
 };
 
+#[path = "support/claims.rs"]
+mod claims;
 #[path = "support/limits.rs"]
 mod limits;
 #[path = "support/tactic_work.rs"]
@@ -47,6 +49,23 @@ const QUARANTINED: &[(&str, &str)] = &[];
 /// not retain, over the whole unfiltered corpus, by route and top rule. A
 /// count may only fall, and it is zero.
 const HIDDEN_PREREQUISITE_BASELINE: &[((HiddenPrerequisiteRoute, &str), usize)] = &[];
+
+/// Text that points at `__rb_insert`'s grouped contract proof in
+/// `examples/rbtree/rbtree-insert/rbtree_insert.click`.
+const RB_INSERT_CONTRACT: &str = "requires AugmentRotate(augment_rotate);
+    consumes c: ctx_at(node, root);
+    consumes t: rb_at(node);
+    requires t.model != RbTree::Empty;
+    requires rb_color_bit(t.model) == 0;
+    requires ctx_holds(c.model, t.model) == 1;
+    requires is_rb(t.model) == 1;
+    requires ctx_almost_rb_insert(c.model, black_height(t.model)) == 1;
+    requires rb_tree_parent_consistent(plug(c.model, t.model)) == 1;
+    produces tree: rb_root_at(root);
+    ensures rb_inorder(tree.model) == rb_inorder(plug(old(c.model), old(t.model)));
+    ensures is_rb_root(tree.model) == 1;
+    ensures rb_tree_parent_consistent(tree.model) == 1;
+} ‸by";
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
@@ -650,7 +669,11 @@ fn rbtree_solve_recolor_expansion_rechecks() {
     let result = click::surface::expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::Bundle(source_refs(&c_sources)),
-        "__rb_insert.contract",
+        &claims::claim_in_project(
+            &project,
+            &ProgramInputs::Bundle(source_refs(&c_sources)),
+            RB_INSERT_CONTRACT,
+        ),
     );
     let error = match result {
         Ok(expanded) => {
@@ -722,7 +745,6 @@ void rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 color) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: whole rbtree insert expansion and cold verification exceed the gate budget"]
 fn rbtree_insert_whole_claim_expansion_verifies() {
-    let claim = "__rb_insert.contract";
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
     let path = root.join("examples/rbtree/rbtree-insert/rbtree_insert.click");
     let source = fs::read_to_string(&path).unwrap();
@@ -733,6 +755,7 @@ fn rbtree_insert_whole_claim_expansion_verifies() {
         "click-rbtree-expansion".to_string(),
         move || {
             let inputs = ProgramInputs::Bundle(source_refs(&c_sources));
+            let claim = &claims::claim_in_project(&project, &inputs, RB_INSERT_CONTRACT);
             let expanded =
                 click::surface::expand_project_claim_source_by_label(&project, &inputs, claim)
                     .map_err(|error| error.report())?;
@@ -742,6 +765,7 @@ fn rbtree_insert_whole_claim_expansion_verifies() {
                 "the expanded insert claim must be free of transport"
             );
             let rewritten = project.with_entry_source(expanded);
+            let claim = &claims::claim_in_project(&rewritten, &inputs, RB_INSERT_CONTRACT);
             click::surface::without_implicit_solve_for_claim(claim, || {
                 click::surface::verify_c_project(&rewritten, &source_refs(&c_sources))
                     .map_err(|error| error.report())
@@ -803,7 +827,8 @@ fn rbtree_sized_uncle_rotation_origin_order_and_expansion_recheck() {
         move || {
             let source = fs::read_to_string(&path).unwrap();
             let (project, inputs) = click::cli::read_lone_sidecar_inputs(&path, &source).unwrap();
-            let claim = "insert::__rb_insert.contract";
+            let claim =
+                &claims::claim_in_project(&project, &inputs.program_inputs(), RB_INSERT_CONTRACT);
             let position =
                 project_tactic_source_position(&project, &inputs.program_inputs(), claim, 0)
                     .unwrap();
@@ -882,7 +907,11 @@ fn check_sized_context_rotation_retained_expansion(sidecar: &str) {
                     )
                 }
             }?;
-            let claim = "insert::__rb_insert.contract";
+            let claim = &claims::claim_in_project(
+                &loaded.project,
+                &loaded.inputs.program_inputs(),
+                RB_INSERT_CONTRACT,
+            );
             let expanded = click::surface::expand_verified_function_claim_source_by_label(
                 &loaded.click_source,
                 &verified,
@@ -2855,11 +2884,18 @@ fn c_buffer_resource_modular_output_expands_and_rechecks() {
                 click::surface::ProgramVerificationSession::new(source, &sources).unwrap();
             assert!(!verified.is_empty());
             let mut rewrites = Vec::new();
-            for name in ["init", "probe"] {
+            for (name, contract) in [
+                ("init", "ensures owner->data == data;\n} ‸by"),
+                (
+                    "probe",
+                    "void probe(struct buffer* owner, int32* data) {\n    consumes *owner;\n    \
+                     consumes data[0..1];\n    produces buffer(owner);\n    ‸ensures",
+                ),
+            ] {
                 let expanded = click::surface::expand_verified_function_claim_source_by_label(
                     source,
                     &verified,
-                    &format!("{name}.contract"),
+                    &claims::claim(source, &ProgramInputs::Bundle(sources.clone()), contract),
                 )
                 .expect("the complete buffer output claim must expand")
                 .expect("the original verification contains the buffer output claim");
@@ -2899,7 +2935,11 @@ fn expanded_value_parameter_refinement_resolves_and_audits() {
     let path = root.join("mdtests/named_contract_value_parameter_refinement_theorem.md");
     for operation in ["expand", "audit"] {
         let output = Command::new(env!("CARGO_BIN_EXE_click"))
-            .args([operation, "--claim", "add3_adds_three.ensures_0"])
+            .args([
+                operation,
+                "--claim",
+                &claims::location(&path, "theorem add3_adds_three() {\n    ‸ensures"),
+            ])
             .arg(&path)
             .output()
             .unwrap();
@@ -2915,9 +2955,10 @@ fn expanded_value_parameter_refinement_resolves_and_audits() {
     assert_ne!(original, incorrect);
     let changed =
         std::env::temp_dir().join(format!("click-false-refinement-{}.md", std::process::id()));
-    fs::write(&changed, incorrect).unwrap();
+    fs::write(&changed, &incorrect).unwrap();
+    let claim = claims::location(&changed, "theorem add3_adds_three() {\n    ‸ensures");
     let output = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["expand", "--claim", "add3_adds_three.ensures_0"])
+        .args(["expand", "--claim", &claim])
         .arg(&changed)
         .output()
         .unwrap();
@@ -2980,14 +3021,15 @@ fn expanded_library_names_resolve_and_audit() {
     for (fixture, claim) in [
         (
             "memcmp_const_unsigned_char_arguments.md",
-            "compare4.contract",
+            "ensures result == 0 implies click::bytes::equal(a, 0u64, b, 0u64, 4u64);\n} ‸by",
         ),
         (
             "qualified_library_names.md",
-            "append_nil_by_paths.ensures_0",
+            "‸ensures list::append(List<int32>::Nil, xs) == xs",
         ),
     ] {
         let path = root.join("mdtests").join(fixture);
+        let claim = &claims::location(&path, claim);
         let expanded = Command::new(env!("CARGO_BIN_EXE_click"))
             .args(["expand", "--claim", claim])
             .arg(&path)
@@ -3240,16 +3282,20 @@ fn written_store_alias_frame_expands_and_rechecks() {
             let source = fixture.click_source.unwrap();
             let sources = source_refs(&fixture.c_sources);
             verify_c_sources(&source, &sources).expect("manual frame proof verifies");
-            let expanded =
-                click::surface::expand_c_claim_source_by_label(&source, &sources, "walk.contract")
-                    .expect("manual frame proof expands");
+            let expanded = click::surface::expand_c_claim_source_by_label(
+                &source,
+                &sources,
+                &claims::claim(&source, &ProgramInputs::Bundle(sources.clone()), "} ‸by"),
+            )
+            .expect("manual frame proof expands");
             verify_c_sources(&expanded, &sources).expect("expanded manual frame proof verifies");
         },
     )
     .unwrap();
 }
 
-fn replay_cell_source_example(example: &str, sidecar: &str, claim: &str) {
+/// Expands and cold-replays the contract of `function` in `sidecar`.
+fn replay_cell_source_example(example: &str, sidecar: &str, function: &str, contract: &str) {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("examples")
         .join(example);
@@ -3258,6 +3304,7 @@ fn replay_cell_source_example(example: &str, sidecar: &str, claim: &str) {
     let project = read_click_project_at_root(&path, &source, &root).unwrap();
     let prepared = read_verification_inputs_for_project(&path, &source, &project).unwrap();
     let inputs = prepared.program_inputs();
+    let claim = &claims::claim_in_project(&project, &inputs, contract);
     let expanded = click::surface::expand_project_claim_source_by_label(&project, &inputs, claim)
         .unwrap_or_else(|error| {
             panic!(
@@ -3266,14 +3313,12 @@ fn replay_cell_source_example(example: &str, sidecar: &str, claim: &str) {
                 error.trace_context_report().unwrap_or_default()
             )
         });
+    let rewritten = project.with_entry_source(expanded);
+    let claim = &claims::claim_in_project(&rewritten, &inputs, contract);
     click::surface::without_implicit_solve_for_claim(claim, || {
-        click::surface::verify_project_functions(
-            &project.with_entry_source(expanded),
-            &inputs,
-            [claim.strip_suffix(".contract").unwrap().to_string()],
-        )
-        .map(|_| ())
-        .map_err(|error| error.report())
+        click::surface::verify_project_functions(&rewritten, &inputs, [function.to_string()])
+            .map(|_| ())
+            .map_err(|error| error.report())
     })
     .unwrap_or_else(|error| panic!("{example}: {error}"));
 }
@@ -3282,7 +3327,12 @@ fn replay_cell_source_example(example: &str, sidecar: &str, claim: &str) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expands and cold-replays the complete arena pipeline"]
 fn cell_source_repair_arena_replays() {
-    replay_cell_source_example("arena", "arena_cells.click", "arena_pipeline.contract");
+    replay_cell_source_example(
+        "arena",
+        "arena_cells.click",
+        "arena_pipeline",
+        "ensures result == 0 or result == 33;\n} ‸by",
+    );
 }
 
 #[test]
@@ -3292,7 +3342,8 @@ fn cell_source_repair_pool_replays() {
     replay_cell_source_example(
         "bounded-pool",
         "bounded_pool.click",
-        "pool_pipeline.contract",
+        "pool_pipeline",
+        "ensures second->value == 22;\n    ensures valid_pool(pool);\n} ‸by",
     );
 }
 
@@ -3303,7 +3354,8 @@ fn cell_source_repair_fork_join_replays() {
     replay_cell_source_example(
         "concurrency-fork-join",
         "fork_join.click",
-        "fill_parallel.contract",
+        "fill_parallel",
+        "output[2] == 0 and output[3] == 0);\n} ‸by",
     );
 }
 
@@ -3311,16 +3363,27 @@ fn cell_source_repair_fork_join_replays() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: expands and cold-replays the vector-copy contract"]
 fn cell_source_repair_vector_copy_replays() {
-    replay_cell_source_example("owned-vector", "vector.click", "vector_copy.contract");
+    replay_cell_source_example(
+        "owned-vector",
+        "vector.click",
+        "vector_copy",
+        "0 <= k and k < length implies dst[k] == old(src[k])\n    };\n} ‸by",
+    );
 }
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: pointer-history arena proof expansion and replay"]
 fn pointer_history_repair_arena_replays() {
-    for name in ["arena_alloc", "arena_free"] {
+    for (name, contract) in [
+        ("arena_alloc", "old(arena->occupied[k]) == 0\n    };\n} ‸by"),
+        (
+            "arena_free",
+            "region->end <= k and k < region->arena->capacity implies\n            region->arena->occupied[k] == old(region->arena->occupied[k])\n    };\n} ‸by",
+        ),
+    ] {
         click::surface::with_proof_trace(name, || {
-            replay_cell_source_example("arena", "arena_cells.click", &format!("{name}.contract"));
+            replay_cell_source_example("arena", "arena_cells.click", name, contract);
         });
     }
 }
@@ -3329,18 +3392,49 @@ fn pointer_history_repair_arena_replays() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: selected history-removal example expansion and cold replay"]
 fn separation_history_repairs_expand_and_replay() {
-    for (example, sidecar, function) in [
-        ("arena", "arena_cells.click", "arena_free"),
-        ("arena", "arena_cells.click", "arena_write"),
-        ("arena", "arena_cells.click", "arena_read"),
-        ("arena", "arena_cells.click", "arena_pipeline"),
-        ("owned-vector", "vector.click", "allocated_vector_push"),
+    for (example, sidecar, function, contract) in [
+        (
+            "arena",
+            "arena_cells.click",
+            "arena_free",
+            "region->end <= k and k < region->arena->capacity implies\n            region->arena->occupied[k] == old(region->arena->occupied[k])\n    };\n} ‸by",
+        ),
+        (
+            "arena",
+            "arena_cells.click",
+            "arena_write",
+            "ensures region->arena->data[r.start + index] == value;\n    ensures forall (k: int32) {\n        0 <= k and k < region->arena->capacity implies\n            region->arena->occupied[k] == old(region->arena->occupied[k])\n    };\n} ‸by",
+        ),
+        (
+            "arena",
+            "arena_cells.click",
+            "arena_read",
+            "ensures result == old(region->arena->data[r.start + index]);\n    ensures forall (k: int32) {\n        0 <= k and k < region->arena->capacity implies\n            region->arena->occupied[k] == old(region->arena->occupied[k])\n    };\n} ‸by",
+        ),
+        (
+            "arena",
+            "arena_cells.click",
+            "arena_pipeline",
+            "ensures result == 0 or result == 33;\n} ‸by",
+        ),
+        (
+            "owned-vector",
+            "vector.click",
+            "allocated_vector_push",
+            "ensures old(owner->len) < old(owner->cap) implies\n        owner->data == old(owner->data);\n} ‸by",
+        ),
         (
             "marked-linked-list",
             "marked_linked_list.click",
             "list_count_live",
+            "owns marked_list(node);\n} ‸by",
         ),
-        ("cpp-stack", "stack.click", "pushed_size"),
+        (
+            "cpp-stack",
+            "stack.click",
+            "pushed_size",
+            "ensures to_integer(result) == 2;\n} ‸by",
+        ),
     ] {
         if std::env::var("CLICK_FRAME_REPAIR_EXAMPLE").is_ok_and(|selected| selected != example) {
             continue;
@@ -3349,7 +3443,7 @@ fn separation_history_repairs_expand_and_replay() {
             continue;
         }
         click::surface::with_proof_trace(function, || {
-            replay_cell_source_example(example, sidecar, &format!("{function}.contract"));
+            replay_cell_source_example(example, sidecar, function, contract);
         });
     }
 }
@@ -3358,23 +3452,26 @@ fn separation_history_repairs_expand_and_replay() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "focused audit: expands and replays call-completion proof repairs"]
 fn call_completion_repairs_expand_and_replay() {
-    for (example, sidecar, claim) in [
+    for (example, sidecar, function, contract) in [
         (
             "owned-split-buffer",
             "owned_split_buffer.click",
-            "owned_split_buffer_pipeline.contract",
+            "owned_split_buffer_pipeline",
+            "ensures result == right_value;\n} ‸by",
         ),
         (
             "owned-segmented-buffer",
             "owned_segmented_buffer.click",
-            "owned_segmented_buffer_pipeline.contract",
+            "owned_segmented_buffer_pipeline",
+            "ensures result == first_value;\n} ‸by",
         ),
         (
             "ring-buffer",
             "ring_buffer.click",
-            "ring_buffer_pipeline.contract",
+            "ring_buffer_pipeline",
+            "ensures owner->data[0] == replacement;\n} ‸by",
         ),
     ] {
-        replay_cell_source_example(example, sidecar, claim);
+        replay_cell_source_example(example, sidecar, function, contract);
     }
 }

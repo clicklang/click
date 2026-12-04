@@ -113,14 +113,16 @@ pub(super) fn classify(original: &KernelProposition, lowered: &KernelProposition
 /// Appends one audit line: the outcome, the role (`fact` or `goal`), the
 /// census kind, the claim, the tactic, the origin (`written` or `smart`),
 /// the original proposition's diagnostic rendering, the raised form, for
-/// `differs` the lowered proposition's rendering, the container, and the reasons
-/// the raiser noted for reads it could not spell.
+/// `differs` the lowered proposition's rendering, the container, the reasons
+/// the raiser noted for reads it could not spell, and the claim as messages
+/// print it (`identity (in owner)`). The claim column holds the bare
+/// identity, which `--claim` selects and a shell command can carry unquoted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record(
     outcome: RoundTrip,
     role: &str,
     kind: &str,
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     tactic: &str,
     original: &str,
     raised: &str,
@@ -145,13 +147,15 @@ pub(super) fn record(
     // The last field is the verifier thread's name, which names the proof
     // container under `click audit` and the mdtest harness.
     let line = format!(
-        "{}\t{role}\t{kind}\t{claim}\t{tactic}\t{origin}\t{}\t{}\t{}\t{}\t{}\n",
+        "{}\t{role}\t{kind}\t{}\t{tactic}\t{origin}\t{}\t{}\t{}\t{}\t{}\t{}\n",
         outcome.tag(),
+        claim.as_str(),
         field(original),
         field(raised),
         field(lowered),
         std::thread::current().name().unwrap_or(""),
         field(reasons),
+        field(claim.printed()),
     );
     #[cfg(test)]
     if CAPTURE.with(|lines| {
@@ -203,7 +207,7 @@ mod tests {
                 RoundTrip::Unraised,
                 "fact",
                 "condition",
-                "f.contract",
+                &crate::surface::ClaimId::test("4:1"),
                 "step",
                 "x == y",
                 "",
@@ -212,10 +216,11 @@ mod tests {
             );
         });
         assert_eq!(lines.len(), 1);
-        assert_eq!(
-            lines[0].trim_end().split('\t').nth(10),
-            Some(reasons.as_str())
-        );
+        let fields = lines[0].trim_end().split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.get(3), Some(&"4:1"));
+        assert_eq!(fields.get(10), Some(&reasons.as_str()));
+        // The last field is the claim as messages print it.
+        assert_eq!(fields.get(11), Some(&"4:1"));
     }
 
     #[test]
@@ -241,8 +246,12 @@ int32 alg_if(int32 x) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("anchor.c", c)]).unwrap();
         });
-        for claim in ["int_if", "alg_if"] {
-            let marker = format!("\t{claim}.contract\tintro()\twritten\t");
+        for claim in [
+            "((if 1 < 2 { n } else { 7 }) : Integer) <= n",
+            "(if 1 == 2 { Choice::Left } else { Choice::Right }) == Choice::Right",
+        ] {
+            let claim = crate::surface::claim_labels::claim(source, &[("anchor.c", c)], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             assert!(
                 lines.iter().any(|line| line.starts_with("same\tgoal\t")
                     && line.contains(&marker)
@@ -295,16 +304,21 @@ int32 probe(const struct Input* src, {index_type} n, {index_type} k, struct Opti
             let lines = capture(|| {
                 crate::surface::verify_c_sources(&source, &[("indexed_view.c", &c)]).unwrap();
             });
+            let probe = crate::surface::claim_labels::claim(
+                &source,
+                &[("indexed_view.c", &c)],
+                "have at(function.entry, defined(load<uint8>(src->data + k)))",
+            );
             let published = lines.iter().filter(|line| {
-                line.starts_with(
-                    "same\tfact\tforall/implies/MemoryReadDefined\tprobe.contract\thave\t",
-                ) && line.split('\t').nth(7).is_some_and(|raised| {
+                line.starts_with(&format!(
+                    "same\tfact\tforall/implies/MemoryReadDefined\t{probe}\thave\t",
+                )) && line.split('\t').nth(7).is_some_and(|raised| {
                     raised.contains("forall (") && raised.contains("at(function.entry,")
                 })
             });
             assert_eq!(published.count(), 1, "{index_type}: {lines:#?}");
             for kind in ["implies/MemoryReadDefined", "MemoryReadDefined"] {
-                let prefix = format!("same\tfact\t{kind}\tprobe.contract\tinstantiate\t");
+                let prefix = format!("same\tfact\t{kind}\t{probe}\tinstantiate\t");
                 assert!(
                     lines.iter().any(|line| line.starts_with(&prefix)
                         && line
@@ -359,8 +373,9 @@ int32 short_sum(int32 seed) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("folds.c", c)]).unwrap();
         });
-        for claim in ["projection", "short_sum"] {
-            let marker = format!("\t{claim}.contract\tintro()\twritten\t");
+        for claim in ["(1..4).fold(seed", "(1..3).fold(5"] {
+            let claim = crate::surface::claim_labels::claim(source, &[("folds.c", c)], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             assert!(
                 lines.iter().any(|line| line.starts_with("same\tgoal\t")
                     && line.contains(&marker)
@@ -385,9 +400,10 @@ int32 short_sum(int32 seed) {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         for claim in [
-            "short_fold_in_arithmetic.ensures_0",
-            "short_fold_with_symbolic_arithmetic.ensures_0",
+            "ensures to_integer(total + 1) == 9 by {",
+            "ensures to_integer(total) == to_integer(seed + 1) by {",
         ] {
+            let claim = &crate::surface::claim_labels::claim(source, &[], claim);
             let prefix = format!("same\tgoal\tcondition:Compare(int32 ==)\t{claim}\thave\t");
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
@@ -396,10 +412,12 @@ int32 short_sum(int32 seed) {
                     })),
                 "{claim}: {lines:#?}"
             );
-            let expanded = crate::surface::expand_c_claim_source_by_label(source, &[], claim)
-                .unwrap_or_else(|error| panic!("{}", error.report()));
+            let selected_claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let expanded =
+                crate::surface::expand_c_claim_source_by_label(source, &[], &selected_claim)
+                    .unwrap_or_else(|error| panic!("{}", error.report()));
             assert!(!expanded.contains("normalize("), "{expanded}");
-            crate::surface::without_proof_search_for_claim(claim, || {
+            crate::surface::without_proof_search_for_claim(&selected_claim, || {
                 crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report())
             })
             .unwrap_or_else(|error| panic!("{claim}\n{error}\n{expanded}"));
@@ -780,9 +798,14 @@ int32 short_sum(int32 seed) {
             crate::surface::verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
                 .unwrap();
         });
+        let caller = crate::surface::claim_labels::claim(
+            fixture.click_source.as_deref().unwrap(),
+            &sources,
+            "step_until(call(0).entry);",
+        );
         assert!(
             lines.iter().any(|line| {
-                line.starts_with("same\tfact\tMemoryReadDefined\tcaller.contract\tstep\t")
+                line.starts_with(&format!("same\tfact\tMemoryReadDefined\t{caller}\tstep\t"))
                     && line
                         .split('\t')
                         .nth(7)
@@ -839,7 +862,10 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "implies/MemoryReadDefined",
             "MemoryReadDefined",
         ] {
-            let prefix = format!("same\tfact\t{kind}\tf.contract\t");
+            let prefix = format!(
+                "same\tfact\t{kind}\t{}\t",
+                crate::surface::claim_labels::claim(source, &[("indexed.c", c)], "step();")
+            );
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
                     && line

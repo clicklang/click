@@ -109,5 +109,5 @@ unsigned count(int n) {
 ```
 
 ```expect
-fail: failed for `count.ensures_0`
+fail: failed for `10:5 (in count)`
 ```

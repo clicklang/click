@@ -325,9 +325,14 @@ fn discovery_binds_a_missing_argument_from_a_listed_premise() {
     let verified = verify_click_theorems(&source).unwrap_or_else(|e| panic!("{}", e.report()));
     let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
     assert!(expanded.contains("apply(hidden(value, k));"), "{expanded}");
-    crate::surface::without_proof_search_for_claim("test.ensures_0", || {
-        verify_click_theorems(&source.replace(proof, &expanded)).map_err(|error| error.report())
-    })
+    crate::surface::without_proof_search_for_claim(
+        &crate::surface::claim_labels::claim(
+            &source.replace(proof, &expanded),
+            &[],
+            "apply(hidden(value, k));",
+        ),
+        || verify_click_theorems(&source.replace(proof, &expanded)).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 

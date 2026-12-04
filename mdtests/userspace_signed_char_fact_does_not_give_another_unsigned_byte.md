@@ -24,5 +24,5 @@ int32 first_unsigned(char* p) {
 ```
 
 ```expect
-fail: `ensures result == 135` failed for `first_unsigned.ensures_0`
+fail: `ensures result == 135` failed for `7:5 (in first_unsigned)`
 ```

@@ -95,7 +95,11 @@ int32 probe() { ensures result == 11; }
         let expanded = expand_project_claim_source_by_label(
             &parsed,
             &ProgramInputs::program(&import),
-            "probe.ensures_0",
+            &claims::claim_in_project(
+                &parsed,
+                &ProgramInputs::program(&import),
+                "int32 probe() { ‸ensures",
+            ),
         )
         .unwrap();
         let rewritten = parsed.with_entry_source(expanded.clone());
@@ -105,7 +109,11 @@ int32 probe() { ensures result == 11; }
         let position = project_tactic_source_position(
             &rewritten,
             &ProgramInputs::program(&import),
-            "probe.ensures_0",
+            &claims::claim_in_project(
+                &rewritten,
+                &ProgramInputs::program(&import),
+                "int32 probe() { ‸ensures",
+            ),
             0,
         )
         .unwrap();
@@ -249,7 +257,7 @@ extern uint64 take_count(struct View parameter) {{
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "} ‸by"),
     )
     .unwrap_or_else(|error| panic!("{}", error.report()));
     click::surface::without_implicit_solve(|| {
@@ -312,11 +320,27 @@ uint64 take_count(struct View parameter) {
     fs::write(&path, &proof).unwrap();
     let parsed = read_click_project(&path, &proof).unwrap();
     let inputs = ProgramInputs::program(&import);
-    let expanded = expand_project_claim_source_by_label(&parsed, &inputs, "take_count.contract")
-        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let expanded = expand_project_claim_source_by_label(
+        &parsed,
+        &inputs,
+        &claims::claim_in_project(
+            &parsed,
+            &inputs,
+            "ensures result == old(copied.count);\n} ‸by",
+        ),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
     let parsed = parsed.with_entry_source(expanded);
-    let expanded = expand_project_claim_source_by_label(&parsed, &inputs, "probe.contract")
-        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let expanded = expand_project_claim_source_by_label(
+        &parsed,
+        &inputs,
+        &claims::claim_in_project(
+            &parsed,
+            &inputs,
+            "ensures result == old(original.count);\n} ‸by",
+        ),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
     click::surface::without_implicit_solve(|| {
         verify_program_prepared_project(&parsed.with_entry_source(expanded), &import)
     })
@@ -354,7 +378,11 @@ fn check_trivial_record_parameter_copy(tools: bool) {
         let expanded = click::surface::expand_verified_function_claim_source_by_label(
             proof,
             &verified,
-            "probe.contract",
+            &claims::claim(
+                proof,
+                &ProgramInputs::program(&import),
+                "ensures input.data[0] == 9;\n} ‸by",
+            ),
         )
         .unwrap()
         .unwrap();
@@ -362,7 +390,11 @@ fn check_trivial_record_parameter_copy(tools: bool) {
         let position = project_tactic_source_position(
             &rewritten,
             &ProgramInputs::program(&import),
-            "probe.contract",
+            &claims::claim_in_project(
+                &rewritten,
+                &ProgramInputs::program(&import),
+                "ensures input.data[0] == 9;\n} ‸by",
+            ),
             0,
         )
         .unwrap();
@@ -384,7 +416,11 @@ fn check_trivial_record_parameter_copy(tools: bool) {
         let expanded = click::surface::expand_verified_function_claim_source_by_label(
             &expanded.source,
             &verified,
-            "change.contract",
+            &claims::claim(
+                &expanded.source,
+                &ProgramInputs::program(&import),
+                "‸ensures result == 7",
+            ),
         )
         .unwrap()
         .unwrap();
@@ -494,7 +530,11 @@ struct View copy(const struct View& input) {
     let expanded = expand_project_claim_source_by_label(
         &whole,
         &ProgramInputs::program(&import),
-        "copy.contract",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "‸ensures result.data == input.data",
+        ),
     )
     .unwrap();
     verify_program_prepared_project(&whole.with_entry_source(expanded), &import).unwrap();
@@ -639,7 +679,8 @@ int32 probe(int32 input) {
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let parsed = read_click_project(&project.directory.join("arithmetic.click"), proof).unwrap();
-    for label in ["Node::Node.contract", "probe.ensures_0"] {
+    for clause in ["‸ensures this->value == input", "‸ensures result == input"] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap();
@@ -907,6 +948,8 @@ const ONE_GUARD_UNWIND_MDTEST: &str = include_str!("../mdtests/cpp_one_guard_unw
 const GUARD_BEFORE_SECOND_MDTEST: &str =
     include_str!("../mdtests/cpp_guard_unwind_before_second.md");
 
+#[path = "support/claims.rs"]
+mod claims;
 #[path = "support/cpp_description.rs"]
 mod cpp_description;
 use cpp_description::{
@@ -1765,7 +1808,11 @@ int32& probe(int32& value) { views value; ensures &result == &value; ensures res
     let position = project_tactic_source_position(
         &parsed,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(
+            &parsed,
+            &ProgramInputs::program(&import),
+            "int32& probe(int32& value) { views value; ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -1773,7 +1820,11 @@ int32& probe(int32& value) { views value; ensures &result == &value; ensures res
         click::surface::expand_project_claim_source_by_label(
             &parsed,
             &ProgramInputs::program(&import),
-            "probe.contract",
+            &claims::claim_in_project(
+                &parsed,
+                &ProgramInputs::program(&import),
+                "int32& probe(int32& value) { views value; ‸ensures",
+            ),
         )
         .unwrap(),
         expand_project_tactic_source_at(
@@ -2483,7 +2534,11 @@ fn scalar_int32_profile_propagates_a_modular_throw_past_a_normal_call_continuati
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&prepared),
-        "caller.exceptional_ensures_0",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&prepared),
+            "int32 caller(bool should_throw) throws int32 {\nensures result == 5;\n‸exceptional",
+        ),
     )
     .expect("expand the caller's exceptional proof");
     let rewritten = click_project.with_entry_source(expanded.clone());
@@ -2494,7 +2549,11 @@ fn scalar_int32_profile_propagates_a_modular_throw_past_a_normal_call_continuati
     let site = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&prepared),
-        "caller.exceptional_ensures_0",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&prepared),
+            "int32 caller(bool should_throw) throws int32 {\nensures result == 5;\n‸exceptional",
+        ),
         0,
     )
     .expect("locate the expanded exceptional proof");
@@ -2592,19 +2651,26 @@ fn scalar_int32_profile_catches_a_modular_throw_with_a_typed_payload() {
     let expanded_payload = expand_project_claim_source_by_label(
         &payload_project,
         &ProgramInputs::program(&prepared),
-        "caller.contract",
+        &claims::claim_in_project(
+            &payload_project,
+            &ProgramInputs::program(&prepared),
+            "}\n ‸by",
+        ),
     )
     .expect("expand the proof that names the caught payload at function exit");
     assert!(
         expanded_payload.contains("threw(error) =>"),
         "{expanded_payload}"
     );
-    click::surface::without_implicit_solve_for_claim("caller.contract", || {
-        verify_program_prepared_project(
-            &payload_project.with_entry_source(expanded_payload),
-            &prepared,
-        )
-        .map_err(|error| error.to_string())
+    let expanded_project = payload_project.with_entry_source(expanded_payload);
+    let caller = claims::claim_in_project(
+        &expanded_project,
+        &ProgramInputs::program(&prepared),
+        "}\n ‸by",
+    );
+    click::surface::without_implicit_solve_for_claim(&caller, || {
+        verify_program_prepared_project(&expanded_project, &prepared)
+            .map_err(|error| error.to_string())
     })
     .expect("the checked caught payload remains available on replay at function exit");
     let finishing_source = sidecar_source.replacen(
@@ -2631,25 +2697,36 @@ fn scalar_int32_profile_catches_a_modular_throw_with_a_typed_payload() {
     let expanded_finishing = expand_project_claim_source_by_label(
         &finishing_project,
         &ProgramInputs::program(&prepared),
-        "caller.contract",
+        &claims::claim_in_project(
+            &finishing_project,
+            &ProgramInputs::program(&prepared),
+            "}\n ‸by",
+        ),
     )
     .expect("expand a finishing caught outcome and its continuing sibling");
     assert!(
         expanded_finishing.contains("threw(error) =>"),
         "{expanded_finishing}"
     );
-    click::surface::without_proof_search_for_claim("caller.contract", || {
-        verify_program_prepared_project(
-            &finishing_project.with_entry_source(expanded_finishing),
-            &prepared,
-        )
-        .map_err(|error| error.to_string())
+    let expanded_project = finishing_project.with_entry_source(expanded_finishing);
+    let caller = claims::claim_in_project(
+        &expanded_project,
+        &ProgramInputs::program(&prepared),
+        "}\n ‸by",
+    );
+    click::surface::without_proof_search_for_claim(&caller, || {
+        verify_program_prepared_project(&expanded_project, &prepared)
+            .map_err(|error| error.to_string())
     })
     .expect("the finishing outcome skips the interface on checked replay");
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&prepared),
-        "caller.ensures_0",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&prepared),
+            "int32 caller(bool should_throw) {\n‸ensures",
+        ),
     )
     .expect("expand the handler proof");
     let returned_proof = expanded
@@ -2679,7 +2756,11 @@ fn scalar_int32_profile_catches_a_modular_throw_with_a_typed_payload() {
     let site = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&prepared),
-        "caller.ensures_0",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&prepared),
+            "int32 caller(bool should_throw) {\n‸ensures",
+        ),
         0,
     )
     .expect("locate the expanded handler proof");
@@ -2794,7 +2875,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&prepared),
-        "caller.contract",
+        &claims::claim_in_project(&click_project, &ProgramInputs::program(&prepared), "} ‸by"),
     )
     .expect("expand the mixed outcome proof");
     let rewritten = click_project.with_entry_source(expanded.clone());
@@ -2807,7 +2888,7 @@ fn scalar_int32_profile_joins_a_caught_throw_inside_conditional_cleanup() {
     let site = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&prepared),
-        "caller.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&prepared), "} ‸by"),
         0,
     )
     .expect("locate the rewritten branch proof");
@@ -2896,7 +2977,11 @@ int32 caller(bool fail) { ensures result == 7; }
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "caller.ensures_0",
+        &claims::claim_in_project(
+            &parsed,
+            &ProgramInputs::program(&import),
+            "int32 caller(bool fail) { ‸ensures",
+        ),
     )
     .unwrap();
     let rewritten = parsed.with_entry_source(expanded.clone());
@@ -2907,7 +2992,11 @@ int32 caller(bool fail) { ensures result == 7; }
     let position = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "caller.ensures_0",
+        &claims::claim_in_project(
+            &rewritten,
+            &ProgramInputs::program(&import),
+            "int32 caller(bool fail) { ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -3024,15 +3113,25 @@ fn scalar_int32_profile_unwinds_one_guard_on_both_paths() {
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&prepared),
-        "guarded.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&prepared),
+            "owns value;\n    ‸ensures",
+        ),
     )
     .unwrap();
     assert!(
         !expanded.contains("__click_cpp_unwind_exception"),
         "{expanded}"
     );
-    click::surface::without_implicit_solve_for_claim("guarded.contract", || {
-        verify_program_prepared_project(&click_project.with_entry_source(expanded), &prepared)
+    let expanded_project = click_project.with_entry_source(expanded);
+    let guarded = claims::claim_in_project(
+        &expanded_project,
+        &ProgramInputs::program(&prepared),
+        "} ‸by",
+    );
+    click::surface::without_implicit_solve_for_claim(&guarded, || {
+        verify_program_prepared_project(&expanded_project, &prepared)
             .map_err(|error| error.report())
     })
     .expect("typed cleanup payload survives expansion and cold replay");
@@ -3985,7 +4084,11 @@ fn locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path() {
     let implicit = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "choose.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4018,7 +4121,7 @@ fn locked_cpp_branch_and_early_return_verify_through_the_shared_sidecar_path() {
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "choose.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -4090,7 +4193,11 @@ fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "write_then_read.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns writable;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4123,7 +4230,7 @@ fn const_reference_preserves_qualification_and_may_alias_a_mutable_reference() {
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "write_then_read.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -4447,7 +4554,11 @@ fn direct_cpp_call_exports_reachable_definition_and_verifies_modularly_offline()
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "call_set_seven.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "int32 call_set_seven(int32& value) {\n    owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4470,7 +4581,7 @@ fn direct_cpp_call_exports_reachable_definition_and_verifies_modularly_offline()
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "call_set_seven.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -4559,7 +4670,11 @@ fn scalar_local_captures_a_direct_call_result_and_verifies_offline() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "relay_value.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "requires value < 2147483647;\n    owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4582,7 +4697,7 @@ fn scalar_local_captures_a_direct_call_result_and_verifies_offline() {
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "relay_value.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -4710,7 +4825,11 @@ fn mutable_pointer_dereference_and_reference_address_verify_offline() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "bump_reference.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4816,7 +4935,11 @@ fn record_reference_member_loads_and_stores_verify_offline() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "stage_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -4918,7 +5041,11 @@ fn brace_initialized_local_aggregate_verifies_offline() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "stage_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5064,7 +5191,11 @@ fn explicit_constructor_local_verifies_as_a_modular_call() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "capture.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5205,7 +5336,11 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "capture.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5224,9 +5359,11 @@ fn terminal_return_captures_value_before_checked_destructor_cleanup() {
         "{expanded}"
     );
     assert!(!expanded.contains(".temporary("), "{expanded}");
-    click::surface::without_implicit_solve_for_claim("capture.contract", || {
-        verify_program_prepared_project(&click_project.with_entry_source(expanded), &import)
-            .map_err(|error| error.report())
+    let expanded_project = click_project.with_entry_source(expanded);
+    let capture =
+        claims::claim_in_project(&expanded_project, &ProgramInputs::program(&import), "} ‸by");
+    click::surface::without_implicit_solve_for_claim(&capture, || {
+        verify_program_prepared_project(&expanded_project, &import).map_err(|error| error.report())
     })
     .expect("expanded terminal-cleanup proof must cold reverify");
 
@@ -5398,7 +5535,11 @@ fn every_return_after_construction_runs_the_checked_destructor() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "with_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5472,7 +5613,11 @@ fn modular_caller_observes_captured_result_and_restored_entry_value() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "call_with_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "requires value == 41;\n    owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5493,7 +5638,7 @@ fn modular_caller_observes_captured_result_and_restored_entry_value() {
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "call_with_restore.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -5577,7 +5722,11 @@ fn two_constructed_objects_are_destroyed_in_reverse_order_on_every_return() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "restore_twice.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "‸ensures early == true implies result == 7",
+        ),
         0,
     )
     .unwrap();
@@ -5690,7 +5839,11 @@ fn nested_scope_destroys_its_object_on_return_and_fallthrough() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "scoped_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5819,7 +5972,11 @@ fn sibling_scopes_reuse_a_local_name_with_independent_cleanup() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "sibling_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -5959,7 +6116,11 @@ fn overlapping_scope_destroys_inner_before_outer_on_every_exit() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "overlap_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "‸ensures result == 7",
+        ),
         0,
     )
     .unwrap();
@@ -6083,7 +6244,11 @@ fn conditional_construction_cleans_up_only_the_constructed_arm() {
     let expanded = expand_project_claim_source_by_label(
         &click_project,
         &ProgramInputs::program(&import),
-        "conditional_restore.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "requires value == 41;\n    ‸ensures",
+        ),
     )
     .expect("fully expand the proof across the conditional lifetime");
     let rewritten = click_project.with_entry_source(expanded.clone());
@@ -6096,7 +6261,7 @@ fn conditional_construction_cleans_up_only_the_constructed_arm() {
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "conditional_restore.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -6520,7 +6685,11 @@ fn cpp_profile_expansion_and_audit_session_share_the_locked_input() {
     let execute = project_tactic_source_position(
         &click_project,
         &ProgramInputs::program(&import),
-        "increment.contract",
+        &claims::claim_in_project(
+            &click_project,
+            &ProgramInputs::program(&import),
+            "owns value;\n    ‸ensures",
+        ),
         0,
     )
     .unwrap();
@@ -6541,7 +6710,7 @@ fn cpp_profile_expansion_and_audit_session_share_the_locked_input() {
     let next = project_tactic_source_position(
         &rewritten,
         &ProgramInputs::program(&import),
-        "increment.contract",
+        &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
         0,
     )
     .unwrap();
@@ -10121,7 +10290,7 @@ int32 relay(int32 __click_exception, int32 value) throws int32 {
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "relay.exceptional_ensures_0",
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "int32 relay(int32 __click_exception, int32 value) throws int32 {\n    requires __click_exception == 0;\n    requires value == 3;\n    ‸exceptional"),
     )
     .unwrap();
     verify_program_prepared_project(
@@ -11364,7 +11533,6 @@ theorem long_long_echo() {
         &sidecar,
         &ProgramInputs::program(&import),
         "program.termination",
-        None,
     )
     .unwrap();
     let (_, termination) = expansion.source.rsplit_once("\ntermination ").unwrap();
@@ -11414,7 +11582,11 @@ theorem long_long_echo() {
 fn cpp_stack_expansion_keeps_source_function_references() {
     let sidecar = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/cpp-stack/stack.click");
     let output = Command::new(env!("CARGO_BIN_EXE_click"))
-        .args(["expand", "--claim", "round_trip.contract"])
+        .args([
+            "expand",
+            "--claim",
+            &claims::location(&sidecar, "ensures result == x;\n} ‸by"),
+        ])
         .arg(&sidecar)
         .output()
         .unwrap();
@@ -11441,7 +11613,8 @@ fn cpp_inherited_guarantee_expands_as_the_override_contract() {
         .unwrap()
         + 2;
     let location = format!("{}:{close_line}", mdtest.display());
-    for selector in ["Tile::area.contract", location.as_str()] {
+    {
+        let selector = location.as_str();
         let output = Command::new(env!("CARGO_BIN_EXE_click"))
             .args(["expand", "--claim", selector])
             .arg(&mdtest)
@@ -14558,7 +14731,7 @@ ensures round_down == false implies (to_integer(result) + -1) * to_integer(d) < 
         let rounded = click::surface::expand_verified_function_claim_source_by_label(
             &proof,
             &verified,
-            "rounded.ensures_0",
+            &claims::claim(&proof, &inputs, "requires d <= 100;\n    ‸ensures"),
         )
         .unwrap()
         .unwrap();
@@ -17866,7 +18039,11 @@ int32 pick(int32 value) { requires value >= -100; ensures result >= 0; }
     let path = project.directory.join("pick.click");
     fs::write(&path, text).unwrap();
     let parsed = read_click_project(&path, text).unwrap();
-    let claim = "pick.ensures_0";
+    let claim = &claims::claim_in_project(
+        &parsed,
+        &ProgramInputs::program(&import),
+        "int32 pick(int32 value) { requires value >= -100; ‸ensures",
+    );
     let expanded = click::surface::expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
@@ -18549,11 +18726,12 @@ uint64 probe(int32* backing, uint64 count) {
 "#;
     check_first_claim_certificate(&project, &import, proof);
     let parsed = read_click_project(&project.directory.join("arithmetic.click"), proof).unwrap();
-    for label in [
-        "Extent::Extent.contract",
-        "View::View.contract",
-        "probe.contract",
+    for clause in [
+        "‸ensures this->size == input",
+        "‸ensures this->data == backing",
+        "ensures backing[0] == old(backing[0]);\n} ‸by",
     ] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap();
@@ -18656,7 +18834,11 @@ int32 probe(int32 input) {
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &parsed,
+            &ProgramInputs::program(&import),
+            "int32 probe(int32 input) {\n ‸ensures",
+        ),
     )
     .unwrap();
     verify_program_prepared_project(&parsed.with_entry_source(expanded), &import).unwrap();
@@ -18728,7 +18910,7 @@ uint64 probe(int32* backing, uint64 count) {
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "Descriptor::Descriptor.contract",
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "Descriptor::Descriptor(int32* backing, uint64 count) {\n owns this->data;\n owns this->extent.size;\n ‸ensures"),
     )
     .unwrap();
     verify_program_prepared_project(&parsed.with_entry_source(expanded), &import).unwrap();
@@ -18825,7 +19007,11 @@ uint64 probe(int32* p, uint64 n) {
     let expanded = expand_project_claim_source_by_label(
         &whole,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "‸ensures result == n",
+        ),
     )
     .unwrap();
     verify_program_prepared_project(&whole.with_entry_source(expanded), &import).unwrap();
@@ -18834,7 +19020,11 @@ uint64 probe(int32* p, uint64 n) {
     let position = project_tactic_source_position(
         &whole,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "‸ensures result == n",
+        ),
         0,
     )
     .unwrap();
@@ -19021,7 +19211,11 @@ uint64 probe(struct View& view, uint64 n) {
     let expanded = expand_project_claim_source_by_label(
         &whole,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "ensures view.data[0] == 19;\n} ‸by",
+        ),
     )
     .unwrap();
     verify_program_prepared_project(&whole.with_entry_source(expanded), &import).unwrap();
@@ -19030,7 +19224,11 @@ uint64 probe(struct View& view, uint64 n) {
     let position = project_tactic_source_position(
         &whole,
         &ProgramInputs::program(&import),
-        "probe.ensures_0",
+        &claims::claim_in_project(
+            &whole,
+            &ProgramInputs::program(&import),
+            "‸ensures result == n",
+        ),
         0,
     )
     .unwrap();
@@ -20140,7 +20338,12 @@ fn calls_through_a_cpp_function_pointer_meet_its_named_contract() {
         if body == returned {
             // The expanded proofs of the pointer call and of the caller
             // passing `&twice` reverify.
-            for label in ["apply.ensures_0", "caller.contract"] {
+            for clause in [
+                "requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+                "ensures result == x + x;\n} ‸by",
+            ] {
+                let label =
+                    &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
                 let expanded = expand_project_claim_source_by_label(
                     &parsed,
                     &ProgramInputs::program(&import),
@@ -20278,7 +20481,12 @@ fn stored_and_forwarded_cpp_function_pointers_keep_their_contract() {
     };
     let parsed = verify(STORED_FUNCTION_POINTER_SIDECAR)
         .unwrap_or_else(|error| panic!("{}", error.message()));
-    for label in ["stored.ensures_0", "relay.ensures_0", "caller.ensures_0"] {
+    for clause in [
+        "int stored(int (*f)(int), int x) {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+        "int relay(int (*f)(int), int x) {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+        "int caller(int x) {\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
+    ] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
@@ -20470,10 +20678,11 @@ fn cpp_lambdas_passed_for_a_function_pointer_meet_its_named_contract() {
         verify_program_prepared_project(&parsed, &import).map(|_| parsed)
     };
     let parsed = verify(LAMBDA_SIDECAR).unwrap_or_else(|error| panic!("{}", error.message()));
-    for label in [
-        "caller.statement(0).call(0).argument(0).contract",
-        "caller.ensures_0",
+    for clause in [
+        "requires 0 <= y and y <= 1000;\n    ‸ensures",
+        "int caller(int x) {\n    requires 0 <= x and x <= 1000;\n    ‸ensures",
     ] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), clause);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
@@ -20870,16 +21079,43 @@ int total(const Shape& shape, int scale) {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: C++ object-state obligation expansion and cold replay"]
 fn bound_class_object_call_obligations_expand_and_cold_replay() {
-    for name in [
-        "cpp_class_object_state.md",
-        "cpp_class_object_state_mutable.md",
-        "cpp_class_object_state_mutable_this_calls.md",
-        "cpp_class_subclass_override_keeps_the_interface.md",
-        "cpp_class_const_reference_keeps_fields.md",
-        "cpp_polymorphic_base_construction.md",
-        "cpp_class_subclass_local_object_packs_itself.md",
-        "cpp_polymorphic_local_construction.md",
-        "cpp_polymorphic_virtual_destructor.md",
+    for (name, caller_contract) in [
+        (
+            "cpp_class_object_state.md",
+            "ensures result == square.side + scale;\n} ‸by",
+        ),
+        (
+            "cpp_class_object_state_mutable.md",
+            "ensures result == half + half;\n} ‸by",
+        ),
+        (
+            "cpp_class_object_state_mutable_this_calls.md",
+            "ensures to_integer(result) == to_integer(old(square.side) + delta + delta);\n} ‸by",
+        ),
+        (
+            "cpp_class_subclass_override_keeps_the_interface.md",
+            "ensures to_integer(result) == to_integer(big.base.side + big.extra + scale);\n} ‸by",
+        ),
+        (
+            "cpp_class_const_reference_keeps_fields.md",
+            "ensures out == 3;\n} ‸by",
+        ),
+        (
+            "cpp_polymorphic_base_construction.md",
+            "ensures to_integer(result) == to_integer(3 + scale);\n} ‸by",
+        ),
+        (
+            "cpp_class_subclass_local_object_packs_itself.md",
+            "ensures to_integer(result) == to_integer(3 + scale);\n} ‸by",
+        ),
+        (
+            "cpp_polymorphic_local_construction.md",
+            "ensures result == 3;\n} ‸by",
+        ),
+        (
+            "cpp_polymorphic_virtual_destructor.md",
+            "ensures result == 3;\n} ‸by",
+        ),
     ] {
         let path = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests")
@@ -20902,7 +21138,7 @@ fn bound_class_object_call_obligations_expand_and_cold_replay() {
         let expanded = click::surface::expand_verified_function_claim_source_by_label(
             &source,
             &verified,
-            "caller.contract",
+            &claims::claim(&source, &ProgramInputs::program(&import), caller_contract),
         )
         .unwrap()
         .expect("the caller's written proof has a certificate");
@@ -20911,7 +21147,7 @@ fn bound_class_object_call_obligations_expand_and_cold_replay() {
         let position = project_tactic_source_position(
             &rewritten,
             &ProgramInputs::program(&import),
-            "caller.contract",
+            &claims::claim_in_project(&rewritten, &ProgramInputs::program(&import), "} ‸by"),
             0,
         )
         .unwrap();
@@ -21590,7 +21826,7 @@ uint64 probe(const struct View& source) {
     let expanded = expand_project_claim_source_by_label(
         &parsed,
         &ProgramInputs::program(&import),
-        "probe.contract",
+        &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), "} ‸by"),
     )
     .unwrap();
     verify_program_prepared_project(&parsed.with_entry_source(expanded), &import).unwrap();
@@ -21655,7 +21891,12 @@ void Reader::read(Field dst) {
     let error = verify_program_prepared_project(&parsed, &import)
         .expect_err("the caller only has read access to the receiver field");
     let report = error.report();
-    assert!(report.contains("`caller.ensures_0`"), "{report}");
+    let ensures = claims::claim_in_project(
+        &parsed,
+        &ProgramInputs::program(&import),
+        "views reader.data.first;\n    ‸ensures",
+    );
+    assert!(report.contains(&format!("`{ensures} (in ")), "{report}");
     assert!(report.contains("write ownership required"), "{report}");
 }
 
@@ -21747,22 +21988,18 @@ int32 probe(struct Sink& sink, int32 input) {
     // and replay one proof edit per retained session's source boundary.
     let sidecar = project.directory.join("arithmetic.click");
     let parsed = read_click_project(&sidecar, source).unwrap();
-    let labels = import
-        .export()
-        .functions
-        .iter()
-        .chain(&import.export().reachable_functions)
-        .map(|function| {
-            format!(
-                "{}.ensures_0",
-                click::languages::cpp::names::path_name(&function.path)
-            )
-        })
-        .collect::<Vec<_>>();
     let mut expanded = source.to_owned();
     let mut rewritten = parsed.with_entry_source(expanded.clone());
-    for label in &labels {
+    // The first `ensures` of each source body.
+    for clause in [
+        "int32 probe(struct Sink& sink, int32 input) {\n    owns sink.total;\n    ‸ensures",
+        "‸ensures this->value == input",
+        "‸ensures result.value == old(source.value)",
+        "‸ensures this->total == old(input.value)",
+        "void feed<Sink>(struct Sink& sink, int32 input) {\n    owns sink.total;\n    ‸ensures",
+    ] {
         let baseline = rewritten;
+        let label = &claims::claim_in_project(&baseline, &ProgramInputs::program(&import), clause);
         expanded = expand_project_claim_source_by_label(
             &baseline,
             &ProgramInputs::program(&import),
@@ -22070,7 +22307,12 @@ void relay(int32* counter, int32 code, bool fail, struct Other* marker) throws e
     let sidecar_path = project.directory.join("arithmetic.click");
     let parsed = read_click_project(&sidecar_path, source).unwrap();
     let mut rewritten = parsed.clone();
-    for label in ["raise.contract", "relay.contract"] {
+    for clause in [
+        "void raise(int32* counter, int32 code, bool fail) throws errors::ParseError {\n    requires code < 2147483647;\n    owns counter[0];\n    ‸ensures",
+        "void relay(int32* counter, int32 code, bool fail, struct Other* marker) throws errors::ParseError {\n    requires code < 2147483647;\n    owns counter[0];\n    ‸ensures",
+    ] {
+        let label =
+            &claims::claim_in_project(&rewritten, &ProgramInputs::program(&prepared), clause);
         let expanded = expand_project_claim_source_by_label(
             &rewritten,
             &ProgramInputs::program(&prepared),
@@ -23153,10 +23395,17 @@ int32 probe(Outer& outer, int32 value) { owns outer.child.value; views outer.fir
     let path = project.directory.join("arithmetic.click");
     fs::write(&path, source).unwrap();
     let mut parsed = read_click_project(&path, source).unwrap();
-    for (label, target) in [
-        ("child.ensures_0", "ensures result == &outer.child.value"),
-        ("probe.contract", "ensures result == value"),
+    for (claim, target) in [
+        (
+            "‸ensures result == &outer.child.value",
+            "ensures result == &outer.child.value",
+        ),
+        (
+            "ensures outer.first == old(outer.first); } ‸by",
+            "ensures result == value",
+        ),
     ] {
+        let label = &claims::claim_in_project(&parsed, &ProgramInputs::program(&import), claim);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(&import), label)
                 .unwrap_or_else(|error| panic!("{}", error.report()));
@@ -23285,7 +23534,11 @@ fn cpp_record_reference_results_keep_nested_subobjects() {
             &project,
             &import,
             &source,
-            &["Outer::get.ensures_0", "child.ensures_0", "probe.contract"],
+            &[
+                "‸ensures &result == &this->child",
+                "‸ensures &result == &outer.child",
+                "ensures outer.first == old(outer.first); } ‸by",
+            ],
         )
     });
     let bad = source
@@ -23343,9 +23596,9 @@ fn cpp_record_reference_results_read_and_write_direct_fields() {
             &import,
             &source,
             &[
-                "Outer::get.ensures_0",
-                "Outer::peek.ensures_0",
-                "probe.contract",
+                "Widget& Outer::get() {\n    views this->child.value;\n    ‸ensures",
+                "const Widget& Outer::peek() const {\n    views this->child.value;\n    ‸ensures",
+                "ensures outer.child.sibling == old(outer.child.sibling);\n} ‸by",
             ],
         )
     });
@@ -23407,14 +23660,24 @@ fn cpp_record_reference_results_compound_field_updates() {
         assert_eq!(calls, [format!("State::{getter}")]);
         let source =
             fs::read_to_string(fixture.join(format!("compound-{function}.click"))).unwrap();
-        let getter_claim = if getter == "active" {
-            "State::active.contract"
+        let (getter_claim, function_claim) = if getter == "active" {
+            (
+                "ensures this->counter.value == 40;\n} ‸by",
+                "ensures state.counter.value == 42;\n} ‸by",
+            )
         } else {
-            "State::current.ensures_0"
+            (
+                "‸ensures &result == &this->counter",
+                "ensures state.counter.value == 38;\n} ‸by",
+            )
         };
-        let claim = format!("{function}.contract");
         click::surface::with_proof_trace(function, || {
-            check_record_reference_claim_replay(&project, &import, &source, &[getter_claim, &claim])
+            check_record_reference_claim_replay(
+                &project,
+                &import,
+                &source,
+                &[getter_claim, function_claim],
+            )
         });
 
         let bad = source.replace(negative_clause, replacement);
@@ -23435,7 +23698,8 @@ fn check_record_reference_claim_replay(
     project: &Project,
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
-    claims: &[&str],
+    // Text that points at each claim, in the source and in its expansions.
+    selected: &[&str],
 ) {
     let path = project.directory.join("arithmetic.click");
     fs::write(&path, source).unwrap();
@@ -23450,13 +23714,15 @@ fn check_record_reference_claim_replay(
     });
     // A written body can have an implicit closer but no source smart tactic.
     // Expand the declared claims so that these bodies get checked too.
-    for claim in claims {
+    for &text in selected {
+        let claim = &claims::claim_in_project(&parsed, &inputs, text);
         let expanded = expand_project_claim_source_by_label(&parsed, &inputs, claim)
             .unwrap_or_else(|error| panic!("{claim}: {}", error.report()));
         let (session, _) =
             ProgramVerificationSession::new_program_prepared_project(&parsed, import)
                 .unwrap_or_else(|error| panic!("{claim}: {}", error.report()));
         let rewritten = parsed.with_entry_source(expanded.clone());
+        let claim = &claims::claim_in_project(&rewritten, &inputs, text);
         let position = project_tactic_source_position(&rewritten, &inputs, claim, 0).unwrap();
         session
             .verify_at_project(&expanded, position.line, position.column)
@@ -23493,7 +23759,10 @@ int32 probe(Widget* pointer) { views pointer->padding; views pointer->value; ens
         &project,
         &import,
         source,
-        &["dereference.contract", "probe.ensures_0"],
+        &[
+            "ensures &result == pointer; } ‸by",
+            "‸ensures result == pointer->value",
+        ],
     );
     let bad = source.replace("views pointer->value;", "");
     let path = project.directory.join("bad.click");

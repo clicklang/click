@@ -665,9 +665,12 @@ mod tests {
             "function every(p: fn(int32) -> Prop, lo: int32, hi: int32) -> Prop { (lo..hi).all(p) } theorem check(lo: int32, hi: int32) { requires lo < hi; ensures answer: every(|i: int32| -> Prop { i < hi }, lo, hi) by { intro() { intro() { close(); } } } }",
             "theorem check(lo: int32, hi: int32, limit: int32) { let p = |x: int32| -> Prop { x < limit }; requires hi <= limit; ensures answer: (lo..hi).all(p) by { intro(value) { close(); } } }",
         ] {
-            let expanded =
-                crate::surface::expand_c_claim_source_by_label(source, &[], "check.answer")
-                    .unwrap_or_else(|error| panic!("{source}: {}", error.report()));
+            let expanded = crate::surface::expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            )
+            .unwrap_or_else(|error| panic!("{source}: {}", error.report()));
             assert!(!expanded.contains("solve("), "{expanded}");
             assert!(!expanded.contains("binder("), "{expanded}");
             crate::surface::without_implicit_solve(|| {

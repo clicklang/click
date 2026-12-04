@@ -60,5 +60,5 @@ int32* uaf_local(int32 fallback[], int32 j) {
 ```
 
 ```expect
-fail: `ensures defined(result[j])` failed for `uaf_local.ensures_0` path 1: unclosed goal: defined(result[j])
+fail: `ensures defined(result[j])` failed for `13:5 (in uaf_local)` path 1: unclosed goal: defined(result[j])
 ```

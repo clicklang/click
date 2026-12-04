@@ -60,5 +60,5 @@ int caller(int scale) {
 ```
 
 ```expect
-fail: `ensures this->base.tag == 8` failed for `Square::Square.ensures_0`
+fail: `ensures this->base.tag == 8` failed for `cpp_polymorphic_base_construction_rejects_overclaim.md:46:5 (in Square::Square)`
 ```

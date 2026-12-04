@@ -37,11 +37,12 @@ int32 once(int32 i, int32 x) {
         let (verified, events) =
             collect(|| crate::surface::verify_c_sources(&proof, &[("once.c", c_source)]));
         verified.unwrap();
+        let claim_once_contract = crate::surface::claim_labels::claim(&proof, &[("once.c", c_source)], "ensures result == 0;");
         let back_edge = events
             .iter()
             .skip_while(|event| {
                 !matches!(event, VerificationEvent::TacticStarted(tactic)
-                    if tactic.tactic_name == IMPLICIT_LOOP_CLOSER_TACTIC && tactic.claim == "once.contract")
+                    if tactic.tactic_name == IMPLICIT_LOOP_CLOSER_TACTIC && tactic.claim == claim_once_contract)
             })
             .take_while(|event| {
                 !matches!(event, VerificationEvent::TacticFinished { tactic, .. }
@@ -85,7 +86,15 @@ fn wide_loop_invariant_bundle_expansion_work_scales_with_members() {
         // the same original claim a second time.
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
             eprintln!("wide loop bundle size {size}: expand");
-            crate::surface::expand_c_claim_source_by_label(&proof, &sources, "run.contract")
+            crate::surface::expand_c_claim_source_by_label(
+                &proof,
+                &sources,
+                &crate::surface::claim_labels::claim(
+                    &proof,
+                    &sources,
+                    "void run(int32 total) { requires 0 <= total; requires total <= 1000; ensures 0 <= total; } ‸by",
+                ),
+            )
         });
         let expanded = expanded.unwrap();
         eprintln!("wide loop bundle size {size}: recheck ({work} units)");

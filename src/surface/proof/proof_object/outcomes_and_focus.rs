@@ -203,7 +203,7 @@ impl<'a> Proof<'a> {
         prove_ensure_resource(
             checked_execution,
             claim.key(),
-            context.claim_label,
+            context.claim_label.printed(),
             goal.path_index,
             || (*goal.data.core.effect_facts).clone(),
             self.facts(),
@@ -685,7 +685,7 @@ impl<'a> Proof<'a> {
             &self.focused_outcome_state()?,
             self.facts().clone(),
             context.spec_definitions,
-            context.claim_label,
+            context.claim_label.printed(),
             goal.path_index,
         )?;
         let state = self
@@ -1212,7 +1212,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "execute",
             )
@@ -1245,7 +1245,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "outcomes",
             )?;
@@ -1334,7 +1334,7 @@ impl<'a> Proof<'a> {
         let region = resolve_code_region_ref(
             context.function_block,
             region,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
         )?;
         context

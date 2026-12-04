@@ -22,6 +22,6 @@ int32 max_bad(int32 a, int32 b) {
 ```
 
 ```expect
-fail: failed for `max_bad.ensures_0` path
+fail: failed for `4:5 (in max_bad)` path
 ```
 

@@ -70,7 +70,7 @@ thread_local! {
 /// the mdtest harness, and `scripts/check.sh` never enable the flag.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SorryAdmission {
-    /// Human-readable proof label, e.g. `child_release.contract`.
+    /// The printed claim, e.g. `release.click:12:1 (in child_release)`.
     pub label: String,
     /// Source file that holds the `sorry`.
     pub source_path: String,
@@ -1787,21 +1787,17 @@ impl ProgramVerificationSession {
     /// Whether a recorded claim belongs to a standard-library theorem
     /// certified as a dependency of this session, outside the selected source.
     pub fn is_library_dependency_claim(&self, claim: &str) -> bool {
-        let Some((name, _)) = claim.rsplit_once('.') else {
-            return false;
-        };
-        let Some(index) = standard_library_theorem_index(name) else {
-            return false;
-        };
         let Ok(theorems) = standard_library_theorem_definitions() else {
             return false;
         };
-        theorems[index].ensure_index_by_label(claim).is_some()
-            && !self
-                .baseline_file
-                .theorem_definitions()
-                .iter()
-                .any(|theorem| theorem.name() == name)
+        theorems.iter().any(|theorem| {
+            theorem.ensure_index_by_label(claim).is_some()
+                && !self
+                    .baseline_file
+                    .theorem_definitions()
+                    .iter()
+                    .any(|baseline| baseline.name() == theorem.name())
+        })
     }
 
     /// Reports whether the kernel produced separate termination evidence for
@@ -2781,7 +2777,7 @@ fn verify_program_in_context(
                 let claim_label = if has_explicit_claims {
                     function_claim_label(&function_block, &claim)
                 } else {
-                    claim_labels::body_safety_label(function_block.signature.name())
+                    function_block.body_safety_claim_label()
                 };
                 let theorems = match claim.proof() {
                     SourceProof::Default | SourceProof::Tactic(SmartTactic::ImplicitTail) => {

@@ -58,7 +58,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
         );
         let surface_goal = relate(successor.clone(), integer_literal("0"), Relation::LessEqual);
         let lowering = Proof::for_pure_goal(
-            "unprovable bridge",
+            crate::surface::claim_labels::ClaimId::test("unprovable bridge"),
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             &context,
@@ -69,7 +69,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             .lower_surface_proposition(&surface_goal, "test goal")
             .unwrap();
         let proof = Proof::for_pure_surface_goal(
-            "unprovable bridge",
+            crate::surface::claim_labels::ClaimId::test("unprovable bridge"),
             &facts,
             goal,
             surface_goal,
@@ -95,7 +95,7 @@ fn failed_integer_bridge_does_not_construct_unused_facts() {
             .lower_surface_proposition(&positive_surface, "positive bridge goal")
             .unwrap();
         let positive = Proof::for_pure_surface_goal(
-            "one selected bridge",
+            crate::surface::claim_labels::ClaimId::test("one selected bridge"),
             &facts,
             positive_goal,
             positive_surface,
@@ -192,7 +192,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
             right: written("j"),
         };
         let lowering = Proof::for_pure_goal(
-            "disequality",
+            crate::surface::claim_labels::ClaimId::test("disequality"),
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
             &context,
@@ -203,7 +203,7 @@ fn disequality_refutation_work_ignores_unrelated_facts() {
             .lower_surface_proposition(&surface_goal, "test goal")
             .unwrap();
         let proof = Proof::for_pure_surface_goal(
-            "disequality",
+            crate::surface::claim_labels::ClaimId::test("disequality"),
             &facts,
             goal,
             surface_goal,

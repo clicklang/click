@@ -26,5 +26,5 @@ uint8 fitting(uint8 a, uint8 b) {
 ```
 
 ```expect
-fail: failed for `wrapped.ensures_0`
+fail: failed for `5:5 (in wrapped)`
 ```

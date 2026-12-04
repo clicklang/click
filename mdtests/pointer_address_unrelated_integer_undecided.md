@@ -27,5 +27,5 @@ int32 compare_with_integer(struct node* node, unsigned long word) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `compare_with_integer.ensures_0`
+fail: did not retain a complete proof for `4:5 (in compare_with_integer)`
 ```

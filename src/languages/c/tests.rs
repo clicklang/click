@@ -13436,9 +13436,12 @@ fn signed_byte_proof_expansion_preserves_memory_and_negative_values() {
     let c = "int read(signed char *p) { return p[1] + 1; }";
     let proof = "verifying \"byte.c\"; int read(signed char *p) { views p[0..2]; ensures result == p[1] + 1; }";
     crate::surface::verify_c_sources(proof, &[("byte.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c_claim_source_by_label(proof, &[("byte.c", c)], "read.ensures_0")
-            .unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("byte.c", c)],
+        &crate::surface::claim_labels::claim(proof, &[("byte.c", c)], "ensures"),
+    )
+    .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("byte.c", c)]).unwrap();
 }
 
@@ -13499,7 +13502,7 @@ fn anonymous_struct_local_proof_expands_and_reverifies() {
     let expanded = crate::surface::expand_c_claim_source_by_label(
         proof,
         &[("anonymous.c", c)],
-        "use_local.ensures_0",
+        &crate::surface::claim_labels::claim(proof, &[("anonymous.c", c)], "ensures"),
     )
     .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("anonymous.c", c)]).unwrap();
@@ -13542,9 +13545,16 @@ fn struct_wide_array_proof_expands_and_reverifies() {
     let c = "struct words { char tag; unsigned long data[3]; }; unsigned long set(struct words *p, unsigned long value) { p->data[1] = value; return p->data[2]; }";
     let proof = "verifying \"wide.c\"; unsigned long set(struct words *p, unsigned long value) { owns p->data[1..2]; views p->data[2..3]; ensures p->data[1] == value; ensures result == old(p->data[2]); }";
     crate::surface::verify_c_sources(proof, &[("wide.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c_claim_source_by_label(proof, &[("wide.c", c)], "set.ensures_0")
-            .unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("wide.c", c)],
+        &crate::surface::claim_labels::claim(
+            proof,
+            &[("wide.c", c)],
+            "ensures p->data[1] == value",
+        ),
+    )
+    .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("wide.c", c)]).unwrap();
 }
 
@@ -13738,9 +13748,12 @@ fn c_leaf_memory_proof_expands_and_reverifies() {
     let c = "__attribute__((__nothrow__, __leaf__)) int set(int *p) { *p = 7; return *p; }";
     let proof = "verifying \"leaf.c\"; int set(int *p) { owns p[0..1]; ensures p[0] == 7; ensures result == 7; }";
     crate::surface::verify_c_sources(proof, &[("leaf.c", c)]).unwrap();
-    let expanded =
-        crate::surface::expand_c_claim_source_by_label(proof, &[("leaf.c", c)], "set.ensures_0")
-            .unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        proof,
+        &[("leaf.c", c)],
+        &crate::surface::claim_labels::claim(proof, &[("leaf.c", c)], "ensures p[0] == 7"),
+    )
+    .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("leaf.c", c)]).unwrap();
 }
 
@@ -13835,7 +13848,7 @@ fn c_const_pointer_fields_alias_proof_expands_and_reverifies() {
     let expanded = crate::surface::expand_c_claim_source_by_label(
         proof,
         &[("fields.c", c)],
-        "update.ensures_0",
+        &crate::surface::claim_labels::claim(proof, &[("fields.c", c)], "ensures"),
     )
     .unwrap();
     crate::surface::verify_c_sources(&expanded, &[("fields.c", c)]).unwrap();
@@ -13848,10 +13861,13 @@ fn c_const_pointer_fields_store_proof_expands_and_reverifies() {
     let c = "struct holder { const int *value; }; const int *set(struct holder *h, const int *p) { h->value = p; return h->value; }";
     let proof = "verifying \"fields.c\"; const int *set(struct holder *h, const int *p) { owns h->value; ensures result == p; ensures h->value == p; }";
     crate::surface::verify_c_sources(proof, &[("fields.c", c)]).unwrap();
-    for label in ["set.ensures_0", "set.ensures_1"] {
-        let expanded =
-            crate::surface::expand_c_claim_source_by_label(proof, &[("fields.c", c)], label)
-                .unwrap();
+    for label in ["ensures result == p", "ensures h->value == p"] {
+        let expanded = crate::surface::expand_c_claim_source_by_label(
+            proof,
+            &[("fields.c", c)],
+            &crate::surface::claim_labels::claim(proof, &[("fields.c", c)], label),
+        )
+        .unwrap();
         crate::surface::verify_c_sources(&expanded, &[("fields.c", c)]).unwrap();
     }
 }

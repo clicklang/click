@@ -458,9 +458,16 @@ pub fn with_proof_trace<R>(function: &str, verify: impl FnOnce() -> R) -> R {
 
 pub(super) fn enabled_for(claim: &crate::surface::ClaimId) -> bool {
     CAPTURE.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .is_some_and(|capture| claim.owner() == capture.function)
+        slot.borrow().as_ref().is_some_and(|capture| {
+            // No declaration owns program termination; its trace unit is
+            // named by the claim itself.
+            let unit = if claim.is_program_termination() {
+                claim.as_str()
+            } else {
+                claim.owner()
+            };
+            unit == capture.function
+        })
     })
 }
 
@@ -731,12 +738,12 @@ pub(crate) fn render_accepted(
                     .filter(|path| path.completed && path.nested && target.is_some()),
             );
         for path in paths {
-            let locate = |indices: &[usize]| tactic_location(&path.claim, indices);
+            let locate = |indices: &[usize]| tactic_location(path.claim.as_str(), indices);
             let arm = |indices: &[usize], position: &SourcePosition| {
-                branch_arm(&path.claim, indices, position)
+                branch_arm(path.claim.as_str(), indices, position)
             };
             let body = |indices: &[usize], position: &SourcePosition| {
-                have_body_contains(&path.claim, indices, position)
+                have_body_contains(path.claim.as_str(), indices, position)
             };
             let mut path_labels = if path.completed {
                 MemoryStateLabels::default()
@@ -2101,7 +2108,7 @@ mod tests {
             );
             record(3, step("source tactic 0: mark".into()));
             record_accepted_path(
-                crate::surface::ClaimId::test("f.contract"),
+                crate::surface::ClaimId::test("f"),
                 0,
                 false,
                 vec![
@@ -2132,7 +2139,7 @@ mod tests {
             assert!(!report.contains("abandoned candidate"), "{report}");
             assert!(!report.contains(": mark"), "{report}");
             let targeted = render(
-                crate::surface::ClaimId::test("f.contract"),
+                crate::surface::ClaimId::test("f"),
                 &[TracePathNode {
                     node: 3,
                     selected_arm: None,
@@ -2155,7 +2162,7 @@ mod tests {
                 },
             );
             record_unfinished_path(
-                crate::surface::ClaimId::test("f.contract"),
+                crate::surface::ClaimId::test("f"),
                 0,
                 vec![TracePathNode {
                     node: 4,
@@ -2181,7 +2188,7 @@ mod tests {
                 "an unfinished arm cannot become an accepted proof trace"
             );
             let unfinished = render(
-                crate::surface::ClaimId::test("f.contract"),
+                crate::surface::ClaimId::test("f"),
                 &[],
                 &mut MemoryStateLabels::default(),
                 &locate,
@@ -2194,7 +2201,7 @@ mod tests {
             assert!(unfinished.contains("unfinished arm"), "{unfinished}");
             assert!(!unfinished.contains("abandoned candidate"), "{unfinished}");
             record_certification_failure_path(
-                crate::surface::ClaimId::test("f.contract"),
+                crate::surface::ClaimId::test("f"),
                 0,
                 vec![TracePathNode {
                     node: 4,

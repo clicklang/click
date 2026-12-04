@@ -100,6 +100,52 @@ mod tests {
     use super::*;
     use std::fs;
 
+    /// The line and column of `text`, which must occur exactly once in
+    /// `source`.
+    #[track_caller]
+    fn unique_position(source: &str, text: &str) -> (usize, usize) {
+        let mut found = source.match_indices(text);
+        let (offset, _) = found
+            .next()
+            .unwrap_or_else(|| panic!("`{text}` does not occur in the source"));
+        assert!(
+            found.next().is_none(),
+            "`{text}` occurs more than once in the source; point at unique text"
+        );
+        let prefix = &source[..offset];
+        let line = prefix.matches('\n').count() + 1;
+        let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+        (line, column)
+    }
+
+    /// `FILE:LINE:COLUMN` at `text`, unique in the file at `path`: the
+    /// `--claim` argument that selects the claim written there.
+    #[track_caller]
+    fn claim_location(path: &std::path::Path, text: &str) -> String {
+        let source = fs::read_to_string(path).unwrap();
+        let (line, column) = unique_position(&source, text);
+        format!("{}:{line}:{column}", path.display())
+    }
+
+    /// The claim written at `text`, unique in `source`, selected as
+    /// `--claim FILE:LINE:COLUMN` selects it.
+    #[track_caller]
+    fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
+        let (line, column) = unique_position(source, text);
+        click::surface::claim_at(
+            None,
+            source,
+            &click::surface::ProgramInputs::Bundle(c_sources.to_vec()),
+            line,
+            Some(column),
+            click::surface::ClaimLocationScope::Innermost,
+        )
+        .unwrap_or_else(|error| panic!("`{text}`: {}", error.reason))
+        .label
+        .as_str()
+        .to_string()
+    }
+
     #[test]
     fn rejects_unknown_subcommands() {
         let error = entry(["unknown".to_string()]).unwrap_err();
@@ -182,12 +228,12 @@ mod tests {
             entry(arguments(&[
                 "expand",
                 "--claim",
-                "f.ensures_0",
+                "f.click:2:13",
                 "--output",
                 "expanded.click",
                 "f.click",
             ])),
-            entry(arguments(&["audit", "--claim", "f.ensures_0", "f.click"])),
+            entry(arguments(&["audit", "--claim", "f.click:2:13", "f.click"])),
             entry(arguments(&["verify", "expanded.click"])),
         ];
         std::env::set_current_dir(original).unwrap();
@@ -197,8 +243,8 @@ mod tests {
         }
     }
 
-    /// Each clause kind numbers its claims separately, so an `owns` clause
-    /// does not renumber the `ensures` after it, and `--claim` (expand and
+    /// Each clause names its own claim, so an `owns` clause and the
+    /// `ensures` after it are selected apart, and `--claim` (expand and
     /// audit) and `--trace-proof` also select a claim by a line its clause or
     /// proof covers.
     #[test]
@@ -237,7 +283,11 @@ mod tests {
                 .map(|()| fs::read_to_string(directory.join(name)).unwrap())
         };
 
-        let by_label = expand("f.ensures_0", "ensures.click").unwrap();
+        let by_label = expand(
+            &claim_location(&sidecar, "ensures p[0] == 1"),
+            "ensures.click",
+        )
+        .unwrap();
         assert!(by_label.contains("    owns p[0..1];\n"), "{by_label}");
         assert!(
             !by_label.contains("step_until(function.exit);\n        close();"),
@@ -245,16 +295,11 @@ mod tests {
         );
         let by_line = expand(&format!("{path}:5"), "line.click").unwrap();
         assert_eq!(by_line, by_label);
-        let owns = expand("f.owns_0", "owns.click").unwrap();
+        let owns = expand(&claim_location(&sidecar, "owns p[0..1];\n"), "owns.click").unwrap();
         assert!(owns.contains("    owns p[0..1] by {"), "{owns}");
         assert_eq!(
             expand(&format!("{path}:3:10"), "owns-line.click").unwrap(),
             owns
-        );
-        let shifted = expand("f.ensures_1", "missing.click").unwrap_err();
-        assert!(
-            shifted.contains("could not locate function claim `f.ensures_1`"),
-            "{shifted}"
         );
 
         let uncovered = expand(&format!("{path}:1"), "none.click").unwrap_err();
@@ -267,7 +312,11 @@ mod tests {
         let grouped = expand(&format!("{path}:9"), "grouped.click").unwrap();
         assert_eq!(
             grouped,
-            expand("g.contract", "grouped-label.click").unwrap()
+            expand(
+                &claim_location(&sidecar, "ensures p[0] == 2"),
+                "grouped-label.click"
+            )
+            .unwrap()
         );
         run(&["verify", &output("grouped.click")]).unwrap();
         let elsewhere = expand("other.click:5", "elsewhere.click").unwrap_err();
@@ -332,7 +381,7 @@ mod tests {
         let error = entry(["verify".to_string(), sidecar.display().to_string()]).unwrap_err();
         assert!(
             error.starts_with(&format!(
-                "tactic error:\n  `f.contract` tactic 3 (`loop`), preserving the invariants through the loop body\n{bound}"
+                "tactic error:\n  `f.click:4:3 (in f)` tactic 3 (`loop`), preserving the invariants through the loop body\n{bound}"
             )),
             "{error}"
         );
@@ -345,7 +394,7 @@ mod tests {
         let error = entry(["verify".to_string(), sidecar.display().to_string()]).unwrap_err();
         assert!(
             error.starts_with(&format!(
-                "tactic error:\n  `f.contract` tactic 3 (`loop`), `maintain` tactic 0\n{bound}"
+                "tactic error:\n  `f.click:4:3 (in f)` tactic 3 (`loop`), `maintain` tactic 0\n{bound}"
             )),
             "{error}"
         );
@@ -718,8 +767,12 @@ int32 f(int32 n) {
         use click::surface::{verify_c_sources, without_implicit_solve};
         assert!(without_implicit_solve(|| verify_c_sources(source, &[])).is_err());
         verify_c_sources(source, &[]).unwrap();
-        let expanded =
-            click::surface::expand_c_claim_source_by_label(source, &[], "tail.ensures_0").unwrap();
+        let expanded = click::surface::expand_c_claim_source_by_label(
+            source,
+            &[],
+            &claim(source, &[], "ensures"),
+        )
+        .unwrap();
         assert_ne!(expanded, source);
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
@@ -1402,7 +1455,7 @@ int32 check(struct link* node) {
             ])
             .unwrap_err();
             assert!(
-                traced.contains(&format!("`g.ensures_0` {path}")),
+                traced.contains(&format!("`g.click:6:5 (in g)` {path}")),
                 "{traced}"
             );
             assert!(traced.contains(arm), "{traced}");
@@ -1450,7 +1503,10 @@ int32 check(struct link* node) {
         entry([
             "expand".to_string(),
             "--claim".to_string(),
-            "child_release.contract".to_string(),
+            claim_location(
+                &fixture,
+                "ensures to_integer(count(child_ref(obj))) == to_integer(old(count(child_ref(obj))) - 1)",
+            ),
             "--in-place".to_string(),
             fixture.display().to_string(),
         ])
@@ -2330,7 +2386,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         entry([
             "expand".to_string(),
             "--claim".to_string(),
-            "arithmetic_tool_parity.ensures_0".to_string(),
+            claim_location(&source_path, "ensures n <= 10"),
             "--output".to_string(),
             expanded_path.display().to_string(),
             source_path.display().to_string(),
@@ -2372,7 +2428,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                 entry([
                     "expand".to_string(),
                     "--claim".to_string(),
-                    "bounded_identity.contract".to_string(),
+                    claim_location(source_path, "ensures to_integer(result) * to_integer(b)"),
                     "--output".to_string(),
                     expanded_path.display().to_string(),
                     source_path.display().to_string(),
@@ -2390,7 +2446,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                 entry([
                     "audit".to_string(),
                     "--claim".to_string(),
-                    "bounded_identity.contract".to_string(),
+                    claim_location(source_path, "ensures to_integer(result) * to_integer(b)"),
                     source_path.display().to_string(),
                 ])?;
                 Ok(())
@@ -2426,7 +2482,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
             entry([
                 "expand".to_string(),
                 "--claim".to_string(),
-                claim.to_string(),
+                claim_location(source_path, claim),
                 "--output".to_string(),
                 expanded_path.display().to_string(),
                 source_path.display().to_string(),
@@ -2435,7 +2491,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
             entry([
                 "audit".to_string(),
                 "--claim".to_string(),
-                claim.to_string(),
+                claim_location(source_path, claim),
                 source_path.display().to_string(),
             ])?;
             Ok(())
@@ -2448,7 +2504,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
             entry([
                 "expand".to_string(),
                 "--claim".to_string(),
-                claim.to_string(),
+                claim_location(source_path, claim),
                 "--output".to_string(),
                 expanded_path.display().to_string(),
                 source_path.display().to_string(),
@@ -2469,7 +2525,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
             entry([
                 "audit".to_string(),
                 "--claim".to_string(),
-                claim.to_string(),
+                claim_location(source_path, claim),
                 source_path.display().to_string(),
             ])?;
             Ok(())
@@ -2517,7 +2573,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
             format!(
                 "theorem at_limit_expression() {{ requires {additions} == 0; ensures 0 == 0; }}\n"
             ),
-            "at_limit_expression.ensures_0",
+            "ensures",
         );
     }
 
@@ -2526,7 +2582,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         verify_and_expand_supported_boundary(
             "implication-verify-expand",
             supported_implication_boundary_source(),
-            "at_limit_implication.ensures_0",
+            "ensures",
         );
     }
 
@@ -2544,7 +2600,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         audit_supported_boundary(
             "implication-audit",
             supported_implication_boundary_source(),
-            "at_limit_implication.ensures_0",
+            "ensures",
         );
     }
 
@@ -2560,7 +2616,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
             format!(
                 "theorem at_limit_quantifiers() {{ requires {quantifier_body}; ensures 0 == 0; }}\n"
             ),
-            "at_limit_quantifiers.ensures_0",
+            "ensures",
         );
     }
 
@@ -2576,7 +2632,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
             format!(
                 "theorem at_limit_conditionals() {{ requires {nested_conditionals} == 0; ensures 0 == 0; }}\n"
             ),
-            "at_limit_conditionals.ensures_0",
+            "ensures",
         );
     }
 
@@ -2607,7 +2663,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                 "spec enum BoundaryBox<T> {{ Wrapped(T) }}\n\
                  theorem at_limit_type(value: {nested_type}) {{ ensures 0 == 0; }}\n"
             ),
-            "at_limit_type.ensures_0",
+            "ensures",
         );
     }
 
@@ -2640,7 +2696,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                     "theorem too_deep_not() {{ requires {}0 == 0; ensures 0 == 0; }}\n",
                     "not ".repeat(128)
                 ),
-                "too_deep_not.ensures_0",
+                "ensures",
             ),
             (
                 "implies",
@@ -2651,7 +2707,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                         .collect::<Vec<_>>()
                         .join(" implies ")
                 ),
-                "too_deep_implies.ensures_0",
+                "ensures",
             ),
             (
                 "add",
@@ -2659,7 +2715,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                     "theorem too_deep_add() {{ requires {} == 0; ensures 0 == 0; }}\n",
                     (0..=1024).map(|_| "0").collect::<Vec<_>>().join(" + ")
                 ),
-                "too_deep_add.ensures_0",
+                "ensures",
             ),
             (
                 "let",
@@ -2671,7 +2727,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                             format!("let value{index} = 0; {body}")
                         })
                 ),
-                "too_deep_let.ensures_0",
+                "ensures",
             ),
             (
                 "quantifier",
@@ -2683,7 +2739,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                             format!("forall (q{index}: Integer) {{ {body} }}")
                         })
                 ),
-                "too_deep_quantifier.ensures_0",
+                "ensures",
             ),
             (
                 "bracket",
@@ -2696,7 +2752,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                         format!("[{expression}]")
                     })
                 ),
-                "too_deep_bracket.ensures_0",
+                "ensures",
             ),
             (
                 "proof",
@@ -2706,7 +2762,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                         "all {{ true => {{ {body} }} true => {{ close(); }} }}"
                     ))
                 ),
-                "too_deep_proof.ensures_0",
+                "ensures",
             ),
             (
                 "conditional",
@@ -2716,7 +2772,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                         format!("if 0 == 0 {{ {body} }} else {{ 0 }}")
                     })
                 ),
-                "too_deep_conditional.ensures_0",
+                "ensures",
             ),
             (
                 "old",
@@ -2726,7 +2782,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                         format!("old({expression})")
                     })
                 ),
-                "too_deep_old.ensures_0",
+                "ensures",
             ),
             (
                 "at",
@@ -2736,7 +2792,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                         format!("at(function.entry, {expression})")
                     })
                 ),
-                "too_deep_at.ensures_0",
+                "ensures",
             ),
             (
                 "call",
@@ -2746,7 +2802,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                         format!("identity({expression})")
                     })
                 ),
-                "too_deep_call.ensures_0",
+                "ensures",
             ),
             (
                 "constructor",
@@ -2756,14 +2812,14 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                         format!("Box::Wrapped({expression})")
                     })
                 ),
-                "too_deep_constructor.ensures_0",
+                "ensures",
             ),
             (
                 "generic-type",
                 format!(
                     "theorem too_deep_generic(value: {nested_generic_type}) {{ ensures 0 == 0; }}\n"
                 ),
-                "too_deep_generic.ensures_0",
+                "ensures",
             ),
             (
                 "generic-field",
@@ -2771,7 +2827,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                     "spec enum too_deep<T> {{ Wrapped({nested_generic_field}) }}\n\
                      theorem too_deep_field() {{ ensures 0 == 0; }}\n"
                 ),
-                "too_deep_field.ensures_0",
+                "ensures",
             ),
         ];
 
@@ -2786,7 +2842,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
                     "expand" => vec![
                         command.to_string(),
                         "--claim".to_string(),
-                        claim.to_string(),
+                        claim_location(&path, claim),
                         path_string.clone(),
                     ],
                     "audit" => vec![command.to_string(), path_string.clone()],
@@ -2847,7 +2903,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         assert!(error.starts_with("contract error:\n"), "{error}");
         assert!(error.contains("signed overflow"), "{error}");
         assert!(
-            error.contains("could not open contract entry for `release.body_safety`"),
+            error.contains("could not open contract entry for `f.click:3:6 (in release)`"),
             "{error}"
         );
         assert!(

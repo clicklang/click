@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use click::cli::{
     self, RunLimits, VerificationInput, containing_directory, looks_like_mdtest, parse_duration,
     parse_source_line_location, prepare_mdtest_inputs, read_lone_sidecar_inputs, read_mdtest,
-    read_mdtest_project_if_needed, source_refs,
+    read_mdtest_click_project, source_refs,
 };
 use click::surface::{
     ClickProject, SmartTacticCandidate, SmartTacticSelectionError,
@@ -16,7 +16,7 @@ use click::surface::{
     verify_project_at, verify_sources_at,
 };
 
-const USAGE: &str = "usage: click expand [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>:<line>[:<column>]\n       click expand --claim <LABEL|PATH:LINE[:COLUMN]> [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>\n\n--claim selects a claim by its label or by a line its clause or proof covers. Expansion is checked before output. Whole-claim expansions are checked with proof search disabled. With --output, write the rewrite beside the input. With --in-place, atomically replace the input after targeted verification succeeds.\n\nThe whole command, generating the expansion and checking it, has a deterministic budget of --work-limit units (default 50000000), beside every tactic's own work budget. --time-limit (default 10m) is only a wall-clock crash-containment bound for a hung or CPU-starved run, not a verdict about the proof.";
+const USAGE: &str = "usage: click expand [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>:<line>[:<column>]\n       click expand --claim <PATH:LINE[:COLUMN]|program.termination> [--work-limit <UNITS>] [--time-limit <DURATION>] [--output <PATH> | --in-place] <sidecar.click|mdtest.md>\n\n--claim selects a claim by its name, the position its keyword is written at, or by any line its clause or proof covers. Expansion is checked before output. Whole-claim expansions are checked with proof search disabled. With --output, write the rewrite beside the input. With --in-place, atomically replace the input after targeted verification succeeds.\n\nThe whole command, generating the expansion and checking it, has a deterministic budget of --work-limit units (default 50000000), beside every tactic's own work budget. --time-limit (default 10m) is only a wall-clock crash-containment bound for a hung or CPU-starved run, not a verdict about the proof.";
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct Arguments {
@@ -109,7 +109,8 @@ fn parse_arguments(arguments: impl IntoIterator<Item = String>) -> Result<Argume
             claim = Some(
                 arguments
                     .next()
-                    .ok_or_else(|| format!("missing label after `--claim`\n{USAGE}"))?,
+                    .map(|claim| click::surface::strip_printed_owner(&claim).to_string())
+                    .ok_or_else(|| format!("missing claim after `--claim`\n{USAGE}"))?,
             );
         } else if argument.starts_with('-') {
             return Err(format!("unknown option `{argument}`\n{USAGE}"));
@@ -239,7 +240,11 @@ fn run_mdtest(arguments: &Arguments) -> Result<String, String> {
         )
     })?;
     let inputs = prepare_mdtest_inputs(&mdtest)?;
-    let project = read_mdtest_project_if_needed(&arguments.click_path, click_source, &inputs)?;
+    let project = Some(read_mdtest_click_project(
+        &arguments.click_path,
+        &mdtest,
+        click_source,
+    )?);
     let selected = generate_expansion(|| {
         let selection = match &arguments.selection {
             Selection::Tactic { line, column } => Selection::Tactic {
@@ -353,9 +358,9 @@ fn expand_selection(
         }
 
         Selection::Claim(requested) => {
-            // `--claim FILE:LINE[:COLUMN]` names the claim covering that line.
-            // Its position tells apart `loop` tactics proving one loop phase.
-            let (claim, at) = match cli::claim_at_argument(
+            // `--claim FILE:LINE[:COLUMN]` names the claim covering that line;
+            // a claim's printed name is the position of its keyword.
+            let claim = match cli::claim_at_argument(
                 requested,
                 report.path,
                 report.line_offset,
@@ -364,11 +369,8 @@ fn expand_selection(
                 inputs,
                 click::surface::ClaimLocationScope::Innermost,
             ) {
-                Some(selected) => {
-                    let selected = selected?;
-                    (selected.label.to_string(), Some(selected.position))
-                }
-                None => (requested.clone(), None),
+                Some(selected) => selected?.label.as_str().to_string(),
+                None => requested.clone(),
             };
             // A loop phase proved inside a claim's proof script is checked
             // by verifying that claim.
@@ -377,7 +379,6 @@ fn expand_selection(
                 click_source,
                 &inputs.program_inputs(),
                 &claim,
-                at,
             )
             .map_err(|error| {
                 format!(
@@ -526,6 +527,24 @@ fn verify_expansion(
     claim: &str,
     whole_claim: bool,
 ) -> Result<(), String> {
+    // The rewrite keeps the claim but may move where it is written.
+    let (claim, events) = click::instrumentation::collect(|| {
+        click::surface::claim_in_rewritten_source(
+            project,
+            original,
+            expanded,
+            &inputs.program_inputs(),
+            claim,
+        )
+    });
+    if click::instrumentation::deadline_exceeded() {
+        return Err(expansion_limit_error(
+            "checking the generated certificate",
+            &events,
+        ));
+    }
+    let claim = claim.map_err(|error| expansion_failure(original, expanded, error))?;
+    let claim = claim.as_str();
     if whole_claim {
         click::surface::without_proof_search_for_claim(claim, || {
             verify_expansion_now(project, original, expanded, inputs, claim)
@@ -550,22 +569,27 @@ fn verify_expansion_now(
             &events,
         ));
     }
-    result.map_err(|error| {
-        if error.verification_stopped() {
-            return error.report();
-        }
-        let start: usize = original
-            .split_inclusive('\n')
-            .zip(expanded.split_inclusive('\n'))
-            .take_while(|(before, after)| before == after)
-            .map(|(_, line)| line.len())
-            .sum();
-        let fragment: String = expanded[start..].chars().take(400).collect();
-        format!(
-            "expanded proof did not verify (report this as a bug)\nGenerated fragment starts with {fragment:?}\n{}",
-            error.report()
-        )
-    })
+    result.map_err(|error| expansion_failure(original, expanded, error))
+}
+
+/// The message for an expansion whose generated proof does not check: a
+/// stopped run as it stopped, otherwise a bug report naming where the
+/// generated proof starts.
+fn expansion_failure(original: &str, expanded: &str, error: click::surface::ClickError) -> String {
+    if error.verification_stopped() {
+        return error.report();
+    }
+    let start: usize = original
+        .split_inclusive('\n')
+        .zip(expanded.split_inclusive('\n'))
+        .take_while(|(before, after)| before == after)
+        .map(|(_, line)| line.len())
+        .sum();
+    let fragment: String = expanded[start..].chars().take(400).collect();
+    format!(
+        "expanded proof did not verify (report this as a bug)\nGenerated fragment starts with {fragment:?}\n{}",
+        error.report()
+    )
 }
 
 fn verify_proof_unit(
@@ -641,6 +665,52 @@ mod tests {
     use std::env;
     use std::time::Duration;
 
+    /// The line and column of `text`, which must occur exactly once in
+    /// `source`.
+    #[track_caller]
+    fn unique_position(source: &str, text: &str) -> (usize, usize) {
+        let mut found = source.match_indices(text);
+        let (offset, _) = found
+            .next()
+            .unwrap_or_else(|| panic!("`{text}` does not occur in the source"));
+        assert!(
+            found.next().is_none(),
+            "`{text}` occurs more than once in the source; point at unique text"
+        );
+        let prefix = &source[..offset];
+        let line = prefix.matches('\n').count() + 1;
+        let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+        (line, column)
+    }
+
+    /// `FILE:LINE:COLUMN` at `text`, unique in the file at `path`: the
+    /// `--claim` argument that selects the claim written there.
+    #[track_caller]
+    pub(super) fn claim_location(path: &Path, text: &str) -> String {
+        let source = fs::read_to_string(path).unwrap();
+        let (line, column) = unique_position(&source, text);
+        format!("{}:{line}:{column}", path.display())
+    }
+
+    /// The claim written at `text`, unique in `source`, selected as
+    /// `--claim FILE:LINE:COLUMN` selects it.
+    #[track_caller]
+    fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
+        let (line, column) = unique_position(source, text);
+        click::surface::claim_at(
+            None,
+            source,
+            &click::surface::ProgramInputs::Bundle(c_sources.to_vec()),
+            line,
+            Some(column),
+            click::surface::ClaimLocationScope::Innermost,
+        )
+        .unwrap_or_else(|error| panic!("`{text}`: {}", error.reason))
+        .label
+        .as_str()
+        .to_string()
+    }
+
     #[test]
     fn program_termination_claim_expands_and_rechecks() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -660,13 +730,16 @@ mod tests {
     fn symbolic_borrowed_range_expansion_rechecks_without_serializing_graph_ids() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/views_a_byte_range_makes_an_index_readable.md");
-        for label in [
-            "read_byte.contract",
-            "read_byte_from.contract",
-            "read_half.contract",
+        // Each function states no claim, so its body-safety claim is named
+        // at the function's name in the Click block.
+        for text in [
+            "read_byte(uint8 s[], int32 i, int32 n) {\n    requires",
+            "read_byte_from(uint8 s[], int32 a, int32 b, int32 i) {\n    requires",
+            "read_half(uint16 s[], int32 i, int32 n) {\n    requires",
         ] {
+            let claim = claim_location(&path, text);
             let arguments =
-                parse_arguments(["--claim", label, path.to_str().unwrap()].map(str::to_string))
+                parse_arguments(["--claim", &claim, path.to_str().unwrap()].map(str::to_string))
                     .unwrap();
             let expanded =
                 run(&arguments).expect("symbolic supplier evidence must expand and recheck");
@@ -681,7 +754,12 @@ mod tests {
     fn cpp_mdtest_expansion_rechecks_the_imported_source() {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mdtests/cpp_scalar_catch.md");
         let arguments = parse_arguments(
-            ["--claim", "caller.ensures_0", path.to_str().unwrap()].map(str::to_string),
+            [
+                "--claim",
+                &claim_location(&path, "ensures result == 7;\n}"),
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_string),
         )
         .unwrap();
         let expanded = run(&arguments).expect("expand and reverify C++ mdtest");
@@ -697,7 +775,12 @@ mod tests {
         let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/sweep_prefix_survives_its_endpoint_store.md");
         let arguments = parse_arguments(
-            ["--claim", "sweep.contract", path.to_str().unwrap()].map(str::to_string),
+            [
+                "--claim",
+                &claim_location(&path, "step();\n    step();\n    have 0 <= 0;"),
+                path.to_str().unwrap(),
+            ]
+            .map(str::to_string),
         )
         .unwrap();
         let expanded = run(&arguments).expect("expand and reverify an importing C mdtest");
@@ -792,7 +875,7 @@ int32 identity(int32 x) {
         let position = c_tactic_source_position(
             click_source,
             &[("identity.c", c_source)],
-            "identity.ensures_0",
+            &claim(click_source, &[("identity.c", c_source)], "ensures"),
             0,
         )
         .unwrap();
@@ -879,34 +962,42 @@ int32 identity(int32 x) {
         let check = |path: &Path, claim: &str| {
             run(&parse_arguments([
                 "--claim".to_string(),
-                claim.to_string(),
+                claim_location(path, claim),
                 path.display().to_string(),
             ])?)
         };
 
-        check(&fixture, "scale_twice.ensures_0").unwrap();
-        let negative = check(&fixture, "negative_divisor_bound.ensures_0").unwrap();
+        check(&fixture, "ensures true;\n}\n\nint32 double_twice(float").unwrap();
+        let negative = check(
+            &fixture,
+            "ensures x / float32_from_bits(0xc0000000) <= float32_from_bits(0x40a00000)",
+        )
+        .unwrap();
         assert!(
             negative.contains("float32_divide_negative_upper"),
             "{negative}"
         );
         let negative_fixture = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/float_division_by_negative_literal.md");
-        let negative_cast = check(&negative_fixture, "divide_negative_two.ensures_0").unwrap();
+        let negative_cast = check(&negative_fixture, "ensures true").unwrap();
         for law in [
             "float32_divide_negative_lower",
             "float32_divide_negative_upper",
         ] {
             assert!(negative_cast.contains(law), "{negative_cast}");
         }
-        let division = check(&fixture, "divide_two.ensures_0").unwrap();
+        let division = check(
+            &fixture,
+            "ensures true;\n}\n\ntheorem negative_divisor_bound(x:",
+        )
+        .unwrap();
         for law in [
             "float32_divide_positive_lower",
             "float32_divide_positive_upper",
         ] {
             assert!(division.contains(law), "{division}");
         }
-        check(&fixture, "add_one.ensures_0").unwrap();
+        check(&fixture, "ensures true;\n}\n\nint32 subtract_two(float").unwrap();
 
         let directory = tempfile::tempdir().unwrap();
         let written_normalize = directory.path().join("written_normalize.click");
@@ -915,15 +1006,19 @@ int32 identity(int32 x) {
             "theorem written() { ensures 1 == 1 by normalize(); }",
         )
         .unwrap();
-        let written = check(&written_normalize, "written.ensures_0").unwrap_err();
+        let written = check(&written_normalize, "ensures").unwrap_err();
         assert!(written.contains("`normalize()` was removed"), "{written}");
 
         let double_division = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/float64_division_by_literal.md");
-        check(&double_division, "double_divisor_bound.ensures_0").unwrap();
+        check(
+            &double_division,
+            "ensures x / float64_from_bits(0xc000000000000000u64)\n        <=",
+        )
+        .unwrap();
         for (claim, sign) in [
-            ("divide_positive.ensures_0", "positive"),
-            ("divide_negative.ensures_0", "negative"),
+            ("ensures true;\n}\n\nint32", "positive"),
+            ("ensures true;\n}\n\ntheorem", "negative"),
         ] {
             let expanded = check(&double_division, claim).unwrap();
             for bound in ["lower", "upper"] {
@@ -936,10 +1031,14 @@ int32 identity(int32 x) {
 
         let negative_multiplication = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/float32_negative_literal_multiplication.md");
-        check(&negative_multiplication, "negative_product.ensures_0").unwrap();
+        check(
+            &negative_multiplication,
+            "ensures x * float32_from_bits(0xc0000000) <= float32_from_bits(0x41a00000)",
+        )
+        .unwrap();
         for (claim, side) in [
-            ("multiply_left.ensures_0", ""),
-            ("multiply_right.ensures_0", "right_"),
+            ("ensures true;\n}\n\nint32", ""),
+            ("ensures true;\n}\n\ntheorem", "right_"),
         ] {
             let expanded = check(&negative_multiplication, claim).unwrap();
             for bound in ["lower", "upper"] {
@@ -952,12 +1051,22 @@ int32 identity(int32 x) {
 
         let double_scaling = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/float64_multiplication_by_literal.md");
-        check(&double_scaling, "double_product.ensures_0").unwrap();
+        check(
+            &double_scaling,
+            "ensures x * float64_from_bits(0x4000000000000000u64)\n        <=",
+        )
+        .unwrap();
         for (claim, law) in [
-            ("positive_left.ensures_0", "scale_"),
-            ("positive_right.ensures_0", "scale_right_"),
-            ("negative_left.ensures_0", "scale_negative_"),
-            ("negative_right.ensures_0", "scale_negative_right_"),
+            ("ensures true;\n}\n\nint32 positive_right(double", "scale_"),
+            (
+                "ensures true;\n}\n\nint32 negative_left(double",
+                "scale_right_",
+            ),
+            (
+                "ensures true;\n}\n\nint32 negative_right(double",
+                "scale_negative_",
+            ),
+            ("ensures true;\n}\n\ntheorem", "scale_negative_right_"),
         ] {
             let expanded = check(&double_scaling, claim).unwrap();
             for bound in ["lower", "upper"] {
@@ -982,7 +1091,7 @@ theorem signed_nonzero(x: int64) {
 "#,
         )
         .unwrap();
-        for claim in ["unsigned_nonzero.ensures_0", "signed_nonzero.ensures_0"] {
+        for claim in ["ensures x != 0u64", "ensures 0i64 != x"] {
             let expanded = check(&nonzero, claim).unwrap();
             assert!(expanded.contains("rewrite("), "{claim}: {expanded}");
             assert!(!expanded.contains("contradiction("), "{claim}: {expanded}");
@@ -1005,12 +1114,12 @@ theorem strict_float_quotient(x: float) {
         .unwrap();
         for (claim, weakening, scaling) in [
             (
-                "strict_double_product.ensures_0",
+                "ensures x * float64_from_bits(0x4000000000000000u64)",
                 "float64_lt_to_le",
                 "float64_scale_right_lower",
             ),
             (
-                "strict_float_quotient.ensures_0",
+                "ensures x / float32_from_bits(0xc0000000) >= float32_from_bits(0xc0a00000)",
                 "float32_lt_to_le",
                 "float32_divide_negative_lower",
             ),
@@ -1054,19 +1163,19 @@ theorem rounding_can_merge(x: float) {
         .unwrap();
         for (claim, weakening, addition, weakened_bounds) in [
             (
-                "strict_sum.ensures_0",
+                "ensures x + float64_from_bits(0x4000000000000000u64)",
                 "float64_lt_to_le",
                 "float64_add_lower",
                 1,
             ),
             (
-                "mixed_sum.ensures_0",
+                "ensures x + y <= float32_from_bits(0x40400000)",
                 "float32_lt_to_le",
                 "float32_add_upper",
                 1,
             ),
             (
-                "two_strict_bounds.ensures_0",
+                "ensures x + y >= float64_from_bits(0xc020000000000000u64)",
                 "float64_lt_to_le",
                 "float64_add_lower",
                 2,
@@ -1080,15 +1189,19 @@ theorem rounding_can_merge(x: float) {
             );
             assert!(expanded.contains(addition), "{claim}: {expanded}");
         }
-        let adjacent = check(&strict_sum, "adjacent_needed.ensures_0").unwrap();
+        let adjacent = check(&strict_sum, "ensures x + y > float32_from_bits(0x3f800000)").unwrap();
         assert!(adjacent.contains("0x3f800001"), "{adjacent}");
         assert!(adjacent.contains("float32_add_lower"), "{adjacent}");
-        let rounded = check(&strict_sum, "rounding_can_merge.ensures_0").unwrap_err();
+        let rounded = check(
+            &strict_sum,
+            "ensures x + float32_from_bits(0x3f800000) > float32_from_bits(0x3f800000)",
+        )
+        .unwrap_err();
         assert!(rounded.contains("unsuccessful search"), "{rounded}");
 
         let strict_cast = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/float_addition_with_strict_input_bounds.md");
-        let expanded = check(&strict_cast, "cast_sum.ensures_0").unwrap();
+        let expanded = check(&strict_cast, "ensures").unwrap();
         for name in ["float64_add_lower", "float64_add_upper"] {
             assert!(expanded.contains(name), "{expanded}");
         }
@@ -1096,21 +1209,36 @@ theorem rounding_can_merge(x: float) {
         let strict_products = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/float_interval_proofs_from_strict_bounds.md");
         for (claim, law) in [
-            ("square.ensures_0", "float64_square_interval"),
             (
-                "positive_product.ensures_0",
+                "ensures x * x < float64_from_bits(0x4010000000000000u64)",
+                "float64_square_interval",
+            ),
+            (
+                "ensures x * y > float64_from_bits(0x3ff0000000000000u64)",
                 "float64_positive_product_lower",
             ),
-            ("mixed_product.ensures_0", "float32_product_upper"),
-            ("positive_quotient.ensures_0", "float64_quotient_upper"),
-            ("negative_quotient.ensures_0", "float32_quotient_lower"),
-            ("zero_product.ensures_0", "float32_finite_between"),
+            (
+                "ensures x * y <= float32_from_bits(0x40c00000)",
+                "float32_product_upper",
+            ),
+            (
+                "ensures x / y < float64_from_bits(0x4020000000000000u64)",
+                "float64_quotient_upper",
+            ),
+            (
+                "ensures x / y > float32_from_bits(0xc1000000)",
+                "float32_quotient_lower",
+            ),
+            (
+                "ensures x * float32_from_bits(0) >= float32_from_bits(0)",
+                "float32_finite_between",
+            ),
         ] {
             let expanded = check(&strict_products, claim).unwrap();
             assert!(expanded.contains(law), "{claim}: {expanded}");
         }
 
-        let expanded = check(&strict_products, "product_cast.ensures_0").unwrap();
+        let expanded = check(&strict_products, "ensures true").unwrap();
         for law in ["float64_product_lower", "float64_product_upper"] {
             assert!(expanded.contains(law), "{expanded}");
         }
@@ -1118,14 +1246,23 @@ theorem rounding_can_merge(x: float) {
         let finiteness = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/float_finiteness_from_interval.md");
         for (claim, law) in [
-            ("finite_identity.ensures_0", "float64_finite_between"),
-            ("finite_between.ensures_0", "float32_finite_between"),
-            ("strict_infinities.ensures_0", "float64_finite_between"),
-            ("inclusive_bounds.ensures_0", "float32_finite_between"),
-            ("finite_negated.ensures_0", "float64_finite_between"),
-            ("finite_widened.ensures_0", "float32_finite_between"),
+            ("ensures isfinite(result)", "float64_finite_between"),
             (
-                "zero_product_with_ordered_operand.ensures_0",
+                "ensures isfinite(x) by close();\n}\n\ntheorem strict_infinities(x:",
+                "float32_finite_between",
+            ),
+            (
+                "ensures isfinite(x) by close();\n}\n\ntheorem inclusive_bounds(x:",
+                "float64_finite_between",
+            ),
+            (
+                "ensures isfinite(x) by close();\n}\n\ntheorem finite_negated(x:",
+                "float32_finite_between",
+            ),
+            ("ensures isfinite(-x)", "float64_finite_between"),
+            ("ensures isfinite(x as double)", "float32_finite_between"),
+            (
+                "ensures x * float64_from_bits(0u64) >= float64_from_bits(0u64)",
                 "float64_finite_between",
             ),
         ] {
@@ -1136,11 +1273,26 @@ theorem rounding_can_merge(x: float) {
         let infinite_sum = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/float_addition_at_infinite_bounds.md");
         for (claim, law) in [
-            ("add_at_infinity.ensures_0", "float64_add_finite_monotone"),
-            ("positive_right.ensures_0", "float32_add_finite_monotone"),
-            ("negative_left.ensures_0", "float32_add_finite_monotone"),
-            ("positive_left.ensures_0", "float64_add_finite_monotone"),
-            ("negative_right.ensures_0", "float64_add_finite_monotone"),
+            (
+                "ensures result >= float64_from_bits(0x7ff0000000000000u64)",
+                "float64_add_finite_monotone",
+            ),
+            (
+                "ensures x + float32_from_bits(0x3f800000)",
+                "float32_add_finite_monotone",
+            ),
+            (
+                "ensures float32_from_bits(0x3f800000) + x",
+                "float32_add_finite_monotone",
+            ),
+            (
+                "ensures float64_from_bits(0xbff0000000000000u64) + x",
+                "float64_add_finite_monotone",
+            ),
+            (
+                "ensures x + float64_from_bits(0x3ff0000000000000u64)",
+                "float64_add_finite_monotone",
+            ),
         ] {
             let expanded = check(&infinite_sum, claim).unwrap();
             assert!(expanded.contains(law), "{claim}: {expanded}");
@@ -1150,23 +1302,23 @@ theorem rounding_can_merge(x: float) {
             .join("mdtests/float_subtraction_at_infinite_bounds.md");
         for (claim, law) in [
             (
-                "subtract_at_infinity.ensures_0",
+                "ensures result >= float64_from_bits(0x7ff0000000000000u64)",
                 "float64_subtract_finite_monotone",
             ),
             (
-                "positive_right.ensures_0",
+                "ensures x - float32_from_bits(0x3f800000)",
                 "float32_subtract_finite_monotone",
             ),
             (
-                "negative_left.ensures_0",
+                "ensures float32_from_bits(0x3f800000) - x",
                 "float32_subtract_finite_monotone",
             ),
             (
-                "positive_left.ensures_0",
+                "ensures float64_from_bits(0xbff0000000000000u64) - x",
                 "float64_subtract_finite_monotone",
             ),
             (
-                "negative_right.ensures_0",
+                "ensures x - float64_from_bits(0x3ff0000000000000u64)",
                 "float64_subtract_finite_monotone",
             ),
         ] {
@@ -1213,21 +1365,33 @@ theorem unchecked_cast_bound(x: uint64) {
 "#,
         )
         .unwrap();
-        let missing_bound = check(&infinity, "may_be_infinite.ensures_0").unwrap_err();
+        let missing_bound = check(&infinity, "ensures isfinite(x)").unwrap_err();
         assert!(
             missing_bound.contains("unsuccessful search"),
             "{missing_bound}"
         );
-        let opposite = check(&infinity, "opposite_infinities.ensures_0").unwrap_err();
+        let opposite = check(
+            &infinity,
+            "ensures x + float64_from_bits(0xfff0000000000000u64)",
+        )
+        .unwrap_err();
         assert!(opposite.contains("unsuccessful search"), "{opposite}");
-        let difference = check(&infinity, "indeterminate_difference.ensures_0").unwrap_err();
+        let difference = check(
+            &infinity,
+            "ensures x - float64_from_bits(0x7ff0000000000000u64)",
+        )
+        .unwrap_err();
         assert!(difference.contains("unsuccessful search"), "{difference}");
-        let nan = check(&infinity, "rejects_nan_subtrahend.ensures_0").unwrap_err();
+        let nan = check(&infinity, "ensures a - float32_from_bits(0x7fc00000)").unwrap_err();
         assert!(
             nan.contains("unproved obligation: `isfinite(float32_from_bits(0x7fc00000))`"),
             "{nan}"
         );
-        let rounded = check(&infinity, "rounded_uint64_cast.ensures_0").unwrap();
+        let rounded = check(
+            &infinity,
+            "ensures (x as float) <= float32_from_bits(0x44800000) by close();",
+        )
+        .unwrap();
         let (cast_proof, _) = rounded.split_once("theorem unchecked_cast_bound").unwrap();
         assert!(
             cast_proof.contains("float_order::uint64_to_float32_le"),
@@ -1235,23 +1399,31 @@ theorem unchecked_cast_bound(x: uint64) {
         );
         let returning =
             PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mdtests/close_with_checked_bounds.md");
-        let expanded = check(&returning, "return_cast.ensures_0").unwrap();
+        let expanded = check(
+            &returning,
+            "ensures result <= float64_from_bits(0x4090000000000000u64)",
+        )
+        .unwrap();
         let (return_proof, _) = expanded.split_once("theorem rounded_upper").unwrap();
         assert!(
             return_proof.contains("float_order::uint64_to_float64_le"),
             "{expanded}"
         );
-        let missing = check(&infinity, "unchecked_cast_bound.ensures_0").unwrap_err();
+        let missing = check(
+            &infinity,
+            "ensures (x as float) <= float32_from_bits(0x44800000) by {",
+        )
+        .unwrap_err();
         assert!(missing.contains("unproved obligation"), "{missing}");
 
         let range = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/viewable_restrict_transport_expansion.md");
-        let expanded = check(&range, "first.contract").unwrap();
+        let expanded = check(&range, "have viewable(p[a..b]) by {").unwrap();
         assert!(
             expanded.contains("separation::viewable_restrict"),
             "{expanded}"
         );
-        let expanded = check(&range, "cross_width.ensures_0").unwrap();
+        let expanded = check(&range, "ensures viewable((p as (uint8 *))[0..4])").unwrap();
         assert!(
             expanded.contains("separation::viewable_restrict"),
             "{expanded}"
@@ -1259,7 +1431,7 @@ theorem unchecked_cast_bound(x: uint64) {
 
         let guard_spellings = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/normalize_using_reads_every_spelling_of_a_cited_premise.md");
-        check(&guard_spellings, "integer_mirror.ensures_0").unwrap();
+        check(&guard_spellings, "ensures (if j > i { 1 } else { 2 }) == 1").unwrap();
 
         let nested_source = directory.path().join("nested.click");
         fs::write(
@@ -1274,7 +1446,7 @@ theorem unchecked_cast_bound(x: uint64) {
 "#,
         )
         .unwrap();
-        let nested = check(&nested_source, "nested.ensures_0").unwrap();
+        let nested = check(&nested_source, "ensures").unwrap();
         assert!(nested.contains("rewrite("), "{nested}");
     }
 
@@ -1297,9 +1469,13 @@ theorem unchecked_cast_bound(x: uint64) {
         .unwrap();
         let click_path = directory.join("vector_push.click");
         fs::write(&click_path, &unproved).unwrap();
+        let selection = Selection::Claim(claim_location(
+            &click_path,
+            "ensures result == old(owner->len) + 1;",
+        ));
         let expanded = run(&Arguments {
             click_path,
-            selection: Selection::Claim("vector_push.contract".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -1328,13 +1504,13 @@ theorem unchecked_cast_bound(x: uint64) {
     #[test]
     fn parses_claim_selection_with_a_plain_path() {
         let arguments =
-            parse_arguments(["--claim", "identity.contract", "example.click"].map(str::to_string))
+            parse_arguments(["--claim", "example.click:3:5", "example.click"].map(str::to_string))
                 .expect("claim selection should parse");
 
         assert_eq!(arguments.click_path, PathBuf::from("example.click"));
         assert_eq!(
             arguments.selection,
-            Selection::Claim("identity.contract".to_string())
+            Selection::Claim("example.click:3:5".to_string())
         );
     }
 
@@ -1368,8 +1544,13 @@ int32 bad(int32 x) {
         fs::write(directory.join("bad.c"), bad_c).unwrap();
         fs::write(&click_path, click_source).unwrap();
         let sources = [("good.c", good_c), ("bad.c", bad_c)];
-        let position = c_tactic_source_position(click_source, &sources, "good.ensures_0", 0)
-            .expect("selected tactic should have a source position");
+        let position = c_tactic_source_position(
+            click_source,
+            &sources,
+            &claim(click_source, &sources, "ensures result == x;"),
+            0,
+        )
+        .expect("selected tactic should have a source position");
         let arguments = Arguments {
             click_path,
             selection: Selection::Tactic {
@@ -1682,7 +1863,7 @@ int32 bad(int32 x) {
         let path = click_path.display();
         assert!(
             ambiguous.contains(&format!(
-                "{path}:9: 2 smart tactics start on this line; add the column of one of them:\n  {path}:9:37 `close` in `identity.contract`\n  {path}:9:46 `deduce` in `identity.contract`"
+                "{path}:9: 2 smart tactics start on this line; add the column of one of them:\n  {path}:9:37 `close` in `identity.click:4:3`\n  {path}:9:46 `deduce` in `identity.click:4:3`"
             )),
             "{ambiguous}"
         );
@@ -1717,9 +1898,10 @@ int32 identity(int32 x) {
         let click_path = directory.join("project.click");
         fs::write(directory.join("identity.c"), c_source).unwrap();
         fs::write(&click_path, click_source).unwrap();
+        let selection = Selection::Claim(claim_location(&click_path, "ensures"));
         let arguments = Arguments {
             click_path,
-            selection: Selection::Claim("identity.ensures_0".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -1737,9 +1919,13 @@ int32 identity(int32 x) {
     fn expands_memory_with_a_current_pointer_and_saved_index() {
         let click_path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
             .join("mdtests/borrowed_window_returns_what_was_lent.md");
+        let selection = Selection::Claim(claim_location(
+            &click_path,
+            "have separate(memory(owner->data[owner->len]), memory(owner->data)) by { close(); }",
+        ));
         run(&Arguments {
             click_path,
-            selection: Selection::Claim("push.contract".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -1761,9 +1947,10 @@ int32 identity(int32 x) {
 }
 "#;
         fs::write(&click_path, click_source).unwrap();
+        let selection = Selection::Claim(claim_location(&click_path, "ensures"));
         let arguments = Arguments {
             click_path,
-            selection: Selection::Claim("successor.ensures_0".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -1785,7 +1972,7 @@ int32 identity(int32 x) {
             },
         )
         .unwrap();
-        assert_eq!(selection.claim, "successor.ensures_0");
+        assert_eq!(selection.claim, claim(click_source, &[], "ensures"));
         assert!(selection.whole_claim);
         fs::remove_dir_all(directory).unwrap();
     }
@@ -1841,7 +2028,7 @@ int32 f(int32 a, int32 b) {
         let written = "initialize by close();";
         let start = click_source.find(written).unwrap();
         let end = start + written.len();
-        let by_label = expand("f.loop(0).initialize".to_string())
+        let by_label = expand(claim_location(&click_path, written))
             .expect("the written phase should expand and check");
         assert!(by_label.starts_with(&click_source[..start]), "{by_label}");
         assert!(by_label.ends_with(&click_source[end..]), "{by_label}");
@@ -1861,7 +2048,8 @@ int32 f(int32 a, int32 b) {
         assert_eq!(fs::read_to_string(output).unwrap(), by_label);
 
         let insertion = click_source.find("}\n    step();").unwrap();
-        let omitted = expand("f.loop(0).maintain".to_string())
+        // The omitted phase is named at its `loop`.
+        let omitted = expand(claim_location(&click_path, "loop {"))
             .expect("the omitted phase should expand and check");
         assert!(omitted.starts_with(&click_source[..insertion]), "{omitted}");
         assert!(omitted.ends_with(&click_source[insertion..]), "{omitted}");
@@ -1892,9 +2080,13 @@ theorem use_add_one(x: Integer) {
 }
 "#;
         fs::write(&click_path, click_source).unwrap();
+        let selection = Selection::Claim(claim_location(
+            &click_path,
+            "ensures x + 1 > x by { apply(add_one(x)); }",
+        ));
         let arguments = Arguments {
             click_path,
-            selection: Selection::Claim("use_add_one.ensures_0".to_string()),
+            selection,
             limits: RunLimits::expand(),
             output: None,
             in_place: false,
@@ -1913,7 +2105,7 @@ theorem use_add_one(x: Integer) {
     fn invalid_generated_proof_replay_asks_for_a_bug_report() {
         let original = "theorem reflexive(x: Integer) { ensures x == x by close(); }";
         let inputs = VerificationInput::Bundle(Vec::new());
-        let claim = "reflexive.ensures_0";
+        let claim = &claim(original, &[], "ensures");
         verify_expansion(None, original, original, &inputs, claim, false).unwrap();
 
         for generated in [
@@ -1945,9 +2137,14 @@ theorem fallback(x: int32) {
 }
 "#;
         let inputs = VerificationInput::Bundle(Vec::new());
-        verify_expansion(None, source, source, &inputs, "direct.ensures_0", true).unwrap();
+        let direct = claim(
+            source,
+            &[],
+            "ensures x == 0 by close();\n}\ntheorem fallback(x:",
+        );
+        verify_expansion(None, source, source, &inputs, &direct, true).unwrap();
 
-        let claim = "fallback.ensures_0";
+        let claim = &claim(source, &[], "ensures x == 0 implies x == 0");
         verify_expansion(None, source, source, &inputs, claim, false).unwrap();
         assert!(verify_expansion(None, source, source, &inputs, claim, true).is_err());
         let expanded = generate_expansion(|| {
@@ -1978,7 +2175,7 @@ theorem selected(x: int32) {
 }
 "#;
         let inputs = VerificationInput::Bundle(Vec::new());
-        let claim = "selected.ensures_0";
+        let claim = &claim(source, &[], "ensures x == 0 implies x == 0 by {");
         verify_expansion(None, source, source, &inputs, claim, true).unwrap();
         for body in [
             "close();",
@@ -2013,7 +2210,7 @@ int32 identity(int32 x) {
                 click_source,
                 click_source,
                 &inputs,
-                "identity.ensures_0",
+                &claim(click_source, &[("identity.c", c_source)], "ensures"),
                 false,
             )
         };
@@ -2055,7 +2252,7 @@ int32 identity(int32 x) {
         let position = c_tactic_source_position(
             click_source,
             &[("identity.c", c_source)],
-            "identity.ensures_0",
+            &claim(click_source, &[("identity.c", c_source)], "ensures"),
             0,
         )
         .unwrap();
@@ -2092,6 +2289,7 @@ int32 identity(int32 x) {
 
 #[cfg(test)]
 mod output_context_tests {
+    use super::tests::claim_location;
     use super::*;
     use click::cli::read_verification_inputs;
     use click::surface::verify_c_sources;
@@ -2140,7 +2338,7 @@ int32 identity(int32 x) {
 
         let error = entry_with([
             "--claim".to_string(),
-            "identity.ensures_0".to_string(),
+            claim_location(&click_path, "ensures"),
             "--output".to_string(),
             output.display().to_string(),
             click_path.display().to_string(),
@@ -2185,7 +2383,7 @@ int32 identity(int32 x) {
 
         entry_with([
             "--claim".to_string(),
-            "identity.ensures_0".to_string(),
+            claim_location(&click_path, "ensures"),
             "--output".to_string(),
             output.display().to_string(),
             click_path.display().to_string(),
@@ -2274,7 +2472,7 @@ mod prepared_output_tests {
         let renamed = directory.join("renamed.click");
         let rename_error = entry_with([
             "--claim".to_string(),
-            "from_header.ensures_0".to_string(),
+            "ensures result == 15;\n}\n\nint32".to_string(),
             "--output".to_string(),
             renamed.display().to_string(),
             directory.join("main.click").display().to_string(),

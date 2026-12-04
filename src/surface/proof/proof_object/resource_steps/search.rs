@@ -125,7 +125,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let substitutions = resource_argument_substitutions(
                     definition,
                     clause,
-                    context.claim_label,
+                    context.claim_label.printed(),
                     context.tactic_index,
                 )
                 .ok()?;

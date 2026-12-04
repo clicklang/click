@@ -180,6 +180,33 @@ fn adler2_helpers_project() -> Project {
     p
 }
 
+/// Text that points at the contract of the function declared by `head` in
+/// `source`: its grouped proof, or its first `ensures` clause when its
+/// proof is implicit.
+fn function_contract_needle(source: &str, head: &str) -> String {
+    let start = source
+        .find(head)
+        .unwrap_or_else(|| panic!("no function `{head}`"));
+    let line = source[..start].rfind('\n').map_or(0, |newline| newline + 1);
+    let indent = &source[line..start];
+    let body = &source[start..];
+    let close = body.find(&format!("\n{indent}}}")).unwrap() + 1 + indent.len();
+    if body[close..].starts_with("} by {") {
+        format!("{}‸by {{", &body[..close + "} ".len()])
+    } else {
+        let clause = body[..close].find("ensures ").expect("an ensures clause");
+        format!("{}‸ensures", &body[..clause])
+    }
+}
+
+/// The contract of the function declared by `head` in `p`'s sidecar, as a
+/// `--claim` location.
+#[cfg(not(feature = "fast-gate"))]
+fn function_claim(p: &Project, head: &str) -> String {
+    let source = fs::read_to_string(p.root.join("borrow.click")).unwrap();
+    p.claim(&function_contract_needle(&source, head))
+}
+
 fn helper_library() -> &'static str {
     HELPERS.split_once("// Empty-input boundary").unwrap().0
 }
@@ -284,7 +311,7 @@ fn charon_adler2_helper_expansion_uses_retained_native_certificate() {
     let proof = helper_proof(0);
     let (_session, verified) =
         ProgramVerificationSession::new_program_prepared(&proof, &prepared).unwrap();
-    let claim = format!("{}.contract", verified[0].function_block.signature().name());
+    let claim = claims::claim_prepared(&proof, &prepared, "    } ‸by {");
     let expanded =
         click::surface::expand_verified_function_claim_source_by_label(&proof, &verified, &claim)
             .unwrap()
@@ -554,14 +581,6 @@ fn charon_adler2_helpers_mul_rejects_false_observations_lane_3() {
 fn recheck_helper_tools(index: usize, commands: &[&str], expand: bool) {
     let p = adler2_helpers_project();
     let proof = helper_proof(index);
-    let claim = [
-        "adler2::algo::U32X4::from",
-        // An operator method is named in Rust's qualified form, which keeps
-        // its trait identity, or by the importer's name.
-        "<adler2::algo::U32X4 as AddAssign<adler2::algo::U32X4>>::add_assign",
-        "<adler2::algo::U32X4 as RemAssign<u32>>::rem_assign",
-        "__rust_q_I6_adler2_I4_algo_I5_U32X4_mul_assign_u32",
-    ][index];
     fs::write(p.root.join("borrow.click"), &proof).unwrap();
     for command in commands {
         assert_cli(&p, &[command]);
@@ -572,7 +591,9 @@ fn recheck_helper_tools(index: usize, commands: &[&str], expand: bool) {
             &[
                 "expand",
                 "--claim",
-                &format!("{claim}.contract"),
+                // Each helper proof holds one impl method, whose grouped
+                // proof is the only indented one.
+                &p.claim("    } ‸by {"),
                 "--in-place",
             ],
         );
@@ -769,9 +790,18 @@ fn charon_adler2_recombination_bounds_tools_recheck_certificates() {
     for command in ["profile", "audit"] {
         check(&[command]);
     }
-    for name in ["difference", "lane_1", "lane_2", "lane_3"] {
-        let claim = format!("adler_recombine_{name}.ensures_0");
-        check(&["expand", "--claim", &claim, "--in-place"]);
+    for clause in [
+        "ensures to_integer(65521u32 - a) == 65521 - to_integer(a)",
+        "ensures to_integer(b + (65521u32 - a)) == to_integer(b) + (65521 - to_integer(a)) * 1",
+        "ensures to_integer(b + ((65521u32 - a) * 2u32)) == to_integer(b) + (65521 - to_integer(a)) * 2",
+        "ensures to_integer(b + ((65521u32 - a) * 3u32)) == to_integer(b) + (65521 - to_integer(a)) * 3",
+    ] {
+        check(&[
+            "expand",
+            "--claim",
+            &claims::location(&path, clause),
+            "--in-place",
+        ]);
     }
     check(&["verify"]);
 }
@@ -896,6 +926,49 @@ fn charon_adler2_lane_bounds_tools_expand_native_certificates() {
     ]);
 }
 
+/// Text that points at the grouped proof of the `compute` contract in an
+/// assembled computation source.
+fn compute_contract(source: &str) -> String {
+    let start = source
+        .find("fn compute(&mut self, bytes: &[u8]) {")
+        .expect("the computation contract");
+    let by = start + source[start..].find("\n    } by {").unwrap() + "\n    } ".len();
+    format!("{}‸by {{", &source[start..by])
+}
+
+/// The `compute` contract of `p`'s sidecar, as a `--claim` location.
+#[cfg(not(feature = "fast-gate"))]
+fn compute_claim(p: &Project) -> String {
+    let source = fs::read_to_string(p.root.join("borrow.click")).unwrap();
+    p.claim(&compute_contract(&source))
+}
+
+/// Text that points at the `index`th `ensures` clause of theorem `name` in
+/// `source`: the theorem's head through that clause.
+fn theorem_clause_needle(source: &str, name: &str, index: usize) -> String {
+    let start = source
+        .find(&format!("theorem {name}("))
+        .unwrap_or_else(|| panic!("no theorem `{name}`"));
+    let end = start + source[start..].find("\n}\n").unwrap();
+    let body = &source[start..end];
+    let head = body.find('\n').unwrap() + 1;
+    let indent = &body[head..head + body[head..].len() - body[head..].trim_start().len()];
+    let (offset, _) = body
+        .match_indices(&format!("\n{indent}ensures "))
+        .nth(index)
+        .unwrap_or_else(|| panic!("`{name}` has no `ensures` clause {index}"));
+    let clause = offset + 1 + indent.len();
+    format!("{}‸ensures", &body[..clause])
+}
+
+/// The location of the `index`th `ensures` clause of theorem `name` in the
+/// Click file `path` as it reads now, after earlier in-place expansions.
+#[cfg(not(feature = "fast-gate"))]
+fn theorem_clause(path: &std::path::Path, name: &str, index: usize) -> String {
+    let source = fs::read_to_string(path).unwrap();
+    claims::location(path, &theorem_clause_needle(&source, name, index))
+}
+
 #[cfg(not(feature = "fast-gate"))]
 fn expand_bounds_claims(claims: &[(&str, usize)]) {
     let p = adler2_helpers_project();
@@ -906,7 +979,7 @@ fn expand_bounds_claims(claims: &[(&str, usize)]) {
                 .args([
                     "expand",
                     "--claim",
-                    &format!("{name}.ensures_{index}"),
+                    &theorem_clause(&p.root.join("bounds.click"), name, index),
                     "--in-place",
                 ])
                 .arg(p.root.join("bounds.click"))
@@ -1052,7 +1125,7 @@ fn expand_iterator_bounds_claims(claims: &[(&str, usize)]) {
                 .args([
                     "expand",
                     "--claim",
-                    &format!("{name}.ensures_{index}"),
+                    &theorem_clause(&p.root.join("iterator-bounds.click"), name, index),
                     "--in-place",
                 ])
                 .arg(p.root.join("iterator-bounds.click"))
@@ -1191,15 +1264,7 @@ fn charon_adler2_empty_compute_tools_recheck_original_contract() {
         "{}",
         String::from_utf8_lossy(&audit.stderr)
     );
-    assert_cli(
-        &p,
-        &[
-            "expand",
-            "--claim",
-            "adler2::Adler32::compute.contract",
-            "--in-place",
-        ],
-    );
+    assert_cli(&p, &["expand", "--claim", &compute_claim(&p), "--in-place"]);
     assert_cli(&p, &["verify"]);
 }
 
@@ -1284,15 +1349,7 @@ fn recheck_compute_tools(contract: &str, bytes: usize) {
         "{}",
         String::from_utf8_lossy(&audit.stderr)
     );
-    assert_cli(
-        &p,
-        &[
-            "expand",
-            "--claim",
-            "adler2::Adler32::compute.contract",
-            "--in-place",
-        ],
-    );
+    assert_cli(&p, &["expand", "--claim", &compute_claim(&p), "--in-place"]);
     assert_cli(&p, &["verify"]);
 }
 
@@ -1504,13 +1561,14 @@ fn charon_adler2_four_byte_cursor_have_keeps_its_pre_regression_work_bound() {
     let offset = source.find("step_until(assignment(b, 0).entry)").unwrap();
     let line = source[..offset].bytes().filter(|&b| b == b'\n').count() + 1;
     let inputs = click::surface::ProgramInputs::program(&prepared);
+    let compute = claims::claim(&source, &inputs, &compute_contract(&source));
     let (_, samples) = click::instrumentation::collect_tactic_work(|| {
         click::surface::verify_sources_at(&source, &inputs, line, 2)
     });
     let target = samples
         .iter()
         .find(|sample| {
-            sample.tactic.claim.ends_with("_compute.contract")
+            sample.tactic.claim == compute
                 && sample.tactic.source_index == 16
                 && sample.tactic.tactic_name == "have"
         })
@@ -1832,7 +1890,7 @@ fn charon_adler2_small_batch_compute_rejects_false_tail_state_and_ranking() {
 #[ignore = "nightly: arbitrary small-batch proof-tool agreement and expansion"]
 fn charon_adler2_small_batch_compute_tools_recheck_original_contract() {
     let p = compute_project(SMALL_BATCH_COMPUTE);
-    let claim = "adler2::Adler32::compute.contract";
+    let claim = &compute_claim(&p);
     // Profile verifies the whole original fixture; the final full CLI verify
     // below checks every proof again after expanding the computation.
     assert_cli(&p, &["profile"]);
@@ -1849,15 +1907,13 @@ fn charon_adler2_small_batch_compute_tools_recheck_original_contract() {
 #[ignore = "nightly: checksum lemma expansion and mutation checks"]
 fn charon_adler2_small_partition_verifies_and_expands() {
     click::surface::verify_c_sources(SMALL_PARTITION, &[]).unwrap();
-    for claim in [
-        "adler_small_prefix_divisible.ensures_0",
-        "adler_small_tail_metadata.ensures_0",
-        "adler_signed_small_prefix.ensures_0",
-        "adler_small_tail_indices.ensures_2",
+    for (theorem, index) in [
+        ("adler_small_prefix_divisible", 0),
+        ("adler_small_tail_metadata", 0),
+        ("adler_signed_small_prefix", 0),
+        ("adler_small_tail_indices", 2),
     ] {
-        let expanded =
-            click::surface::expand_c_claim_source_by_label(SMALL_PARTITION, &[], claim).unwrap();
-        recheck_expanded_theorem(SMALL_PARTITION, &expanded, claim);
+        expand_theorem_clause(SMALL_PARTITION, theorem, index);
     }
 }
 
@@ -1866,14 +1922,12 @@ fn charon_adler2_small_partition_verifies_and_expands() {
 #[ignore = "nightly: checksum lemma expansion and mutation checks"]
 fn charon_adler2_scalar_tail_bounds_verify_expand_and_reject_false_updates() {
     click::surface::verify_c_sources(TAIL_BOUNDS, &[]).unwrap();
-    for claim in [
-        "adler_tail_iterator_step.ensures_0",
-        "adler_tail_iterator_step.ensures_3",
-        "adler_tail_remaining_progress.ensures_0",
+    for (theorem, index) in [
+        ("adler_tail_iterator_step", 0),
+        ("adler_tail_iterator_step", 3),
+        ("adler_tail_remaining_progress", 0),
     ] {
-        let expanded =
-            click::surface::expand_c_claim_source_by_label(TAIL_BOUNDS, &[], claim).unwrap();
-        recheck_expanded_theorem(TAIL_BOUNDS, &expanded, claim);
+        expand_theorem_clause(TAIL_BOUNDS, theorem, index);
     }
     for (before, after) in [
         ("ensures a + byte <= 328365", "ensures a + byte <= 328364"),
@@ -2094,10 +2148,17 @@ fn check_isolated_theorem(
     .map(|_| ())
 }
 
-fn recheck_expanded_theorem(original: &str, source: &str, claim: &str) {
-    let (owner, _) = claim.split_once(".ensures_").expect("a pure theorem claim");
-    check_isolated_theorem(original, source, owner)
-        .unwrap_or_else(|error| panic!("{claim}: {}", error.message()));
+fn expand_theorem_clause(original: &str, name: &str, index: usize) {
+    let needle = theorem_clause_needle(original, name, index);
+    let claim = claims::claim(
+        original,
+        &click::surface::ProgramInputs::Bundle(vec![]),
+        &needle,
+    );
+    let expanded = click::surface::expand_c_claim_source_by_label(original, &[], &claim)
+        .unwrap_or_else(|error| panic!("{name} clause {index}: {}", error.message()));
+    check_isolated_theorem(original, &expanded, name)
+        .unwrap_or_else(|error| panic!("{name} clause {index}: {}", error.message()));
 }
 
 // A valid original module and a one-owner source diff keep unrelated failures
@@ -2124,46 +2185,43 @@ fn reject_isolated_theorem(original: &str, changed: &str, owner: &str) {
 #[ignore = "nightly: common checksum specification expansion and mutation checks"]
 fn adler_common_spec_expands_and_rejects_false_results() {
     click::surface::verify_c_sources(COMMON_ADLER_SPEC, &[]).unwrap();
-    for claim in [
-        "adler_byte_observation_same_index.ensures_0",
-        "adler_sum_append_four.ensures_0",
-        "adler_weighted_append_four.ensures_0",
-        "adler_weight_shift.ensures_0",
-        "adler_weighted_prefix_step.ensures_0",
-        "adler_sum_nonnegative.ensures_0",
-        "adler_weighted_nonnegative.ensures_0",
-        "adler_residue_unique.ensures_0",
-        "adler_residue_add.ensures_0",
-        "adler_residue_congruent.ensures_0",
-        "adler_spec_a_canonical.ensures_0",
-        "adler_spec_b_canonical.ensures_0",
-        "adler_spec_packing_bounds.ensures_0",
-        "adler_spec_empty.ensures_0",
-        "adler_spec_empty.ensures_1",
-        "adler_spec_one.ensures_0",
-        "adler_spec_one.ensures_1",
-        "adler_spec_four.ensures_0",
-        "adler_spec_four.ensures_1",
-        "adler_byte_offset_association.ensures_0",
-        "adler_sum_concat.ensures_0",
-        "adler_weighted_concat.ensures_0",
-        "adler_residue_add_left.ensures_0",
-        "adler_spec_a_concat.ensures_0",
-        "adler_sum_upper.ensures_0",
-        "adler_seed_polynomial.ensures_0",
-        "adler_residue_seed_update.ensures_0",
-        "adler_concat_index_partition.ensures_0",
-        "adler_weighted_prefix_concat.ensures_0",
-        "adler_join_seed_polynomial.ensures_0",
-        "adler_spec_b_concat.ensures_0",
-        "adler_spec_checksum_concat.ensures_0",
-        "adler_sums_extensional.ensures_0",
-        "adler_spec_extensional.ensures_0",
+    for (theorem, index) in [
+        ("adler_byte_observation_same_index", 0),
+        ("adler_sum_append_four", 0),
+        ("adler_weighted_append_four", 0),
+        ("adler_weight_shift", 0),
+        ("adler_weighted_prefix_step", 0),
+        ("adler_sum_nonnegative", 0),
+        ("adler_weighted_nonnegative", 0),
+        ("adler_residue_unique", 0),
+        ("adler_residue_add", 0),
+        ("adler_residue_congruent", 0),
+        ("adler_spec_a_canonical", 0),
+        ("adler_spec_b_canonical", 0),
+        ("adler_spec_packing_bounds", 0),
+        ("adler_spec_empty", 0),
+        ("adler_spec_empty", 1),
+        ("adler_spec_one", 0),
+        ("adler_spec_one", 1),
+        ("adler_spec_four", 0),
+        ("adler_spec_four", 1),
+        ("adler_byte_offset_association", 0),
+        ("adler_sum_concat", 0),
+        ("adler_weighted_concat", 0),
+        ("adler_residue_add_left", 0),
+        ("adler_spec_a_concat", 0),
+        ("adler_sum_upper", 0),
+        ("adler_seed_polynomial", 0),
+        ("adler_residue_seed_update", 0),
+        ("adler_concat_index_partition", 0),
+        ("adler_weighted_prefix_concat", 0),
+        ("adler_join_seed_polynomial", 0),
+        ("adler_spec_b_concat", 0),
+        ("adler_spec_checksum_concat", 0),
+        ("adler_sums_extensional", 0),
+        ("adler_spec_extensional", 0),
     ] {
-        let expanded =
-            click::surface::expand_c_claim_source_by_label(COMMON_ADLER_SPEC, &[], claim)
-                .unwrap_or_else(|error| panic!("{claim}: {}", error.message()));
-        recheck_expanded_theorem(COMMON_ADLER_SPEC, &expanded, claim);
+        expand_theorem_clause(COMMON_ADLER_SPEC, theorem, index);
     }
     for (owner, before, after) in [
         (
@@ -2400,7 +2458,11 @@ fn charon_adler2_general_partition_rejects_stale_and_truncated_metadata() {
     let expanded_guard = click::surface::expand_c_claim_source_by_label(
         &guard_proof,
         &guard_sources,
-        "adler_stored_guard.contract",
+        &claims::claim(
+            &guard_proof,
+            &click::surface::ProgramInputs::Bundle(guard_sources.to_vec()),
+            &function_contract_needle(&guard_proof, "int adler_stored_guard("),
+        ),
     )
     .unwrap();
     click::surface::verify_c_sources(&expanded_guard, &guard_sources).unwrap();
@@ -2417,10 +2479,7 @@ fn charon_adler2_general_partition_rejects_stale_and_truncated_metadata() {
         );
         assert!(click::surface::verify_c_sources(&invalid, &guard_sources).is_err());
     }
-    let claim = "adler_full_batch_within_advance.ensures_0";
-    let expanded = click::surface::expand_c_claim_source_by_label(GENERAL_PARTITION, &[], claim)
-        .unwrap_or_else(|error| panic!("{claim}: {}", error.message()));
-    recheck_expanded_theorem(GENERAL_PARTITION, &expanded, claim);
+    expand_theorem_clause(GENERAL_PARTITION, "adler_full_batch_within_advance", 0);
 }
 
 #[test]
@@ -2440,7 +2499,7 @@ fn charon_adler2_general_compute_proves_original_body() {
 #[ignore = "nightly: general whole-body proof-tool agreement and expansion"]
 fn charon_adler2_general_compute_tools_recheck_original_contract() {
     let p = compute_project(GENERAL_COMPUTE);
-    let claim = "adler2::Adler32::compute.contract";
+    let claim = &compute_claim(&p);
     // Profile verifies the complete original input. The final full CLI verify
     // below checks every proof again after expanding the computation.
     assert_cli(&p, &["profile"]);
@@ -2467,19 +2526,17 @@ fn adler_lane_state_recurrences_and_reductions_verify() {
 fn adler_lane_state_expands_and_rejects_false_relations() {
     let source = format!("{COMMON_ADLER_SPEC}\n{LANE_STATE}");
     click::surface::verify_c_sources(&source, &[]).unwrap();
-    for claim in [
-        "adler_four_lane_state_step.ensures_0",
-        "adler_four_lane_state_step.ensures_1",
-        "adler_lane_a_reduction.ensures_0",
-        "adler_lane_b_reduction.ensures_0",
-        "adler_prefix_a_step_four.ensures_0",
-        "adler_prefix_a_step_one.ensures_0",
-        "adler_prefix_b_step_four.ensures_0",
-        "adler_prefix_b_step_one.ensures_0",
+    for (theorem, index) in [
+        ("adler_four_lane_state_step", 0),
+        ("adler_four_lane_state_step", 1),
+        ("adler_lane_a_reduction", 0),
+        ("adler_lane_b_reduction", 0),
+        ("adler_prefix_a_step_four", 0),
+        ("adler_prefix_a_step_one", 0),
+        ("adler_prefix_b_step_four", 0),
+        ("adler_prefix_b_step_one", 0),
     ] {
-        let expanded = click::surface::expand_c_claim_source_by_label(&source, &[], claim)
-            .unwrap_or_else(|error| panic!("{claim}: {}", error.message()));
-        recheck_expanded_theorem(&source, &expanded, claim);
+        expand_theorem_clause(&source, theorem, index);
     }
     for (owner, before, after) in [
         (
@@ -2609,7 +2666,7 @@ fn charon_adler2_restoration_rejects_false_words_and_expands() {
         &[
             "expand",
             "--claim",
-            "adler2::Adler32::from_checksum.contract",
+            &function_claim(&p, "fn from_checksum(sum: u32) -> adler2::Adler32 {"),
             "--in-place",
         ],
     );
@@ -2705,19 +2762,20 @@ fn charon_adler2_checksum_tools_recheck_original_contract() {
         "{}",
         String::from_utf8_lossy(&audit.stderr)
     );
-    for claim in [
-        "adler_u16_observation.ensures_0",
-        "adler_pack_fields.ensures_0",
-        "adler_pack_fields_spec.ensures_0",
+    for theorem in [
+        "adler_u16_observation",
+        "adler_pack_fields",
+        "adler_pack_fields_spec",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        let claim = theorem_clause(&p.root.join("borrow.click"), theorem, 0);
+        assert_cli(&p, &["expand", "--claim", &claim, "--in-place"]);
     }
     assert_cli(
         &p,
         &[
             "expand",
             "--claim",
-            "adler2::Adler32::checksum.contract",
+            &function_claim(&p, "fn checksum(&self) -> u32 {"),
             "--in-place",
         ],
     );
@@ -2826,20 +2884,15 @@ fn charon_adler2_public_checksum_tools_recheck_original_contracts() {
         String::from_utf8_lossy(&audit.stdout),
         String::from_utf8_lossy(&audit.stderr)
     );
-    for name in [
-        "<adler2::Adler32 as Default>::default",
-        "adler2::Adler32::new",
-        "adler2::Adler32::write_slice",
-        "adler2::adler32_slice",
+    for head in [
+        "fn default() -> adler2::Adler32 {",
+        "fn new() -> adler2::Adler32 {",
+        "fn write_slice(&mut self, bytes: &[u8]) {",
+        "fn adler2::adler32_slice(",
     ] {
         assert_cli(
             &p,
-            &[
-                "expand",
-                "--claim",
-                &format!("{name}.contract"),
-                "--in-place",
-            ],
+            &["expand", "--claim", &function_claim(&p, head), "--in-place"],
         );
     }
     assert_cli(&p, &["verify"]);
@@ -2930,7 +2983,7 @@ fn charon_adler2_resumed_client_tools_check_all_original_bodies() {
         &[
             "expand",
             "--claim",
-            "adler_resumed::resumed.contract",
+            &function_claim(&p, "fn adler_resumed::resumed("),
             "--in-place",
         ],
     );
@@ -2995,7 +3048,7 @@ fn charon_adler2_incremental_client_tools_check_all_original_bodies() {
         &[
             "expand",
             "--claim",
-            "adler_incremental::incremental.contract",
+            &function_claim(&p, "fn adler_incremental::incremental("),
             "--in-place",
         ],
     );
@@ -3053,7 +3106,11 @@ fn adler_incremental_bridges_expand_and_reject_false_observations() {
         &[
             "expand",
             "--claim",
-            "adler_canonical_observation.ensures_0",
+            &theorem_clause(
+                &p.root.join("borrow.click"),
+                "adler_canonical_observation",
+                0,
+            ),
             "--in-place",
         ],
     );
@@ -3177,15 +3234,16 @@ fn charon_adler2_general_public_checksum_tools_check_all_original_bodies() {
     let p = adler2_helpers_project();
     fs::write(p.root.join("borrow.click"), public_general_proof()).unwrap();
     assert_cli(&p, &["profile"]);
-    for name in ["adler2::Adler32::write_slice", "adler2::adler32_slice"] {
+    for (name, head) in [
+        (
+            "adler2::Adler32::write_slice",
+            "fn write_slice(&mut self, bytes: &[u8]) {",
+        ),
+        ("adler2::adler32_slice", "fn adler2::adler32_slice("),
+    ] {
         assert_cli(
             &p,
-            &[
-                "expand",
-                "--claim",
-                &format!("{name}.contract"),
-                "--in-place",
-            ],
+            &["expand", "--claim", &function_claim(&p, head), "--in-place"],
         );
         let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
         verify_public_checksum_unit(&expanded, &p.prepared().unwrap(), name).unwrap();
@@ -3276,16 +3334,13 @@ fn check_public_boundary_tools(lengths: &[usize]) {
             String::from_utf8_lossy(&audit.stdout),
             String::from_utf8_lossy(&audit.stderr)
         );
-        let claims = ["adler2::Adler32::write_slice", "adler2::adler32_slice"];
-        for name in claims {
+        for head in [
+            "fn write_slice(&mut self, bytes: &[u8]) {",
+            "fn adler2::adler32_slice(",
+        ] {
             assert_cli(
                 &p,
-                &[
-                    "expand",
-                    "--claim",
-                    &format!("{name}.contract"),
-                    "--in-place",
-                ],
+                &["expand", "--claim", &function_claim(&p, head), "--in-place"],
             );
         }
         let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
@@ -3297,7 +3352,7 @@ fn check_public_boundary_tools(lengths: &[usize]) {
             source.split_once(fragment).unwrap().0 == expanded.split_once(fragment).unwrap().0,
             "expansion changed an unselected callee or lemma"
         );
-        for name in claims {
+        for name in ["adler2::Adler32::write_slice", "adler2::adler32_slice"] {
             let written = if expanded.contains(&format!("fn {name}(")) {
                 name
             } else {
@@ -3366,22 +3421,20 @@ fn charon_adler2_public_serial_tails_tools_check_all_original_bodies() {
 fn adler_serial_tail_spec_expands_and_rejects_false_weights() {
     let source = format!("{COMMON_ADLER_SPEC}\n{SERIAL_TAIL_SPEC}");
     click::surface::verify_c_sources(&source, &[]).unwrap();
-    for claim in [
-        "adler_spec_two.ensures_0",
-        "adler_spec_two.ensures_1",
-        "adler_spec_three.ensures_0",
-        "adler_spec_three.ensures_1",
-        "adler_serial_byte_observation.ensures_0",
-        "adler_serial_two_native_result.ensures_0",
-        "adler_serial_three_native_result.ensures_0",
-        "adler_serial_two_result_spec.ensures_0",
-        "adler_serial_two_result_spec.ensures_1",
-        "adler_serial_three_result_spec.ensures_0",
-        "adler_serial_three_result_spec.ensures_1",
+    for (theorem, index) in [
+        ("adler_spec_two", 0),
+        ("adler_spec_two", 1),
+        ("adler_spec_three", 0),
+        ("adler_spec_three", 1),
+        ("adler_serial_byte_observation", 0),
+        ("adler_serial_two_native_result", 0),
+        ("adler_serial_three_native_result", 0),
+        ("adler_serial_two_result_spec", 0),
+        ("adler_serial_two_result_spec", 1),
+        ("adler_serial_three_result_spec", 0),
+        ("adler_serial_three_result_spec", 1),
     ] {
-        let expanded = click::surface::expand_c_claim_source_by_label(&source, &[], claim)
-            .unwrap_or_else(|error| panic!("{claim}: {}", error.message()));
-        recheck_expanded_theorem(&source, &expanded, claim);
+        expand_theorem_clause(&source, theorem, index);
     }
     for (owner, before, after) in [
         (
@@ -3456,7 +3509,7 @@ fn adler_deferred_batch_b_tools_expand_and_reverify() {
             &[
                 "expand",
                 "--claim",
-                &format!("{name}.ensures_0"),
+                &theorem_clause(&p.root.join("borrow.click"), name, 0),
                 "--in-place",
             ],
         );
@@ -3609,7 +3662,7 @@ fn adler_native_vector_prefix_tools_expand_and_reverify() {
                 &[
                     "expand",
                     "--claim",
-                    &format!("{name}.ensures_{index}"),
+                    &theorem_clause(&p.root.join("borrow.click"), name, index),
                     "--in-place",
                 ],
             );
@@ -3771,7 +3824,7 @@ fn adler_count_byte_observation_tools_expand_and_reverify() {
         "adler_count_byte_observation",
         "adler_count_chunk_byte_observation",
     ] {
-        let claim = format!("{name}.ensures_0");
+        let claim = theorem_clause(&p.root.join("borrow.click"), name, 0);
         let audit = Command::new(env!("CARGO_BIN_EXE_click"))
             .args(["audit", "--claim", &claim])
             .arg(p.root.join("borrow.click"))
@@ -3804,7 +3857,7 @@ fn adler_remainder_positions_verify_expand_and_reverify() {
             &[
                 "expand",
                 "--claim",
-                &format!("{theorem}.ensures_0"),
+                &theorem_clause(&p.root.join("borrow.click"), theorem, 0),
                 "--in-place",
             ],
         );

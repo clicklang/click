@@ -513,7 +513,7 @@ pub(in crate::surface::proof) fn verify_loop_initialization_pure_proof(
         });
         let _timing = planned_step.as_ref().and_then(|step| {
             TacticTiming::named_for_tactic(
-                &claim_label,
+                claim_label.as_str(),
                 "plan_invariant_entry",
                 step,
                 invariant_index,
@@ -1111,7 +1111,8 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
         ProgramPointKind::Entry,
         preservation.loop_entry_state().clone(),
     );
-    let invariant_surfaces = loop_invariant_surfaces(environment, loop_index, &claim_label)?;
+    let invariant_surfaces =
+        loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
     let mut surface_propositions = environment.surface_propositions.clone();
     record_loop_entry_invariants(
         &mut surface_propositions,
@@ -1171,7 +1172,7 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
             .collect::<Vec<_>>();
         let surface_tactics = leaf.path_certificate()?.to_proof_tactics();
         let (certificate, selected_offsets) =
-            certificate_leaf_for_case_path(&claim_label, &surface_tactics, &case_path)?;
+            certificate_leaf_for_case_path(claim_label.printed(), &surface_tactics, &case_path)?;
         let case_offsets = selected_offsets
             .or_else(|| recorded_case_offsets(&context_execution.presentation, case_path.len()));
         paths.push(PathCertificate {
@@ -1181,7 +1182,7 @@ pub(in crate::surface::proof) fn plan_automatic_loop_preservation_body(
         });
     }
     Ok(AutomaticLoopBody {
-        certificate: merge_phase_path_aligned_certificates(&claim_label, paths)?,
+        certificate: merge_phase_path_aligned_certificates(claim_label.printed(), paths)?,
     })
 }
 
@@ -1362,7 +1363,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     });
 
     let mut program = if source.preserve_source_index.is_none() {
-        build_generated_certificate_proof(tactics, &claim_label, preserve_source_index)?
+        build_generated_certificate_proof(tactics, claim_label.as_str(), preserve_source_index)?
     } else {
         build_internal_proof_from_source_index(tactics, preserve_source_index)?
     };
@@ -1378,7 +1379,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     let loop_body_statement_index = source_layout.loop_body_entry(loop_index).ok_or_else(|| {
         ClickError::new(format!("`{claim_label}` has no source loop({loop_index})"))
     })?;
-    let invariant_surfaces = loop_invariant_surfaces(environment, loop_index, &claim_label)?;
+    let invariant_surfaces =
+        loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
     let continuation =
         crate::kernel::program_loop_continuation(update.map(|update| update.as_ref()), test);
     let frontier = ExecutionFrontier {
@@ -1599,7 +1601,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             None,
         )
     })?;
-    let invariant_surfaces = loop_invariant_surfaces(environment, loop_index, &claim_label)?;
+    let invariant_surfaces =
+        loop_invariant_surfaces(environment, loop_index, claim_label.printed())?;
     let invariant_premise_surfaces = invariant_surfaces
         .iter()
         .map(|surface| {
@@ -1639,7 +1642,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             .collect::<Vec<_>>();
         let source_tactics = path_certificate.to_proof_tactics();
         let (certificate, selected_offsets) =
-            certificate_leaf_for_case_path(&claim_label, &source_tactics, &case_path)?;
+            certificate_leaf_for_case_path(claim_label.printed(), &source_tactics, &case_path)?;
         let case_offsets = selected_offsets
             .or_else(|| recorded_case_offsets(&execution.presentation, case_path.len()));
         certificate_paths.push(PathCertificate {
@@ -1660,7 +1663,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     }
     let deferred_frontier = unfinished
         .first()
-        .map(|path| path.report(&claim_label, &leaves));
+        .map(|path| path.report(claim_label.printed(), &leaves));
     let mut selected_guards = BTreeMap::new();
     for (leaf_index, leaf) in leaves.into_iter().enumerate() {
         let leaf = leaf.restore_maintenance_scopes()?;
@@ -1743,7 +1746,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     crate::instrumentation::VerificationEvent::TacticStarted(
                         crate::instrumentation::TacticEvent {
                             source_tactic_path: None,
-                            claim: claim_label.to_string(),
+                            claim: claim_label.as_str().to_string(),
                             tactic_index: closer_index,
                             tactic_name: closer_name.to_string(),
                             class: closer_class.to_string(),
@@ -1755,7 +1758,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             }
             let timing_context = TimingTacticContext {
                 source_tactic_path: None,
-                claim_label: claim_label.to_string(),
+                claim_label: claim_label.as_str().to_string(),
                 tactic_index: closer_index,
                 source_index: closer_source,
                 tactic_name: closer_name.to_string(),
@@ -1765,7 +1768,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             push_timing_tactic(timing_context.clone());
             TacticTiming {
                 source_tactic_path: None,
-                claim_label: claim_label.to_string(),
+                claim_label: claim_label.as_str().to_string(),
                 tactic_index: closer_index,
                 source_index: closer_source,
                 tactic_name: closer_name.to_string(),
@@ -2114,7 +2117,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             );
         }
         let (prefix, selected_offsets) =
-            certificate_leaf_for_case_path(&claim_label, &source_tactics, &case_path)?;
+            certificate_leaf_for_case_path(claim_label.printed(), &source_tactics, &case_path)?;
         let case_offsets = selected_offsets
             .or_else(|| recorded_case_offsets(&context_execution.presentation, case_path.len()));
         let mut leaf_tactics = prefix.to_proof_tactics().to_vec();
@@ -2133,7 +2136,8 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
     if let Some(frontier) = deferred_frontier {
         return Err(frontier);
     }
-    let certificate = merge_phase_path_aligned_certificates(&claim_label, certificate_paths)?;
+    let certificate =
+        merge_phase_path_aligned_certificates(claim_label.printed(), certificate_paths)?;
     if let Some(site) = proof_site_for_driver.as_ref() {
         for (source, index) in selected_guards {
             let step = checked_loop_step(certificate.steps(), index, Some(source))

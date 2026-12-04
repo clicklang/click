@@ -1810,8 +1810,12 @@ mod tests {
                 .trim_end_matches(';')
                 .replace(';', ",")
         );
-        let expanded = expand_c_claim_source_by_label(&source, &[], "migrated.ensures_0")
-            .unwrap_or_else(|e| panic!("{}", e.message()));
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &[],
+            &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+        )
+        .unwrap_or_else(|e| panic!("{}", e.message()));
         assert!(!expanded.contains("solve("), "{expanded}");
         assert!(!expanded.contains("normalize("), "{source}\n{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[]))
@@ -2057,9 +2061,12 @@ mod bounded_cast_tests {
                 let source = format!(
                     "theorem cast_identity(x: {ty}) {{ requires {lower}; requires {upper}; ensures {identity} by {{ {tactic} }} }}"
                 );
-                let expanded =
-                    expand_c_claim_source_by_label(&source, &[], "cast_identity.ensures_0")
-                        .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
+                let expanded = expand_c_claim_source_by_label(
+                    &source,
+                    &[],
+                    &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                )
+                .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
                 assert!(expanded.contains("close()"), "{expanded}");
                 assert!(!expanded.contains("normalize("), "{expanded}");
                 assert!(!expanded.contains("solve("), "{expanded}");

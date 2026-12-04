@@ -13,12 +13,13 @@ fn expanded_addition_and_subtraction_preserve_association() {
                 }}
             }}"
         );
-        let claim = "kept.ensures_0";
+        let claim = "ensures";
         verify_click_theorems(&source).unwrap();
-        let expanded = expand_c_claim_source_by_label(&source, &[], claim)
+        let selected_claim = crate::surface::claim_labels::claim(&source, &[], claim);
+        let expanded = expand_c_claim_source_by_label(&source, &[], &selected_claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
         assert!(expanded.contains(&format!("have ({expression}) <= 0")));
-        crate::surface::check_audit_claim(claim, true, || {
+        crate::surface::check_audit_claim(&selected_claim, true, || {
             verify_click_theorems(&expanded).map_err(|error| error.report())
         })
         .unwrap_or_else(|error| panic!("{error}"));
@@ -67,11 +68,12 @@ int32 count(int32 n, uint64 y) {
 }
 "#;
     let sources = [("count.c", c)];
-    let claim = "count.contract";
+    let claim = "ensures result == 0;";
     verify_c_sources(source, &sources).unwrap();
-    let expanded = expand_c_claim_source_by_label(source, &sources, claim)
+    let selected_claim = crate::surface::claim_labels::claim(source, &sources, claim);
+    let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.report()));
-    crate::surface::check_audit_claim(claim, true, || {
+    crate::surface::check_audit_claim(&selected_claim, true, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap_or_else(|error| panic!("{error}"));
@@ -142,10 +144,11 @@ void check_span(uint8 *p, uint64 len) {
 }
 "#;
     let sources = [("span.c", c)];
-    let claim = "check_span.contract";
-    let expanded = expand_c_claim_source_by_label(source, &sources, claim)
+    let claim = "invariant len <= 9223372036854775807u64;";
+    let selected_claim = crate::surface::claim_labels::claim(source, &sources, claim);
+    let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.report()));
-    crate::surface::check_audit_claim(claim, true, || {
+    crate::surface::check_audit_claim(&selected_claim, true, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap_or_else(|error| panic!("{error}"));
@@ -174,7 +177,16 @@ fn c_builtin_constant_p_expands_using_its_source_region() {
         .iter()
         .map(|(name, text)| (name.as_str(), text.as_str()))
         .collect::<Vec<_>>();
-    let expanded = expand_c_claim_source_by_label(source, &sources, "flag.contract").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            source,
+            &sources,
+            "let { result: flag_value } = step();",
+        ),
+    )
+    .unwrap();
     assert!(!expanded.contains("step_until("), "{expanded}");
     assert!(
         expanded.contains("statement(0).region(0).result"),
@@ -193,9 +205,16 @@ fn cpp_reference_binding_expands_with_its_source_path() {
     let project = crate::cli::read_mdtest_project_if_needed(&path, source, &inputs)
         .unwrap()
         .unwrap();
-    let expanded =
-        expand_project_claim_source_by_label(&project, &inputs.program_inputs(), "caller.contract")
-            .unwrap();
+    let expanded = expand_project_claim_source_by_label(
+        &project,
+        &inputs.program_inputs(),
+        &crate::surface::claim_in_project(
+            &project,
+            &inputs.program_inputs(),
+            "step_until(call(total, 0).argument(0).binding.entry);",
+        ),
+    )
+    .unwrap();
     assert!(expanded.contains("call(total, 0).argument(0).binding"));
     for helper in [
         "__click_pack",
@@ -222,16 +241,20 @@ fn cpp_virtual_method_call_expands_and_replays() {
     let project = crate::cli::read_mdtest_project_if_needed(&path, source, &inputs)
         .unwrap()
         .unwrap();
+    let claim = crate::surface::claim_in_project(
+        &project,
+        &inputs.program_inputs(),
+        "step_until(call(Square::area, 0).entry);",
+    );
     let expanded =
-        expand_project_claim_source_by_label(&project, &inputs.program_inputs(), "caller.contract")
-            .unwrap();
+        expand_project_claim_source_by_label(&project, &inputs.program_inputs(), &claim).unwrap();
     assert!(
         expanded.contains("call(Square::area, 0).result"),
         "{expanded}"
     );
     assert!(!expanded.contains("__click_dispatch"), "{expanded}");
     assert!(!expanded.contains("step_until("), "{expanded}");
-    crate::surface::check_audit_claim("caller.contract", true, || {
+    crate::surface::check_audit_claim(&claim, true, || {
         crate::surface::verify_project_with_summary(
             &project.with_entry_source(expanded),
             &inputs.program_inputs(),
@@ -520,7 +543,7 @@ fn callback_refinement_preserves_generated_address_obligations() {
     assert!(
         error
             .message()
-            .contains("dummy_propagate_contract.ensures_0"),
+            .contains("ensures Propagate(&dummy_propagate)"),
         "{}",
         error.message()
     );
@@ -576,14 +599,18 @@ fn retained_caller_expansion_preserves_declared_object_return_evidence() {
         .map(|(name, source)| (name.as_str(), source.as_str()))
         .collect::<Vec<_>>();
     let (session, verified) = ProgramVerificationSession::new(source, &sources).unwrap();
-    let expanded =
-        expand_verified_function_claim_source_by_label(source, &verified, "caller.contract")
-            .unwrap()
-            .unwrap();
-    let position = c_tactic_source_position(&expanded, &sources, "caller.contract", 0).unwrap();
+    let claim = crate::surface::claim_labels::claim(
+        source,
+        &sources,
+        "step(); step(); step(); let { held: held } = step(wrapped);",
+    );
+    let expanded = expand_verified_function_claim_source_by_label(source, &verified, &claim)
+        .unwrap()
+        .unwrap();
+    let position = c_tactic_source_position(&expanded, &sources, &claim, 0).unwrap();
     without_implicit_solve(|| session.verify_at(&expanded, position.line, position.column))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
-    crate::surface::without_implicit_solve_for_claim("caller.contract", || {
+    crate::surface::without_implicit_solve_for_claim(&claim, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap();
@@ -605,9 +632,13 @@ fn grouped_expansion_keeps_postexecution_closers_in_source_order() {
         .map(|(name, source)| (name.as_str(), source.as_str()))
         .collect::<Vec<_>>();
     let (_session, verified) = ProgramVerificationSession::new(source, &sources).unwrap();
-    let expanded = expand_verified_function_claim_source_by_label(source, &verified, "f.contract")
-        .unwrap()
-        .unwrap();
+    let expanded = expand_verified_function_claim_source_by_label(
+        source,
+        &verified,
+        &crate::surface::claim_labels::claim(source, &sources, "step_until(function.exit);"),
+    )
+    .unwrap()
+    .unwrap();
     without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
@@ -636,7 +667,11 @@ int32 skip(int32* p) {
     let expanded = expand_project_claim_source_by_label(
         &project,
         &ProgramInputs::Bundle(sources.to_vec()),
-        "skip.contract",
+        &crate::surface::claim_in_project(
+            &project,
+            &ProgramInputs::Bundle(sources.to_vec()),
+            "ensures result == 0",
+        ),
     )
     .expect("validation must retain the imported resource declaration");
     verify_c_project(&project.with_entry_source(expanded), &sources)
@@ -652,9 +687,13 @@ fn retained_function_expansion_formats_without_reverification_and_rechecks() {
     let source = "verifying \"id.c\"; int32 id(int32 x) { ensures result == x; }";
     let (_session, verified) = ProgramVerificationSession::new(source, &[("id.c", c)]).unwrap();
     let (rewritten, events) = instrumentation::collect(|| {
-        expand_verified_function_claim_source_by_label(source, &verified, "id.ensures_0")
-            .unwrap()
-            .unwrap()
+        expand_verified_function_claim_source_by_label(
+            source,
+            &verified,
+            &crate::surface::claim_labels::claim(source, &[("id.c", c)], "ensures"),
+        )
+        .unwrap()
+        .unwrap()
     });
     assert!(
         !events
@@ -663,7 +702,12 @@ fn retained_function_expansion_formats_without_reverification_and_rechecks() {
     );
     assert_eq!(
         rewritten,
-        expand_c_claim_source_by_label(source, &[("id.c", c)], "id.ensures_0").unwrap()
+        expand_c_claim_source_by_label(
+            source,
+            &[("id.c", c)],
+            &crate::surface::claim_labels::claim(source, &[("id.c", c)], "ensures")
+        )
+        .unwrap()
     );
     verify_c_sources(&rewritten, &[("id.c", c)]).unwrap();
     assert!(verify_c_sources(&rewritten, &[("id.c", "int32 id(int32 x) { return 0; }")]).is_err());
@@ -699,7 +743,12 @@ int32 identity(int32 x) { ensures result == x; } by {
 "#;
     let sources = [("identity.c", c)];
     verify_c_sources(source, &sources).unwrap();
-    let expanded = expand_c_claim_source_by_label(source, &sources, "identity.contract").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(source, &sources, "if x == 0 {"),
+    )
+    .unwrap();
     verify_c_sources(&expanded, &sources).unwrap();
     assert!(
         verify_c_sources(
@@ -832,26 +881,38 @@ void use(struct root* root) {
 "#;
     let sources = [("callbacks_outcome.c", c)];
     verify_c_sources(source, &sources).unwrap();
-    let expanded = expand_c_claim_source_by_label(source, &sources, "use.contract").unwrap();
+    let selected_claim =
+        crate::surface::claim_labels::claim(source, &sources, "apply(dummy_rotate_contract());");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(
         expanded.contains("have whole.model == old(cell.model) by"),
         "the expansion should read the unfolded child through the produced binder: {expanded}"
     );
-    crate::surface::proof::without_implicit_solve_for_claim("use.contract", || {
+    crate::surface::proof::without_implicit_solve_for_claim(&selected_claim, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap();
     assert!(
-        crate::surface::proof::without_implicit_solve_for_claim("use.contract", || {
-            verify_c_sources(
+        crate::surface::proof::without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim(
                 &expanded.replace(
                     "ensures whole.model == old(cell.model);",
                     "ensures whole.model == old(cell.model) + 1;",
                 ),
                 &sources,
-            )
-            .map_err(|error| error.report())
-        })
+                "apply(dummy_rotate_contract());"
+            ),
+            || {
+                verify_c_sources(
+                    &expanded.replace(
+                        "ensures whole.model == old(cell.model);",
+                        "ensures whole.model == old(cell.model) + 1;",
+                    ),
+                    &sources,
+                )
+                .map_err(|error| error.report())
+            }
+        )
         .is_err()
     );
 }
@@ -1031,8 +1092,12 @@ theorem successor_expansion(z: Integer) {
 }
 "#;
     verify_c_sources(source, &[]).expect("Integer successor source verifies");
-    let expanded = expand_c_claim_source_by_label(source, &[], "successor_expansion.ensures_0")
-        .expect("Integer successor claim expands");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(source, &[], "ensures successor(z) == z + 1 by {"),
+    )
+    .expect("Integer successor claim expands");
     verify_c_sources(&expanded, &[]).expect("expanded Integer successor re-verifies");
 }
 
@@ -1047,8 +1112,16 @@ theorem nat_integer_client(n: Nat) {
 }
 "#;
     verify_c_sources(source, &[]).expect("Nat conversion law verifies");
-    let expanded = expand_c_claim_source_by_label(source, &[], "nat_integer_client.ensures_0")
-        .expect("Nat conversion claim expands");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures to_integer(Nat::Succ(n)) == to_integer(n) + 1 by {",
+        ),
+    )
+    .expect("Nat conversion claim expands");
     verify_c_sources(&expanded, &[]).expect("expanded Nat conversion re-verifies");
 
     let invalid = source.replace("+ 1", "+ 2");
@@ -1108,8 +1181,23 @@ theorem singleton<T>(x: T) {
 }
 "#;
     verify_c_sources(source, &[]).expect("successive explicit unfolds verify");
-    for (claim, index) in [("add_two.ensures_0", 3), ("singleton.ensures_0", 2)] {
-        let position = c_tactic_source_position(source, &[], claim, index).unwrap();
+    for (claim, index) in [
+        (
+            "ensures nat::add(Nat::Succ(Nat::Succ(Nat::Zero)), n) == Nat::Succ(Nat::Succ(n)) by {",
+            3,
+        ),
+        (
+            "ensures list::length(List<T>::Cons(x, List<T>::Nil)) == Nat::Succ(Nat::Zero) by {",
+            2,
+        ),
+    ] {
+        let position = c_tactic_source_position(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], claim),
+            index,
+        )
+        .unwrap();
         let expanded =
             expand_c_tactic_source_at(source, &[], position.line, position.column).unwrap();
         verify_c_sources(&expanded, &[]).expect("successive unfolds expand and recheck");
@@ -1135,11 +1223,17 @@ theorem lists<T>(xs: List<List<T>>) {
     let verified = verify_click_theorems(source).expect("parametric proofs verify");
     assert_eq!(verified.len(), 3);
     for claim in [
-        "independent.ensures_0",
-        "independent.ensures_1",
-        "lists.ensures_0",
+        "ensures x == x by { close(); }",
+        "ensures y == y by { close(); }",
+        "ensures list::append(xs, List<List<T>>::Nil) == xs by {",
     ] {
-        let position = c_tactic_source_position(source, &[], claim, 0).unwrap();
+        let position = c_tactic_source_position(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], claim),
+            0,
+        )
+        .unwrap();
         let expanded =
             expand_c_tactic_source_at(source, &[], position.line, position.column).unwrap();
         assert!(expanded.contains("independent<T, U>"));
@@ -1160,7 +1254,17 @@ theorem client(xs: List<int32>, ys: List<int32>) {
 }
 "#;
     verify_c_sources(source, &[]).expect("conditional client verifies before expansion");
-    let position = c_tactic_source_position(source, &[], "client.ensures_0", 0).unwrap();
+    let position = c_tactic_source_position(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures (if xs == ys { 1 } else { 0 }) == 0 by {",
+        ),
+        0,
+    )
+    .unwrap();
     let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
         .expect("selected conditional proof expands");
     assert!(!expanded.contains("normalize("), "{expanded}");
@@ -1186,8 +1290,17 @@ theorem client<T>(xs: List<T>, ys: List<T>) {
     }
 }
 "#;
-    let position = c_tactic_source_position(source, &[], "client.ensures_0", 0)
-        .expect("generic parameter lists have source locations");
+    let position = c_tactic_source_position(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures (if xs == ys { 1 } else { 0 }) == 0 by {",
+        ),
+        0,
+    )
+    .expect("generic parameter lists have source locations");
     let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
         .expect("a template has a checked parametric certificate");
     verify_c_sources(&expanded, &[]).expect("expanded template rechecks without a client");
@@ -1213,7 +1326,17 @@ theorem client(xs: List<int32>, ys: List<int32>) {
 }
 "#;
     verify_c_sources(source, &[]).expect("smart conditional proof verifies");
-    let position = c_tactic_source_position(source, &[], "client.ensures_0", 0).unwrap();
+    let position = c_tactic_source_position(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures same_list(xs, ys) == 0 by { close(); }",
+        ),
+        0,
+    )
+    .unwrap();
     let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
         .expect("smart conditional proof expands");
     assert!(expanded.contains("close();"), "{expanded}");
@@ -1240,7 +1363,17 @@ theorem client(xs: List<List<int32>>, ys: List<List<int32>>, value: List<int32>)
 }
 "#;
     verify_c_sources(source, &[]).expect("nested-list client verifies before expansion");
-    let position = c_tactic_source_position(source, &[], "client.ensures_0", 0).unwrap();
+    let position = c_tactic_source_position(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures list::contains(list::append(xs, ys), value)",
+        ),
+        0,
+    )
+    .unwrap();
     let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
         .expect("nested-list application expands");
     verify_c_sources(&expanded, &[]).expect("expanded nested-list client rechecks");
@@ -1259,7 +1392,17 @@ theorem client(xs: List<int32>, ys: List<int32>, value: int32) {
 }
 "#;
     verify_c_sources(source, &[]).expect("rewrite client verifies before expansion");
-    let position = c_tactic_source_position(source, &[], "client.ensures_0", 1).unwrap();
+    let position = c_tactic_source_position(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures list::contains(xs, value) == list::contains(ys, value) by {",
+        ),
+        1,
+    )
+    .unwrap();
     let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
         .expect("rewritten scalar goal expands");
     verify_c_sources(&expanded, &[]).expect("expanded rewrite client rechecks");
@@ -1278,8 +1421,13 @@ theorem client(xs: List<int32>, ys: List<int32>, zs: List<int32>) {
 }
 "#;
     verify_c_sources(source, &[]).expect("library client verifies before expansion");
-    let position = c_tactic_source_position(source, &[], "client.ensures_0", 0)
-        .expect("application has a source position");
+    let position = c_tactic_source_position(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(source, &[], "ensures list::append(list::append(xs, ys), zs) == list::append(xs, list::append(ys, zs)) by {"),
+        0,
+    )
+    .expect("application has a source position");
     let expanded = expand_c_tactic_source_at(source, &[], position.line, position.column)
         .expect("library theorem application expands");
     verify_c_sources(&expanded, &[]).expect("expanded library client rechecks");
@@ -1398,21 +1546,26 @@ theorem reflexive(xs: TestList<int32>) {
         sites,
         vec![
             SmartTacticSourceSite {
-                claim_label: "reflexive.ensures_0".to_string(),
+                claim_label: crate::surface::claim_labels::claim(click_source, &[], "ensures"),
                 source_index: 2,
                 tactic_name: "close".to_string(),
                 position: position_at_offset(click_source, click_source.find("close();").unwrap()),
             },
             SmartTacticSourceSite {
-                claim_label: "reflexive.ensures_0".to_string(),
+                claim_label: crate::surface::claim_labels::claim(click_source, &[], "ensures"),
                 source_index: 3,
                 tactic_name: "close".to_string(),
                 position: position_at_offset(click_source, click_source.rfind("close();").unwrap()),
             },
         ]
     );
-    let position = c_tactic_source_position(click_source, &[], "reflexive.ensures_0", 2)
-        .expect("the first induction arm should have a source position");
+    let position = c_tactic_source_position(
+        click_source,
+        &[],
+        &crate::surface::claim_labels::claim(click_source, &[], "ensures xs == xs by {"),
+        2,
+    )
+    .expect("the first induction arm should have a source position");
     let expanded = expand_c_tactic_source_at(click_source, &[], position.line, position.column)
         .expect("a smart tactic in an induction arm should expand");
     assert!(expanded.contains("TestList::Nil => {\n                close();"));
@@ -1600,8 +1753,13 @@ int32 identity(int32 x) {
 "#;
     let sources = [("identity.c", c_source)];
 
-    let nested = c_tactic_source_position(click_source, &sources, "identity.contract", 1)
-        .expect("the tactic inside `with` should have a source position");
+    let nested = c_tactic_source_position(
+        click_source,
+        &sources,
+        &crate::surface::claim_labels::claim(click_source, &sources, "with(known(x)) {"),
+        1,
+    )
+    .expect("the tactic inside `with` should have a source position");
     assert_eq!(
         nested,
         SourcePosition {
@@ -1611,8 +1769,13 @@ int32 identity(int32 x) {
         }
     );
 
-    let continuation = c_tactic_source_position(click_source, &sources, "identity.contract", 2)
-        .expect("the tactic after `with` should retain its source position");
+    let continuation = c_tactic_source_position(
+        click_source,
+        &sources,
+        &crate::surface::claim_labels::claim(click_source, &sources, "with(known(x)) {"),
+        2,
+    )
+    .expect("the tactic after `with` should retain its source position");
     assert_eq!(
         continuation,
         SourcePosition {
@@ -2233,7 +2396,15 @@ int32 caller() {
     assert!(expanded.contains("step();"));
     let error = verify_c_sources(&expanded, &sources)
         .expect_err("whole-file verification must still reject the callee implementation proof");
-    assert!(error.message().contains("zero.ensures_0"));
+    assert!(
+        error
+            .message()
+            .contains(&crate::surface::claim_labels::claim(
+                &expanded,
+                &sources,
+                "ensures result == 0;\n}\n\nint32 caller"
+            ))
+    );
     assert!(error.message().contains("unclosed goal:"));
 }
 
@@ -2461,7 +2632,11 @@ int32 identity(int32 x) {
         c_tactic_source_position(
             implicit,
             &[("identity.c", c_source)],
-            "identity.ensures_0",
+            &crate::surface::claim_labels::claim(
+                implicit,
+                &[("identity.c", c_source)],
+                "ensures result == x;"
+            ),
             0,
         )
         .unwrap(),
@@ -2475,7 +2650,11 @@ int32 identity(int32 x) {
         c_tactic_source_position(
             implicit,
             &[("identity.c", c_source)],
-            "identity.ensures_0",
+            &crate::surface::claim_labels::claim(
+                implicit,
+                &[("identity.c", c_source)],
+                "ensures result == x;"
+            ),
             2,
         )
         .is_err()
@@ -2704,8 +2883,16 @@ fn expanded_branch_condition_names_a_field_through_a_loaded_pointer() {
 #[ignore = "nightly: 2.2s in the parallel gate"]
 fn uint64_arithmetic_expands_to_its_integer_bridge_steps() {
     let source = "theorem step_two(i: uint64, length: uint64) {\n    requires i <= length;\n    requires to_integer(i + 1u64) < to_integer(length);\n    requires length <= 2147483647u64;\n    ensures to_integer(i + 2u64) <= to_integer(length) by {\n        deduce(i <= length, to_integer(i + 1u64) < to_integer(length), length <= 2147483647u64);\n    }\n}\n";
-    let expanded = expand_c_claim_source_by_label(source, &[], "step_two.ensures_0")
-        .expect("the uint64 arithmetic proof verifies and expands");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures to_integer(i + 2u64) <= to_integer(length) by {",
+        ),
+    )
+    .expect("the uint64 arithmetic proof verifies and expands");
     for step in [
         "have to_integer((i + 1u64)) < to_integer(length) by {\n            close();",
         "have 0 <= to_integer(i) by {\n            close();",
@@ -2758,8 +2945,12 @@ fn wide_arithmetic_reads_listed_bounds_at_their_named_state() {
         );
         let sources = [("advance.c", c_source.as_str())];
         verify_c_sources(&source, &sources).expect("state bounds must verify");
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "advance.ensures_0")
-            .expect("state bridges must expand");
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "‸ensures"),
+        )
+        .expect("state bridges must expand");
         assert!(!expanded.contains("deduce"), "{expanded}");
         verify_c_sources(&expanded, &sources).expect("state bridges must independently verify");
         let missing_bound = source.replace("to_integer(at(before, n)) <= 16;", "");
@@ -2779,8 +2970,16 @@ fn wide_arithmetic_reads_listed_bounds_at_their_named_state() {
 #[ignore = "nightly: 2.7s in the parallel gate"]
 fn int64_arithmetic_expands_to_its_integer_bridge_steps() {
     let source = "theorem step_two(i: int64, length: int64) {\n    requires 0i64 <= i;\n    requires length <= 2147483647i64;\n    requires i <= length;\n    requires to_integer(i + 1i64) < to_integer(length);\n    ensures to_integer(i + 2i64) <= to_integer(length) by {\n        deduce(0i64 <= i, i <= length, to_integer(i + 1i64) < to_integer(length), length <= 2147483647i64);\n    }\n}\n";
-    let expanded = expand_c_claim_source_by_label(source, &[], "step_two.ensures_0")
-        .expect("the int64 arithmetic proof verifies and expands");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures to_integer(i + 2i64) <= to_integer(length) by {",
+        ),
+    )
+    .expect("the int64 arithmetic proof verifies and expands");
     for step in [
         "have (to_integer(i) + 1) <= 9223372036854775807 by {",
         "have to_integer((i + 2i64)) ==",
@@ -2869,7 +3068,11 @@ int32 increment(int32 x) {
     c_tactic_source_position(
         &expanded,
         &[("increment.c", c_source)],
-        "increment.result_value",
+        &crate::surface::claim_labels::claim(
+            &expanded,
+            &[("increment.c", c_source)],
+            "ensures result_value: result == expected by {",
+        ),
         0,
     )
     .expect("semicolons inside contract lets must not split source tactics");
@@ -2945,8 +3148,17 @@ int32 set_then_read(int32 p[], int32 value) {
         ("set_cell.c", callee_source),
         ("set_then_read.c", caller_source),
     ];
-    let position = c_tactic_source_position(click_source, &sources, "set_then_read.ensures_0", 0)
-        .expect("later claim should have a source tactic");
+    let position = c_tactic_source_position(
+        click_source,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            click_source,
+            &sources,
+            "ensures result == value by {",
+        ),
+        0,
+    )
+    .expect("later claim should have a source tactic");
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
             .expect("selected later-claim tactic should expand with the callee available");
@@ -3192,7 +3404,17 @@ int32 bad(int32 x) {
     );
     let unselected_suffix = &click_source[selected_offset + "step_until(function.exit);".len()..];
     assert!(expanded.ends_with(unselected_suffix));
-    let relocated = c_tactic_source_position(&expanded, &sources, "good.ensures_0", 0).unwrap();
+    let relocated = c_tactic_source_position(
+        &expanded,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            &expanded,
+            &sources,
+            "ensures result == x by { step(); close(); }",
+        ),
+        0,
+    )
+    .unwrap();
     verify_c_sources_at(&expanded, &sources, relocated.line, relocated.column)
         .expect("the expanded selected function should verify independently");
     verify_c_sources(&expanded, &sources)
@@ -3222,12 +3444,22 @@ int32 caller(int32 x) {
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, selected.line, selected.column)
             .expect("the selected caller expansion should assume the callee contract");
-    let relocated = c_tactic_source_position(&expanded, &sources, "caller.ensures_0", 0).unwrap();
+    let relocated = c_tactic_source_position(
+        &expanded,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            &expanded,
+            &sources,
+            "int32 caller(int32 x) {\n    ‸ensures",
+        ),
+        0,
+    )
+    .unwrap();
     verify_c_sources_at(&expanded, &sources, relocated.line, relocated.column)
         .expect("the expanded caller should verify under the callee interface");
     let error = verify_c_sources(&expanded, &sources)
         .expect_err("whole-file verification must still reject the callee proof");
-    assert!(error.message().contains("callee.ensures_0"));
+    assert!(error.message().contains("(in callee)`"));
 }
 
 #[test]
@@ -3529,7 +3761,11 @@ int32 parent(int32 x) {
             .iter()
             .map(|site| site.claim_label.as_str())
             .collect::<Vec<_>>(),
-        ["parent.ensures_0"]
+        [crate::surface::claim_labels::claim(
+            source,
+            &c_sources,
+            "parent(int32 x) {\n    requires x >= 0;\n    ‸ensures"
+        )]
     );
 }
 
@@ -3550,7 +3786,10 @@ theorem ordinary(x: int32) {
     verify_click_theorems(source).unwrap();
     let sites = c_smart_tactic_source_sites(source, &[]).unwrap();
     assert_eq!(sites.len(), 1);
-    assert_eq!(sites[0].claim_label, "ordinary.ensures_0");
+    assert_eq!(
+        sites[0].claim_label,
+        crate::surface::claim_labels::claim(source, &[], "ensures x == x by")
+    );
     assert_eq!(sites[0].tactic_name, "close");
     assert!(
         verify_click_theorems(&source.replace("ensures left == right", "ensures left != right"))
@@ -3570,7 +3809,10 @@ theorem int32_le_antisymmetric() {
 "#;
     let sites = c_smart_tactic_source_sites(source, &[]).unwrap();
     assert_eq!(sites.len(), 1);
-    assert_eq!(sites[0].claim_label, "int32_le_antisymmetric.ensures_0");
+    assert_eq!(
+        sites[0].claim_label,
+        crate::surface::claim_labels::claim(source, &[], "ensures Identity")
+    );
     assert_eq!(sites[0].tactic_name, "close");
 }
 
@@ -3616,7 +3858,12 @@ fn builtin_nat_integer_laws_expand_and_reject_invalid_conversions() {
         );
         verify_c_sources(&source, &[])
             .unwrap_or_else(|error| panic!("{source}\n{}", error.message()));
-        let expanded = expand_c_claim_source_by_label(&source, &[], "client.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &[],
+            &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
     }
     for source in [
@@ -3636,7 +3883,12 @@ fn builtin_nat_integer_laws_expand_and_reject_invalid_conversions() {
 fn nat_addition_agrees_with_integer_addition_and_rechecks_expansion() {
     let source = "theorem client(a: Nat, b: Nat) { ensures to_integer(nat::add(a, b)) == to_integer(a) + to_integer(b) by { apply(nat::to_integer_add(a, b)); } }";
     verify_c_sources(source, &[]).unwrap();
-    let expanded = expand_c_claim_source_by_label(source, &[], "client.ensures_0").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(source, &[], "ensures"),
+    )
+    .unwrap();
     verify_c_sources(&expanded, &[]).unwrap();
     assert!(
         verify_c_sources(
@@ -3656,8 +3908,12 @@ fn signed_to_unsigned_interval_comparisons_expand_and_recheck_both_sides() {
             "theorem cast_bound(x: int32) {{ requires 0 < x; requires x <= 4; ensures {goal} by {{ deduce(0 < x, x <= 4); }} }}"
         );
         verify_c_sources(&source, &[]).unwrap();
-        let expanded =
-            expand_c_claim_source_by_label(&source, &[], "cast_bound.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &[],
+            &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         assert!(verify_c_sources(&source.replace(goal, "5u32 <= (x as uint32)"), &[]).is_err());
     }
@@ -3707,8 +3963,13 @@ theorem pick_nonzero(r: int32) {
     ] {
         let owner = source.find(needle).unwrap();
         let close = owner + needle.find("close();").unwrap();
-        let position = c_tactic_source_position(source, &[], "pick_nonzero.ensures_0", index)
-            .unwrap_or_else(|error| panic!("site {index} has no source position: {error:?}"));
+        let position = c_tactic_source_position(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures r != 0 by {"),
+            index,
+        )
+        .unwrap_or_else(|error| panic!("site {index} has no source position: {error:?}"));
         assert_eq!(position, position_at_offset(source, owner), "site {index}");
         let site = sites
             .iter()
@@ -3760,8 +4021,13 @@ int32 client(int32 x) {
         (3, "close();\n        }\n    }"),
         (4, "close();\n}"),
     ] {
-        let position = c_tactic_source_position(outcomes, &c_sources, "client.contract", index)
-            .unwrap_or_else(|error| panic!("site {index} has no source position: {error:?}"));
+        let position = c_tactic_source_position(
+            outcomes,
+            &c_sources,
+            &crate::surface::claim_labels::claim(outcomes, &c_sources, "step();"),
+            index,
+        )
+        .unwrap_or_else(|error| panic!("site {index} has no source position: {error:?}"));
         assert_eq!(
             position,
             position_at_offset(outcomes, outcomes.find(needle).unwrap()),
@@ -3782,10 +4048,11 @@ fn load_equality_chain_across_a_call_expands_and_replays() {
     .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
     let sources = crate::cli::source_refs(&fixture.c_sources);
-    let expanded = expand_c_claim_source_by_label(source, &sources, "caller.contract")
+    let selected_claim = crate::surface::claim_labels::claim(source, &sources, "mark m;");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.message()));
     assert!(!expanded.contains("solve();"), "{expanded}");
-    crate::surface::check_audit_claim("caller.contract", true, || {
+    crate::surface::check_audit_claim(&selected_claim, true, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap();
@@ -3816,16 +4083,29 @@ fn selected_bounds_and_cross_width_viewability_expand_and_replay() {
         }
     "#;
     for (label, expected) in [
-        ("cast_bound.ensures_0", "float_order::uint64_to_float32_le"),
-        ("strict_lower.ensures_0", "float_order::int64_to_float64_le"),
-        ("cited_cast.ensures_0", "float_order::uint64_to_float32_le"),
-        ("cross_width.ensures_0", "separation::viewable_restrict"),
+        (
+            "ensures (x as float) <= float32_from_bits(0x44800000) by close();",
+            "float_order::uint64_to_float32_le",
+        ),
+        (
+            "ensures (x as double) >= float64_from_bits(0xbff0000000000000u64)",
+            "float_order::int64_to_float64_le",
+        ),
+        (
+            "ensures (x as float) <= float32_from_bits(0x44800000) by {",
+            "float_order::uint64_to_float32_le",
+        ),
+        (
+            "ensures viewable((p as (uint8 *))[0..4]) by {",
+            "separation::viewable_restrict",
+        ),
     ] {
-        let expanded = expand_c_claim_source_by_label(source, &[], label)
+        let claim = crate::surface::claim_labels::claim(source, &[], label);
+        let expanded = expand_c_claim_source_by_label(source, &[], &claim)
             .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
         assert!(expanded.contains(expected), "{expanded}");
         assert!(!expanded.contains("normalize()"), "{expanded}");
-        crate::surface::check_audit_claim(label, true, || {
+        crate::surface::check_audit_claim(&claim, true, || {
             verify_c_sources(&expanded, &[]).map_err(|error| error.report())
         })
         .unwrap();
@@ -3839,11 +4119,12 @@ fn tuple_proof_matches_expand_and_replay() {
         crate::cli::parse_mdtest(std::path::Path::new(filename), &mdtest_markdown(filename))
             .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
-    let label = "swap_twice.ensures_0";
-    let expanded = expand_c_claim_source_by_label(source, &[], label)
+    let label = "ensures swap(swap(p)) == p by {";
+    let selected_claim = crate::surface::claim_labels::claim(source, &[], label);
+    let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(expanded.contains("(a, b) => {"), "{expanded}");
-    crate::surface::check_audit_claim(label, true, || {
+    crate::surface::check_audit_claim(&selected_claim, true, || {
         verify_click_theorems(&expanded).map_err(|error| error.report())
     })
     .unwrap();
@@ -3857,12 +4138,13 @@ fn conditional_match_identity_expands_and_replays() {
             .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
     let sources = crate::cli::source_refs(&fixture.c_sources);
-    let label = "identity.ensures_0";
-    let expanded = expand_c_claim_source_by_label(source, &sources, label)
+    let label = "ensures joined(x, a) == joined(x, b) by {";
+    let selected_claim = crate::surface::claim_labels::claim(source, &sources, label);
+    let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.message()));
     assert!(expanded.contains("close();"), "{expanded}");
     assert!(!expanded.contains("normalize()"), "{expanded}");
-    crate::surface::check_audit_claim(label, true, || {
+    crate::surface::check_audit_claim(&selected_claim, true, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap();
@@ -3878,15 +4160,16 @@ fn nested_machine_arms_replay_with_only_the_cited_guards() {
             .unwrap();
     let source = fixture.click_source.as_deref().unwrap();
     for label in [
-        "nested_true.ensures_0",
-        "nested_false.ensures_0",
-        "nested_wide.ensures_0",
+        "ensures (if x < y { if y == 5 { 8 } else { 3 } } else { 0 }) == 8 by {",
+        "ensures (if flag { 2 } else { if x < y { 3 } else { 4 } }) == 3 by {",
+        "deduce(flag, x < y);",
     ] {
-        let expanded = expand_c_claim_source_by_label(source, &[], label)
+        let selected_claim = crate::surface::claim_labels::claim(source, &[], label);
+        let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
             .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
         assert!(expanded.contains("rewrite("), "{expanded}");
         assert!(!expanded.contains("normalize()"), "{expanded}");
-        crate::surface::check_audit_claim(label, true, || {
+        crate::surface::check_audit_claim(&selected_claim, true, || {
             verify_c_sources(&expanded, &[]).map_err(|error| error.report())
         })
         .unwrap();
@@ -3901,7 +4184,16 @@ fn nested_machine_arms_replay_with_only_the_cited_guards() {
             }
         }
     "#;
-    let error = expand_c_claim_source_by_label(omitted, &[], "omitted.ensures_0").unwrap_err();
+    let error = expand_c_claim_source_by_label(
+        omitted,
+        &[],
+        &crate::surface::claim_labels::claim(
+            omitted,
+            &[],
+            "ensures (if x < y { if y == 5 { 8 } else { 3 } } else { 0 }) == 8 by {",
+        ),
+    )
+    .unwrap_err();
     assert!(
         error.message().contains("from only its listed premises"),
         "{error:?}"
@@ -3948,8 +4240,12 @@ fn recursive_child_alias_fold_expands_and_rechecks_without_load_claims() {
     let source = fixture.click_source.as_deref().expect("Click source");
     let sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("unfold/refold through an equal address");
-    let expanded = expand_c_claim_source_by_label(source, &sources, "roundtrip.contract")
-        .expect("recursive child fold should expand");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(source, &sources, "match t.model {"),
+    )
+    .expect("recursive child fold should expand");
     assert!(
         !expanded.contains("MemoryLoad") && !expanded.contains("__click_"),
         "{expanded}"
@@ -3967,8 +4263,12 @@ fn pointer_read_single_store_normalization_expands_and_rechecks() {
     let source = fixture.click_source.as_deref().expect("Click source");
     let sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("ordinary pointer claim verifies");
-    let expanded = expand_c_claim_source_by_label(source, &sources, "touch.contract")
-        .expect("single-store pointer claim expands");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(source, &sources, "step();"),
+    )
+    .expect("single-store pointer claim expands");
     verify_c_sources(&expanded, &sources).expect("expanded claim independently rechecks");
     let mut changed_sources = fixture.c_sources.clone();
     changed_sources[0].1 = changed_sources[0].1.replace("p->tag = 1", "p->left = 0");
@@ -3989,8 +4289,12 @@ fn recursive_child_sibling_write_fold_expands_and_rechecks() {
     let source = fixture.click_source.as_deref().expect("Click source");
     let sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("unfold/write/refold verifies");
-    let expanded = expand_c_claim_source_by_label(source, &sources, "roundtrip.contract")
-        .expect("sibling-write fold expands");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(source, &sources, "match t.model {"),
+    )
+    .expect("sibling-write fold expands");
     verify_c_sources(&expanded, &sources).expect("expanded sibling-write fold rechecks");
     let mut changed_sources = fixture.c_sources.clone();
     changed_sources[0].1 = changed_sources[0].1.replace("p->tag = 1", "p->left = 0");
@@ -4131,9 +4435,17 @@ fn named_applications_are_simple_with_ordinary_obligations() {
         }
     "#;
     let sites = c_smart_tactic_source_sites(source, &[]).unwrap();
-    assert!(sites.iter().all(|site| {
-        site.claim_label != "client.ensures_0" && site.claim_label != "computed.ensures_0"
-    }));
+    let client = crate::surface::claim_labels::claim(source, &[], "apply(unconditional(x));");
+    let computed = crate::surface::claim_labels::claim(
+        source,
+        &[],
+        "apply(value_identity(to_integer(x + 1i64)));",
+    );
+    assert!(
+        sites
+            .iter()
+            .all(|site| site.claim_label != client && site.claim_label != computed)
+    );
     verify_c_sources(source, &[]).unwrap();
     assert!(verify_c_sources(&source.replace("requires defined(x + 1i64);", ""), &[]).is_err());
     assert!(
@@ -4312,7 +4624,16 @@ theorem client(xs: List<int32>) {
 }
 "#;
     verify_c_sources(source, &[]).unwrap();
-    let expanded = expand_c_claim_source_by_label(source, &[], "client.ensures_0").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures append(List<int32>::Nil, xs) == xs by {",
+        ),
+    )
+    .unwrap();
     verify_c_sources(&expanded, &[]).unwrap();
     assert!(expanded.contains("/* # ; theorem fake() {} */"));
     assert!(
@@ -4335,11 +4656,16 @@ fn resource_and_theorem_name_namespaces_roundtrip_with_commented_imports() {
     let sources = [("keep.c", "void keep(int32* p) { }")];
     verify_c_sources(source, &sources).unwrap();
     for label in [
-        "client.ensures_0",
-        "keep.contract",
-        "int32_positive_is_nonnegative.ensures_0",
+        "ensures append(List<int32>::Nil, xs) == xs by {",
+        "unfold(cell);",
+        "ensures x == x by close();",
     ] {
-        let expanded = expand_c_claim_source_by_label(source, &sources, label).unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &sources,
+            &crate::surface::claim_labels::claim(source, &sources, label),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &sources).unwrap();
     }
 }
@@ -4363,8 +4689,12 @@ int32 choose(struct arena* arena, int32 count) {
 }
 "#;
     let sources = [("choose.c", c)];
-    let expanded = expand_c_claim_source_by_label(source, &sources, "choose.ensures_0")
-        .unwrap_or_else(|error| panic!("{}", error.report()));
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(source, &sources, "ensures 0 <= result;"),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.report()));
     without_implicit_solve(|| verify_c_sources(&expanded, &sources))
         .unwrap_or_else(|error| panic!("{}", error.report()));
 
@@ -4471,8 +4801,16 @@ int64 inc(int64 q) {
 }
 "#;
     let sources = [("inc.c", c_source)];
-    let expanded = expand_c_claim_source_by_label(source, &sources, "inc.contract")
-        .expect("the sum identity expands");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            source,
+            &sources,
+            "have -9223372036854775808 <= to_integer(q);",
+        ),
+    )
+    .expect("the sum identity expands");
     assert!(
         !expanded.contains("at(function.entry, -9223372036854775808)"),
         "{expanded}"
@@ -4525,7 +4863,12 @@ int32 f(int32 x) {
 fn common_machine_call_expansion_rechecks_selected_call_premises() {
     let source = "function f(x: int32) -> int32 { x } theorem client(x: int32) { requires f(x) == 7; requires defined(f(x) + 1); ensures f(x) + 1 == 8 by { deduce(f(x) == 7, defined(f(x) + 1)); } }";
     verify_c_sources(source, &[]).unwrap();
-    let expanded = expand_c_claim_source_by_label(source, &[], "client.ensures_0").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(source, &[], "ensures"),
+    )
+    .unwrap();
     verify_c_sources(&expanded, &[]).unwrap();
     assert!(expanded.contains("f(x)"));
     assert!(verify_c_sources(&expanded.replace("requires f(x) == 7;", ""), &[]).is_err());
@@ -4549,11 +4892,16 @@ fn aggregate_step_result_fields_expand_and_recheck_without_generated_locals() {
     let sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("aggregate result source proof");
     for label in [
-        "call_field.contract",
-        "constant_conditional.contract",
-        "conditional_field.ensures_0",
+        "step_until(call(make, 0).entry); step();",
+        "step_until(statement(1).entry);",
+        "int32 conditional_field(struct pair input, int32 choose) {\n    ‸ensures",
     ] {
-        let expanded = expand_c_claim_source_by_label(source, &sources, label).expect(label);
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &sources,
+            &crate::surface::claim_labels::claim(source, &sources, label),
+        )
+        .expect(label);
         assert!(!expanded.contains("__click_aggregate_result"), "{expanded}");
         verify_c_sources(&expanded, &sources).expect("aggregate result expansion rechecks");
     }
@@ -4580,8 +4928,17 @@ fn string_literal_source_references_raise_expand_and_recheck() {
     let source = fixture.click_source.as_deref().unwrap();
     let sources = crate::cli::source_refs(&fixture.c_sources);
     verify_c_sources(source, &sources).expect("source literal proof");
-    for label in ["text.ensures_0", "text.ensures_1", "first.contract"] {
-        let expanded = expand_c_claim_source_by_label(source, &sources, label).expect(label);
+    for label in [
+        "ensures result == text.string_literal(0)",
+        "ensures result[0] == 104",
+        "step_until(function.exit);",
+    ] {
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &sources,
+            &crate::surface::claim_labels::claim(source, &sources, label),
+        )
+        .expect(label);
         assert!(!expanded.contains("__click_string_literal"), "{expanded}");
         verify_c_sources(&expanded, &sources).expect("literal source expansion");
     }
@@ -4639,8 +4996,12 @@ fn apply_fact_c_frontier_and_outcome_expansion_rechecks_without_search() {
         let source = template.replace("BODY", body);
         let sources = [("identity.c", c)];
         verify_c_sources(&source, &sources).unwrap_or_else(|error| panic!("{body}: {error}"));
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "identity.contract")
-            .unwrap_or_else(|error| panic!("{body}: {error}"));
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
+        )
+        .unwrap_or_else(|error| panic!("{body}: {error}"));
         assert!(
             expanded.contains("apply(x > 0 implies x != 0);"),
             "{expanded}"
@@ -4709,12 +5070,25 @@ fn solve_expands_refuted_memory_disjunction_without_extract() {
     let c = std::fs::read_to_string(root.join("sequence_transform.c")).unwrap();
     let sources = [("sequence_transform.c", c.as_str())];
     verify_c_sources(&source, &sources).unwrap();
-    let expanded =
-        expand_c_claim_source_by_label(&source, &sources, "sequence_contains3.ensures_1").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        &source,
+        &sources,
+        &crate::surface::claim_labels::claim(
+            &source,
+            &sources,
+            "ensures result != 0 implies target in old([values[0], values[1], values[2]]);\n    ‸ensures",
+        ),
+    )
+    .unwrap();
     assert!(!expanded.contains("extract("), "{expanded}");
-    without_implicit_solve_for_claim("sequence_contains3.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.to_string())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(
+            &expanded,
+            &sources,
+            "ensures target in old([values[0], values[1], values[2]]) implies result != 0;\n} ‸by",
+        ),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.to_string()),
+    )
     .unwrap();
 }
 
@@ -4732,9 +5106,10 @@ fn solve_expands_loop_exit_projection_without_extract() {
         .map(|(name, source)| (name.as_str(), source.as_str()))
         .collect::<Vec<_>>();
     verify_c_sources(source, &sources).unwrap();
-    let expanded = expand_c_claim_source_by_label(source, &sources, "paint.contract").unwrap();
+    let selected_claim = crate::surface::claim_labels::claim(source, &sources, "decreases 0;");
+    let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(!expanded.contains("extract("), "{expanded}");
-    without_implicit_solve_for_claim("paint.contract", || {
+    without_implicit_solve_for_claim(&selected_claim, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.to_string())
     })
     .unwrap();
@@ -4745,14 +5120,26 @@ fn solve_expands_loop_exit_projection_without_extract() {
 #[ignore = "nightly: C declaration references expand and independently recheck"]
 fn c_declaration_references_raise_expand_and_recheck() {
     for (fixture, label) in [
-        ("c_declaration_references", "identity.contract"),
-        ("c_aggregate_declaration_references", "read_item.contract"),
-        ("c_static_declaration_references", "read.contract"),
-        ("c_static_declaration_references", "read_cell.contract"),
-        ("c_static_declaration_references", "file_read.contract"),
+        (
+            "c_declaration_references",
+            "step_until(statement(1).entry);",
+        ),
+        (
+            "c_aggregate_declaration_references",
+            "step_until(statement(3).entry);",
+        ),
+        ("c_static_declaration_references", "owns give.static(0);"),
+        (
+            "c_static_declaration_references",
+            "owns slot_address.static(0)[1].value;",
+        ),
+        (
+            "c_static_declaration_references",
+            "owns \"c_static_declaration_references.c\"::static(0);",
+        ),
         (
             "nested_field_aliases_keep_post_call_scalar_reads",
-            "cleanup.contract",
+            "step_until(statement(7).entry);",
         ),
     ] {
         let path =
@@ -4761,7 +5148,12 @@ fn c_declaration_references_raise_expand_and_recheck() {
         let source = fixture.click_source.as_deref().unwrap();
         let sources = crate::cli::source_refs(&fixture.c_sources);
         verify_c_sources(source, &sources).expect("declaration reference proof");
-        let expanded = expand_c_claim_source_by_label(source, &sources, label).unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &sources,
+            &crate::surface::claim_labels::claim(source, &sources, label),
+        )
+        .unwrap();
         assert!(!expanded.contains("#scope"), "{expanded}");
         assert!(!expanded.contains("#static"), "{expanded}");
         assert!(!expanded.contains("#file-static"), "{expanded}");
@@ -4786,8 +5178,16 @@ theorem append_tally(lo: int32, hi: int32) {
     }
 }
 "#;
-    let expanded = expand_c_claim_source_by_label(source, &[], "append_tally.ensures_0")
-        .expect("ordinary unfolding proves its fold guards");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures tally(lo, hi) == tally(lo, hi - 1) + 1 by {",
+        ),
+    )
+    .expect("ordinary unfolding proves its fold guards");
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
         .expect("the generated guard proofs replay without search");
     let invalid = expanded.replacen(
@@ -4857,13 +5257,15 @@ theorem fold_case(lo: Integer, hi: Integer) {
 }
 "#,
     ] {
-        let expanded = expand_c_claim_source_by_label(source, &[], "fold_case.ensures_0")
+        let selected_claim =
+            crate::surface::claim_labels::claim(source, &[], "ensures tally(end) == 0 by {");
+        let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim)
             .expect("ordinary fold should expand");
         assert!(expanded.contains("unfold(tally("), "{expanded}");
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("ordinary unfold must replay using the established guards");
         // Expanding an expanded certificate must keep the ordinary form.
-        let repeated = expand_c_claim_source_by_label(&expanded, &[], "fold_case.ensures_0")
+        let repeated = expand_c_claim_source_by_label(&expanded, &[], &selected_claim)
             .expect("ordinary expansion should remain expandable");
         assert!(repeated.contains("unfold(tally("), "{repeated}");
     }
@@ -4882,7 +5284,12 @@ theorem fold_case(end: int32) {
     }
 }
 "#;
-    let expanded = expand_c_claim_source_by_label(source, &[], "fold_case.ensures_0").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(source, &[], "ensures tally(end) == 0 by {"),
+    )
+    .unwrap();
     let invalid = expanded.replacen("requires end <= 0;", "requires end <= 1;", 1);
     assert_ne!(invalid, expanded);
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&invalid, &[]))
@@ -4909,10 +5316,14 @@ fn ordinary_fold_expansion_keeps_array_reads_at_the_execution_frontier() {
     let fixture = crate::cli::read_mdtest(&path).unwrap();
     let source = fixture.click_source.as_deref().unwrap();
     let sources = crate::cli::source_refs(&fixture.c_sources);
-    let expanded =
-        expand_c_claim_source_by_label(source, &sources, "prefix_sum_equation.ensures_0").unwrap();
+    let selected_claim = crate::surface::claim_labels::claim(
+        source,
+        &sources,
+        "ensures icount(a, 0, n) == icount(a, 0, n - 1) + to_integer(a[n - 1]) by {",
+    );
+    let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(expanded.contains("unfold(icount(a, 0, n));"), "{expanded}");
-    without_implicit_solve_for_claim("prefix_sum_equation.ensures_0", || {
+    without_implicit_solve_for_claim(&selected_claim, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.to_string())
     })
     .expect("the memory-reading fold and its guard proofs replay without search");
@@ -4939,7 +5350,16 @@ theorem fold_case(end: int32) {
     }
 }
 "#;
-    let expanded = expand_c_claim_source_by_label(source, &[], "fold_case.ensures_0").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures tally(end) == 0 and 0 <= tally(end) by {",
+        ),
+    )
+    .unwrap();
     crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
         .expect("both checked branches replay with ordinary unfolds");
 }
@@ -4990,10 +5410,16 @@ void release(uint8* p, uint64 n, int32* q) {
 "#;
     let sources = [("free_borrow.c", c)];
     verify_c_sources(proof, &sources).unwrap_or_else(|error| panic!("{}", error.report()));
-    let expanded = expand_c_claim_source_by_label(proof, &sources, "release.contract").unwrap();
-    without_implicit_solve_for_claim("release.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    let expanded = expand_c_claim_source_by_label(
+        proof,
+        &sources,
+        &crate::surface::claim_labels::claim(proof, &sources, "by { step("),
+    )
+    .unwrap();
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "by { step("),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 
@@ -5021,8 +5447,10 @@ void copy(struct Packet* dst, struct Packet* src, int32* q) {
 "#;
     let sources = [("copy_borrow.c", c)];
     verify_c_sources(proof, &sources).unwrap_or_else(|error| panic!("{}", error.report()));
-    let expanded = expand_c_claim_source_by_label(proof, &sources, "copy.contract").unwrap();
-    without_implicit_solve_for_claim("copy.contract", || {
+    let selected_claim =
+        crate::surface::claim_labels::claim(proof, &sources, "owns src->payload.value;");
+    let expanded = expand_c_claim_source_by_label(proof, &sources, &selected_claim).unwrap();
+    without_implicit_solve_for_claim(&selected_claim, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap();
@@ -5033,9 +5461,77 @@ void copy(struct Packet* dst, struct Packet* src, int32* q) {
         "",
     );
     assert!(
-        without_proof_search_for_claim("copy.contract", || {
-            verify_c_sources(&missing, &sources).map_err(|error| error.report())
-        })
+        without_proof_search_for_claim(
+            &crate::surface::claim_labels::claim(&missing, &sources, "owns src->payload.value;"),
+            || { verify_c_sources(&missing, &sources).map_err(|error| error.report()) }
+        )
         .is_err()
     );
+}
+
+/// Every claim's printed name selects that claim: the position its identity
+/// names is covered by the claim's own selection region. An implicit
+/// contract is named at its declaration's closing brace, a grouped proof at
+/// its `by`, a loop's omitted phase at the `loop` keyword, and an
+/// exceptional claim at its clause.
+#[test]
+fn every_claim_name_selects_its_claim() {
+    for name in [
+        // An implicit contract and its body safety.
+        "tracing_a_nonlinear_bound_is_the_refused_goal.md",
+        // A grouped `by` proof.
+        "tracing_an_intermediate_goal_proves_the_bound.md",
+        // A loop whose `loop` tactic omits its `initialize` phase.
+        "a_callee_reads_inside_a_chunk_a_loop_holds.md",
+        // Exceptional ensures.
+        "execute_splits_a_throwing_call_inside_a_c_if.md",
+    ] {
+        let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+            .expect("read the fixture");
+        let source = fixture.click_source.as_deref().unwrap();
+        let c_sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, text)| (name.as_str(), text.as_str()))
+            .collect::<Vec<_>>();
+        let inputs = ProgramInputs::Bundle(c_sources);
+        let context = ProgramSourceContext::of(&inputs).unwrap();
+        let file = parse_source_with_program_layouts_context(source, &context).unwrap();
+        let regions = claim_source_regions(source, &file, ClaimLocationScope::Innermost).unwrap();
+        let mut labels = regions
+            .iter()
+            .map(|region| region.label.clone())
+            .collect::<Vec<_>>();
+        labels.sort();
+        labels.dedup();
+        assert!(labels.len() > 1, "{name}: {labels:?}");
+        for label in labels {
+            if label.is_program_termination() {
+                continue;
+            }
+            let (line, column) = label
+                .as_str()
+                .rsplit_once(':')
+                .and_then(|(rest, column)| {
+                    let line = rest.rsplit(':').next()?;
+                    Some((line.parse::<usize>().ok()?, column.parse::<usize>().ok()?))
+                })
+                .unwrap_or_else(|| panic!("{name}: `{label}` names no position"));
+            let selected = claim_at(
+                None,
+                source,
+                &inputs,
+                line,
+                Some(column),
+                ClaimLocationScope::Innermost,
+            )
+            .unwrap_or_else(|error| panic!("{name}: `{label}`: {}", error.reason));
+            assert_eq!(
+                selected.label, label,
+                "{name}: `{label}` selects another claim"
+            );
+            let printed = crate::surface::strip_printed_owner(label.printed());
+            assert_eq!(printed, label.as_str(), "{name}: `{label}`");
+        }
+    }
 }

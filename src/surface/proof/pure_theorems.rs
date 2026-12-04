@@ -228,7 +228,7 @@ pub(in crate::surface) fn verify_concrete_theorem_definition(
                 crate::instrumentation::emit(
                     crate::instrumentation::VerificationEvent::ProofClaimFinished {
                         function: theorem.name().to_owned(),
-                        claim: claim_label.to_string(),
+                        claim: claim_label.as_str().to_string(),
                         elapsed: started.elapsed(),
                     },
                 );
@@ -1437,7 +1437,7 @@ fn verify_theorem_ensure(
             theorem,
             ensure_index,
             ensure_clause,
-            claim_label,
+            claim_label.printed(),
             context,
             goal,
             spec_definitions,
@@ -1526,32 +1526,37 @@ fn verify_theorem_ensure(
     // every other shape, and for a rewrite chain the kernel rejects.
     let kernel_authority = match (kernel_variables, &checked_completion) {
         (Some(variables), TheoremProofCompletion::Proposition(completion)) => {
-            certificate_int32_rewrites(&certificate, claim_label, context, spec_definitions)
-                .and_then(|rewrites| {
-                    prove_universally_quantified_pure_implication_by_int32_rewrites(
-                        context
-                            .requires
-                            .iter()
-                            .map(crate::kernel::clone_proposition_iteratively)
-                            .collect(),
-                        goal.clone(),
-                        variables.clone(),
-                        rewrites,
-                        completion,
-                    )
-                })
-                .or_else(|| {
-                    prove_universally_quantified_pure_implication(
-                        context
-                            .requires
-                            .iter()
-                            .map(crate::kernel::clone_proposition_iteratively)
-                            .collect(),
-                        goal.clone(),
-                        variables,
-                        completion,
-                    )
-                })
+            certificate_int32_rewrites(
+                &certificate,
+                claim_label.printed(),
+                context,
+                spec_definitions,
+            )
+            .and_then(|rewrites| {
+                prove_universally_quantified_pure_implication_by_int32_rewrites(
+                    context
+                        .requires
+                        .iter()
+                        .map(crate::kernel::clone_proposition_iteratively)
+                        .collect(),
+                    goal.clone(),
+                    variables.clone(),
+                    rewrites,
+                    completion,
+                )
+            })
+            .or_else(|| {
+                prove_universally_quantified_pure_implication(
+                    context
+                        .requires
+                        .iter()
+                        .map(crate::kernel::clone_proposition_iteratively)
+                        .collect(),
+                    goal.clone(),
+                    variables,
+                    completion,
+                )
+            })
         }
         _ => None,
     };
@@ -2178,12 +2183,12 @@ fn check_direct_pure_goal_with_proof(
     let (root, _timing) = if has_written_tactic {
         (
             root.at_source_tactic(0),
-            TacticTiming::pure_source(claim_label, vec![0], &ProofTactic::Solve),
+            TacticTiming::pure_source(claim_label.as_str(), vec![0], &ProofTactic::Solve),
         )
     } else {
         (
             root,
-            TacticTiming::new(claim_label, 0, 0, &ProofTactic::Solve, 0),
+            TacticTiming::new(claim_label.as_str(), 0, 0, &ProofTactic::Solve, 0),
         )
     };
     use crate::surface::proof_trace::TraceOrigin;
@@ -3397,9 +3402,12 @@ mod tests {
                 "theorem guarded({parameters}) {{ {guard} {observation} ensures to_integer({expression}) == 1 by {{ close(); }} }}"
             );
             crate::surface::verify_c_sources(&source, &[]).unwrap();
-            let expanded =
-                crate::surface::expand_c_claim_source_by_label(&source, &[], "guarded.ensures_0")
-                    .unwrap();
+            let expanded = crate::surface::expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures n == n by { close("),
+            )
+            .unwrap();
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
             for invalid in [
                 source.replace(&guard, ""),
@@ -3492,9 +3500,16 @@ mod tests {
                 .iter()
                 .all(|theorem| theorem.kernel_authority.is_some())
         );
-        for label in ["application.ensures_0", "extraction.ensures_0"] {
-            let expanded =
-                crate::surface::expand_c_claim_source_by_label(source, &[], label).unwrap();
+        for label in [
+            "ensures x == 0 by { apply(identity(x)); rewrite(x, 0); close(); }",
+            "ensures x == 0 by { have x == 0 by close(); rewrite(x, 0); close(); }",
+        ] {
+            let expanded = crate::surface::expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], label),
+            )
+            .unwrap();
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
         }
     }
@@ -3523,14 +3538,20 @@ mod tests {
                 Some(TheoremProofCompletion::Proposition(_))
             ));
             assert!(verified.kernel_authority.is_some());
-            let label = format!("{}.ensures_0", verified.theorem_definition.name());
             crate::surface::verify_c_sources(source, &[]).unwrap();
+            let selected_claim = verified
+                .theorem_definition
+                .ensure_claim_label(0)
+                .as_str()
+                .to_string();
             let expanded =
-                crate::surface::expand_c_claim_source_by_label(source, &[], &label).unwrap();
+                crate::surface::expand_c_claim_source_by_label(source, &[], &selected_claim)
+                    .unwrap();
             crate::surface::verify_c_sources(&expanded, &[]).unwrap();
             assert_eq!(
                 expanded,
-                crate::surface::expand_c_claim_source_by_label(&expanded, &[], &label).unwrap()
+                crate::surface::expand_c_claim_source_by_label(&expanded, &[], &selected_claim)
+                    .unwrap()
             );
         }
     }
@@ -3556,7 +3577,7 @@ mod tests {
             let expanded = crate::surface::expand_c_claim_source_by_label(
                 &source,
                 &[],
-                "countdown_is_zero.ensures_0",
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
             )
             .unwrap();
             crate::surface::proof::without_implicit_solve(|| {
@@ -3621,9 +3642,17 @@ mod tests {
             .unwrap()
             .0;
         crate::surface::verify_c_sources(source, &[]).unwrap();
-        let expanded =
-            crate::surface::expand_c_claim_source_by_label(source, &[], "guarded_count.ensures_0")
-                .unwrap();
+        let claim = crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures x <= upper by apply(instantiate_bound(x, limit, upper));",
+        );
+        let expanded = crate::surface::expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         crate::surface::verify_c_sources(&expanded, &[]).unwrap();
         let missing_evidence = source
             .lines()
@@ -3633,16 +3662,22 @@ mod tests {
             })
             .collect::<Vec<_>>()
             .join("\n");
-        let label = "guarded_count.ensures_0";
-        let refusal = crate::surface::without_implicit_solve_for_claim(label, || {
-            crate::surface::verify_c_sources(&missing_evidence, &[]).map_err(|error| error.report())
-        })
+        let label = "ensures";
+        let refusal = crate::surface::without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim(&missing_evidence, &[], label),
+            || {
+                crate::surface::verify_c_sources(&missing_evidence, &[])
+                    .map_err(|error| error.report())
+            },
+        )
         .expect_err("cold replay needs the bound on the induction argument");
         assert!(refusal.contains("1000000"), "{refusal}");
 
+        let selected_claim = crate::surface::claim_labels::claim(&missing_evidence, &[], label);
         let expanded =
-            crate::surface::expand_c_claim_source_by_label(&missing_evidence, &[], label).unwrap();
-        crate::surface::without_implicit_solve_for_claim(label, || {
+            crate::surface::expand_c_claim_source_by_label(&missing_evidence, &[], &selected_claim)
+                .unwrap();
+        crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
             crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report())
         })
         .unwrap();
@@ -3707,15 +3742,15 @@ mod tests {
             .0;
         crate::surface::verify_c_sources(source, &[]).unwrap();
         for theorem in [
-            "surrounding",
-            "match_in_helper",
-            "branch_before_declaration",
-            "branch_after_declaration",
+            "theorem surrounding(xs: Chain, n: int32) {\n    requires n >= 0;\n    ‸ensures",
+            "theorem match_in_helper(xs: Chain) {\n    ‸ensures",
+            "theorem branch_before_declaration(xs: Chain, n: int32) {\n    requires n >= 0;\n    ‸ensures",
+            "theorem branch_after_declaration(xs: Chain, n: int32) {\n    requires n >= 0;\n    ‸ensures",
         ] {
             let expanded = crate::surface::expand_c_claim_source_by_label(
                 source,
                 &[],
-                &format!("{theorem}.ensures_0"),
+                &crate::surface::claim_labels::claim(source, &[], theorem),
             )
             .unwrap();
             crate::surface::without_implicit_solve(|| {
@@ -3750,7 +3785,7 @@ mod tests {
         let expanded = crate::surface::expand_c_claim_source_by_label(
             continuation,
             &[],
-            "continuation.ensures_0",
+            &crate::surface::claim_labels::claim(continuation, &[], "ensures"),
         )
         .unwrap();
         crate::surface::without_implicit_solve(|| crate::surface::verify_c_sources(&expanded, &[]))
@@ -3897,9 +3932,16 @@ mod tests {
         let verified = verify_instantiation_theorem(source)
             .expect("obtained witnesses must resolve in later pure tactics");
         assert!(verified.kernel_authority.is_some());
-        let expanded =
-            crate::surface::expand_c_claim_source_by_label(source, &[], "obtained_int32.ensures_0")
-                .unwrap();
+        let expanded = crate::surface::expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(
+                source,
+                &[],
+                "ensures exists (z: int32) { z > 1000 } by {",
+            ),
+        )
+        .unwrap();
         crate::surface::verify_c_sources(&expanded, &[]).unwrap();
     }
 
@@ -4051,7 +4093,7 @@ mod tests {
             )
             .unwrap();
             let root = Proof::for_pure_surface_goal(
-                theorem.name(),
+                crate::surface::claim_labels::ClaimId::test(theorem.name()),
                 &context.requires,
                 goal.clone(),
                 surface_goal.clone(),
@@ -4099,20 +4141,16 @@ mod tests {
             .unwrap()
             .0;
         crate::surface::verify_c_sources(source, &[]).unwrap();
-        let expanded = crate::surface::expand_c_claim_source_by_label(
+        let claim = crate::surface::claim_labels::claim(
             source,
             &[],
-            "instantiate_bound_caller.ensures_0",
-        )
-        .unwrap();
+            "ensures x <= upper by apply(instantiate_bound(x, limit, upper));",
+        );
+        let expanded = crate::surface::expand_c_claim_source_by_label(source, &[], &claim).unwrap();
         assert_ne!(source, expanded);
         crate::surface::verify_c_sources(&expanded, &[]).unwrap();
-        let repeated = crate::surface::expand_c_claim_source_by_label(
-            &expanded,
-            &[],
-            "instantiate_bound_caller.ensures_0",
-        )
-        .unwrap();
+        let repeated =
+            crate::surface::expand_c_claim_source_by_label(&expanded, &[], &claim).unwrap();
         assert_eq!(expanded, repeated);
     }
 

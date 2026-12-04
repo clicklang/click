@@ -361,17 +361,18 @@ mod tests {
     fn targeted_proofs_check_termination_for_their_selected_bodies() {
         let sources = [("termination.c", C)];
         let inputs = ProgramInputs::Bundle(sources.to_vec());
-        let source = crate::surface::expand_claim_by_label(
-            None,
-            SOURCE,
-            &inputs,
-            "program.termination",
-            None,
-        )
-        .unwrap()
-        .source;
-        for claim in ["leaf.ensures_0", "caller.ensures_0"] {
-            let rewritten = expand_c_claim_source_by_label(&source, &sources, claim).unwrap();
+        let source =
+            crate::surface::expand_claim_by_label(None, SOURCE, &inputs, "program.termination")
+                .unwrap()
+                .source;
+        for claim in ["ensures result == 7; } int32", "int32 caller() { ‸ensures"] {
+            let rewritten = expand_c_claim_source_by_label(
+                &source,
+                &sources,
+                &crate::surface::claim_labels::claim(&source, &sources, claim),
+            )
+            .unwrap();
+            let claim = &crate::surface::claim_labels::claim(&rewritten, &sources, claim);
             let at = tactic_source_position(&rewritten, &inputs, claim, 0).unwrap();
             check_audit_claim(claim, true, || {
                 verify_c_sources_at(&rewritten, &sources, at.line, at.column)
@@ -412,8 +413,11 @@ termination by {{
             None,
             &source,
             &ProgramInputs::Bundle(vec![("termination.c", C)]),
-            "program.termination",
-            None,
+            &crate::surface::claim_with_inputs(
+                &source,
+                &ProgramInputs::Bundle(vec![("termination.c", C)]),
+                "program.termination",
+            ),
         )
         .unwrap();
         assert_eq!(
@@ -446,14 +450,9 @@ termination by {{
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn expansion_replays_without_implicit_termination_solving() {
         let inputs = ProgramInputs::Bundle(vec![("termination.c", C)]);
-        let expansion = crate::surface::expand_claim_by_label(
-            None,
-            SOURCE,
-            &inputs,
-            "program.termination",
-            None,
-        )
-        .unwrap();
+        let expansion =
+            crate::surface::expand_claim_by_label(None, SOURCE, &inputs, "program.termination")
+                .unwrap();
         assert!(
             expansion
                 .source
@@ -464,17 +463,23 @@ termination by {{
                 .source
                 .contains("check_termination_component(\"caller\", normal)")
         );
-        let result = crate::surface::without_proof_search_for_claim("program.termination", || {
-            verify_c_sources(&expansion.source, &[("termination.c", C)])
-                .map_err(|error| error.report())
-        });
+        let result = crate::surface::without_proof_search_for_claim(
+            &crate::surface::claim_labels::claim(
+                &expansion.source,
+                &[("termination.c", C)],
+                "program.termination",
+            ),
+            || {
+                verify_c_sources(&expansion.source, &[("termination.c", C)])
+                    .map_err(|error| error.report())
+            },
+        );
         result.unwrap();
         let again = crate::surface::expand_claim_by_label(
             None,
             &expansion.source,
             &inputs,
             "program.termination",
-            None,
         )
         .unwrap();
         verify_c_sources(&again.source, &[("termination.c", C)]).unwrap();
@@ -485,14 +490,9 @@ termination by {{
     #[ignore = "nightly: 0.5s in the parallel gate"]
     fn ordinary_termination_trace_has_source_spellings_and_locations() {
         let inputs = ProgramInputs::Bundle(vec![("termination.c", C)]);
-        let expansion = crate::surface::expand_claim_by_label(
-            None,
-            SOURCE,
-            &inputs,
-            "program.termination",
-            None,
-        )
-        .unwrap();
+        let expansion =
+            crate::surface::expand_claim_by_label(None, SOURCE, &inputs, "program.termination")
+                .unwrap();
         let position =
             tactic_source_position(&expansion.source, &inputs, "program.termination", 0).unwrap();
         let claim = claim_at(

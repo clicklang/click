@@ -341,7 +341,7 @@ impl<'a> Proof<'a> {
                 // against nothing, so `have` could not establish a fact for a
                 // later step to use.
                 lower_pure_theorem_proposition_recording_introductions(
-                    context.claim_label,
+                    context.claim_label.printed(),
                     surface,
                     self.facts().assumptions(),
                     context.theorem_context.contract_environment(),
@@ -553,7 +553,7 @@ impl<'a> Proof<'a> {
                     self.retained_match_integer_values(),
                 );
                 lower_pure_theorem_proposition_for_proof(
-                    context.claim_label,
+                    context.claim_label.printed(),
                     surface,
                     self.facts().assumptions(),
                     context.theorem_context.contract_environment(),
@@ -755,7 +755,7 @@ impl<'a> Proof<'a> {
                 // `requires` plus the facts proved so far. This is what makes
                 // `have defined(...) by { ... }` before a step reach the step.
                 lower_pure_theorem_proposition_recording_introductions(
-                    context.claim_label,
+                    context.claim_label.printed(),
                     &surface,
                     self.facts().assumptions(),
                     context.theorem_context.contract_environment(),

@@ -21,5 +21,5 @@ theorem out_of_range() {
 ```
 
 ```expect
-fail: `solve` failed for `out_of_range.ensures_0`
+fail: `solve` failed for `8:5 (in out_of_range)`
 ```

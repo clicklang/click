@@ -64,5 +64,5 @@ int first_or(Node* node, int fallback) {
 ```
 
 ```expect
-fail: `ensures result == fallback` failed for `first_or.ensures_1`
+fail: `ensures result == fallback` failed for `cpp_record_pointers_reject_overclaim.md:49:5 (in first_or)`
 ```

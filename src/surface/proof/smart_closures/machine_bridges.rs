@@ -1234,8 +1234,12 @@ mod widened_sum_tests {
     };
 
     fn replay(source: &str, c: &[(&str, &str)], label: &str) {
-        let expanded = expand_c_claim_source_by_label(source, c, label)
-            .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            c,
+            &crate::surface::claim_labels::claim(source, c, label),
+        )
+        .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, c))
@@ -1294,7 +1298,7 @@ mod widened_sum_tests {
                 let source = format!(
                     "theorem widened({parameters}) {{ {requires} ensures {goal} by {{ {tactic} }} }}"
                 );
-                replay(&source, &[], "widened.ensures_0");
+                replay(&source, &[], "ensures");
             }
         }
         let c = "long add_byte(unsigned sum, unsigned char byte) { unsigned word = (unsigned)byte; long wide = (long)sum + (long)word; return wide; }";
@@ -1306,7 +1310,7 @@ mod widened_sum_tests {
                     deduce((byte as uint32) <= 255u32, sum <= 4294967040u32);
                 }
             }"#;
-        replay(source, &[("wide.c", c)], "add_byte.ensures_0");
+        replay(source, &[("wide.c", c)], "ensures");
     }
 
     #[test]
@@ -1419,8 +1423,12 @@ mod nested_conditional_tests {
                     "theorem nested({parameters}) {{ {requirements} ensures {goal} by {{ {tactic} }} }}"
                 );
                 if std::panic::catch_unwind(|| {
-                    let expanded = expand_c_claim_source_by_label(&source, &[], "nested.ensures_0")
-                        .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
+                    let expanded = expand_c_claim_source_by_label(
+                        &source,
+                        &[],
+                        &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                    )
+                    .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
                     assert!(!expanded.contains("normalize("), "{source}\n{expanded}");
                     assert!(!expanded.contains("solve("), "{expanded}");
                     without_implicit_solve(|| verify_c_sources(&expanded, &[]))
@@ -1522,8 +1530,12 @@ fn non_numeric_conditional_arms_expand_without_normalize() {
             let source = format!(
                 "{prelude} theorem selected({parameters}) {{ {requirements} ensures {goal} by {{ {tactic} }} }}"
             );
-            let expanded = expand_c_claim_source_by_label(&source, &[], "selected.ensures_0")
-                .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
             assert!(!expanded.contains("normalize("), "{expanded}");
             assert!(!expanded.contains("solve("), "{expanded}");
             without_implicit_solve(|| verify_c_sources(&expanded, &[]))

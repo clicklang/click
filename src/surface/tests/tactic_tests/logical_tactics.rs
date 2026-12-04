@@ -280,13 +280,18 @@ fn source_expander_makes_theorem_application_premises_explicit() {
         verify_c_sources(click_source, &[("increment.c", c_source)])
     });
     verified.expect("bare theorem application should verify");
+    let claim_increment_contract = crate::surface::claim_labels::claim(
+        click_source,
+        &[("increment.c", c_source)],
+        "apply(increment_is_defined(x));",
+    );
     let simple_apply_checks = events
         .iter()
         .filter(|event| {
             matches!(
                 event,
                 crate::instrumentation::VerificationEvent::TacticStarted(tactic)
-                    if tactic.claim == "increment.contract"
+                    if tactic.claim == claim_increment_contract
                         && tactic.tactic_name == "apply"
                         && tactic.class == "simple"
             )
@@ -542,8 +547,16 @@ fn capture_avoiding_contract_lets_preserve_written_proof_names_and_expansion() {
     "#;
 
     verify_c_sources(source, &[]).expect("written binder names should remain usable");
-    let expanded = expand_c_claim_source_by_label(source, &[], "universal.ensures_0")
-        .expect("the hygienically renamed universal should expand");
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        &[],
+        &crate::surface::claim_labels::claim(
+            source,
+            &[],
+            "ensures forall (x: Integer) { saved == saved };",
+        ),
+    )
+    .expect("the hygienically renamed universal should expand");
     assert!(expanded.contains("intro()"), "{expanded}");
     verify_c_sources(&expanded, &[]).expect("the expanded proof should independently reverify");
 }
@@ -1068,7 +1081,14 @@ fn heap_dependent_ensures_still_owes_its_loads() {
     let error = verify_c_sources(click_source, &[("claim_sorted.c", c_source)])
         .expect_err("an ensures with no requires must not assume its own definedness");
     assert!(
-        error.message().contains("unproved") || error.message().contains("claim_sorted.ensures_0"),
+        error.message().contains("unproved")
+            || error
+                .message()
+                .contains(&crate::surface::claim_labels::claim(
+                    click_source,
+                    &[("claim_sorted.c", c_source)],
+                    "ensures sorted_pair"
+                )),
         "{}",
         error.message()
     );
@@ -2246,10 +2266,17 @@ fn leading_universal_have_scopes_stay_on_one_proof() {
         corrupted, rewritten,
         "the expansion should expose the checked instantiation argument"
     );
-    let corrupted_result = without_proof_search_for_claim("universal_haves.contract", || {
-        verify_c_sources(&corrupted, &[("universal_haves.c", c_source)])
-            .map_err(|error| error.report())
-    });
+    let corrupted_result = without_proof_search_for_claim(
+        &crate::surface::claim_labels::claim(
+            &corrupted,
+            &[("universal_haves.c", c_source)],
+            "have forall (j: int32) { j == j } by {",
+        ),
+        || {
+            verify_c_sources(&corrupted, &[("universal_haves.c", c_source)])
+                .map_err(|error| error.report())
+        },
+    );
     let error = corrupted_result
         .expect_err("tampering with a universal instantiation must invalidate the proof");
     // The instantiation at the wrong argument adds a different fact, so it
@@ -3048,8 +3075,12 @@ theorem three_way(x: int32) {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_20")]
 fn three_arm_cases_verifies_and_expands() {
     verify_c_sources(THREE_WAY_CASES, &[]).unwrap_or_else(|error| panic!("{}", error.message()));
-    let expanded = expand_c_claim_source_by_label(THREE_WAY_CASES, &[], "three_way.ensures_0")
-        .unwrap_or_else(|error| panic!("{}", error.message()));
+    let expanded = expand_c_claim_source_by_label(
+        THREE_WAY_CASES,
+        &[],
+        &crate::surface::claim_labels::claim(THREE_WAY_CASES, &[], "ensures x >= 1 by {"),
+    )
+    .unwrap_or_else(|error| panic!("{}", error.message()));
     for arm in ["x == 1 => {", "x == 2 => {", "x == 3 => {"] {
         assert!(expanded.contains(arm), "{expanded}");
     }
@@ -3168,8 +3199,12 @@ fn positional_witnesses_preserve_mixed_types_and_cold_replay() {
                 .replace("second", "another"),
         ] {
             verify_c_sources(&source, &[]).expect("positional witnesses ignore binder spelling");
-            let expanded = expand_c_claim_source_by_label(&source, &[], "positional.answer")
-                .expect("mixed positional witnesses expand");
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "positional.answer"),
+            )
+            .expect("mixed positional witnesses expand");
             assert!(expanded.contains("witness("), "{expanded}");
             assert!(!expanded.contains("solve("), "{expanded}");
             crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
@@ -3196,7 +3231,12 @@ fn positional_witnesses_preserve_mixed_types_and_cold_replay() {
         );
         verify_c_sources(&source, &[])
             .expect("each positional value keeps its declared binder type");
-        let expanded = expand_c_claim_source_by_label(&source, &[], "ordered.answer").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &[],
+            &crate::surface::claim_labels::claim(&source, &[], "ordered.answer"),
+        )
+        .unwrap();
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .expect("mixed binder orders cold-replay without search");
     }
@@ -3428,10 +3468,19 @@ fn pure_witness_captures_declaration_aliases_and_reverifies_expansion() {
         "#
         );
         verify_c_sources(&source, &[]).unwrap_or_else(|error| panic!("{ty}: {}", error.message()));
-        for label in ["retain", "captured", "shadow_alias", "nested"] {
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], &format!("{label}.ensures_0"))
-                    .expect("alias witness proof should expand");
+        for label in [
+            "‸ensures exists (p: ",
+            "‸ensures forall (p: {ty}) {{ exists (q: ",
+            "‸ensures forall (saved: ",
+            "‸ensures forall (p: {ty}) {{ exists (saved: ",
+        ] {
+            let label = label.replace("{ty}", ty).replace("{{", "{");
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], &label),
+            )
+            .expect("alias witness proof should expand");
             verify_c_sources(&expanded, &[]).expect("expanded alias witness should reverify");
         }
     }
@@ -3497,8 +3546,16 @@ fn pure_witness_declaration_aliases_keep_literal_types_and_source_scope() {
             }
         }
     "#;
-    let expanded = expand_c_claim_source_by_label(captured, &[], "capture.ensures_0")
-        .expect("an inferred Integer alias can capture a function of an outer binding");
+    let expanded = expand_c_claim_source_by_label(
+        captured,
+        &[],
+        &crate::surface::claim_labels::claim(
+            captured,
+            &[],
+            "ensures forall (p: Integer) { exists (q: Integer) { q == twice } } by {",
+        ),
+    )
+    .expect("an inferred Integer alias can capture a function of an outer binding");
     assert!(expanded.contains("witness(twice)"), "{expanded}");
     assert!(!expanded.contains("binder("), "{expanded}");
     verify_c_sources(&expanded, &[]).expect("the expanded witness keeps its lexical scope");

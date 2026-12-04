@@ -1393,7 +1393,7 @@ impl<'a> Proof<'a> {
                     self.facts().clone(),
                     &mut execution.presentation.surface_propositions,
                     context.spec_definitions,
-                    context.claim_label,
+                    context.claim_label.printed(),
                     context.tactic_index,
                 )?;
                 let successor = if let Some(opening) = &checked.opening {

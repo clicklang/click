@@ -977,7 +977,7 @@ pub(super) fn instantiate_theorem_statement(
                     condition: ensure.condition.clone(),
                 })
                 .collect(),
-            ensure_claim_ids: definition.ensure_claim_ids.clone(),
+            ensure_source_clauses: definition.ensure_source_clauses.clone(),
         });
     }
     instantiate_theorem_with_proof(definition, substitution, false)
@@ -1045,7 +1045,7 @@ fn instantiate_theorem_with_proof(
                 )
             })
             .collect::<Result<Vec<_>, _>>()?,
-        ensure_claim_ids: definition.ensure_claim_ids.clone(),
+        ensure_source_clauses: definition.ensure_source_clauses.clone(),
     })
 }
 

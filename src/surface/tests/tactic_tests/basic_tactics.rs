@@ -110,7 +110,13 @@ fn grouped_function_proof_checks_every_claim() {
         .expect_err("every grouped postcondition must be checked");
 
     assert!(
-        error.message().contains("identity.ensures_1"),
+        error
+            .message()
+            .contains(&crate::surface::claim_labels::claim(
+                click_source,
+                &[("identity.c", c_source)],
+                "ensures result != value"
+            )),
         "unexpected error: {}",
         error.message()
     );

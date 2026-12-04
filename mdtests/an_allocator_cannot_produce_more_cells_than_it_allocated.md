@@ -30,5 +30,5 @@ int32_t* make() {
 ```
 
 ```expect
-fail: `make.produces_0` path 0 left `make.produces_0` unproved
+fail: `11:5 (in make)` path 0 left `11:5 (in make)` unproved
 ```

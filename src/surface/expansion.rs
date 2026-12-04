@@ -447,8 +447,7 @@ fn function_expansion_claim_by_label(
     function.claim_by_label(claim_label).or_else(|| {
         (has_body_safety_proof(function)
             && [
-                claim_labels::body_safety_label(function.signature().name()),
-                function.ensure_claim_label(0),
+                function.body_safety_claim_label(),
                 function.contract_claim_label(),
             ]
             .iter()
@@ -504,7 +503,6 @@ pub fn expand_c_claim_source_by_label(
         &ProgramSourceContext::bundle(c_sources),
         &file,
         claim_label,
-        None,
     )? {
         return Ok(expansion.source);
     }
@@ -524,7 +522,6 @@ pub fn expand_project_claim_source_by_label(
     let sources = ProgramSourceContext::of(inputs)?.with_click_project(project);
     let file = resolve_click_project_context(project, &sources)?;
     let compiler_imported = matches!(inputs, ProgramInputs::Program(_));
-    let claim_label = &*resolve_source_claim_label(&file, claim_label);
     for theorem in file.theorem_definitions() {
         if !file.theorem_is_selected(theorem) {
             continue;
@@ -551,7 +548,6 @@ pub fn expand_project_claim_source_by_label(
         &sources,
         &file,
         claim_label,
-        None,
     )? {
         return Ok(expansion.source);
     }
@@ -599,7 +595,6 @@ pub fn expand_c_prepared_claim_source_by_label(
         &sources,
         &file,
         claim_label,
-        None,
     )? {
         return Ok(expansion.source);
     }
@@ -624,7 +619,6 @@ fn expand_program_prepared_claim_source_by_label_context(
     let import = import.into();
     let sources = ProgramSourceContext::program(&import)?;
     let file = parse_source_with_program_layouts_context(click_source, &sources)?;
-    let claim_label = &*resolve_source_claim_label(&file, claim_label);
     for theorem in file.theorem_definitions() {
         if let Some(index) = theorem.ensure_index_by_label(claim_label) {
             let verified = verify_click_theorem_context(click_source, &sources, theorem.name())?;
@@ -648,7 +642,6 @@ fn expand_program_prepared_claim_source_by_label_context(
         &sources,
         &file,
         claim_label,
-        None,
     )? {
         return Ok(expansion.source);
     }
@@ -733,7 +726,6 @@ pub fn expand_claim_by_label(
     click_source: &str,
     inputs: &ProgramInputs<'_>,
     claim_label: &str,
-    at: Option<SourcePosition>,
 ) -> Result<ClaimExpansion, ClickError> {
     let click_source = match project {
         Some(project) => project.entry_source().ok_or_else(|| {
@@ -786,18 +778,9 @@ pub fn expand_claim_by_label(
             proof_unit: claim_label.to_string(),
         });
     }
-    let at = at
-        .map(|at| offset_at_position(click_source, at.line, at.column))
-        .transpose()?;
-    if let Some(expansion) = expand_loop_phase_claim(
-        project,
-        click_source,
-        inputs,
-        &sources,
-        &file,
-        claim_label,
-        at,
-    )? {
+    if let Some(expansion) =
+        expand_loop_phase_claim(project, click_source, inputs, &sources, &file, claim_label)?
+    {
         return Ok(expansion);
     }
     let source = match (project, inputs) {
@@ -837,70 +820,33 @@ fn expand_loop_phase_claim(
     sources: &ProgramSourceContext<'_>,
     file: &ClickFile,
     claim_label: &str,
-    at: Option<usize>,
 ) -> Result<Option<ClaimExpansion>, ClickError> {
-    let claim_label = &*resolve_source_claim_label(file, claim_label);
-    let Some((function_block, loop_index, phase)) = proof_function_blocks(file).find_map(|block| {
-        let (loop_index, phase) =
-            claim_labels::parse_loop_phase_claim_label(block.signature().name(), claim_label)?;
-        Some((block, loop_index, loop_phase_keyword(phase)))
-    }) else {
-        return Ok(None);
-    };
-    let function_name = function_block.signature().name();
     let source_tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let tokens = ProofTokens::new(file, &source_tokens);
+    let mut selected = None;
+    for tactic in written_loop_tactics(click_source, &tokens, file)? {
+        let Some(function_block) = proof_function_blocks(file)
+            .find(|block| block.signature().name() == tactic.function_name)
+        else {
+            continue;
+        };
+        for (phase, anchor, _) in loop_phase_anchors(&tokens, &tactic)? {
+            if loop_phase_claim(click_source, function_block, anchor).as_str() == claim_label {
+                selected = Some((function_block, tactic.clone(), phase));
+            }
+        }
+    }
+    let Some((function_block, tactic, phase)) = selected else {
+        return Ok(None);
+    };
+    let tactic = &tactic;
     let _reference_result_source = super::diagnostics::ReferenceResultSourceScope::enter(
         function_block.signature().returns_reference(),
     );
     let _parameter_places = super::diagnostics::ParameterPlaceScope::enter(function_block);
-    let written = written_loop_tactics(click_source, &tokens, file)?
-        .into_iter()
-        .filter(|tactic| tactic.function_name == function_name)
-        .collect::<Vec<_>>();
-    if written.is_empty() {
-        return Err(ClickError::new(format!(
-            "could not locate loop phase `{claim_label}`: the proofs of `{function_name}` write no `loop` tactic"
-        )));
-    }
-    let bound = bind_written_loop_tactics(click_source, sources, file, &written);
-    let mut matching = written
-        .iter()
-        .zip(bound)
-        .filter_map(|(tactic, clause)| match clause {
-            Ok(clause) if clause.region() == &CodeRegion::Loop(loop_index) => {
-                Some(Ok((tactic, clause)))
-            }
-            Ok(_) => None,
-            Err(error) => Some(Err(error)),
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    if matching.len() > 1
-        && let Some(at) = at
-    {
-        matching.retain(|(tactic, _)| tactic.anchor <= at && at < tokens[tactic.close].span.end);
-    }
-    let (tactic, clause) = match matching.len() {
-        1 => matching.remove(0),
-        0 => {
-            return Err(ClickError::new(format!(
-                "could not locate loop phase `{claim_label}`: no `loop` tactic in `{function_name}`'s proofs proves loop({loop_index})"
-            )));
-        }
-        several => {
-            return Err(ClickError::new(format!(
-                "loop phase `{claim_label}` is proved by {several} `loop` tactics, at Click source {}; select one by a line of its phase proof, `--claim FILE:LINE`",
-                matching
-                    .iter()
-                    .map(|(tactic, _)| {
-                        let position = position_at_offset(click_source, tactic.anchor);
-                        format!("{}:{}", position.line, position.column)
-                    })
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )));
-        }
-    };
+    let clause =
+        bind_written_loop_tactics(click_source, sources, file, std::slice::from_ref(tactic))
+            .remove(0)?;
     let proof = match phase {
         "initialize" => clause.initialize_proof(),
         "maintain" => clause.preserve_proof(),
@@ -966,14 +912,49 @@ fn expand_loop_phase_claim(
     }))
 }
 
-/// The phase keyword a loop phase label spells, as a static name.
-fn loop_phase_keyword(phase: &str) -> &'static str {
-    match phase {
-        "initialize" => "initialize",
-        "maintain" => "maintain",
-        "otherwise" => "otherwise",
-        _ => unreachable!("unknown loop phase"),
+/// The loop phases of a written `loop` tactic that source locations name:
+/// each written phase, at its keyword, and the first of `initialize` and
+/// `maintain` the tactic leaves to automation, at the `loop` keyword.
+/// Each is the phase, where its name is written, and where its source ends.
+fn loop_phase_anchors(
+    tokens: &ProofTokens<'_>,
+    tactic: &WrittenLoopTactic,
+) -> Result<Vec<(&'static str, usize, usize)>, ClickError> {
+    let mut anchors = Vec::new();
+    let mut omitted = None;
+    for phase in ["initialize", "maintain", "otherwise"] {
+        match written_loop_phase(tokens, tactic, phase)? {
+            (Some(keyword), edit) => anchors.push((phase, keyword, edit.span().end)),
+            (None, _) if phase != "otherwise" && omitted.is_none() => omitted = Some(phase),
+            (None, _) => {}
+        }
     }
+    if let Some(phase) = omitted {
+        anchors.push((phase, tactic.anchor, tactic.anchor + "loop".len()));
+    }
+    Ok(anchors)
+}
+
+/// The claim a loop phase of `function_block`'s proofs is named by: where
+/// `anchor`, an offset into `click_source`, is in the file the function was
+/// read from.
+fn loop_phase_claim(click_source: &str, function_block: &FunctionBlock, anchor: usize) -> ClaimId {
+    let local = position_at_offset(click_source, anchor);
+    let position = match function_block
+        .parsed_body()
+        .open
+        .as_ref()
+        .and_then(|reference| Some((reference, reference.origin.as_ref()?)))
+    {
+        Some((reference, origin)) => SourcePosition::with_origin(
+            local.line,
+            local.column,
+            origin.filename.clone(),
+            origin.line + local.line - reference.line,
+        ),
+        None => local,
+    };
+    ClaimId::at(function_block.signature().name(), Some(&position))
 }
 
 /// A `loop` tactic written in a function claim's proof script. The C loop it
@@ -4217,8 +4198,9 @@ pub enum ClaimLocationScope {
 /// its proof: an `ensures`, `owns`, or `produces` clause and its `by`, an
 /// `exceptional ensures` clause, a loop phase proof, a function's grouped
 /// proof, or a tactic's proof. A clause without its own proof that the
-/// grouped proof covers names the grouped proof, `f.contract`, which is the
-/// claim that proves it. With [`ClaimLocationScope::Innermost`], a written
+/// grouped proof covers names the grouped proof, written at its `by` (or,
+/// without one, at the declaration's closing `}`), which is the claim that
+/// proves it. With [`ClaimLocationScope::Innermost`], a written
 /// `initialize` or `maintain` proof of a `loop` tactic in a proof script is
 /// a claim inside the claim whose proof writes it. With a column the
 /// location selects the innermost claim containing it; without one, the
@@ -4233,7 +4215,7 @@ pub fn claim_at(
     scope: ClaimLocationScope,
 ) -> Result<SourceClaim, ClaimLocationError> {
     let sources = ProgramSourceContext::of(inputs).map_err(ClaimLocationError::from_error)?;
-    let (click_source, sources, file) = match project {
+    let (click_source, _, file) = match project {
         Some(project) => {
             let sources = sources.with_click_project(project);
             let click_source = project.entry_source().ok_or_else(|| {
@@ -4255,28 +4237,7 @@ pub fn claim_at(
     let regions =
         claim_source_regions(click_source, &file, scope).map_err(ClaimLocationError::from_error)?;
     let region = select_claim_region(click_source, &regions, line, column)?;
-    let label = match &region.written_phase {
-        None => region.label.clone(),
-        Some((tactic, phase)) => {
-            let bound =
-                bind_written_loop_tactics(click_source, &sources, &file, std::slice::from_ref(tactic))
-                    .remove(0)
-                    .map_err(|error| ClaimLocationError {
-                        reason: format!(
-                            "{} names a loop phase, but which C loop its `loop` tactic proves could not be determined: {}",
-                            region.label,
-                            error.message()
-                        ),
-                        candidates: Vec::new(),
-                    })?;
-            let CodeRegion::Loop(loop_index) = bound.region() else {
-                return Err(ClaimLocationError::from_error(ClickError::new(
-                    "a checked `loop` tactic was bound to no loop",
-                )));
-            };
-            claim_labels::loop_phase_claim_label(&region.owner, *loop_index, phase)
-        }
-    };
+    let label = region.label.clone();
     Ok(SourceClaim {
         label,
         owner: region.owner.clone(),
@@ -4284,18 +4245,140 @@ pub fn claim_at(
     })
 }
 
+/// The claim of `rewritten` that is what `claim` is in `original`: the same
+/// owner's same clause, contract, body safety, loop phase, or termination.
+///
+/// A rewrite of a proof keeps what each claim is but may move where it is
+/// written: writing out an implicit grouped proof moves the contract claim
+/// from the declaration's closing brace to the new `by`, and lines a proof
+/// gains move every claim after it. With `project`, both sources are its
+/// entry module.
+pub fn claim_in_rewritten_source(
+    project: Option<&ClickProject>,
+    original: &str,
+    rewritten: &str,
+    inputs: &ProgramInputs<'_>,
+    claim: &str,
+) -> Result<ClaimId, ClickError> {
+    let regions = |click_source: &str| {
+        let sources = ProgramSourceContext::of(inputs)?;
+        match project {
+            Some(project) => {
+                let project = project.with_entry_source(click_source.to_string());
+                let sources = sources.with_click_project(&project);
+                let file = resolve_click_project_context(&project, &sources)?;
+                claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)
+            }
+            None => {
+                let file = parse_source_with_program_layouts_context(click_source, &sources)?;
+                claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)
+            }
+        }
+    };
+    // A clause the grouped proof covers is named by that proof, so the
+    // grouped proof's own region, listed before its clauses, is found first.
+    let before = regions(original)?;
+    let Some(region) = before.iter().find(|region| region.label == claim) else {
+        return Err(ClickError::new(format!(
+            "could not locate claim `{claim}` in the source before it was rewritten"
+        )));
+    };
+    if original == rewritten {
+        return Ok(region.label.clone());
+    }
+    regions(rewritten)?
+        .into_iter()
+        .find(|after| after.owner == region.owner && after.role == region.role)
+        .map(|after| after.label)
+        .ok_or_else(|| {
+            ClickError::new(format!(
+                "the rewritten source has no claim for `{}`",
+                region.label
+            ))
+        })
+}
+
+/// The declaration that owns each claim of `click_source` (with
+/// `project`, its entry module) that a source location selects, by the
+/// claim's identity.
+pub fn claim_owners(
+    project: Option<&ClickProject>,
+    click_source: &str,
+    inputs: &ProgramInputs<'_>,
+) -> Result<BTreeMap<String, String>, ClickError> {
+    let sources = ProgramSourceContext::of(inputs)?;
+    let regions = match project {
+        Some(project) => {
+            let sources = sources.with_click_project(project);
+            let file = resolve_click_project_context(project, &sources)?;
+            claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)?
+        }
+        None => {
+            let file = parse_source_with_program_layouts_context(click_source, &sources)?;
+            claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)?
+        }
+    };
+    Ok(claim_owners_of(regions))
+}
+
+/// Each claim of `click_source` (with `project`, its entry module) that a
+/// source location selects, by its identity, for printing it with its owner.
+pub fn claim_ids(
+    project: Option<&ClickProject>,
+    click_source: &str,
+    inputs: &ProgramInputs<'_>,
+) -> Result<BTreeMap<String, ClaimId>, ClickError> {
+    let sources = ProgramSourceContext::of(inputs)?;
+    let regions = match project {
+        Some(project) => {
+            let sources = sources.with_click_project(project);
+            let file = resolve_click_project_context(project, &sources)?;
+            claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)?
+        }
+        None => {
+            let file = parse_source_with_program_layouts_context(click_source, &sources)?;
+            claim_source_regions(click_source, &file, ClaimLocationScope::Innermost)?
+        }
+    };
+    Ok(regions
+        .into_iter()
+        .map(|region| (region.label.as_str().to_string(), region.label))
+        .collect())
+}
+
+fn claim_owners_of(regions: Vec<ClaimRegion>) -> BTreeMap<String, String> {
+    regions
+        .into_iter()
+        .map(|region| (region.label.as_str().to_string(), region.owner))
+        .collect()
+}
+
 /// One claim and the source it covers.
 struct ClaimRegion {
     span: Range<usize>,
     /// Where the claim is reported: its clause's start, or its proof's.
     anchor: usize,
-    /// The claim's label; for a written phase of a `loop` tactic, which
-    /// checked execution binds, a description of it until it is bound.
     label: ClaimId,
     owner: String,
-    /// The `loop` tactic and phase a written loop phase proof in a proof
-    /// script belongs to.
-    written_phase: Option<(WrittenLoopTactic, &'static str)>,
+    /// What the claim is within its owner, which a rewrite of the source
+    /// keeps although it may move the claim's anchor.
+    role: ClaimRole,
+}
+
+/// What a claim is within its owner, independent of where it is written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ClaimRole {
+    Termination,
+    TheoremEnsure(usize),
+    Contract,
+    BodySafety,
+    Ensure(usize),
+    ExceptionalEnsure(usize),
+    /// A phase of the owner's `tactic`th written `loop` tactic.
+    LoopPhase {
+        tactic: usize,
+        phase: &'static str,
+    },
 }
 
 /// Every claim of the source's selected theorems, functions, and tactics,
@@ -4327,7 +4410,7 @@ fn claim_source_regions(
             span,
             label: ClaimId::program_termination().clone(),
             owner: "program.termination".into(),
-            written_phase: None,
+            role: ClaimRole::Termination,
         });
     }
     for theorem in file.theorem_definitions() {
@@ -4347,7 +4430,7 @@ fn claim_source_regions(
                 span,
                 label: theorem.ensure_claim_label(index),
                 owner: theorem.name().to_string(),
-                written_phase: None,
+                role: ClaimRole::TheoremEnsure(index),
             });
         }
     }
@@ -4367,13 +4450,32 @@ fn claim_source_regions(
         } else {
             None
         };
+        let declaration_end = grouped_span
+            .as_ref()
+            .map_or(tokens[function.body_close].span.end, |span| {
+                span.end.max(tokens[function.body_close].span.end)
+            });
         if let Some(span) = grouped_span {
             regions.push(ClaimRegion {
                 anchor: span.start,
                 span,
                 label: function_block.contract_claim_label(),
                 owner: owner.clone(),
-                written_phase: None,
+                role: ClaimRole::Contract,
+            });
+        }
+        // A contract that states no claim owes body safety, named at the
+        // function's name and covering the whole declaration.
+        if has_body_safety_proof(function_block)
+            && let Some(name) = function_block.parsed_body().name.as_ref()
+            && let Ok(start) = offset_at_position(click_source, name.line, name.column)
+        {
+            regions.push(ClaimRegion {
+                anchor: start,
+                span: start..declaration_end.max(start),
+                label: function_block.body_safety_claim_label(),
+                owner: owner.clone(),
+                role: ClaimRole::BodySafety,
             });
         }
         // A claim the grouped proof covers is proved there, so its clause
@@ -4401,7 +4503,7 @@ fn claim_source_regions(
                 span,
                 label: label(ContractProofClaim::Ensure(index)),
                 owner: owner.clone(),
-                written_phase: None,
+                role: ClaimRole::Ensure(index),
             });
         }
         for index in 0..function_block.exceptional_ensures().len() {
@@ -4414,30 +4516,51 @@ fn claim_source_regions(
                 span,
                 label: label(ContractProofClaim::ExceptionalEnsure(index)),
                 owner: owner.clone(),
-                written_phase: None,
+                role: ClaimRole::ExceptionalEnsure(index),
+            });
+        }
+        // An implicit contract proves its clauses together, named at the
+        // declaration's closing brace; that brace selects it too, so the
+        // position its name prints selects it.
+        let contract = function_block.contract_claim_label();
+        if regions
+            .iter()
+            .any(|region| region.label == contract && region.role != ClaimRole::Contract)
+            && !regions
+                .iter()
+                .any(|region| region.role == ClaimRole::Contract && region.owner == owner)
+        {
+            let span = tokens[function.body_close].span.clone();
+            regions.push(ClaimRegion {
+                anchor: span.start,
+                span,
+                label: contract,
+                owner: owner.clone(),
+                role: ClaimRole::Contract,
             });
         }
     }
     if scope == ClaimLocationScope::Innermost {
+        let mut ordinals = std::collections::HashMap::<String, usize>::new();
         for tactic in written_loop_tactics(click_source, &tokens, file)? {
-            for phase in ["initialize", "maintain", "otherwise"] {
-                let (Some(keyword), edit) = written_loop_phase(&tokens, &tactic, phase)? else {
-                    continue;
-                };
+            let ordinal = ordinals.entry(tactic.function_name.clone()).or_default();
+            let tactic_ordinal = *ordinal;
+            *ordinal += 1;
+            let Some(function_block) = proof_function_blocks(file)
+                .find(|block| block.signature().name() == tactic.function_name)
+            else {
+                continue;
+            };
+            for (phase, anchor, end) in loop_phase_anchors(&tokens, &tactic)? {
                 regions.push(ClaimRegion {
-                    anchor: keyword,
-                    span: keyword..edit.span().end,
-                    // Which C loop the tactic proves is bound later; until
-                    // then the phase is described by where it is written.
-                    label: ClaimId::new(
-                        &tactic.function_name,
-                        format!(
-                            "the `{phase}` proof of the `loop` tactic in `{}`",
-                            tactic.claim_label
-                        ),
-                    ),
+                    anchor,
+                    span: anchor..end,
+                    label: loop_phase_claim(click_source, function_block, anchor),
                     owner: tactic.function_name.clone(),
-                    written_phase: Some((tactic.clone(), phase)),
+                    role: ClaimRole::LoopPhase {
+                        tactic: tactic_ordinal,
+                        phase,
+                    },
                 });
             }
         }
@@ -4840,7 +4963,7 @@ fn proof_tactic_entries(
     let whole_proof = |span: Range<usize>, anchor: usize, name: &str| SourceTacticEntry {
         span,
         anchor,
-        claim_label: claim_label.to_string(),
+        claim_label: claim_label.as_str().to_string(),
         tactic_name: name.to_string(),
         smart: true,
         has_implicit_obligations: false,
@@ -4900,7 +5023,7 @@ fn proof_tactic_entries(
                 let entry = SourceTacticEntry {
                     span: item.span.clone(),
                     anchor: item.span.start,
-                    claim_label: claim_label.to_string(),
+                    claim_label: claim_label.as_str().to_string(),
                     tactic_name,
                     smart,
                     has_implicit_obligations: matches!(
@@ -4938,7 +5061,7 @@ fn proof_tactic_entries(
                         item.tokens.clone(),
                         have,
                         site,
-                        claim_label,
+                        claim_label.as_str(),
                         source_index,
                         &[],
                         entries,
@@ -4971,7 +5094,7 @@ fn proof_tactic_entries(
                                 prefix: &[arm],
                             },
                             site,
-                            claim_label,
+                            claim_label.as_str(),
                             source_index,
                             entries,
                         )?;
@@ -4983,7 +5106,7 @@ fn proof_tactic_entries(
                 entries.push(SourceTacticEntry {
                     span: close..source_proof_span.end,
                     anchor: close,
-                    claim_label: claim_label.to_string(),
+                    claim_label: claim_label.as_str().to_string(),
                     tactic_name: "implicit tail".to_string(),
                     smart: true,
                     has_implicit_obligations: false,
@@ -5469,36 +5592,6 @@ fn positions_at_offsets(
     positions
 }
 
-/// A Rust function or C++ declaration is named by its path,
-/// `quad::walk.contract`, `Square::area.contract` or `fee<true>.contract`,
-/// or by the name the importer gives it; this is the label under the
-/// importer's name.
-fn resolve_source_claim_label<'a>(
-    file: &ClickFile,
-    claim_label: &'a str,
-) -> std::borrow::Cow<'a, str> {
-    if let Some((first, rest)) = claim_label.split_once('.')
-        && (rest.starts_with("statement(")
-            || !first
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_'))
-        && let Some((name, suffix)) = file
-            .function_blocks()
-            .iter()
-            .filter_map(|block| {
-                let name = block.signature().name();
-                let written = crate::languages::source_display_name(name)?;
-                let suffix = claim_label.strip_prefix(&written)?.strip_prefix('.')?;
-                Some((name, suffix))
-            })
-            // An enclosing function's spelling can prefix its lambda path.
-            .min_by_key(|(_, suffix)| suffix.len())
-    {
-        return format!("{name}.{suffix}").into();
-    }
-    claim_label.into()
-}
-
 fn tactic_source_positions_file(
     file: &ClickFile,
     click_source: &str,
@@ -5522,7 +5615,6 @@ fn tactic_source_offsets(
     claim_label: &str,
     tokens: &ProofTokens<'_>,
 ) -> Result<Vec<usize>, ClickError> {
-    let claim_label = &*resolve_source_claim_label(file, claim_label);
     let declarations = DeclarationSources::new(tokens);
     if claim_label == "program.termination" {
         let (start, end) = file
@@ -5550,11 +5642,7 @@ fn tactic_source_offsets(
             continue;
         }
         for (ensure_index, ensure) in theorem.ensures().iter().enumerate() {
-            let execution_claim = theorem.executes.is_some()
-                && ensure_index == 0
-                && claim_label == claim_labels::contract_claim_label(theorem.name()).as_str();
-            if theorem.ensure_claim_label(ensure_index).as_str() != claim_label && !execution_claim
-            {
+            if theorem.ensure_claim_label(ensure_index).as_str() != claim_label {
                 continue;
             }
             let source = declarations.theorem(theorem)?;
@@ -6068,4 +6156,48 @@ fn capture_termination_certificate<T>(
     let certificate =
         TERMINATION_CERTIFICATE.with(|slot| slot.borrow_mut().as_mut().and_then(Option::take));
     (result, certificate)
+}
+
+/// The claim `text` points at in `source` (or in `project`'s entry
+/// module), selected as `click expand --claim FILE:LINE:COLUMN` selects it:
+/// the innermost claim whose clause or proof covers the first character of
+/// `text`, or the character after a `‸` in `text` when the unique text
+/// must start before the claim. `text` without the `‸` must occur exactly
+/// once.
+#[cfg(test)]
+#[track_caller]
+pub(crate) fn claim_by_text(
+    project: Option<&ClickProject>,
+    source: &str,
+    inputs: &ProgramInputs<'_>,
+    text: &str,
+) -> String {
+    let click_source = match project {
+        Some(project) => project.entry_source().expect("the project's entry module"),
+        None => source,
+    };
+    let (needle, point) = match text.split_once('‸') {
+        Some((before, after)) => (format!("{before}{after}"), before.len()),
+        None => (text.to_string(), 0),
+    };
+    let mut found = click_source.match_indices(&needle);
+    let (offset, _) = found
+        .next()
+        .unwrap_or_else(|| panic!("`{needle}` does not occur in the Click source"));
+    assert!(
+        found.next().is_none(),
+        "`{needle}` occurs more than once in the Click source; point at unique text"
+    );
+    let position = position_at_offset(click_source, offset + point);
+    let claim = claim_at(
+        project,
+        click_source,
+        inputs,
+        position.line,
+        Some(position.column),
+        ClaimLocationScope::Innermost,
+    )
+    .unwrap_or_else(|error| panic!("`{text}`: {}", error.reason))
+    .label;
+    claim.as_str().to_string()
 }

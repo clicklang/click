@@ -5,6 +5,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[path = "support/claims.rs"]
+mod claims;
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.6s in the parallel gate"]
@@ -212,6 +215,13 @@ impl Project {
             .join(format!("{source}.ullbc"))
     }
     #[cfg(not(feature = "fast-gate"))]
+    /// The `--claim` location of the claim `text` points at in the sidecar
+    /// as it is now ([`claims::position`]).
+    #[track_caller]
+    fn claim(&self, text: &str) -> String {
+        claims::location(&self.root.join("borrow.click"), text)
+    }
+    #[cfg(not(feature = "fast-gate"))]
     fn cli(&self, args: &[&str]) -> std::process::Output {
         // `click audit` re-expands and re-verifies every site of a claim,
         // tens of seconds on these examples against under a second for
@@ -313,12 +323,12 @@ fn charon_owned_array_fields_cli_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "moved.ensures_0",
-        "reassigned.ensures_0",
-        "copied_value.ensures_0",
-        "empty_move.ensures_0",
+        "fn moved(value: u32, index: usize) -> u32 {\n    requires index < 4u64;\n    ‸ensures result == value;",
+        "ensures result == replacement;",
+        "fn copied_value(value: u32) -> u32 {\n    ‸ensures result == value;",
+        "ensures result == 31u8;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -395,12 +405,12 @@ fn charon_array_states_cli_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "computed_move.ensures_0",
-        "source_write.ensures_0",
-        "target_write.ensures_0",
-        "sparse.ensures_0",
+        "ensures result == b ^ 1u32;",
+        "ensures result == a;",
+        "fn target_write(a: u32, b: u32) -> u32 {\n    ‸ensures result == b;",
+        "fn sparse(a: u32, b: u32) -> u32 {\n    ‸ensures result == b;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -425,7 +435,15 @@ fn charon_operator_project() -> Project {
 #[cfg(not(feature = "fast-gate"))]
 fn charon_local_record_receiver_requirements_replay() {
     let p = charon_operator_project();
-    assert_cli(&p, &["expand", "--claim", "local.ensures_0", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == ((a * 2u32 % 7u32) ^ (b * 2u32 % 7u32)); }"),
+            "--in-place",
+        ],
+    );
 }
 
 #[test]
@@ -535,7 +553,12 @@ fn charon_symbolic_multiply_tools_recheck_the_unreachable_path_certificate() {
     }
     assert_cli(
         &p,
-        &["expand", "--claim", "multiply.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == x * rhs;\n} ‸by {"),
+            "--in-place",
+        ],
     );
     assert_cli(&p, &["verify"]);
 }
@@ -550,12 +573,12 @@ fn charon_assignment_operators_cli_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "U32X4_mul_assign_u32.contract",
-        "U32X4_add_assign_ref_U32X4.contract",
-        "reduced.contract",
-        "local.ensures_0",
+        "ensures self.0[3] == old(self.0[3]) * rhs;\n    } ‸by {",
+        "ensures other.0[3] == old(other.0[3]);\n    } ‸by {",
+        "ensures words.0[0] == old(words.0[0]) % divisor;",
+        "ensures result == ((a * 2u32 % 7u32) ^ (b * 2u32 % 7u32)); }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -779,13 +802,13 @@ fn charon_shared_iteration_cli_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "borrowed.contract",
-        "moved.ensures_0",
-        "ordered.ensures_0",
-        "signed.contract",
-        "empty.ensures_0",
+        "fn borrowed(words: &[u32; 4]) -> u32 {\n    views words[0..4];\n    ‸ensures result == 4u32;",
+        "ensures result == (a ^ b);",
+        "ensures result == ((a << 1u32) ^ b);",
+        "ensures result == old(words[0]);",
+        "ensures result == 0u32;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -902,12 +925,12 @@ fn charon_array_fields_cli_tools_recheck_borrowed_field_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "read.ensures_0",
-        "write.contract",
-        "borrowed_first.ensures_0",
-        "borrowed_byte.ensures_0",
+        "ensures result == old(state.values[index]);",
+        "ensures state.marker == old(state.marker);\n} ‸by {",
+        "ensures result == old(state.values[0]);",
+        "ensures result == old(state.bytes[0]);",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -1109,13 +1132,13 @@ fn charon_nested_cli_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "nested.contract",
-        "array_len.ensures_0",
-        "array_mut.ensures_0",
-        "array_read.ensures_0",
-        "large_array_len.ensures_0",
+        "ensures forall (k: int32) { 0 <= k and k < 8 implies bytes[k] == old(bytes[k]) };\n} ‸by {",
+        "ensures result == 8u64; }",
+        "ensures result == 9; }",
+        "ensures result == 7;",
+        "ensures result == 1000000u64; }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -1331,7 +1354,7 @@ fn charon_chunks_check_boundaries_authority_and_false_claims() {
 #[ignore = "nightly: expand and replay a chunk iterator proof"]
 fn charon_chunk_iterator_fields_expand_and_replay() {
     let prepared = charon_chunk_project().prepared().unwrap();
-    let claim = "walk.contract";
+    let claim = "};\n} ‸by {";
     let sidecar = CHARON_CHUNK_SIDECAR.replacen(
         "    step_until(loop(0).entry);\n    loop {",
         "    step_until(loop(0).entry);\n    have bytes.len() % 4u64 <= bytes.len();\n    have loop(0).iter.rem.len() == bytes.len() % 4u64;\n    have loop(0).iter.rem.as_ptr() == bytes.as_ptr() + (bytes.len() - bytes.len() % 4u64);\n    loop {",
@@ -1364,12 +1387,12 @@ fn charon_chunk_cli_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "tail.contract",
-        "walk.contract",
-        "next_len.contract",
-        "tail_byte.contract",
+        "ensures result == bytes.len() % size;\n} ‸by {",
+        "};\n} ‸by {",
+        "ensures result == 4u64;\n} ‸by {",
+        "ensures result == old(bytes[4]);\n} ‸by {",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -1611,11 +1634,11 @@ fn charon_slice_cli_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "length.ensures_0",
-        "write_read.contract",
-        "guarded_read.contract",
+        "ensures result == bytes.len();",
+        "ensures bytes[index] == value;\n} ‸by {",
+        "ensures value[0] == old(value[0]);\n} ‸by {",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -1723,11 +1746,11 @@ fn charon_array_cli_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "guarded_array.contract",
-        "large_array.ensures_0",
-        "empty_array.contract",
+        "ensures value[0] == old(value[0]);\n} ‸by {",
+        "fn large_array() -> u8 {\n    ‸ensures result == 7;",
+        "fn empty_array(value: &mut i32) {\n    requires value[0] < 2147483647;\n    owns value[0..1];\n    ‸ensures value[0] == old(value[0]) + 1;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -1800,7 +1823,12 @@ fn charon_plain_record_loop_tools_recheck_expanded_certificate() {
     let p = plain_record_loop_project();
     for args in [
         vec!["verify"],
-        vec!["expand", "--claim", "packet_walk.contract", "--in-place"],
+        vec![
+            "expand",
+            "--claim",
+            &p.claim("ensures result == n;\n} ‸by {"),
+            "--in-place",
+        ],
         vec!["verify"],
         vec!["profile"],
     ] {
@@ -1914,7 +1942,7 @@ fn charon_slice_iterator_fields_expand_and_replay() {
     let p = Project::from_fixture("design/charon-trial/slice-iter");
     fs::write(p.root.join("borrow.click"), SLICE_ITER_PROOF).unwrap();
     let prepared = p.prepared().unwrap();
-    let claim = "sum.contract";
+    let claim = "ensures to_integer(result) == old(prefix(bytes, bytes.len()));\n} ‸by {";
     let expanded = click::surface::expand_program_prepared_claim_source_by_label(
         SLICE_ITER_PROOF,
         &prepared,
@@ -1940,7 +1968,12 @@ fn charon_slice_iter_tools_recheck_expanded_certificate() {
     fs::write(p.root.join("borrow.click"), SLICE_ITER_PROOF).unwrap();
     for args in [
         vec!["verify"],
-        vec!["expand", "--claim", "sum.contract", "--in-place"],
+        vec![
+            "expand",
+            "--claim",
+            &p.claim("ensures to_integer(result) == old(prefix(bytes, bytes.len()));\n} ‸by {"),
+            "--in-place",
+        ],
         vec!["verify"],
         vec!["profile"],
         vec!["audit"],
@@ -1961,7 +1994,12 @@ fn charon_chunk_view_loop_tools_recheck_expanded_certificate() {
     let p = chunk_view_loop_project();
     for args in [
         vec!["verify"],
-        vec!["expand", "--claim", "walk.contract", "--in-place"],
+        vec![
+            "expand",
+            "--claim",
+            &p.claim("ensures result == 0u32;\n} ‸by {"),
+            "--in-place",
+        ],
         vec!["verify"],
         vec!["profile"],
     ] {
@@ -2037,7 +2075,12 @@ fn charon_chunk_lane_results_tools_recheck_expanded_certificate() {
     let p = chunk_lane_project();
     for args in [
         vec!["verify"],
-        vec!["expand", "--claim", "quad::walk.contract", "--in-place"],
+        vec![
+            "expand",
+            "--claim",
+            &p.claim("ensures result == 0u32;\n} ‸by {"),
+            "--in-place",
+        ],
         vec!["verify"],
         vec!["profile"],
     ] {
@@ -2110,7 +2153,7 @@ fn charon_loop_array_copy_results_tools_recheck_expanded_certificate() {
         vec![
             "expand",
             "--claim",
-            "__rust_q_I4_quad_I4_walk.contract",
+            &p.claim("ensures result == 0u32;\n} ‸by {"),
             "--in-place",
         ],
         vec!["verify"],
@@ -2168,7 +2211,12 @@ fn charon_borrowed_loop_cli_expands_checked_loop_certificate() {
     }
     assert_cli(
         &p,
-        &["expand", "--claim", "guarded_walk.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures value[0] == old(value[0]);\n} ‸by {"),
+            "--in-place",
+        ],
     );
     assert_cli(&p, &["verify"]);
     fs::write(
@@ -2179,7 +2227,12 @@ fn charon_borrowed_loop_cli_expands_checked_loop_certificate() {
     assert_cli(&p, &["verify"]);
     assert_cli(
         &p,
-        &["expand", "--claim", "guarded_walk.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures value[0] == old(value[0]);\n} ‸by {"),
+            "--in-place",
+        ],
     );
     assert_cli(&p, &["verify"]);
 }
@@ -2258,7 +2311,7 @@ fn charon_trial_cli_tools_and_expanded_certificate_agree() {
         &[
             "expand",
             "--claim",
-            "guarded_increment.contract",
+            &p.claim("ensures value[0] == old(value[0]);\n} ‸by {"),
             "--in-place",
         ],
     );
@@ -2483,6 +2536,22 @@ fn with_rust_fixture_contract(source: &str, function: &str, contract: &str) -> S
     )
 }
 
+// The declaration head, after `fn `, of the line-starting `fn` declaration
+// that encloses the unique text `text`.
+fn enclosing_fn(source: &str, text: &str) -> String {
+    let (line, _) = claims::position(source, text);
+    let declaration = source
+        .lines()
+        .take(line)
+        .filter_map(|line| line.trim_start().strip_prefix("fn "))
+        .last()
+        .unwrap_or_else(|| panic!("`{text}` is in no `fn` declaration"));
+    let end = declaration
+        .find(|c: char| c == '(' || c == '<')
+        .unwrap_or(declaration.len());
+    declaration[..end].to_string()
+}
+
 // Check the complete function proof, including every postcondition and path,
 // without rechecking unrelated bodies already covered by the original module.
 fn verify_rust_function(
@@ -2575,7 +2644,15 @@ fn rust_slice_value_proofs_expand_to_verified_proofs() {
 fn rust_cli_expansion_reverifies_through_ordinary_entry() {
     let p = Project::new(SOURCE);
     p.refresh().unwrap();
-    assert_cli(&p, &["expand", "--claim", "update.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures parent.left == 8;"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -2795,8 +2872,24 @@ fn rust_move_borrow_conflicts_and_partial_moves_fail_closed() {
 fn rust_move_drop_cli_proofs_expand_and_reverify() {
     let (p, _) = moves_project(MOVE_SOURCE);
     p.refresh().unwrap();
-    assert_cli(&p, &["audit", "expansion", "--claim", "restore.contract"]);
-    assert_cli(&p, &["expand", "--claim", "restore.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "audit",
+            "expansion",
+            "--claim",
+            &p.claim("ensures *value == old(*value);\n} ‸by {"),
+        ],
+    );
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures *value == old(*value);\n} ‸by {"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -2863,7 +2956,15 @@ fn rust_owned_field_borrow_cli_expands_and_reverifies() {
     p.refresh().unwrap();
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
-    assert_cli(&p, &["expand", "--claim", "cleanup.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures *value == 42;"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -2999,10 +3100,31 @@ fn rust_exclusive_reborrow_updates_value_before_parent_reuse_without_child_drop(
     }
     assert_cli(
         &p,
-        &["expand", "--claim", "set_seven.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("fn set_seven(value: &mut i32) { owns *value; ‸ensures *value == 8; }"),
+            "--in-place",
+        ],
     );
-    assert_cli(&p, &["expand", "--claim", "update.contract", "--in-place"]);
-    assert_cli(&p, &["expand", "--claim", "nested.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("fn update(value: &mut i32) { owns *value; ‸ensures *value == 8; }"),
+            "--in-place",
+        ],
+    );
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures *value == 8; ensures *neighbor == 9; }"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
     assert_eq!(
         fs::read_to_string(p.root.join("borrow.rs")).unwrap(),
@@ -3264,13 +3386,11 @@ fn rust_enum_signed_match_expansion_checks_without_search() {
     let p = signed_match_project();
     let prepared = p.prepared().unwrap();
     let source = signed_match_explicit_proof();
-    let expanded = click::surface::expand_program_prepared_claim_source_by_label(
-        &source,
-        &prepared,
-        "value.contract",
-    )
-    .unwrap_or_else(|error| panic!("{error}"));
-    click::surface::without_implicit_solve_for_claim("value.contract", || {
+    let claim = claims::claim_prepared(&source, &prepared, "} ‸by { match amount {");
+    let expanded =
+        click::surface::expand_program_prepared_claim_source_by_label(&source, &prepared, &claim)
+            .unwrap_or_else(|error| panic!("{error}"));
+    click::surface::without_implicit_solve_for_claim(&claim, || {
         ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
             .map(|_| ())
             .map_err(|error| error.to_string())
@@ -3285,8 +3405,12 @@ fn rust_enum_signed_match_expansion_checks_without_search() {
 #[ignore = "nightly: checked proof expansion"]
 fn rust_enum_match_expansions_verify() {
     let p = rust_enums_project();
-    for claim in ["grow.ensures_0", "is_empty.ensures_0", "classify.contract"] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    for claim in [
+        "ensures result == grown_shape(s) by {",
+        "ensures result == (s == Shape::Empty);",
+        "ensures x == 0u32 implies result == 10u32;",
+    ] {
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     assert!(
@@ -3329,11 +3453,11 @@ fn rust_unsigned_arithmetic_and_expansion_verify() {
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
     for claim in [
-        "add_byte.ensures_0",
-        "shifted_byte.ensures_0",
-        "low_byte.ensures_0",
+        "ensures result == sum + byte as u32;",
+        "ensures (result as u32) == ((value as u32 << count) & 255u32);",
+        "ensures (result as u32) == (value & 255u32);",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
         assert_cli(&p, &["verify"]);
     }
 }
@@ -3393,39 +3517,39 @@ fn charon_boxes_allocate_read_write_and_free_their_struct() {
             "boxed::boxed",
             "    ensures result == x + 1;",
             "    ensures result == x;",
-            "boxed::boxed.ensures_0",
+            "fn boxed::boxed(x: u32) -> u32 {\n    requires x < 100;\n    ‸ensures result == x;",
         ),
         (
             "boxed::boxed",
             "    requires x < 100;\n",
             "",
-            "Rust add panic check",
+            "message: Rust add panic check",
         ),
         // `read` frees the box it is passed, so it cannot hand it back.
         (
             "boxed::read",
             "    consumes allocation(b, sizeof(boxed::Cell));\n    consumes *b;",
             "    owns allocation(b, sizeof(boxed::Cell));\n    owns *b;",
-            "boxed::read.owns_0",
+            "owns allocation(b, sizeof(boxed::Cell));",
         ),
         // `make` returns the allocation it made.
         (
             "boxed::make",
             "    produces allocation(result, sizeof(boxed::Cell));\n",
             "",
-            "live allocation obligation was neither returned nor freed",
+            "message: live allocation obligation was neither returned nor freed",
         ),
         (
             "boxed::value_or",
             "    consumes cell: cell_box(o);",
             "    owns cell: cell_box(o);",
-            "boxed::value_or.owns_0",
+            "owns cell: cell_box(o);",
         ),
         (
             "boxed::maybe_through",
             "    ensures make == false implies result == 0;",
             "    ensures make == false implies result == x;",
-            "boxed::maybe_through.ensures_1",
+            "ensures make == false implies result == x;",
         ),
     ] {
         assert!(BOX_SIDECAR.contains(before), "{before}");
@@ -3437,7 +3561,11 @@ fn charon_boxes_allocate_read_write_and_free_their_struct() {
         assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = match expected.strip_prefix("message: ") {
+            Some(text) => text.to_string(),
+            None => claims::named_in_failure(&invalid, &prepared, expected),
+        };
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -3502,21 +3630,21 @@ fn boxed::read(b: Box<boxed::Cell>) -> u32 {
             "boxed::read",
             "    ensures result == old(b.value);\n} by",
             "    ensures result == old(b.value) + 1u32;\n} by",
-            "boxed::read.ensures_0",
+            "ensures result == old(b.value) + 1u32;",
         ),
         // Without the resource, `read` cannot free the box.
         (
             "boxed::read",
             "    consumes c: owned_box<boxed::Cell>(b);\n",
             "    views b.value;\n",
-            "allocation",
+            "message: allocation",
         ),
         // `sizeof(T)` is no fixed number: `boxed::Cell`'s is 4.
         (
             "boxed::make",
             "    fact p != 0;\n}",
             "    fact p != 0;\n    fact sizeof(T) == 8u64;\n}",
-            "boxed::make",
+            "message: boxed::make",
         ),
     ] {
         assert!(sidecar.contains(before), "{before}");
@@ -3529,7 +3657,11 @@ fn boxed::read(b: Box<boxed::Cell>) -> u32 {
             .expect_err("a claim the box program does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = match expected.strip_prefix("message: ") {
+            Some(text) => text.to_string(),
+            None => claims::named_in_failure(&invalid, &prepared, expected),
+        };
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -3597,12 +3729,12 @@ fn charon_option_boxes_match_and_drop_their_box() {
         (
             "    ensures make implies result == x;",
             "    ensures make implies result == x + 1;",
-            "option_boxes::maybe.ensures_0",
+            "ensures make implies result == x + 1;",
         ),
         (
             "    ensures make == false implies result == 0;",
             "    ensures make == false implies result == x;",
-            "option_boxes::maybe.ensures_1",
+            "ensures make == false implies result == x;",
         ),
         (
             "// The call's result is tested and moved out whole: no local holds it.\n\
@@ -3611,12 +3743,12 @@ fn charon_option_boxes_match_and_drop_their_box() {
             "// The call's result is tested and moved out whole: no local holds it.\n\
              fn option_boxes::read_made(x: u32, make: bool) -> u32 {\n    \
              ensures make implies result == x + 1;",
-            "option_boxes::read_made.ensures_0",
+            "ensures make implies result == x + 1;",
         ),
         (
             "    ensures make == false implies result == Option<u32>::None;",
             "    ensures make == false implies result == Option<u32>::Some(x);",
-            "option_boxes::tried.ensures_1",
+            "ensures make == false implies result == Option<u32>::Some(x);",
         ),
     ] {
         assert!(OPTION_BOX_SIDECAR.contains(before), "{before}");
@@ -3626,7 +3758,8 @@ fn charon_option_boxes_match_and_drop_their_box() {
             .expect("a claim the option program does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = claims::named_in_failure(&invalid, &prepared, expected);
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -3653,92 +3786,101 @@ fn charon_option_values_read_as_click_options() {
         (
             "    ensures make implies result == Option<u32>::Some(x);",
             "    ensures make implies result == Option<u32>::None;",
-            "option_values::some_if.ensures_0",
+            "ensures make implies result == Option<u32>::None;",
         ),
         (
             "Option::None => 0u32 }",
             "Option::None => 1u32 }",
-            "option_values::or_zero.ensures_0",
+            "ensures result == (match o { Option::Some(v) => v, Option::None => 1u32 });",
         ),
         (
             "    ensures result == x;\n}\n\nfn option_values::flag",
             "    ensures result == 0u32;\n}\n\nfn option_values::flag",
-            "option_values::round.ensures_0",
+            "ensures result == 0u32;",
         ),
         (
             "Option::Some(b) => b, Option::None => false",
             "Option::Some(b) => true, Option::None => false",
-            "option_values::flag.ensures_0",
+            "ensures result == (match o { Option::Some(b) => true, Option::None => false });",
         ),
         (
             "fn option_values::flagged(x: bool) -> bool {\n    ensures result == x;",
             "fn option_values::flagged(x: bool) -> bool {\n    ensures result == false;",
-            "option_values::flagged.ensures_0",
+            "ensures result == false;",
         ),
         (
             "ensures result == Option<T>::Some(value);",
             "ensures result == Option<T>::None;",
-            "option_values::wrap.ensures_0",
+            "ensures result == Option<T>::None;",
         ),
         (
             "Option::Some(v) => v, Option::None => default",
             "Option::Some(v) => default, Option::None => default",
-            "option_values::unwrap_or.ensures_0",
+            "ensures result == (match o { Option::Some(v) => default, Option::None => default });",
         ),
         (
             "fn option_values::defaulted(x: i32) -> i32 {\n    ensures result == x;",
             "fn option_values::defaulted(x: i32) -> i32 {\n    ensures result == 0i32;",
-            "option_values::defaulted.ensures_0",
+            "ensures result == 0i32;",
         ),
         (
             "implies result == Option<u32>::Some(v + 1u32)",
             "implies result == Option<u32>::Some(v + 2u32)",
-            "option_values::plus_one.ensures_0",
+            "ensures forall (v: u32) { o == Option<u32>::Some(v) implies result == Option<u32>::Some(v + 2u32) };",
         ),
         (
             "o == Option<u32>::None implies result == Option<u32>::None",
             "o == Option<u32>::None implies result == Option<u32>::Some(0u32)",
-            "option_values::plus_one.ensures_1",
+            "ensures o == Option<u32>::None implies result == Option<u32>::Some(0u32);",
         ),
         // Without the requirement the `+ 1` can overflow and panic.
         (
             "    requires match o { Option::Some(v) => v, Option::None => 0u32 } < 4294967295u32;\n",
             "",
-            "option_values::plus_one",
+            "message: option_values::plus_one",
         ),
         // A second `?` that returned the first payload where `b` is `None`.
         (
             "b == Option<u32>::None implies result == Option<u32>::None",
             "b == Option<u32>::None implies result == Option<u32>::Some(x)",
-            "option_values::sum.ensures_2",
+            "ensures forall (x: u32) {",
         ),
         (
             "fn option_values::same<T: Copy>(o: Option<T>) -> Option<T> {\n    ensures result == o;",
             "fn option_values::same<T: Copy>(o: Option<T>) -> Option<T> {\n    ensures result == Option<T>::None;",
-            "option_values::same.ensures_0",
+            "ensures result == Option<T>::None;",
         ),
         (
             "ensures result == Option<u32>::Some(x);",
             "ensures result == Option<u32>::None;",
-            "option_values::kept.ensures_0",
+            "ensures result == Option<u32>::None;",
         ),
         (
             "fn option_values::read_passed(o: Option<u32>) -> u32 {\n    ensures result == (match o { Option::Some(v) => v, Option::None => 0u32 });",
             "fn option_values::read_passed(o: Option<u32>) -> u32 {\n    ensures result == (match o { Option::Some(v) => v, Option::None => 1u32 });",
-            "option_values::read_passed.ensures_0",
+            "ensures result == (match o { Option::Some(v) => v, Option::None => 1u32 });",
         ),
     ] {
         assert!(OPTION_VALUE_SIDECAR.contains(before), "{before}");
         let invalid = OPTION_VALUE_SIDECAR.replacen(before, after, 1);
         // Recheck the mutated function and its dependencies, without proving
         // the fixture's unrelated functions again for every negative case.
-        let function = expected.split('.').next().unwrap();
+        // `expected` is the text of the claim that fails, or, after `message: `,
+        // the function the failure names.
+        let function = match expected.strip_prefix("message: ") {
+            Some(function) => function.to_string(),
+            None => enclosing_fn(&invalid, expected),
+        };
         let error = verify_rust_proof_after(&invalid, &prepared, &format!("fn {function}"))
             .expect_err("a claim the option program does not meet must fail");
         assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = match expected.strip_prefix("message: ") {
+            Some(text) => text.to_string(),
+            None => claims::named_in_failure(&invalid, &prepared, expected),
+        };
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -3835,54 +3977,63 @@ fn charon_result_values_read_as_click_results() {
         (
             "ensures good == false implies result == Result<u32, u8>::Err(7u8);",
             "ensures good == false implies result == Result<u32, u8>::Err(8u8);",
-            "result_values::ok_if.ensures_1",
+            "ensures good == false implies result == Result<u32, u8>::Err(8u8);",
         ),
         // `?` returns the `Err` it met, not another.
         (
             "implies result == Result<u32, u8>::Err(e)",
             "implies result == Result<u32, u8>::Err(0u8)",
-            "result_values::plus_one.ensures_1",
+            "ensures forall (e: u8) { r == Result<u32, u8>::Err(e) implies result == Result<u32, u8>::Err(0u8) };",
         ),
         (
             "ensures result == Result<u32, u8>::Ok((x / 2u32) / 2u32);",
             "ensures result == Result<u32, u8>::Ok(x / 2u32);",
-            "result_values::quarter.ensures_0",
+            "ensures result == Result<u32, u8>::Ok(x / 2u32);",
         ),
         (
             "fn result_values::same<T: Copy, E: Copy>(r: Result<T, E>) -> Result<T, E> {\n    ensures result == r;",
             "fn result_values::same<T: Copy, E: Copy>(r: Result<T, E>) -> Result<T, E> {\n    ensures result != r;",
-            "result_values::same.ensures_0",
+            "ensures result != r;",
         ),
         // `unwrap` panics on `Err`: without the requirement the call's own
         // requirement fails.
         (
             "fn result_values::must(r: Result<u32, u8>) -> u32 {\n    requires exists (v: u32) { r == Result<u32, u8>::Ok(v) };\n",
             "fn result_values::must(r: Result<u32, u8>) -> u32 {\n",
-            "result_values::must",
+            "message: result_values::must",
         ),
         // The payload is the witness only when the value is that variant.
         (
             "requires r == Result<u32, u8>::Ok(5u32);",
             "requires r == Result<u32, u8>::Err(5u8);",
-            "result_values::must_say",
+            "message: result_values::must_say",
         ),
         (
             "ensures result == unwrap_or(r, d);",
             "ensures result == d;",
-            "result_values::or_default.ensures_0",
+            "ensures result == d;",
         ),
     ] {
         assert!(RESULT_VALUE_SIDECAR.contains(before), "{before}");
         let invalid = RESULT_VALUE_SIDECAR.replacen(before, after, 1);
         // Recheck the mutated function and its dependencies, without proving
         // the fixture's unrelated functions again for every negative case.
-        let function = expected.split('.').next().unwrap();
+        // `expected` is the text of the claim that fails, or, after `message: `,
+        // the function the failure names.
+        let function = match expected.strip_prefix("message: ") {
+            Some(function) => function.to_string(),
+            None => enclosing_fn(&invalid, expected),
+        };
         let error = verify_rust_proof_after(&invalid, &prepared, &format!("fn {function}"))
             .expect_err("a claim the result program does not meet must fail");
         assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = match expected.strip_prefix("message: ") {
+            Some(text) => text.to_string(),
+            None => claims::named_in_failure(&invalid, &prepared, expected),
+        };
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -3904,15 +4055,17 @@ fn charon_result_errors_carry_a_crate_enum() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(RESULT_ERROR_SIDECAR, &prepared)
         .unwrap_or_else(|error| panic!("{error:?}"));
-    let claim = "describe.contract";
+    let describe = "ensures x == 0u32 implies result == 0u32;";
+    let claim = claims::claim_prepared(RESULT_ERROR_SIDECAR, &prepared, describe);
     let expanded = click::surface::expand_program_prepared_claim_source_by_label(
         RESULT_ERROR_SIDECAR,
         &prepared,
-        claim,
+        &claim,
     )
     .unwrap_or_else(|error| panic!("{}", error.report()));
     assert!(!expanded.contains("__rust_checked_"), "{expanded}");
-    click::surface::without_implicit_solve_for_claim(claim, || {
+    let claim = claims::claim_prepared(&expanded, &prepared, describe);
+    click::surface::without_implicit_solve_for_claim(&claim, || {
         ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
             .map(|_| ())
             .map_err(|error| error.report())
@@ -3922,12 +4075,12 @@ fn charon_result_errors_carry_a_crate_enum() {
         (
             "    ensures x == 0u32 implies result == Result<u32, ParseError>::Err(ParseError::Empty);\n    ensures x > 100u32 implies result == Result<u32, ParseError>::Err(ParseError::TooBig(x));\n    ensures x != 0u32 implies x <= 100u32 implies result == Result<u32, ParseError>::Ok(x);\n}\n\n// `?`",
             "    ensures x == 0u32 implies result == Result<u32, ParseError>::Err(ParseError::TooBig(x));\n    ensures x > 100u32 implies result == Result<u32, ParseError>::Err(ParseError::TooBig(x));\n    ensures x != 0u32 implies x <= 100u32 implies result == Result<u32, ParseError>::Ok(x);\n}\n\n// `?`",
-            "check.ensures_0",
+            "ensures x == 0u32 implies result == Result<u32, ParseError>::Err(ParseError::TooBig(x));",
         ),
         (
             "fn describe(x: u32) -> u32 {\n    ensures x == 0u32 implies result == 0u32;",
             "fn describe(x: u32) -> u32 {\n    ensures x == 0u32 implies result == 1u32;",
-            "describe.ensures_0",
+            "ensures x == 0u32 implies result == 1u32;",
         ),
     ] {
         assert!(RESULT_ERROR_SIDECAR.contains(before), "{before}");
@@ -3937,7 +4090,8 @@ fn charon_result_errors_carry_a_crate_enum() {
             .expect("a claim the result program does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = claims::named_in_failure(&invalid, &prepared, expected);
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -3984,56 +4138,57 @@ fn charon_option_references_read_and_write_through_borrows() {
         (
             "    ensures result == old(*o);\n    ensures *o == Option<u32>::None;",
             "    ensures result == old(*o);\n    ensures *o == old(*o);",
-            "option_refs::take_it.ensures_1",
+            "ensures *o == old(*o);",
         ),
         (
             "ensures *o == Option<u32>::Some(x);",
             "ensures *o == Option<u32>::None;",
-            "option_refs::fill.ensures_0",
+            "fn option_refs::fill(o: &mut Option<u32>, x: u32) {\n    owns *o;\n    ‸ensures *o == Option<u32>::None;",
         ),
         (
             "Option::Some(v) => v, Option::None => 0u32 });",
             "Option::Some(v) => v, Option::None => 1u32 });",
-            "option_refs::peek.ensures_0",
+            "ensures result == (match *o { Option::Some(v) => v, Option::None => 1u32 });",
         ),
         (
             "fn option_refs::round(x: u32) -> u32 {\n    ensures result == x;",
             "fn option_refs::round(x: u32) -> u32 {\n    ensures result == 0u32;",
-            "option_refs::round.ensures_0",
+            "fn option_refs::round(x: u32) -> u32 {\n    ‸ensures result == 0u32;",
         ),
         // The value `o` held before `clear` wrote through the borrow.
         (
             "fn option_refs::cleared(x: u32) -> u32 {\n    ensures result == 0u32;",
             "fn option_refs::cleared(x: u32) -> u32 {\n    ensures result == x;",
-            "option_refs::cleared.ensures_0",
+            "fn option_refs::cleared(x: u32) -> u32 {\n    ‸ensures result == x;",
         ),
         (
             "fn option_refs::replaced<T: Copy>(a: T, b: T) -> T {\n    ensures result == b;",
             "fn option_refs::replaced<T: Copy>(a: T, b: T) -> T {\n    ensures result == a;",
-            "option_refs::replaced.ensures_0",
+            "ensures result == a;",
         ),
         (
             "fn option_refs::replaced_u32(a: u32, b: u32) -> u32 {\n    ensures result == b;",
             "fn option_refs::replaced_u32(a: u32, b: u32) -> u32 {\n    ensures result == a;",
-            "option_refs::replaced_u32.ensures_0",
+            "ensures result == a;",
         ),
         (
             "fn option_refs::bumped() -> u32 {\n    ensures result == 7u32;",
             "fn option_refs::bumped() -> u32 {\n    ensures result == 1u32;",
-            "option_refs::bumped.ensures_0",
+            "ensures result == 1u32;",
         ),
     ] {
         assert!(OPTION_REF_SIDECAR.contains(before), "{before}");
         let invalid = OPTION_REF_SIDECAR.replacen(before, after, 1);
         // Recheck the mutated function and its dependencies, without proving
         // the fixture's unrelated functions again for every negative case.
-        let function = expected.split('.').next().unwrap();
+        let function = enclosing_fn(&invalid, expected);
         let error = verify_rust_proof_after(&invalid, &prepared, &format!("fn {function}"))
             .expect_err("a claim the reference program does not meet must fail");
         assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = claims::named_in_failure(&invalid, &prepared, expected);
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -4069,7 +4224,7 @@ fn charon_held_value_locals_are_spelled_by_name() {
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
         assert!(
-            rendered.contains(&format!("held_values::{function}.ensures_0")),
+            rendered.contains(&format!("(in held_values::{function})`")),
             "{rendered}"
         );
     }
@@ -4104,7 +4259,14 @@ fn charon_expansion_names_shadowed_slice_parameter_length_at_entry() {
         Project::from_fixture("tests/fixtures/rust-verification/shadowed-slice-separation");
     let source = fs::read_to_string(project.root.join("borrow.click")).unwrap();
     let prepared = project.prepared().unwrap();
-    let claim = "use_scalar.contract";
+    // The contract's claim is named by its grouped `by`.
+    let by = {
+        let start = source.find("fn use_scalar").unwrap();
+        start + source[start..].find("} by").unwrap() + 2
+    };
+    let line = source[..by].matches('\n').count() + 1;
+    let column = by - source[..by].rfind('\n').map_or(0, |newline| newline + 1) + 1;
+    let claim = &format!("{line}:{column}");
     verify_rust_function(&source, &prepared, "use_scalar").unwrap();
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(&source, &prepared, claim)
@@ -4199,28 +4361,28 @@ fn charon_vec_values_read_as_the_library_vec() {
         (
             "    ensures result.len() == 1u64;",
             "    ensures result.len() == 2u64;",
-            "vec_values::single.ensures_0",
+            "fn vec_values::single(x: u32) -> Vec<u32> {\n    ‸ensures result.len() == 2u64;",
         ),
         ("    requires 0u64 < v.len();\n", "", "vec_values::first"),
         (
             "    ensures v.len() == old(v.len()) + 1;",
             "    ensures v.len() == old(v.len()) + 2;",
-            "vec_values::append.ensures_1",
+            "ensures v.len() == old(v.len()) + 2;",
         ),
         (
             "fn vec_values::pushed_len(x: u32) -> usize {\n    ensures result == 1u64;",
             "fn vec_values::pushed_len(x: u32) -> usize {\n    ensures result == 2u64;",
-            "vec_values::pushed_len.ensures_0",
+            "ensures result == 2u64;",
         ),
         (
             "fn vec_values::second_of_pair(x: u32, y: u32) -> u32 {\n    ensures result == y;",
             "fn vec_values::second_of_pair(x: u32, y: u32) -> u32 {\n    ensures result == x;",
-            "vec_values::second_of_pair.ensures_0",
+            "ensures result == x;",
         ),
     ] {
         assert!(VEC_VALUE_SIDECAR.contains(before), "{before}");
         let invalid = VEC_VALUE_SIDECAR.replacen(before, after, 1);
-        let function = expected.split('.').next().unwrap();
+        let function = enclosing_fn(&invalid, expected);
         let error = verify_rust_proof_after(&invalid, &prepared, &format!("fn {function}"))
             .expect_err("a claim the vector program does not meet must fail");
         assert_eq!(error.kind(), click::surface::ClickErrorKind::Proof);
@@ -4228,7 +4390,7 @@ fn charon_vec_values_read_as_the_library_vec() {
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
         // A bounded search refusal names the whole contract root, while a
         // direct failed check can name its individual ensures clause.
-        assert!(rendered.contains(function), "{rendered}");
+        assert!(rendered.contains(&function), "{rendered}");
     }
 }
 
@@ -4532,22 +4694,22 @@ fn charon_option_take_moves_out_and_leaves_none() {
         (
             "fn option_take::taken(x: u32) -> u32 {\n    ensures result == x;",
             "fn option_take::taken(x: u32) -> u32 {\n    ensures result == x + 1u32;",
-            "option_take::taken.ensures_0",
+            "ensures result == x + 1u32;",
         ),
         (
             "fn option_take::taken_twice(x: u32) -> u32 {\n    ensures result == x;",
             "fn option_take::taken_twice(x: u32) -> u32 {\n    ensures result == 1u32;",
-            "option_take::taken_twice.ensures_0",
+            "ensures result == 1u32;",
         ),
         (
             "fn option_take::scalar_taken(x: u32) -> u32 {\n    ensures result == x;",
             "fn option_take::scalar_taken(x: u32) -> u32 {\n    ensures result == 0u32;",
-            "option_take::scalar_taken.ensures_0",
+            "ensures result == 0u32;",
         ),
         (
             "    ensures *o == Option<u32>::None;",
             "    ensures *o == old(*o);",
-            "option_take::take_param.ensures_1",
+            "ensures *o == old(*o);",
         ),
     ] {
         assert!(OPTION_TAKE_SIDECAR.contains(before), "{before}");
@@ -4557,7 +4719,8 @@ fn charon_option_take_moves_out_and_leaves_none() {
             .expect("a claim the take program does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = claims::named_in_failure(&invalid, &prepared, expected);
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -4582,22 +4745,22 @@ fn charon_box_fields_take_and_assign_through_self() {
         (
             "implies result == old(self.slot.value);",
             "implies result == 0u32;",
-            "box_fields::Holder::read.ensures_0",
+            "ensures old(self.slot) != Option<Box<box_fields::Cell>>::None implies result == 0u32;",
         ),
         (
             "ensures self.slot == Option<Box<box_fields::Cell>>::None;",
             "ensures self.slot == old(self.slot);",
-            "box_fields::Holder::read.ensures_2",
+            "ensures self.slot == old(self.slot);",
         ),
         (
             "ensures self.slot.value == x;",
             "ensures self.slot.value == 0u32;",
-            "box_fields::Holder::put.ensures_1",
+            "ensures self.slot.value == 0u32;",
         ),
         (
             "    fn read(&mut self) -> u32 {\n        owns self.slot;\n",
             "    fn read(&mut self) -> u32 {\n",
-            "missing resource fact `views self.slot`",
+            "message: missing resource fact `views self.slot`",
         ),
     ] {
         assert!(BOX_FIELD_SIDECAR.contains(before), "{before}");
@@ -4607,7 +4770,11 @@ fn charon_box_fields_take_and_assign_through_self() {
             .expect("a claim the box-field program does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = match expected.strip_prefix("message: ") {
+            Some(text) => text.to_string(),
+            None => claims::named_in_failure(&invalid, &prepared, expected),
+        };
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -5020,10 +5187,8 @@ fn charon_generic_alignment_is_each_instances_own() {
             .expect("a claim that an abstract alignment is one number must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(
-            rendered.contains("alignment::peek.ensures_1"),
-            "{claim}: {rendered}"
-        );
+        let named = claims::named_in_failure(&invalid, &prepared, claim.trim_start());
+        assert!(rendered.contains(&named), "{claim}: {rendered}");
     }
 }
 
@@ -5046,27 +5211,27 @@ fn charon_scalar_boxes_hold_their_value() {
         (
             "    ensures result == x + 1u32;",
             "    ensures result == x + 2u32;",
-            "scalar_boxes::boxed.ensures_0",
+            "ensures result == x + 2u32;",
         ),
         (
             "    ensures result == old(*b);",
             "    ensures result == old(*b) + 1u64;",
-            "scalar_boxes::unbox.ensures_0",
+            "ensures result == old(*b) + 1u64;",
         ),
         (
             "    ensures make implies result == x;",
             "    ensures make implies result == 0u32;",
-            "scalar_boxes::maybe.ensures_0",
+            "ensures make implies result == 0u32;",
         ),
         (
             "    ensures **b == old(**b) + 1u32;",
             "    ensures **b == old(**b) + 2u32;",
-            "scalar_boxes::bump.ensures_0",
+            "ensures **b == old(**b) + 2u32;",
         ),
         (
             "fn scalar_boxes::lent(x: u32) -> u32 {\n    requires x < 100u32;\n    ensures result == x + 1u32;",
             "fn scalar_boxes::lent(x: u32) -> u32 {\n    requires x < 100u32;\n    ensures result == x;",
-            "scalar_boxes::lent.ensures_0",
+            "fn scalar_boxes::lent(x: u32) -> u32 {\n    requires x < 100u32;\n    ‸ensures result == x;",
         ),
     ] {
         assert!(SCALAR_BOX_SIDECAR.contains(before), "{before}");
@@ -5076,7 +5241,8 @@ fn charon_scalar_boxes_hold_their_value() {
             .expect("a claim the scalar-box program does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = claims::named_in_failure(&invalid, &prepared, expected);
+        assert!(rendered.contains(&expected), "{rendered}");
     }
     // `unbox` frees the box it is given: it must consume the box's type
     // resource, `Box<u64>(b)`.
@@ -5108,11 +5274,11 @@ fn charon_zero_sized_boxes_own_a_zero_byte_allocation() {
     for (after, expected) in [
         (
             "    produces Box<zero_sized_boxes::Marker>(result);\n    ensures result == 0;\n",
-            "zero_sized_boxes::make.ensures",
+            "ensures result == 0;",
         ),
         (
             "    produces allocation(result, 1);\n",
-            "zero_sized_boxes::make.produces_0",
+            "produces allocation(result, 1);",
         ),
     ] {
         let invalid = ZERO_SIZED_BOX_SIDECAR.replacen(produced, after, 1);
@@ -5121,7 +5287,8 @@ fn charon_zero_sized_boxes_own_a_zero_byte_allocation() {
             .expect("a claim the zero-sized box does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = claims::named_in_failure(&invalid, &prepared, expected);
+        assert!(rendered.contains(&expected), "{rendered}");
     }
 }
 
@@ -5146,14 +5313,14 @@ fn charon_generic_boxes_verify_once_for_every_type() {
         (
             "    ensures result != 0;\n",
             "    ensures result != 0;\n    ensures sizeof(T) > 0;\n",
-            "generic_boxes::boxed.ensures_1",
+            "ensures sizeof(T) > 0;",
         ),
         // A box the callee does not own is not its to free.
         ("    consumes Box<T>(b);\n", "", "generic_boxes::unboxed"),
         (
             "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x;",
             "fn generic_boxes::round_trip(x: u32) -> u32 {\n    ensures result == x + 1u32;",
-            "generic_boxes::round_trip.ensures_0",
+            "ensures result == x + 1u32;",
         ),
     ] {
         assert!(GENERIC_BOX_SIDECAR.contains(before), "{before}");
@@ -5163,7 +5330,8 @@ fn charon_generic_boxes_verify_once_for_every_type() {
             .expect("a claim the generic box does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{expected}: {rendered}");
+        let expected = claims::named_in_failure(&invalid, &prepared, expected);
+        assert!(rendered.contains(&expected), "{expected}: {rendered}");
     }
 }
 
@@ -5240,27 +5408,27 @@ fn charon_borrowed_boxes_read_and_write_through_the_box() {
         (
             "    ensures result == b.value;",
             "    ensures result == b.value + 1u32;",
-            "borrowed_boxes::read.ensures_0",
+            "ensures result == b.value + 1u32;",
         ),
         (
             "    ensures b.value == old(b.value) + 1u32;",
             "    ensures b.value == old(b.value) + 2u32;",
-            "borrowed_boxes::bump.ensures_0",
+            "ensures b.value == old(b.value) + 2u32;",
         ),
         (
             "    ensures result == x + 1u32;",
             "    ensures result == x;",
-            "borrowed_boxes::owner.ensures_0",
+            "fn borrowed_boxes::owner(x: u32) -> u32 {\n    requires x < 100u32;\n    ‸ensures result == x;",
         ),
         (
             "    ensures *o == Option<Box<borrowed_boxes::Cell>>::None;",
             "    ensures *o != 0;",
-            "borrowed_boxes::clear.ensures_0",
+            "fn borrowed_boxes::clear(o: &mut Option<Box<borrowed_boxes::Cell>>) {\n    owns *o;\n    consumes Option<Box<borrowed_boxes::Cell>>(*o);\n    ‸ensures *o != 0;",
         ),
         (
             "    ensures o.value == x;",
             "    ensures o.value == x + 1u32;",
-            "borrowed_boxes::set.ensures_1",
+            "ensures o.value == x + 1u32;",
         ),
     ] {
         assert!(BORROWED_BOX_SIDECAR.contains(before), "{before}");
@@ -5270,7 +5438,8 @@ fn charon_borrowed_boxes_read_and_write_through_the_box() {
             .expect("a claim the borrowed-box program does not meet must fail");
         let rendered = format!("{error:?} {error}");
         let rendered = click::languages::rust::names::display_rust_names(&rendered);
-        assert!(rendered.contains(expected), "{rendered}");
+        let expected = claims::named_in_failure(&invalid, &prepared, expected);
+        assert!(rendered.contains(&expected), "{rendered}");
     }
     // `clear` frees the box it held: it must consume the option's resource.
     let kept = BORROWED_BOX_SIDECAR.replacen(
@@ -5319,7 +5488,12 @@ fn rust_sidecar_impl_blocks_verify() {
     assert_cli(&p, &["audit"]);
     assert_cli(
         &p,
-        &["expand", "--claim", "Guard_drop.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures self.slot == old(self.slot);"),
+            "--in-place",
+        ],
     );
     assert_cli(&p, &["verify"]);
 }
@@ -5350,7 +5524,15 @@ fn rust_sidecar_slices_in_rust_syntax_verify() {
     assert_cli(&p, &["verify"]);
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
-    assert_cli(&p, &["expand", "--claim", "read.ensures_0", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == bytes[index];"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -5552,7 +5734,7 @@ fn rust_split_at_metadata_and_reads_verify() {
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
-    let claim = "right_first.ensures_0";
+    let claim = "ensures result == bytes[mid];";
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(&sidecar, &prepared, claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
@@ -5767,7 +5949,7 @@ fn borrowed_value(x: u32) -> u32 { requires x == 7u32; ensures result == 31u32; 
         &[
             "expand",
             "--claim",
-            "borrowed_value.ensures_0",
+            &p.claim("ensures result == 31u32; }"),
             "--in-place",
         ],
     );
@@ -5835,7 +6017,12 @@ fn borrowed_array(x: u32) -> u32 {
     fs::write(&file, sidecar).unwrap();
     assert_cli(
         &p,
-        &["expand", "--claim", "borrowed_array.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == x;\n} ‸by {"),
+            "--in-place",
+        ],
     );
     assert_cli(&p, &["verify"]);
     let expanded = fs::read_to_string(file).unwrap();
@@ -5886,7 +6073,7 @@ fn borrowed_record(x: u32) -> u32 { ensures result == x; } by {
         &[
             "expand",
             "--claim",
-            "borrowed_record.contract",
+            &p.claim("fn borrowed_record(x: u32) -> u32 { ensures result == x; } ‸by {"),
             "--in-place",
         ],
     );
@@ -5928,7 +6115,12 @@ fn joined_value(x: u32) -> u32 {
 
     assert_cli(
         &p,
-        &["expand", "--claim", "joined_value.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == (if x == 0u32 { 1u32 } else { x % 2u32 });\n} ‸by {"),
+            "--in-place",
+        ],
     );
     let expanded = fs::read_to_string(file).unwrap();
     assert!(!expanded.contains("__rust_mir_"), "{expanded}");
@@ -6152,7 +6344,7 @@ fn once(bytes: &[u8], counter: &mut u32) -> usize {
         )
         .is_err()
     );
-    assert_cli(&p, &["expand", "--claim", "once.contract", "--in-place"]);
+    assert_cli(&p, &["expand", "--claim", &p.claim("fn once(bytes: &[u8], counter: &mut u32) -> usize {\n    requires bytes.len() == 4u64;\n    requires *counter == 1u32;\n    owns *counter;\n    ‸ensures result == 3u64;"), "--in-place"]);
     assert_cli(&p, &["verify"]);
 }
 
@@ -6167,8 +6359,12 @@ fn rust_byte_slices_indexing_calls_and_expansion_verify() {
     let prepared = p.prepared().unwrap();
     ProgramVerificationSession::new_program_prepared(&sidecar, &prepared).unwrap();
     assert_cli(&p, &["audit"]);
-    for claim in ["read.ensures_0", "write.contract", "length.ensures_0"] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    for claim in [
+        "ensures result == bytes[index];",
+        "ensures bytes[index] == value;",
+        "ensures result == bytes.len();",
+    ] {
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
         assert_cli(&p, &["verify"]);
     }
 }
@@ -6189,7 +6385,15 @@ fn read(bytes: &[u8], index: usize) -> u8 {
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
     assert_cli(&p, &["audit"]);
-    assert_cli(&p, &["expand", "--claim", "read.ensures_0", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == bytes[index];"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -6488,17 +6692,17 @@ fn rust_local_array_construction_and_whole_value_copies_verify() {
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
     for claim in [
-        "literal.ensures_0",
-        "independent.ensures_0",
-        "replace.ensures_0",
-        "copy_into.contract",
-        "repeat_call.contract",
-        "zero_repeat_call.contract",
-        "ordered_calls.contract",
-        "argument_order.contract",
-        "assignment_order.contract",
+        "ensures result == 5u32; }",
+        "ensures result == 8; }",
+        "ensures result == 8u32; }",
+        "ensures target[0] == old(source[0]);",
+        "fn repeat_call(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ensures result == 4u32;\n    ensures *value == 5u32;\n} ‸by {",
+        "fn zero_repeat_call(value: &mut u32) -> usize {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 0u64;",
+        "fn ordered_calls(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 5u32;",
+        "fn argument_order(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ensures result == 4u32;\n    ensures *value == 5u32;\n} ‸by {",
+        "fn assignment_order(value: &mut u32) -> u32 {\n    requires *value == 4u32;\n    owns value[0..1];\n    ‸ensures result == 4u32;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
         assert_cli(&p, &["verify"]);
     }
     assert!(
@@ -6575,12 +6779,12 @@ fn rust_arrays_coerce_to_byte_slices_with_lengths_and_authority() {
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
     for claim in [
-        "local.ensures_0",
-        "alias.contract",
-        "retarget_mut.ensures_0",
-        "empty.ensures_0",
+        "ensures result == 10; }",
+        "fn alias(bytes: &mut [u8; 3]) -> u8 {\n    owns bytes[1..2];\n    ‸ensures result == 7;",
+        "ensures result == 14; }",
+        "fn empty() -> usize { ‸ensures result == 0u64; }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
         assert_cli(&p, &["verify"]);
     }
     for incorrect in [
@@ -6723,7 +6927,7 @@ fn rust_usize_arithmetic_casts_and_expansion_verify() {
     let expanded = click::surface::expand_program_prepared_claim_source_by_label(
         &general_mul,
         &prepared,
-        "mul.contract",
+        "ensures result == 9223372036854775808u64;",
     )
     .unwrap();
     ProgramVerificationSession::new_program_prepared(&expanded, &prepared).unwrap();
@@ -7025,7 +7229,15 @@ fn rust_nested_while_loop_invariants_keep_preorder_indices() {
     let sidecar = "verifying \"borrow.rs\"; fn nested() -> i32 { ensures result == 1; } by { step_until(loop(0).entry); loop { decreases 1-i; invariant 0<=i and i<=1; maintain by { step_until(loop(1).entry); loop { decreases 1-j; invariant 0<=j and j<=1; } step_until(loop.back_edge); } } step_until(function.exit); close(); }";
     ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
-    assert_cli(&p, &["expand", "--claim", "nested.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == 1; } ‸by {"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -7157,7 +7369,15 @@ fn rust_byte_sum_proves_exact_prefix_sum_and_expands() {
     assert_rust_loop_condition_has_no_generated_local(&p, "sum");
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
-    assert_cli(&p, &["expand", "--claim", "sum.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == old(prefix(bytes, bytes.len()));\n} ‸by {"),
+            "--in-place",
+        ],
+    );
     let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     assert!(!expanded.contains("contradiction("), "{expanded}");
     assert_cli(&p, &["verify"]);
@@ -7354,7 +7574,15 @@ fn rust_slice_for_sum_verifies_and_expands() {
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
-    assert_cli(&p, &["expand", "--claim", "sum.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == old(prefix(bytes, bytes.len()));\n} ‸by {"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -7448,7 +7676,17 @@ fn rust_slice_iter_reference_sum_verifies_and_expands() {
             fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
             assert_cli(&p, &["profile"]);
             assert_cli(&p, &["audit"]);
-            assert_cli(&p, &["expand", "--claim", "sum.contract", "--in-place"]);
+            assert_cli(
+                &p,
+                &[
+                    "expand",
+                    "--claim",
+                    &p.claim(
+                        "ensures to_integer(result) == old(prefix(bytes, bytes.len()));\n} ‸by {",
+                    ),
+                    "--in-place",
+                ],
+            );
             assert_cli(&p, &["verify"]);
         }
     }
@@ -7645,7 +7883,10 @@ fn check_chunks_loop_tools(by_reference: bool) {
     fs::write(p.root.join("borrow.click"), &sidecar).unwrap();
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
-    assert_cli(&p, &["expand", "--claim", "cover.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &["expand", "--claim", &p.claim("};\n} ‸by {"), "--in-place"],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -7820,7 +8061,15 @@ fn rust_integer_from_preserves_native_unsigned_values() {
     );
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     assert_cli(&p, &["audit"]);
-    assert_cli(&p, &["expand", "--claim", "word.ensures_0", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("fn word(x: u16) -> u32 { ‸ensures result == x as u32; }"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -7987,7 +8236,15 @@ fn rust_u16_accumulator_fields_and_references_preserve_authority() {
     fs::write(p.root.join("borrow.click"), sidecar).unwrap();
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
-    assert_cli(&p, &["expand", "--claim", "bump_a.contract", "--in-place"]);
+    assert_cli(
+        &p,
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures state.b == old(state.b);\n} ‸by {"),
+            "--in-place",
+        ],
+    );
     assert_cli(&p, &["verify"]);
 }
 
@@ -8084,12 +8341,12 @@ fn split_gate_fixture_tools_recheck_certificates() {
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
     for claim in [
-        "left_length.ensures_0",
-        "right_length.ensures_0",
-        "left_first.ensures_0",
-        "right_first.ensures_0",
+        "ensures result == mid;",
+        "ensures result == bytes.len() - mid;",
+        "ensures result == bytes[0];",
+        "ensures result == bytes[mid];",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -8108,13 +8365,13 @@ fn arrays_gate_fixture_tools_recheck_certificates() {
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
     for claim in [
-        "read.ensures_0",
-        "write.contract",
-        "signed.ensures_0",
-        "first.ensures_0",
-        "update.contract",
+        "ensures result == bytes[index];",
+        "ensures words[index] == value;",
+        "ensures result == values[index];",
+        "ensures result == bytes[0];",
+        "ensures words[1] == 7u32;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -8133,12 +8390,12 @@ fn usize_gate_fixture_tools_recheck_certificates() {
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
     for claim in [
-        "add.contract",
-        "mul.ensures_0",
-        "right.ensures_0",
-        "computed.ensures_0",
+        "ensures result == x + y;\n} ‸by {",
+        "ensures result == 9223372036854775808u64;",
+        "ensures result == 1u64;",
+        "ensures result == bytes[1];",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -8156,8 +8413,12 @@ fn loops_gate_fixture_tools_recheck_certificates() {
     assert_rust_loop_condition_has_no_generated_local(&p, "walk");
     assert_cli(&p, &["profile"]);
     assert_cli(&p, &["audit"]);
-    for claim in ["count.contract", "accumulate.contract", "walk.contract"] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    for claim in [
+        "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {",
+        "fn accumulate(n: i32, value: i32) -> i32 {\n    requires n >= 0;\n    requires value == 1;\n    ensures result == n;\n} ‸by {",
+        "ensures result == bytes.len();\n} ‸by {",
+    ] {
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -8212,11 +8473,21 @@ fn rust_scalar_reference_aliases_preserve_updates_and_parent_reuse() {
     }
     assert_cli(
         &p,
-        &["expand", "--claim", "alias_update.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures *parent == 8; }"),
+            "--in-place",
+        ],
     );
     assert_cli(
         &p,
-        &["expand", "--claim", "alias_caller.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures *value == 8; }"),
+            "--in-place",
+        ],
     );
     assert_cli(&p, &["verify"]);
     assert_eq!(
@@ -8247,13 +8518,13 @@ fn rust_scalar_reference_read_ending_preserves_read_value_and_parent_reuse() {
         &[
             "expand",
             "--claim",
-            "read_before_reuse.contract",
+            &p.claim("fn read_before_reuse(parent: &mut i32) -> i32 { owns *parent; requires *parent == 4; ‸ensures result == 4; ensures *parent == 8; }"),
             "--in-place",
         ],
     );
     assert_cli(
         &p,
-        &["expand", "--claim", "read_caller.contract", "--in-place"],
+        &["expand", "--claim", &p.claim("fn read_caller(parent: &mut i32) -> i32 { owns *parent; requires *parent == 4; ‸ensures result == 4; ensures *parent == 8; }"), "--in-place"],
     );
     assert_cli(&p, &["verify"]);
     assert_eq!(
@@ -8280,11 +8551,11 @@ fn rust_nested_scalar_borrows_end_explicitly_at_shared_and_separate_frontiers() 
         assert!(ProgramVerificationSession::new_program_prepared(&invalid, &prepared).is_err());
     }
     for claim in [
-        "shared_frontier.contract",
-        "separate_frontiers.contract",
-        "nested_caller.contract",
+        "fn shared_frontier(parent: &mut i32) { owns *parent; ‸ensures *parent == 8; }",
+        "ensures *parent == 9; }",
+        "fn nested_caller(parent: &mut i32) { owns *parent; ‸ensures *parent == 8; }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
     assert_eq!(
@@ -8315,11 +8586,11 @@ fn rust_scalar_borrow_stays_live_through_both_branch_arms_and_ends_at_join() {
         assert!(ProgramVerificationSession::new_program_prepared(&invalid, &prepared).is_err());
     }
     for claim in [
-        "branch_update.contract",
-        "nested_branch_update.contract",
-        "branch_caller.contract",
+        "fn branch_update(parent: &mut i32, choose: bool) { owns *parent; ‸ensures *parent == (if choose { 8 } else { 10 }); }",
+        "ensures *parent == (if choose { 9 } else { 11 }); }",
+        "fn branch_caller(parent: &mut i32, choose: bool) { owns *parent; ‸ensures *parent == (if choose { 8 } else { 10 }); }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
     assert_eq!(
@@ -8350,11 +8621,11 @@ fn rust_arm_local_borrows_close_without_escaping_before_the_join() {
         assert!(ProgramVerificationSession::new_program_prepared(&invalid, &prepared).is_err());
     }
     for claim in [
-        "scoped_update.contract",
-        "nested_scopes.contract",
-        "scoped_caller.contract",
+        "fn scoped_update(parent: &mut i32, choose: bool) { owns *parent; ‸ensures *parent == (if choose { 8 } else { 10 }); }",
+        "ensures *parent == (if choose { if inner { 9 } else { 11 } } else { 12 }); }",
+        "fn scoped_caller(parent: &mut i32, choose: bool) { owns *parent; ‸ensures *parent == (if choose { 8 } else { 10 }); }",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
     assert_eq!(
@@ -8467,13 +8738,16 @@ fn rust_recursive_countdown_refuses_unchanged_argument() {
 fn rust_recursive_countdown_expansion_checks_without_search() {
     let p = countdown_project();
     let prepared = p.prepared().unwrap();
+    let countdown = "ensures result == 0i32";
+    let claim = claims::claim_prepared(COUNTDOWN_SIDECAR, &prepared, countdown);
     let expanded = click::surface::expand_program_prepared_claim_source_by_label(
         COUNTDOWN_SIDECAR,
         &prepared,
-        "countdown.ensures_0",
+        &claim,
     )
     .unwrap_or_else(|error| panic!("{error}"));
-    click::surface::without_implicit_solve_for_claim("countdown.ensures_0", || {
+    let claim = claims::claim_prepared(&expanded, &prepared, countdown);
+    click::surface::without_implicit_solve_for_claim(&claim, || {
         ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
             .map(|_| ())
             .map_err(|error| error.to_string())
@@ -8526,7 +8800,11 @@ fn charon_stack_transport_repairs_expand_and_replay() {
                 },
             );
         });
-        let claim = format!("{function}.contract");
+        // The grouped proof of `pop`, the only `pop` in each sidecar.
+        let start = source.find("    fn pop(&mut self)").unwrap();
+        let by = start + source[start..].find("\n    } by {").unwrap() + "\n    } ".len();
+        let claim =
+            claims::claim_prepared(&source, &prepared, &format!("{}‸by {{", &source[start..by]));
         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
             &source, &prepared, &claim,
         )
@@ -8741,7 +9019,7 @@ fn scalar(words: &[u32], view_len: usize) -> usize {
         ))
         .is_err()
     );
-    let claim = "retarget.contract";
+    let claim = &claims::claim_prepared(sidecar, &prepared, "ensures result == 11u64;\n} ‸by {");
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(sidecar, &prepared, claim)
             .unwrap_or_else(|error| panic!("{}", error.report()));
@@ -8780,7 +9058,11 @@ fn rust_slice_parameter_length_and_source_parameter_are_distinct() {
         }
     "#;
     ProgramVerificationSession::new_program_prepared(sidecar, &prepared).unwrap();
-    let claim = "byte_count.contract";
+    let claim = &claims::claim_prepared(
+        sidecar,
+        &prepared,
+        "ensures result == old(bytes.len()) + bytes_len;\n        } ‸by {",
+    );
     let expanded =
         click::surface::expand_program_prepared_claim_source_by_label(sidecar, &prepared, claim)
             .unwrap();
