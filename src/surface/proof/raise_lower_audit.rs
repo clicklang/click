@@ -783,6 +783,41 @@ int32 short_sum(int32 seed) {
         .collect()
     }
 
+    /// A pure proof's `match` arm binds a pointer, an Integer and an
+    /// algebraic payload. Each raises by the name the arm gives it, as in a
+    /// program proof, so every fact about them round-trips.
+    #[test]
+    fn pure_match_payloads_raise_by_their_arm_names() {
+        let lines = round_trips(
+            "pure_match_payloads.md",
+            "```click\n\
+             spec enum Shade { Red, Black }\n\
+             spec enum Link { Empty, Hold(int32*, Integer, Shade) }\n\
+             theorem link_self(item: Link) {\n\
+             ensures item == item by {\n\
+             match item {\n\
+             Link::Empty => { close(); },\n\
+             Link::Hold(pointer, count, shade) => {\n\
+             rewrite(item, Link::Hold(pointer, count, shade)); close();\n\
+             },\n\
+             }\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n",
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(_, fact)| fact.contains("Link::Hold(pointer, count, shade)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
