@@ -102,3 +102,38 @@ fn a_signed_bound_chain_certificate_costs_the_same_at_every_length() {
 }
 
 const SIGNED_BOUND_CHAIN: usize = 150_000;
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: three chain compositions take 1.2s"]
+fn integer_composition_work_is_linear_in_a_composed_chain() {
+    // A premise side `x1 + 1` is spelled by its parts, so it cancels
+    // against `x1`: each node is spelled by its own claim, never by the
+    // sides composed before it, and each node costs the same.
+    let samples = [3, 6, 12].map(|links| chain_plan(links, 0));
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1].0 <= 5 * pair[0].0 / 2,
+            "a node's spelling grew with the chain: {samples:?}"
+        );
+        assert!(
+            pair[1].1 <= 5 * pair[0].1 / 2,
+            "a node's proof grew with the chain: {samples:?}"
+        );
+    }
+    eprintln!("composed chain work and proof length: {samples:?}");
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: three chain compositions take 1.0s"]
+fn integer_composition_chain_work_ignores_unrelated_bounds() {
+    let samples = [0, 16, 64].map(|ambient| chain_plan(4, ambient).0);
+    assert!(
+        samples
+            .iter()
+            .all(|work| *work <= samples[0] + samples[0] / 4),
+        "composition read unrelated bounds: {samples:?}"
+    );
+    eprintln!("composed chain beside unrelated bounds work: {samples:?}");
+}
