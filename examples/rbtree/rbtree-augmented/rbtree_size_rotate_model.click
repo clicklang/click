@@ -371,6 +371,7 @@ executes sized_rotate(struct rb_node* rb_old, struct rb_node* rb_new) {
                                         have separate(at(before_rotate, promoted_metadata), memory(rb_new->__rb_parent_color)) by { close(); }
                                         have separate(at(before_rotate, l), memory(rb_new->__rb_parent_color)) by { close(); }
                                         have separate(at(before_rotate, r), memory(rb_new->__rb_parent_color)) by { close(); }
+                                        have separate(metadata, memory(rb_old->rb_right->__rb_parent_color));
                                         have separate(at(before_rotate, metadata), memory(rid->__rb_parent_color)) by { close(); }
                                         have separate(promoted_metadata, memory(rb_old->rb_right->__rb_parent_color));
                                         have separate(at(before_rotate, promoted_metadata), memory(rid->__rb_parent_color)) by { close(); }
