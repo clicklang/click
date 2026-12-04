@@ -238,21 +238,13 @@ pub(in crate::kernel) struct ContainingIntegerCell {
 }
 
 /// The byte width of an integer cell, or `None` for a cell with no byte view.
-fn integer_cell_width(value: &ProgramValue) -> Option<u32> {
-    match value.numeric_value() {
-        ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
-        ProgramValue::Int8(_) | ProgramValue::UInt8(_) => Some(1),
-        ProgramValue::Int16(_) | ProgramValue::UInt16(_) => Some(2),
-        ProgramValue::Int32(_) | ProgramValue::UInt32(_) => Some(4),
-        ProgramValue::Int64(_) | ProgramValue::UInt64(_) => Some(8),
-        ProgramValue::Int128(_)
-        | ProgramValue::UInt128(_)
-        | ProgramValue::Void
-        | ProgramValue::Bool(_)
-        | ProgramValue::Pointer(_)
-        | ProgramValue::Parameter(_)
-        | ProgramValue::Float32(_)
-        | ProgramValue::Float64(_) => None,
+fn integer_cell_width(value_type: ProgramType) -> Option<u32> {
+    match value_type {
+        ProgramType::Int8 | ProgramType::UInt8 => Some(1),
+        ProgramType::Int16 | ProgramType::UInt16 => Some(2),
+        ProgramType::Int32 | ProgramType::UInt32 => Some(4),
+        ProgramType::Int64 | ProgramType::UInt64 => Some(8),
+        _ => None,
     }
 }
 
@@ -281,10 +273,10 @@ pub(in crate::kernel) fn containing_integer_cell(
     // a wider integer (byte 0). A one-byte cell there is the access's own
     // cell, which the exact rules read and write; a cell with no byte view
     // is refused.
-    if let Some(value) = memory.cells.get(pointer) {
-        return (integer_cell_width(&value)? > 1).then(|| ContainingIntegerCell {
+    if let Some(value) = memory.cells.get_retained(pointer) {
+        return (integer_cell_width(value.program_type())? > 1).then(|| ContainingIntegerCell {
             pointer: pointer.clone(),
-            value: value.clone(),
+            value: value.into_native(),
             byte: 0,
         });
     }
@@ -297,7 +289,7 @@ pub(in crate::kernel) fn containing_integer_cell(
         let Some(value) = memory.cells.get(&cell_pointer) else {
             continue;
         };
-        let width = integer_cell_width(&value);
+        let width = integer_cell_width(value.program_type());
         let reach =
             width.unwrap_or_else(|| crate::kernel::reasoning::cell_access_byte_width(&value));
         let byte = (offset - cell_offset) as u32;
@@ -326,7 +318,7 @@ pub(in crate::kernel) fn integer_cell_byte(
 ) -> Option<OldMachineTerm> {
     use crate::kernel::MachineIntegerType as Ty;
     let value = value.numeric_value();
-    let width = integer_cell_width(value)?;
+    let width = integer_cell_width(value.program_type())?;
     if byte >= width {
         return None;
     }
@@ -402,7 +394,7 @@ pub(in crate::kernel) fn integer_cell_with_byte(
     cell: &ContainingIntegerCell,
     stored: &ProgramValue,
 ) -> Option<ProgramValue> {
-    let width = integer_cell_width(&cell.value)?;
+    let width = integer_cell_width(cell.value.program_type())?;
     if width <= 1 || cell.byte >= width {
         return None;
     }
