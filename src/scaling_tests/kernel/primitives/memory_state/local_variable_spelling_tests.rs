@@ -62,6 +62,8 @@ fn names_holding_a_count_visit_only_its_written_application() {
 
 #[test]
 fn local_name_index_borrows_the_shape_of_an_observed_fold() {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+
     let _session = crate::kernel::VerificationSession::enter();
     let format = MachineIntegerType::Int32;
     let ty = KernelType::Program(ProgramType::Int32);
@@ -114,9 +116,26 @@ fn local_name_index_borrows_the_shape_of_an_observed_fold() {
         });
         assert_eq!(names, [&name]);
         assert!(work <= 8, "{size} locals: {work} work");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!observation.has_boxed_operand());
+
+        let stored = StoredMemoryValue::from(ExecutionValue::Shared(selected));
+        let bare = StoredMemoryValue::from(ExecutionValue::Shared(fold));
+        let hash = |value: &StoredMemoryValue| {
+            let mut hash = DefaultHasher::new();
+            value.hash(&mut hash);
+            hash.finish()
+        };
+        assert!(stored == bare);
+        assert!(stored.cmp(&bare).is_eq());
+        assert_eq!(hash(&stored), hash(&bare));
+
         let cell = SymbolicMemory::local_pointer("observed_fold_cell");
         let before = SymbolicMemory::new().with_block(cell.base.clone(), 4u32);
-        let after = before.clone().store_retained(cell, selected.clone().into());
+        let mut after = before.clone();
+        // Seed the cell directly so the debug store-width checker does not
+        // fill the compatibility cache before the recording reader runs.
+        Arc::make_mut(&mut after.cells).insert_retained(cell, stored);
         assert_eq!(
             after.changed_cell_integer_fingerprints(Some(&before)),
             [fingerprint.unwrap()]

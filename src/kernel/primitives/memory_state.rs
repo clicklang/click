@@ -359,8 +359,9 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             byte_width,
                         )));
                         tasks.push(HavocIdentityTask::Text(","));
-                        if let Some(root) =
-                            index.shared_operand().map(retained_observation_producer)
+                        if let Some(root) = index
+                            .shared_operand()
+                            .map(KernelTerm::retained_observation_producer)
                             && let KernelTermNode::ApplicationCount(count) = root.node()
                         {
                             crate::instrumentation::record_deterministic_work(1);
@@ -2372,15 +2373,6 @@ fn hash_held_call(term: &KernelTerm, hash: &mut impl Hasher) -> bool {
     false
 }
 
-fn retained_observation_producer(mut term: &KernelTerm) -> &KernelTerm {
-    while let KernelTermNode::MachineObservationInput { observation, .. } = term.node()
-        && let Some(producer) = observation.written_root()
-    {
-        term = producer;
-    }
-    term
-}
-
 fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()> {
     use KernelTermNode as N;
     use std::hash::Hash;
@@ -2388,7 +2380,7 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         return Some(());
     }
     if let N::MachineObservationInput { observation, .. } = term.node() {
-        let producer = retained_observation_producer(term);
+        let producer = term.retained_observation_producer();
         if producer != term && held_kernel_term_atom(producer, hash).is_some() {
             return Some(());
         }
@@ -2450,7 +2442,7 @@ fn held_kernel_term_fingerprint(term: &KernelTerm) -> Option<u64> {
     if hash_held_call(term, &mut hash) {
         return Some(hash.finish());
     }
-    let producer = retained_observation_producer(term);
+    let producer = term.retained_observation_producer();
     if let Some(application) = MachineOperandView::Shared(producer).counted_application() {
         hash_held_count(application.payload_id(), &mut hash);
         return Some(hash.finish());
@@ -7572,7 +7564,7 @@ impl SymbolicMemory {
                 if let Some(root) = value.value().shared()
                     && MachineIntegerType::from_program_type(value.program_type()).is_some()
                 {
-                    let producer = retained_observation_producer(root);
+                    let producer = root.retained_observation_producer();
                     if matches!(
                         producer.node(),
                         KernelTermNode::MemoryLoad { .. }

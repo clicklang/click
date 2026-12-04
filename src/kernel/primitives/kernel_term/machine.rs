@@ -12,6 +12,19 @@ fn retained_machine_input(node: &KernelTermNode) -> Option<&OldMachineTerm> {
 }
 
 impl KernelTerm {
+    /// Borrow the selected producer behind an observation without asking for
+    /// its written output. An observation that holds only a native input
+    /// remains the selected operand.
+    pub(in crate::kernel) fn retained_observation_producer(&self) -> &Self {
+        let mut term = self;
+        while let KernelTermNode::MachineObservationInput { observation, .. } = term.node()
+            && let Some(producer) = observation.written_root()
+        {
+            term = producer;
+        }
+        term
+    }
+
     /// Import one exact descriptor leaf without resolving a variable through
     /// the load registry or reinterpreting a literal at its enclosing carrier.
     pub(in crate::kernel) fn from_written_machine_leaf(
