@@ -432,7 +432,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             .collect::<Vec<_>>();
         facts.push(goal.clone());
         let root = Proof::for_fixed_state_frontier(
-            "loop entry unraisable assumption",
+            crate::surface::ClaimId::test("loop entry unraisable assumption"),
             0,
             &facts,
             ParameterBinding::new(parsed.parameters(), &arguments),
@@ -465,7 +465,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         }
         previous_work = Some(work);
         let missing = Proof::for_fixed_state_frontier(
-            "loop entry missing assumption",
+            crate::surface::ClaimId::test("loop entry missing assumption"),
             0,
             &facts[..facts.len() - 1],
             ParameterBinding::new(parsed.parameters(), &arguments),
@@ -569,7 +569,7 @@ fn choose_body_indexing_scales_with_selected_body_size() {
         );
         let before = fact_node_allocations();
         let root = Proof::for_execution_frontier(
-            "chosen projection scaling",
+            crate::surface::ClaimId::test("chosen projection scaling"),
             0,
             ExecutionProofState::at_entry(
                 state.clone(),
@@ -922,7 +922,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
     let run = |size: u32| {
         let root = Proof::for_execution_frontier(
-            "cursor load scaling proof",
+            crate::surface::ClaimId::test("cursor load scaling proof"),
             0,
             ExecutionProofState::at_entry(
                 state.clone(),
@@ -1266,7 +1266,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
-            "direct wide bound",
+            crate::surface::ClaimId::test("direct wide bound"),
             &facts,
             goal.clone(),
             Some(goal_surface.clone()),
@@ -1967,7 +1967,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             true,
         );
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "stored read rewrite candidates",
+            crate::surface::ClaimId::test("stored read rewrite candidates"),
             0,
             &facts,
             goal,
@@ -2036,7 +2036,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .record_lowering(&alias_surface, &facts[0])
             .unwrap();
         let recorded = Proof::for_fixed_state_goal_with_requirements(
-            "retained store source",
+            crate::surface::ClaimId::test("retained store source"),
             0,
             &facts,
             facts[0].clone(),
@@ -2077,7 +2077,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .unwrap();
         for (premises, expected) in [(&alias_facts, true), (&facts, false)] {
             let proof = Proof::for_fixed_state_goal_with_requirements(
-                "different reads remain usable",
+                crate::surface::ClaimId::test("different reads remain usable"),
                 0,
                 premises,
                 alias.clone(),
@@ -2394,7 +2394,7 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
         }
         let facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         let root = Proof::for_fixed_state_goal(
-            "structural smart goal",
+            crate::surface::ClaimId::test("structural smart goal"),
             0,
             &facts,
             goal.clone(),
@@ -2493,7 +2493,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                 }
                 let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
                     let proof = Proof::for_fixed_state(
-                        "load equality",
+                        crate::surface::ClaimId::test("load equality"),
                         0,
                         FixedStateFacts::Slice(&[]),
                         |state| OpenBranch::proposition_in(state, goal.clone()),
@@ -2566,7 +2566,7 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
             facts.push(bound(variable.clone(), 2)); // Also offers a longer derivation.
             facts.push(goal.clone());
             let root = Proof::for_fixed_state_frontier(
-                "exact solve",
+                crate::surface::ClaimId::test("exact solve"),
                 0,
                 &facts,
                 ParameterBinding::default(),
@@ -2661,7 +2661,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
         let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         facts.push(premise_kernel.clone());
         let root = Proof::for_fixed_state_goal(
-            "fixed theorem obligations",
+            crate::surface::ClaimId::test("fixed theorem obligations"),
             0,
             &facts,
             goal_kernel.clone(),
@@ -2699,7 +2699,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
         assert!(replay.is_complete());
         assert!(root.certificate().steps().is_empty());
         let missing = Proof::for_fixed_state_goal(
-            "missing fixed premise",
+            crate::surface::ClaimId::test("missing fixed premise"),
             0,
             &[],
             goal_kernel.clone(),
