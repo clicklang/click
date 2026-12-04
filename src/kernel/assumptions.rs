@@ -5103,9 +5103,13 @@ impl PureFactContext {
                 let [before] = site.path_link().predecessors() else {
                     return None;
                 };
+                // The store's base is the predecessor's state, or a view of
+                // it that named more of its cells there.
                 let before_memory = before.memory()?;
-                (separate && before_memory.arena_id() == base.arena_id())
-                    .then(|| ProgramPoint::of_fact(before_memory.memory(), before))
+                (separate
+                    && (before_memory.arena_id() == base.arena_id()
+                        || before.matches_indexed_view(base)))
+                .then(|| ProgramPoint::of_fact(base.memory(), before))
             }
             _ => None,
         }
