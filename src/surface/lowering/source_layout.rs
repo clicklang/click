@@ -2471,7 +2471,9 @@ impl SourceExecutionLayout {
             ProgramPointKind::Exit | ProgramPointKind::Effect => {
                 Ok(self.source_statement_exit(&path))
             }
-            ProgramPointKind::Head => Err("`.head` names the head of a loop: `loop(i).head`".into()),
+            ProgramPointKind::Head => {
+                Err("`.head` names the head of a loop: `loop(i).head`".into())
+            }
         }
     }
 
