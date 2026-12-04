@@ -2051,6 +2051,45 @@ pass
         }
     }
 
+    /// A machine comparison over a conversion to its own format, the int32
+    /// comparison `x as uint8 as int32 == x` that the returned byte's
+    /// widening states, lowers as an Integer comparison of observations. It
+    /// raises with `to_integer(..)` on both sides, as C arithmetic does.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s alone"]
+    fn widened_conversion_comparison_round_trips_as_observations() {
+        let text = r#"```c filename=narrow.c
+uint8 narrow_return(int32 x) {
+    return x;
+}
+```
+```click
+verifying "narrow.c";
+uint8 narrow_return(int32 x) {
+    requires x >= 0;
+    requires x <= 255;
+    ensures result == x;
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("widened_conversion_comparison.md", text);
+        let fact = "x as uint8 as int32 == x";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| original != fact || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// An Integer comparison over a C conditional raises with machine
     /// operands, `(if old(n[0]) == 0 { 0 } else { 1 }) == 1`: lowering keeps
     /// that comparison Integer, as the fact is. Explicit `to_integer`
