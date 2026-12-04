@@ -2428,7 +2428,7 @@ impl<'a> Proof<'a> {
             &argument,
             &self.local_integer_values(),
             self.facts().assumptions(),
-            ContractEnvironment::new(&values, &array_refs),
+            ContractEnvironment::new(&values, &array_refs).with_parameters(view.parameter_binding),
             view.fixed_state,
             view.spec_definitions,
         )
