@@ -1542,13 +1542,16 @@ fn execute_program_aggregate_copy_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let mut paths = Vec::new();
-    for target_path in evaluate_program_expression_paths(state, target, assumptions, budget)? {
-        let ExpressionPath {
+    for target_path in evaluate_expression_value_paths(state, target, assumptions, budget)? {
+        let ExecutionValuePath {
             outcome: target_outcome,
             facts: target_facts,
             obligations: target_obligations,
         } = target_path;
-        let ExpressionOutcome::Value(ProgramValue::Pointer(target_pointer)) = target_outcome else {
+        let ExpressionOutcome::Value(target_value) = target_outcome else {
+            continue;
+        };
+        let Some(target_pointer) = target_value.pointer() else {
             continue;
         };
         if target_pointer.is_null() {
@@ -1557,9 +1560,9 @@ fn execute_program_aggregate_copy_paths(
         let value_assumptions =
             assumptions_with_path_context(assumptions, &target_facts, &target_obligations);
         for source_path in
-            evaluate_program_expression_paths(state, source, &value_assumptions, budget)?
+            evaluate_expression_value_paths(state, source, &value_assumptions, budget)?
         {
-            let ExpressionPath {
+            let ExecutionValuePath {
                 outcome: source_outcome,
                 facts: source_facts,
                 obligations: source_obligations,
@@ -1573,8 +1576,10 @@ fn execute_program_aggregate_copy_paths(
             ) else {
                 continue;
             };
-            let ExpressionOutcome::Value(ProgramValue::Pointer(source_pointer)) = source_outcome
-            else {
+            let ExpressionOutcome::Value(source_value) = source_outcome else {
+                continue;
+            };
+            let Some(source_pointer) = source_value.pointer() else {
                 continue;
             };
             if source_pointer.is_null() {
@@ -1583,7 +1588,7 @@ fn execute_program_aggregate_copy_paths(
             let copy_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
             if let Some(refusal) = subobject_access_refusal(
                 source_pointer.address(),
-                &source_pointer,
+                source_pointer,
                 layout.size().extent(),
                 &facts,
                 &obligations,
@@ -1592,7 +1597,7 @@ fn execute_program_aggregate_copy_paths(
             .or_else(|| {
                 subobject_access_refusal(
                     target_pointer.address(),
-                    &target_pointer,
+                    target_pointer,
                     layout.size().extent(),
                     &facts,
                     &obligations,
@@ -1608,7 +1613,7 @@ fn execute_program_aggregate_copy_paths(
             }
             if let Some(resource) = missing_aggregate_copy_read_resource(
                 state,
-                &source_pointer,
+                source_pointer,
                 layout,
                 &copy_assumptions,
             ) {
@@ -1659,7 +1664,7 @@ fn execute_program_aggregate_copy_paths(
             }
             if let Some(resource) = missing_aggregate_copy_write_resource(
                 state,
-                &target_pointer,
+                target_pointer,
                 layout,
                 &copy_assumptions,
             ) {
