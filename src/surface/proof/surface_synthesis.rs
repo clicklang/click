@@ -8887,20 +8887,117 @@ fn parameter_element_pointer(
             .then_some(SyntaxTerm::ProgramExpression(name));
         }
     };
-    let Some(index) = synthesis_element_index(pointer, base, element_width) else {
-        let bytes = pointer
-            .element_index_from_base_with_width(base, 1)?
-            .as_const()?;
-        return (bytes <= i32::MAX as u32).then(|| {
-            SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(name),
-                bytes: bytes.into(),
-            })
-        });
+    named_element_pointer(
+        pointer,
+        base,
+        element_width,
+        name,
+        parameter_binding,
+        state,
+        bound_variables,
+    )
+}
+
+/// A pointer into the object `name` names, whose address is `base`, at
+/// `element_width`: `name + k`, a member `byte_offset(name + k, c)` inside
+/// the element, or an index added to such a pointer, `(name + a) + b`. Each
+/// form follows the offset as it was built, one node at a time.
+fn named_element_pointer(
+    pointer: &Address,
+    base: &Address,
+    element_width: u32,
+    name: ProgramExpression,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    let sum = |base: SyntaxTerm, index: SyntaxTerm| match (base, index) {
+        (SyntaxTerm::ProgramExpression(base), index)
+            if let Some(index) = contract_expression_to_program_expression(&index) =>
+        {
+            SyntaxTerm::ProgramExpression(ProgramExpression::Add(Box::new(base), Box::new(index)))
+        }
+        (base, index) => SyntaxTerm::Add(Box::new(base), Box::new(index)),
     };
-    let base = name;
+    let Some(index) = synthesis_element_index(pointer, base, element_width) else {
+        // A constant displacement from the object is `byte_offset(name, c)`.
+        if let Some(bytes) = pointer
+            .element_index_from_base_with_width(base, 1)
+            .and_then(|bytes| bytes.as_const())
+        {
+            return (bytes <= i32::MAX as u32).then(|| {
+                SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+                    pointer: Box::new(name),
+                    bytes: bytes.into(),
+                })
+            });
+        }
+        if let OffsetView::Add(inner, outer) = pointer.offset.view() {
+            let inner_pointer = || {
+                named_element_pointer(
+                    &pointer.with_offset(inner.clone()),
+                    base,
+                    element_width,
+                    name.clone(),
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            };
+            match outer.view() {
+                // A member of an element: the element's pointer, then the
+                // member's constant displacement inside it.
+                OffsetView::Constant(bytes)
+                    if let Ok(bytes) = u32::try_from(bytes)
+                        && 0 < bytes
+                        && bytes < element_width =>
+                {
+                    return match inner_pointer()? {
+                        SyntaxTerm::ProgramExpression(inner) => Some(
+                            SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+                                pointer: Box::new(inner),
+                                bytes: bytes.into(),
+                            }),
+                        ),
+                        inner => synthesize_byte_offset(inner, bytes),
+                    };
+                }
+                // An index added to a pointer that already has one.
+                OffsetView::Int32Scaled { index, byte_width }
+                    if byte_width == i64::from(element_width) =>
+                {
+                    let index = pointer_indices::SourceIndex::Shared(index);
+                    let index = pointer_indices::raise(
+                        index.operand_view(),
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )?;
+                    return Some(sum(inner_pointer()?, index));
+                }
+                OffsetView::Int64Scaled {
+                    index,
+                    byte_width,
+                    unsigned,
+                } if byte_width == i64::from(element_width) => {
+                    let index = pointer_indices::SourceIndex::Shared(
+                        pointer_indices::source_index(&index, unsigned),
+                    );
+                    let index = pointer_indices::raise(
+                        index.operand_view(),
+                        parameter_binding,
+                        state,
+                        bound_variables,
+                    )?;
+                    return Some(sum(inner_pointer()?, index));
+                }
+                _ => {}
+            }
+        }
+        return None;
+    };
     if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-        return Some(SyntaxTerm::ProgramExpression(base));
+        return Some(SyntaxTerm::ProgramExpression(name));
     }
     let index = pointer_indices::raise(
         index.operand_view(),
@@ -8908,14 +9005,55 @@ fn parameter_element_pointer(
         state,
         bound_variables,
     )?;
-    Some(match contract_expression_to_program_expression(&index) {
-        Some(index) => {
-            SyntaxTerm::ProgramExpression(ProgramExpression::Add(Box::new(base), Box::new(index)))
+    Some(sum(SyntaxTerm::ProgramExpression(name), index))
+}
+
+/// How a pointer local names pointers into its block: its Surface name and
+/// element stride, or, for a symbolic struct with no stride, the spelling
+/// at its own address (`Err`).
+fn local_element_name(
+    pointer: &Address,
+    name: &crate::kernel::BindingName,
+    base: &crate::kernel::Pointer,
+) -> Option<(ProgramExpression, Result<u32, Option<ProgramExpression>>)> {
+    if !has_surface_iterator_binding(name) {
+        return None;
+    }
+    // A slice local names pointers into its data through its data
+    // pointer, `local.as_ptr() + k`, never as the slice itself
+    // (`design/rust-slice-values.md`, step 4b).
+    let slice_element = match base.program_type() {
+        ProgramType::SlicePointer(element) if base.is_wide() => Some(element),
+        _ => None,
+    };
+    let element_width = match slice_element {
+        Some(element) => element.thin_pointer_type().pointee_type()?.byte_width(),
+        None => base.program_type().pointee_type()?.byte_width(),
+    };
+    let size = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        slot.borrow()
+            .as_ref()
+            .and_then(|owners| owners.locals.get(name))
+            .map(crate::languages::interface::RecordLayout::size)
+    });
+    let surface = ProgramExpression::Variable(surface_local_name(name));
+    let surface = if slice_element.is_some() {
+        ProgramExpression::SliceData(Box::new(surface))
+    } else {
+        surface
+    };
+    Some(match size {
+        None => (surface, Ok(element_width)),
+        Some(crate::kernel::LayoutSize::Bytes(size)) => (surface, Ok(size)),
+        // A symbolic struct has no element stride; its pointer is
+        // spelled only at its own address.
+        Some(crate::kernel::LayoutSize::Of(_)) => {
+            let at_base = pointer
+                .element_index_from_base_with_width(base, 1)?
+                .as_const()
+                == Some(0);
+            (surface.clone(), Err(at_base.then_some(surface)))
         }
-        None => SyntaxTerm::Add(
-            Box::new(SyntaxTerm::ProgramExpression(base)),
-            Box::new(index),
-        ),
     })
 }
 
@@ -9002,76 +9140,33 @@ fn synthesize_surface_pointer(
         .pointer_objects_in_block(&pointer.base)
         .find_map(|(name, base)| {
             crate::instrumentation::record_deterministic_work(1);
-            if !has_surface_iterator_binding(name) {
-                return None;
-            }
-            // A slice local names pointers into its data through its data
-            // pointer, `local.as_ptr() + k`, never as the slice itself
-            // (`design/rust-slice-values.md`, step 4b).
-            let slice_element = match base.program_type() {
-                ProgramType::SlicePointer(element) if base.is_wide() => Some(element),
-                _ => None,
-            };
-            let element_width = match slice_element {
-                Some(element) => element.thin_pointer_type().pointee_type()?.byte_width(),
-                None => base.program_type().pointee_type()?.byte_width(),
-            };
-            let size = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
-                slot.borrow()
-                    .as_ref()
-                    .and_then(|owners| owners.locals.get(name))
-                    .map(crate::languages::interface::RecordLayout::size)
-            });
-            let name = ProgramExpression::Variable(surface_local_name(name));
-            let name = if slice_element.is_some() {
-                ProgramExpression::SliceData(Box::new(name))
-            } else {
-                name
-            };
-            let element_width = match size {
-                None => element_width,
-                Some(crate::kernel::LayoutSize::Bytes(size)) => size,
-                // A symbolic struct has no element stride; its pointer is
-                // spelled only at its own address.
-                Some(crate::kernel::LayoutSize::Of(_)) => {
-                    return (pointer
-                        .element_index_from_base_with_width(base, 1)?
-                        .as_const()
-                        == Some(0))
-                    .then_some(name);
-                }
-            };
             // Raising the displacement does not depend on the local name. Reuse a
             // failed attempt only for the same address handle and stride.
+            let (name, element_width) = local_element_name(pointer, name, base)?;
+            let (name, element_width) = match element_width {
+                Ok(width) => (name, width),
+                Err(spelled) => return spelled,
+            };
             if unspellable_index.as_ref().is_some_and(|(address, width)| {
                 *width == element_width && address.shared().same_handle(base.address().shared())
             }) {
                 return None;
             }
-            let Some(index) = synthesis_element_index(pointer, base, element_width) else {
-                let bytes = pointer
-                    .element_index_from_base_with_width(base, 1)?
-                    .as_const()?;
-                return (bytes <= i32::MAX as u32).then(|| ProgramExpression::PointerOffsetBytes {
-                    pointer: Box::new(name),
-                    bytes: bytes.into(),
-                });
-            };
-            if pointer_indices::literal(index.operand_view()) == Some(OldMachineTerm::constant(0)) {
-                return Some(name);
-            }
-            let Some(index) = pointer_indices::raise(
-                index.operand_view(),
+            match named_element_pointer(
+                pointer,
+                base.address(),
+                element_width,
+                name,
                 parameter_binding,
                 state,
                 bound_variables,
-            )
-            .as_ref()
-            .and_then(contract_expression_to_program_expression) else {
-                unspellable_index = Some((base.address().clone(), element_width));
-                return None;
-            };
-            Some(ProgramExpression::Add(Box::new(name), Box::new(index)))
+            ) {
+                Some(SyntaxTerm::ProgramExpression(expression)) => Some(expression),
+                _ => {
+                    unspellable_index = Some((base.address().clone(), element_width));
+                    None
+                }
+            }
         })
     {
         return Some(expression);
@@ -9759,6 +9854,28 @@ fn synthesize_surface_pointer_expression_routes(
                 pointer,
                 parameter,
                 argument,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        })
+    {
+        return Some(sum);
+    }
+    // The same through a pointer local, as the locals route above spells
+    // it when the index is a program expression.
+    if let Some(sum) = state
+        .locals()
+        .pointer_objects_in_block(&pointer.base)
+        .find_map(|(name, base)| {
+            let (name, Ok(element_width)) = local_element_name(pointer, name, base)? else {
+                return None;
+            };
+            named_element_pointer(
+                pointer,
+                base.address(),
+                element_width,
+                name,
                 parameter_binding,
                 state,
                 bound_variables,
