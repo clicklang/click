@@ -4125,6 +4125,7 @@ mod tests {
                     field_index: 0,
                     minted_by,
                     minted_at: None,
+                    mint_id: None,
                     holder: None,
                 },
             )

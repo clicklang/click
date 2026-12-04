@@ -11654,6 +11654,65 @@ pub struct ExecutionState {
     pub(crate) aggregate_step_objects: crate::persistent::PersistentMap<u32, Address>,
     /// Literal values of this frame. Objects themselves have static storage duration.
     pub(crate) literal_values: Arc<PersistentMap<StringLiteralId, StoredExecutionValue>>,
+    /// The mints this path has made, in the order it made them
+    /// (`crate::kernel::model_fields::MintId`). Provenance only.
+    pub(crate) mint_log: MintLog,
+}
+
+/// The mints one path has made, oldest first. A fork shares the log, and each
+/// path then appends only its own mints, so a mint is in the log of exactly
+/// the states descended from the one that made it; nothing ever merges two
+/// logs. The surface names each mint at the narrowest recorded transition
+/// whose span of this log holds it. Provenance only: two states compare,
+/// hash and order alike whatever their logs.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MintLog(imbl::Vector<crate::kernel::model_fields::MintId>);
+
+impl MintLog {
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// The mints made at positions `range` of this log.
+    pub(crate) fn made_in(
+        &self,
+        range: std::ops::Range<usize>,
+    ) -> impl Iterator<Item = &crate::kernel::model_fields::MintId> {
+        self.0.focus().narrow(range).into_iter()
+    }
+
+    /// Whether this log continues `earlier`: it has at least its entries and
+    /// agrees on its last one. A constant-cost check of the shared prefix.
+    pub(crate) fn continues(&self, earlier: &Self) -> bool {
+        let Some(last) = earlier.len().checked_sub(1) else {
+            return true;
+        };
+        self.0.get(last).is_some() && self.0.get(last) == earlier.0.get(last)
+    }
+}
+
+impl PartialEq for MintLog {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for MintLog {}
+
+impl std::hash::Hash for MintLog {
+    fn hash<H: std::hash::Hasher>(&self, _: &mut H) {}
+}
+
+impl PartialOrd for MintLog {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for MintLog {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
 }
 
 /// A reference at a written call.
@@ -11971,6 +12030,17 @@ impl ProgramExpression {
 }
 
 impl ExecutionState {
+    /// Logs a mint this path just made: the only way a log grows.
+    pub(crate) fn record_mint(&mut self, mint: Option<crate::kernel::model_fields::MintId>) {
+        if let Some(mint) = mint {
+            self.mint_log.0.push_back(mint);
+        }
+    }
+
+    pub(crate) fn mint_log(&self) -> &MintLog {
+        &self.mint_log
+    }
+
     /// Records the term call `call` of the running statement returned.
     pub(super) fn set_step_result(&mut self, call: u32, value: ProgramValue) {
         self.set_retained_step_result(call, value.into());
@@ -13354,17 +13424,21 @@ pub(crate) struct IntroducedAt {
     /// spelling depends on `minted_by`.
     pub(crate) point: crate::kernel::program_point::ProgramPointId,
     pub(crate) minted_by: crate::kernel::model_fields::ModelMint,
+    /// The mint itself, which the path that made it logs.
+    pub(crate) mint_id: Option<crate::kernel::model_fields::MintId>,
 }
 
 impl InstanceIntroduction {
     pub(crate) fn at(
         point: Option<crate::kernel::program_point::ProgramPointId>,
         minted_by: &crate::kernel::model_fields::ModelMint,
+        mint_id: Option<crate::kernel::model_fields::MintId>,
     ) -> Self {
         Self(point.map(|point| {
             Arc::new(IntroducedAt {
                 point,
                 minted_by: minted_by.clone(),
+                mint_id,
             })
         }))
     }

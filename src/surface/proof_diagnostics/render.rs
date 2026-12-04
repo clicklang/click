@@ -4047,6 +4047,7 @@ mod tests {
                         callee: "increment".into(),
                     },
                     minted_at: None,
+                    mint_id: None,
                     holder: None,
                 },
             );

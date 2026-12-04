@@ -50,6 +50,30 @@ pub(crate) fn algebraic_value_variable<'a>(
     }
 }
 
+/// One mint: the step that replaced an instance's model. Drawn from a
+/// session-wide counter, not from the fresh variables the mint drew, because
+/// sibling paths (the arms of a `match`) draw the same variables. The path
+/// that made the mint logs it (`ExecutionState::mint_log`), and the surface
+/// names it where the transition that made it is recorded.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(crate) struct MintId(u64);
+
+impl MintId {
+    /// A mint no other in this verification session is: one counter step.
+    pub(crate) fn next() -> Self {
+        NEXT_MINT.with(|next| {
+            let id = next.get();
+            next.set(id + 1);
+            Self(id)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(id: u64) -> Self {
+        Self(id)
+    }
+}
+
 /// The bound on each table, in the style of the other per-session memos: a
 /// verification that somehow mints more field variables than this loses the
 /// spellings rather than growing without limit.
@@ -98,6 +122,8 @@ pub(crate) struct ModelFieldOrigin {
     /// The point the mint starts from, as its instance records it
     /// (`crate::kernel::IntroducedAt::point`).
     pub(crate) minted_at: Option<crate::kernel::program_point::ProgramPointId>,
+    /// The mint itself, which the path that made it logs.
+    pub(crate) mint_id: Option<MintId>,
     /// The instance that holds the value now, where a step other than the
     /// mint moved it: a `fold` that built a new instance from it. The fields
     /// above stay the minted holder, which the states up to the move hold
@@ -143,6 +169,7 @@ thread_local! {
         std::collections::HashMap<crate::kernel::primitives::ResourceOccurrenceId, std::collections::HashMap<String, InstanceId>>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
     static OPENED_CHILD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static NEXT_MINT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static MODEL_FIELD_VARIABLES: std::cell::RefCell<
         std::collections::HashMap<Variable, ModelFieldOrigin>,
     > = std::cell::RefCell::new(std::collections::HashMap::new());
@@ -348,6 +375,7 @@ pub(crate) struct ModelFieldRegistryState {
     spellings: std::collections::HashMap<InstanceId, Arc<str>>,
     field_names: std::collections::HashMap<(InstanceId, usize), Arc<str>>,
     entry_counts: std::collections::HashMap<Variable, PopulationEntryCount>,
+    next_mint: u64,
 }
 
 pub(crate) fn capture_model_field_registry() -> ModelFieldRegistryState {
@@ -356,6 +384,7 @@ pub(crate) fn capture_model_field_registry() -> ModelFieldRegistryState {
         spellings: INSTANCE_SPELLINGS.with(|registry| registry.borrow().clone()),
         field_names: INSTANCE_FIELD_NAMES.with(|registry| registry.borrow().clone()),
         entry_counts: POPULATION_ENTRY_COUNTS.with(|registry| registry.borrow().clone()),
+        next_mint: NEXT_MINT.with(std::cell::Cell::get),
     }
 }
 
@@ -364,6 +393,7 @@ pub(crate) fn restore_model_field_registry(state: &ModelFieldRegistryState) {
     INSTANCE_SPELLINGS.with(|registry| *registry.borrow_mut() = state.spellings.clone());
     INSTANCE_FIELD_NAMES.with(|registry| *registry.borrow_mut() = state.field_names.clone());
     POPULATION_ENTRY_COUNTS.with(|registry| *registry.borrow_mut() = state.entry_counts.clone());
+    NEXT_MINT.with(|next| next.set(state.next_mint));
 }
 
 pub(crate) fn clear_model_field_registry() {
@@ -373,4 +403,5 @@ pub(crate) fn clear_model_field_registry() {
     INSTANCE_SPELLINGS.with(|registry| registry.borrow_mut().clear());
     INSTANCE_FIELD_NAMES.with(|registry| registry.borrow_mut().clear());
     POPULATION_ENTRY_COUNTS.with(|registry| registry.borrow_mut().clear());
+    NEXT_MINT.with(|next| next.set(0));
 }

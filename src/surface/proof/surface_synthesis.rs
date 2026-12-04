@@ -11767,24 +11767,26 @@ fn spell_minted_model_field(
         }
         ModelMint::Refinement => refuse("model field: a refinement mint records no point"),
         minted_by => {
-            let Some(point) = origin.minted_at else {
-                return refuse("model field: its mint recorded no point");
+            let Some(mint) = origin.mint_id else {
+                return refuse("model field: its mint drew no fresh value");
             };
             SYNTHESIS_RECORDED_POINTS.with(|slot| {
                 let points = slot.borrow();
                 let Some((selector, state)) = points
                     .as_ref()
-                    .and_then(|points| points.minted_point(point, minted_by))
+                    .and_then(|points| points.minted_point(mint))
                 else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
-                        format!("model field: no recorded point names its {minted_by:?} mint")
+                        format!(
+                            "model field: no recorded transition of this path made its {minted_by:?} mint"
+                        )
                     });
                     return None;
                 };
                 let Some(field) = field_at(state) else {
                     crate::surface::proof::raise_lower_audit::note_reason(|| {
                         format!(
-                            "model field: the state named `{}` at its {minted_by:?} mint point does not hold it",
+                            "model field: the state named `{}` by its {minted_by:?} mint does not hold it",
                             crate::surface::diagnostics::describe_program_point_selector(&selector)
                         )
                     });

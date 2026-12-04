@@ -1231,6 +1231,7 @@ fn walk_execution_state<S: VariableSubstitution + ?Sized>(
         .collect();
     ExecutionState {
         literal_values: state.literal_values.clone(),
+        mint_log: state.mint_log.clone(),
         aggregate_step_objects: state
             .aggregate_step_objects
             .iter()

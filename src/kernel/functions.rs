@@ -4289,9 +4289,11 @@ fn execute_verified_function_applications_with_suspension(
                     callee: std::sync::Arc::from(application.name),
                 },
                 minted_at: caller_state.program_point().id(),
+                mint_id: crate::kernel::model_fields::MintId::next(),
             };
-            let introduction = site.introduction();
             let fields = fresh_resource_instance_fields(schema, site, &mut variables, budget)?;
+            let introduction = site.introduction();
+            post_state.record_mint(Some(site.mint_id));
             let references =
                 match evaluate_resource_reference_arguments(&entry_contract_state, resource) {
                     Ok(references) => references,
@@ -4352,10 +4354,12 @@ fn execute_verified_function_applications_with_suspension(
                         callee: std::sync::Arc::from(application.name),
                     },
                     minted_at: caller_state.program_point().id(),
+                    mint_id: crate::kernel::model_fields::MintId::next(),
                 };
-                let introduction = site.introduction();
                 let fields =
                     fresh_resource_instance_fields(before.schema(), site, &mut variables, budget)?;
+                let introduction = site.introduction();
+                post_state.record_mint(Some(site.mint_id));
                 let mut after = before.clone().introduced(introduction);
                 after.fields = fields;
                 after

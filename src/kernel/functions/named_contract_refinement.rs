@@ -815,6 +815,7 @@ pub(super) fn forced_refinement_instance_bindings(
                     identity,
                     minted_by: &ModelMint::Refinement,
                     minted_at: None,
+                    mint_id: crate::kernel::model_fields::MintId::next(),
                 },
                 budget,
             )?;
@@ -970,18 +971,21 @@ pub(in crate::kernel) fn resource_instance_field_value(
 /// field-minting funnels below so each fresh variable is registered as what it
 /// is: a refusal that meets one later has no other way to find out
 /// (`crate::kernel::model_fields`).
+#[derive(Clone, Copy)]
 pub(in crate::kernel) struct ModelFieldMintSite<'a> {
     pub(in crate::kernel) identity: InstanceId,
     pub(in crate::kernel) minted_by: &'a ModelMint,
     /// The point the mint starts from (`IntroducedAt::point`), where it
     /// has one.
     pub(in crate::kernel) minted_at: Option<crate::kernel::program_point::ProgramPointId>,
+    /// The mint itself (`crate::kernel::model_fields::MintId::next`).
+    pub(in crate::kernel) mint_id: crate::kernel::model_fields::MintId,
 }
 
 impl ModelFieldMintSite<'_> {
     /// The introduction an instance minted here records.
     pub(in crate::kernel) fn introduction(&self) -> crate::kernel::InstanceIntroduction {
-        crate::kernel::InstanceIntroduction::at(self.minted_at, self.minted_by)
+        crate::kernel::InstanceIntroduction::at(self.minted_at, self.minted_by, Some(self.mint_id))
     }
 }
 
@@ -1005,6 +1009,7 @@ pub(super) fn register_minted_model_fields(
                 field_index,
                 minted_by: site.minted_by.clone(),
                 minted_at: site.minted_at,
+                mint_id: Some(site.mint_id),
                 holder: None,
             },
         );
@@ -1032,26 +1037,33 @@ pub(in crate::kernel) fn fresh_resource_instance_fields(
 }
 
 /// The arbitrary model a join gives one named interface instance, drawn from
-/// the join's own fresh-variable counter. Returns the fields and the counter
-/// after them. It depends on nothing but its arguments, so the proof side
-/// and the kernel's check of the join arrive at the same fields.
+/// the join's own fresh-variable counter. Returns the fields, the counter
+/// after them, and the mint, for the caller to name where it sees the join.
+/// The fields depend on nothing but the arguments, so the proof side and the
+/// kernel's check of the join arrive at the same fields.
 pub(crate) fn interface_join_instance_fields(
     schema: &ResourceFieldSchema,
     identity: InstanceId,
     next_kernel_variable: u64,
-) -> Option<(ResourceFieldValues, u64)> {
+) -> Option<(
+    ResourceFieldValues,
+    u64,
+    crate::kernel::model_fields::MintId,
+)> {
     let mut budget = ExecutionBudget::continuing_from(next_kernel_variable);
+    let mint_id = crate::kernel::model_fields::MintId::next();
     let fields = arbitrary_resource_instance_fields(
         schema,
         ModelFieldMintSite {
             identity,
             minted_by: &ModelMint::Join,
             minted_at: None,
+            mint_id,
         },
         &mut budget,
     )
     .ok()?;
-    Some((fields, budget.next_kernel_variable()))
+    Some((fields, budget.next_kernel_variable(), mint_id))
 }
 
 pub(in crate::kernel) fn arbitrary_resource_instance_fields(

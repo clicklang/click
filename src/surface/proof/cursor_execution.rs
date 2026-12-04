@@ -200,7 +200,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     resource: declared,
                 } if binding.schema.is_some() => {
                     let schema = binding.schema.as_ref().expect("checked just above");
-                    let (fields, next) = crate::kernel::interface_join_instance_fields(
+                    let (fields, next, _mint) = crate::kernel::interface_join_instance_fields(
                         schema,
                         binding.instance()?,
                         join_kernel_variable_mark,

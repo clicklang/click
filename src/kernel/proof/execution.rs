@@ -4660,7 +4660,7 @@ fn construct_interface_abstraction(
         else {
             continue;
         };
-        let (expected, next) = crate::kernel::functions::interface_join_instance_fields(
+        let (expected, next, _) = crate::kernel::functions::interface_join_instance_fields(
             schema,
             identity,
             next_kernel_variable,

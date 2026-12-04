@@ -2797,6 +2797,7 @@ fn a_rebound_binder_field_never_reuses_a_havocked_local_variable() {
                 identity: InstanceId::from_variable(Variable(1)),
                 minted_by: &crate::kernel::model_fields::ModelMint::Refinement,
                 minted_at: None,
+                mint_id: crate::kernel::model_fields::MintId::next(),
             },
             &mut budget,
         )

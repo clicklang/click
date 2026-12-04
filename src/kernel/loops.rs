@@ -3355,9 +3355,11 @@ fn abstract_loop_exit_binders(
         // The join mints the exit's model: the instance is held from the
         // loop's exit point on.
         let joined_at = successor.program_point().id();
+        let mint_id = Some(crate::kernel::model_fields::MintId::next());
         let joined = joined.introduced(crate::kernel::InstanceIntroduction::at(
             joined_at,
             &crate::kernel::model_fields::ModelMint::Join,
+            mint_id,
         ));
         // Joined fields are fresh values just as call-return fields are.
         // Retain their declared names at the mint so explicit branch proofs
@@ -3381,6 +3383,7 @@ fn abstract_loop_exit_binders(
                         field_index,
                         minted_by: crate::kernel::model_fields::ModelMint::Join,
                         minted_at: joined_at,
+                        mint_id,
                         holder: None,
                     },
                 );
@@ -3395,6 +3398,7 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        successor.record_mint(mint_id);
         *successor = successor.clone().with_resource_context(
             resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(joined))),
         );
@@ -4414,6 +4418,8 @@ fn loop_exit_state_difference(
         // memory is compared above.
         at: _,
         resources: _,
+        // Which mints a path made is provenance, not something it holds.
+        mint_log: _,
     } = left;
     let mut differences = Vec::new();
     macro_rules! component {
@@ -7779,14 +7785,16 @@ fn havoc_loop_binder_instance_fields(
             identity,
             minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
             minted_at: state.program_point().id(),
+            mint_id: crate::kernel::model_fields::MintId::next(),
         };
-        let introduction = site.introduction();
         let fields = crate::kernel::functions::fresh_resource_instance_fields(
             &instance.schema,
             site,
             variables,
             budget,
         )?;
+        let introduction = site.introduction();
+        let mint_id = Some(site.mint_id);
         let Some(havoced) = ResourceInstance::new_with_resource_arguments(
             identity,
             instance.name.clone(),
@@ -7805,6 +7813,7 @@ fn havoc_loop_binder_instance_fields(
         else {
             continue;
         };
+        state.record_mint(mint_id);
         state = state.with_resource_context(resources.unchecked_with_fact(ResourceFact::own(
             Resource::Instance(havoced.introduced(introduction)),
         )));

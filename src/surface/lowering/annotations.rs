@@ -636,6 +636,7 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     },
                     // The contract's entry, which `old(..)` names.
                     minted_at: None,
+                    mint_id: None,
                     holder: None,
                 },
             );
