@@ -865,20 +865,21 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
-    fn an_unraised_resource_kind_is_named_as_the_reason() {
+    fn a_contract_resource_instance_round_trips_by_its_binder() {
         let lines = round_trip_reasons(
             "an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md",
             include_str!(
                 "../../../mdtests/an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md"
             ),
         );
+        let separations = lines
+            .iter()
+            .filter(|(_, original, _)| original == "separate(box(child), slot[0])")
+            .collect::<Vec<_>>();
+        assert!(!separations.is_empty(), "{lines:#?}");
         assert!(
-            lines.contains(&(
-                "unraised".to_string(),
-                "separate(box(child), slot[0])".to_string(),
-                "resource: no Surface route for a `Instance` resource".to_string(),
-            )),
-            "{lines:#?}"
+            separations.iter().all(|(outcome, _, _)| outcome == "same"),
+            "{separations:#?}"
         );
     }
 
@@ -907,6 +908,29 @@ int32 short_sum(int32 seed) {
                     .any(|reason| reason.starts_with("lowering: ")
                         && reason.len() > "lowering: ".len())),
             "{unlowered:#?}"
+        );
+    }
+
+    #[test]
+    fn a_consumed_resource_instance_is_not_raised_as_its_bare_binder() {
+        let lines = round_trip_reasons(
+            "a_consumed_resource_instance_is_named_at_a_mark.md",
+            include_str!("../../../mdtests/a_consumed_resource_instance_is_named_at_a_mark.md"),
+        );
+        let separations = lines
+            .iter()
+            .filter(|(_, original, _)| original == "separate(box(child), slot[0])")
+            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .collect::<Vec<_>>();
+        // Before the call `b` is held and spells the instance; after it the
+        // binder names nothing held, so the consumed instance stays unraised.
+        assert!(separations.contains(&("same", "")), "{lines:#?}");
+        assert!(
+            separations.contains(&(
+                "unraised",
+                "resource instance: its binder names another instance here"
+            )),
+            "{lines:#?}"
         );
     }
 
