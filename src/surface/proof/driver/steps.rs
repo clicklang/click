@@ -76,10 +76,19 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         // A `have` is observed when its checked facts enter the enclosing scope.
         let audits_step = crate::surface::proof::raise_lower_audit::enabled()
             && !matches!(&step, ProofStep::Have { .. });
+        // A step a search planned is named if the checker refuses it.
+        let planned = crate::surface::proof::planned_steps::searching()
+            .then(|| crate::surface::proof::planned_steps::PlannedStep::of(&step, tactic));
         let result = apply(step).map_err(|error| {
-            driver_proof
+            let error = driver_proof
                 .attach_step_diagnostic(error)
-                .with_failed_tactic(tactic)
+                .with_failed_tactic(tactic);
+            match planned {
+                Some(step) => {
+                    crate::surface::proof::planned_steps::record_refused_step(error, step)
+                }
+                None => error,
+            }
         });
         if let Ok(next) = &result
             && let Some(execution) = next.execution()
