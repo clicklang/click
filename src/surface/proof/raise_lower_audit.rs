@@ -1842,7 +1842,9 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
 
     /// A pointer a call returned raises as that call's result, and a read
     /// at an earlier point as `at(point, ..)`: the audit raises with the
-    /// path's recorded points, as goal presentation does.
+    /// path's recorded points, as goal presentation does. The earlier read
+    /// is taken before a store to the same cell; a free through the pointer
+    /// leaves the cell itself unchanged, so it alone gives no earlier read.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -1851,15 +1853,22 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "a_call_result_is_spelled_by_its_call.md",
             include_str!("../../../mdtests/a_call_result_is_spelled_by_its_call.md"),
         );
-        for original in [
-            "statement(0).call(make, 0).result == h->p",
-            "at(statement(0).exit, h->p) == h->p",
-        ] {
-            assert!(
-                lines.contains(&("same".to_string(), original.to_string())),
-                "{original}: {lines:#?}"
-            );
-        }
+        let original = "statement(0).call(make, 0).result == h->p";
+        assert!(
+            lines.contains(&("same".to_string(), original.to_string())),
+            "{original}: {lines:#?}"
+        );
+        let lines = round_trips(
+            "an_earlier_read_of_a_stored_pointer_raises_at_its_point.md",
+            include_str!(
+                "../../../mdtests/an_earlier_read_of_a_stored_pointer_raises_at_its_point.md"
+            ),
+        );
+        let original = "at(statement(0).exit, h->p) == statement(0).call(make, 0).result";
+        assert!(
+            lines.contains(&("same".to_string(), original.to_string())),
+            "{original}: {lines:#?}"
+        );
         let lines = round_trips(
             "a_guarded_memset_value_claim_crosses_a_disjoint_store.md",
             include_str!(
