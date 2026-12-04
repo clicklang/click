@@ -231,6 +231,7 @@ impl EqualityGraph {
             }),
             logical_reads: self.logical_reads.clone(),
             resolve_stored_values: self.resolve_stored_values,
+            records_derived_inputs: self.records_derived_inputs,
         }
     }
 

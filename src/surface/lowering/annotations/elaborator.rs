@@ -559,6 +559,11 @@ impl Elaborator<'_> {
                 .contract_pointer_element_type(left, typing)
                 .or_else(|| self.contract_pointer_element_type(right, typing)),
             SyntaxTerm::Subtract(left, _) => self.contract_pointer_element_type(left, typing),
+            // `base[i]` read as a pointer, as `at(P, out[0])` is: the
+            // pointee of the pointer element `base` steps by.
+            SyntaxTerm::Index(base, _) => self
+                .contract_pointer_element_type(base, typing)?
+                .pointee_type(),
             _ => None,
         }
     }

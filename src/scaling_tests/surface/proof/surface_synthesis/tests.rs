@@ -1136,3 +1136,48 @@ fn scaled_index_depth_checks_both_cast_arms_once_per_shared_word() {
         }
     }
 }
+
+#[test]
+fn static_struct_field_spelling_ignores_unrelated_static_fields() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let field_pointer = |object: usize| {
+        SymbolicMemory::global_pointer(crate::kernel::BindingName::from(format!("s{object}")))
+            .offset_by_bytes(8)
+    };
+    let selected = field_pointer(0);
+    let work = [4, 64, 1024].map(|count| {
+        let mut owners = SynthesisStructOwners::default();
+        for object in 0..count {
+            owners.storage_fields.insert(
+                field_pointer(object),
+                StorageField {
+                    object: crate::kernel::BindingName::from(format!("s{object}")),
+                    field: "value".into(),
+                    offset: crate::kernel::LayoutOffset::Bytes(8),
+                    ty: ProgramType::UInt64,
+                },
+            );
+        }
+        let _scope = LocalStructLayoutScope(
+            SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(std::sync::Arc::new(owners)))),
+        );
+        let state = ExecutionState::new();
+        let (place, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_cell_place(
+                &selected,
+                ProgramType::UInt64,
+                ParameterBinding::new(&[], &[]),
+                &state,
+                &BTreeMap::new(),
+            )
+        });
+        let (place, ty) = place.expect("the field names the read");
+        assert_eq!(ty, ProgramType::UInt64);
+        assert!(
+            matches!(&place, SyntaxTerm::Field { field, .. } if field == "value"),
+            "{place:?}"
+        );
+        work
+    });
+    assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
+}
