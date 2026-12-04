@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod closed_word32_tests;
-mod shared;
+pub(in crate::kernel::proof) mod shared;
 pub(in crate::kernel) use shared::canonical_index as canonical_pointer_index;
 
 /// Only a selected native leaf needs the written pattern and replacement.

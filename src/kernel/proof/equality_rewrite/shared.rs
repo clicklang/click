@@ -87,7 +87,12 @@ pub(in crate::kernel) fn clear() {
     REWRITTEN.with(|cache| cache.borrow_mut().clear());
 }
 
-pub(super) fn binary(format: T, op: O, left: KernelTerm, right: KernelTerm) -> KernelTerm {
+pub(in crate::kernel::proof) fn binary(
+    format: T,
+    op: O,
+    left: KernelTerm,
+    right: KernelTerm,
+) -> KernelTerm {
     let key = (format, op, left.id(), right.id());
     if let Some(found) = BINARY.with(|cache| cache.borrow().get(&key).cloned()) {
         return found;

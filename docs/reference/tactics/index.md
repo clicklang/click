@@ -2339,6 +2339,10 @@ fact. Write `rewrite(x, y)`; the old `rewrite(x == y)` form is refused.
   stored tagged word to `1` lets `close()` close its cleared pointer's
   equality to null
   ([`a_rewritten_tagged_null_pointer_normalizes.md`](https://github.com/clicklang/click/blob/master/mdtests/a_rewritten_tagged_null_pointer_normalizes.md)).
+- A rebuilt 64-bit `&` or `|` takes the constant folds lowering gives its
+  written form, so substituting `x | 1` under `& ~1` leaves `x & ~1`, the
+  term a stated `x & ~1` lowers to
+  ([`rewriting_a_read_under_a_mask_folds_like_its_written_form.md`](https://github.com/clicklang/click/blob/master/mdtests/rewriting_a_read_under_a_mask_folds_like_its_written_form.md)).
 - When the equality's left side contains a read, the occurrence in the
   goal must read the same version. If two versions are known to agree,
   state that equality first and use it to rewrite the occurrence.

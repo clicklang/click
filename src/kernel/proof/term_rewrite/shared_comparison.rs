@@ -477,7 +477,10 @@ impl TermRewrite<'_> {
                     let [left, right] = arguments
                         .each_ref()
                         .map(|arg| get(arg).expect("visited operand"));
-                    if self.comparison_arithmetic {
+                    if let Some(folded) = wide_bitwise(*operation_format, *operator, &left, &right)
+                    {
+                        folded
+                    } else if self.comparison_arithmetic {
                         comparison_binary(*operation_format, *operator, left, right)
                     } else if self.conditions.is_some()
                         && let Some(folded) =
@@ -1000,6 +1003,29 @@ fn selected_literal_binary(
         op,
         [left.clone(), right.clone()],
     ))
+}
+
+/// A wide bitwise node rebuilt after substitution takes the constant folds its
+/// lowering applies, so `(x | 1) & ~1` reaches the term lowering builds for
+/// the same surface form, `x & ~1`. The folds read only term structure.
+fn wide_bitwise(
+    format: MachineIntegerType,
+    op: MachineBinaryOp,
+    left: &KernelTerm,
+    right: &KernelTerm,
+) -> Option<KernelTerm> {
+    (matches!(
+        format,
+        MachineIntegerType::Int64 | MachineIntegerType::UInt64
+    ) && matches!(op, MachineBinaryOp::BitwiseAnd | MachineBinaryOp::BitwiseOr))
+    .then(|| {
+        crate::kernel::proof::equality_rewrite::shared::binary(
+            format,
+            op,
+            left.clone(),
+            right.clone(),
+        )
+    })
 }
 
 fn comparison_binary(
