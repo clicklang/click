@@ -849,12 +849,14 @@ mod tests {
                     if mode == FoldVariableRead::ExpressionFree {
                         assert!(expected.contains(&base));
                         assert!(expected.contains(&index));
-                        assert_eq!(
-                            expected.contains(&state),
-                            !connections,
+                        // A read's point contributes no variables (4g).
+                        assert!(
+                            !expected.contains(&state),
                             "registered={registered}, connections={connections}, frame={frame}, expected={expected:?}"
                         );
-                        assert!(expected.contains(&stored_connection));
+                        // The value stored at the read's own address is a
+                        // connection dependency, not a free variable.
+                        assert_eq!(expected.contains(&stored_connection), connections);
                         assert_eq!(expected.contains(&connection), connections);
                         assert_eq!(expected.contains(&load), registered);
                         if frame {

@@ -1916,9 +1916,25 @@ fn alpha_read_state_key(
     point: &crate::kernel::ProgramPoint,
     bindings: &mut AlphaBindings,
 ) -> Option<AlphaStateKey> {
-    let mut state = alpha_retained_state_key(point.seen_memory(), bindings)?;
+    let mut state = alpha_point_key(point, bindings)?;
     state.key = AlphaStateIdentity::Read(point.read_key());
     Some(state)
+}
+
+/// The key of a point a read or an array argument names. A point names a
+/// place, not a term, so no binder occurs in it and it needs no binder check
+/// (`design/point-named-reads.md`, 4g); a point that selects a version is
+/// keyed by its read.
+fn alpha_point_key(
+    point: &crate::kernel::ProgramPoint,
+    bindings: &mut AlphaBindings,
+) -> Option<AlphaStateKey> {
+    alpha_work_checkpoint(bindings, 1)?;
+    let mut key = AlphaStateKey::new(point.seen_memory());
+    if point.read_version_id().is_some() {
+        key.key = AlphaStateIdentity::Read(point.read_key());
+    }
+    Some(key)
 }
 
 fn alpha_work_checkpoint(bindings: &mut AlphaBindings, units: usize) -> Option<()> {
@@ -2275,7 +2291,7 @@ fn alpha_pointer_load_with_bindings<const ALLOW_LOADS: bool>(
     }
     let result = (|| {
         let point = load.point();
-        let mut retained_state = alpha_retained_state_key(point.seen_memory(), bindings)?;
+        let mut retained_state = alpha_point_key(point, bindings)?;
         // Keyed like the load itself: its read key and cell, never a
         // decoding category, pointee type or selection kind.
         retained_state.key = AlphaStateIdentity::Read(point.read_key());
@@ -2663,13 +2679,7 @@ fn alpha_pure_function_argument_key_with_bindings<const ALLOW_LOADS: bool>(
             element_type,
         } => AlphaPureFunctionArgumentKey::ArrayRef {
             memory: match point {
-                Some(point) => {
-                    let mut key = alpha_retained_state_key(point.seen_memory(), bindings)?;
-                    if point.read_version_id().is_some() {
-                        key.key = AlphaStateIdentity::Read(point.read_key());
-                    }
-                    Some(key)
-                }
+                Some(point) => Some(alpha_point_key(point, bindings)?),
                 None => None,
             },
             pointer: alpha_program_value_key_with_bindings::<ALLOW_LOADS>(
@@ -4020,11 +4030,7 @@ fn alpha_proposition_key_with_bindings<const ALLOW_LOADS: bool>(
                             )?)
                         }
                         Term::ArrayReadPoint(point) => {
-                            let mut key = alpha_retained_state_key(point.seen_memory(), bindings)?;
-                            if point.read_version_id().is_some() {
-                                key.key = AlphaStateIdentity::Read(point.read_key());
-                            }
-                            AlphaPredicateArgumentKey::Memory(key)
+                            AlphaPredicateArgumentKey::Memory(alpha_point_key(point, bindings)?)
                         }
                         Term::ProgramValue(value) => AlphaPredicateArgumentKey::Value(
                             alpha_program_value_key_with_bindings::<ALLOW_LOADS>(

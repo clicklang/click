@@ -26,6 +26,102 @@ fn symbolic_heap_argument(format: MachineIntegerType, depth: usize) -> KernelTer
 }
 
 #[test]
+fn unsigned_match_lower_bounds_file_facts_without_written_arms() {
+    for (carrier, format, minimum) in [
+        (
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            OldMachineTerm::constant(7),
+        ),
+        (
+            MachineIntegerType::UInt64,
+            MachineIntegerType::UInt64,
+            OldMachineTerm::uint64_constant(7),
+        ),
+    ] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = symbolic_heap_argument(carrier, 4);
+        for (relation, value) in [
+            (CompareRelation::LessEqual, true),
+            (CompareRelation::GreaterThan, false),
+        ] {
+            let condition = StoredConditionTerm::machine_compare_views(
+                format,
+                relation,
+                [
+                    MachineOperandView::Old(&minimum),
+                    MachineOperandView::Shared(&word),
+                ],
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let outputs = KernelMatch::scalar_output_count();
+            let facts = PureFactContext::new().assume_condition_field(condition.clone(), value);
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), outputs);
+            assert_eq!(
+                facts.decide_boolean_operand(condition.producer_view()),
+                Some(value)
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), outputs);
+        }
+    }
+}
+
+#[test]
+fn heap_object_extent_checks_keep_machine_match_bytes() {
+    for (carrier, comparison_format) in [
+        (MachineIntegerType::Int32, MachineIntegerType::UInt32),
+        (MachineIntegerType::UInt64, MachineIntegerType::UInt64),
+    ] {
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = symbolic_heap_argument(carrier, 4);
+        let size = AllocationSize::from_value(ExecutionValue::Shared(word)).unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let outputs = KernelMatch::scalar_output_count();
+        let condition = size.contains_at_least(7);
+        let (format, relation, [minimum, bytes]) = condition.producer_view().comparison().unwrap();
+        assert_eq!(
+            (format, relation),
+            (comparison_format, CompareRelation::LessEqual)
+        );
+        assert_eq!(minimum.written_literal_bits(), Some((carrier, 7)));
+        assert!(
+            matches!(bytes, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+
+        let facts = PureFactContext::new();
+        assert_eq!(
+            facts.decide_boolean_operand(condition.producer_view()),
+            None
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+        let facts = facts.assume_condition_field(condition.clone(), true);
+        assert_eq!(
+            facts.decide_boolean_operand(condition.producer_view()),
+            Some(true)
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+
+        let written = size.bytes().clone();
+        let legacy = match carrier {
+            MachineIntegerType::Int32 => {
+                StoredConditionTerm::unsigned_less_equal(OldMachineTerm::constant(7), written)
+            }
+            MachineIntegerType::UInt64 => {
+                StoredConditionTerm::uint64_less_equal(OldMachineTerm::uint64_constant(7), written)
+            }
+            _ => unreachable!("heap byte count carrier"),
+        };
+        assert_eq!(condition, legacy);
+    }
+}
+
+#[test]
 fn heap_pointer_arguments_refuse_a_symbolic_match_without_exporting_its_arms() {
     for depth in [1, 4, 16] {
         let _session = crate::kernel::VerificationSession::enter();

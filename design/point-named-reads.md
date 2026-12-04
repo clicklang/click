@@ -544,6 +544,7 @@ green. 4a–4e do not depend on step 3; 4f needs it finished.
 | 4d | Make `ReadSelection::IndexedWrite` a tag that reads its store from the node | Gate |
 | 4e | `PathLink` becomes `(Option<ProgramPointId>, IndexedView)`, and nodes hold predecessor and split ids. The view tag stays until 4f. | Gate; walk scaling tests |
 | 4f | Delete `PointMemory` and the link's view tag once only `OfPoint` and `Recorded` are left, so `ProgramPoint` is an id and a tag and is `Copy`. Unselected points compare by id (below). Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
+| 4g | Reads become leaves for term walkers: a read's free variables are its address's; its point contributes none. Freshness ceilings take the read's state's remembered bound (below). | Gate; `read_variable_collection_does_not_walk_the_read_state` |
 
 **Follow-ups.**
 
@@ -558,6 +559,97 @@ green. 4a–4e do not depend on step 3; 4f needs it finished.
     compares facts from two independent evaluations of one call, and moves
     to comparing up to point renaming.
   - Every mdtest, example and Rust import test passed.
+
+#### 4g: reads are leaves
+
+A program point names a place on the path, not a memory: the state a read
+sees is fixed by the point, and no term walker descends into it. A read's
+free variables are its address's variables; the point contributes none.
+This removes the recursion that a state holding a read at its own node
+would cause (P's option A, and folding an observe-only `CellObserved` step
+into its predecessor).
+
+- **Variable collection** (`variable_collection.rs`). Machine reads, load
+  variables, `Term::ArrayReadPoint` and `PureFunctionArgument::ArrayRef`
+  collect their address only. The connection and havoc-range modes keep
+  their own walks, which stop at states and are bounded by
+  `HAVOC_RANGE_HOPS`; they are unchanged. A condition that defers states
+  (`DEFER_CONDITION_STATES`) still records that it met one at a read: that
+  is a flag, not a variable, and the state-condition index keys on it.
+- **Freshness** (`collect_read_point`). A ceiling must still exceed every
+  execution variable reachable through a read, or a later allocation could
+  capture one. A read contributes its point's state's remembered bound
+  (`memory_execution_variable_bound`, from the per-state index
+  `SHARED_MEMORY_VARIABLES`). Counting a state lets each read in it add its
+  own state's bound as one entry, so the bound covers nested states; each
+  state is counted once, from its derivation base by the delta. A read at a
+  state whose counting is under way (`COUNTING_STATES`, a state holding a
+  read at itself) adds nothing: its variables are the counts being built.
+  The bound depends only on the state's content, so a fresh identity's
+  number never depends on what the session verified before. That matters:
+  diagnostics render an unnamed variable by its number
+  (`lowering_only_variable`), and hashed variable sets iterate by it. A
+  session-wide allocation mark was tried and dropped for that reason.
+- **Substitution.** A read keeps its point and rewrites only its address;
+  `ArrayReadPoint` and `ArrayRef` keep their point. The per-substitution
+  state memo that rewrote a read's state is removed. `SpecPoint::At` and a
+  thread's `success_point` still rename their memory (step 5).
+- **Alpha keys.** A read's state is keyed by its point (`alpha_point_key`),
+  with no binder check in its memory. Whole-state facts keep
+  `alpha_retained_state_key`.
+
+**Census** (release build, probe never pushed: every full-mode collection
+run twice, with and without the read's state; 1,000 mdtests and the 57
+examples that verify standalone):
+
+| Measure | Calls | Differ |
+| --- | --- | --- |
+| Ceilings, stopping at states | 545,363 | 0 |
+| Ceilings, full | 18,284 | 2,866 lower without the read's state |
+| `fresh_binder` (api.rs) | 4 | 0 |
+| `universally_close_exact` (api.rs) | 75 | 0 |
+| `disjunction_split_skip` (search relevance, heuristic) | 774 | 11 |
+
+The 2,866 lowered ceilings are why a read still reaches its state's bound
+for freshness. The disjunction-split relevance test is a search heuristic;
+its 11 differences change which disjunctions search splits first, not what
+is proved. No exact decision in the census changed.
+
+Decisions that change:
+
+- **Premise selection** (`connected_condition_premises`) connects a read
+  through its address only. A premise that shares a variable only with a
+  cell of the read's state is no longer selected
+  (`condition_component_keeps_load_address_variables`).
+- **Full-mode free variables** of a read no longer include the value stored
+  at its own address; connection mode still adds it.
+- **Alpha keys** decide a quantified read fact without the state's variable
+  index (`loaded_quantifier_without_prepared_state_matches_retained_order`
+  now gets `Some(true)` where it declined).
+
+**Step-5 debt.** Points that still carry a memory beside their link:
+`SpecPoint::At` and a thread's `success_point`, which rename through
+`with_renamed_memory` and keep lazy counting of the renamed snapshot; and
+whole-state facts such as `MemoryLoads`, whose free variables still come
+from the state's counts. Step 5 makes these point-only. A state that holds
+a read at itself is not counted through that read; when P's option A
+creates one, check that a state derived from it counts the read's bound.
+
+Design check
+- Part: fast (variable collection, substitution and alpha keys run in checking).
+- Why this part: every step collects variables; 4g removes a walk and adds none.
+- Fast: in full mode a read reads nothing beyond its address. A ceiling
+  reads the point's state's entry in `SHARED_MEMORY_VARIABLES`, keyed by its
+  arena id, filled once per state from its derivation base by the delta.
+  Scaling tests: `read_variable_collection_does_not_walk_the_read_state` (a
+  read at a state of 16/64/256/1024 stores collects the same set with the
+  same work, and its ceiling covers the stores);
+  `variable_collection_stops_at_a_shared_state_dag` (depth 8/16/32/64:
+  collection constant, ceiling linear); and
+  `variable_collection_after_a_store_costs_the_store` (16 to 1024 unrelated
+  cells).
+- Fact-stable: no lowering change; no facts read.
+- Failure: none new.
 
 A read's cell is an address, and an address can hold reads (a loaded pointer
 base); those inner reads move by the same steps.
