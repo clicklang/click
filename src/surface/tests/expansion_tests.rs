@@ -30056,3 +30056,52 @@ fn arithmetic_certificates_cold_replay_without_generated_normalization() {
         }
     }
 }
+
+/// Two verification sessions alive at once, as the expansion audit's cold
+/// replay thread runs beside the original's, each observe addresses in their
+/// own memory arena. When the second session received the first session's
+/// `address(target)` term, the observation cached above it carried the first
+/// arena's identity while the second session's facts named its own, and
+/// `known` refused `address(target) | 0 == address(target)`. The same proof
+/// is verified on one thread, then on a second while the first is alive, then
+/// on the first again.
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 1.0s alone"]
+fn live_sessions_on_two_threads_verify_the_same_proof() {
+    let (source, sources) =
+        mdtest_sources("mdtests/an_exact_rewrite_matches_a_stored_word_under_an_integer_mask.md");
+    let sources = crate::cli::source_refs(&sources);
+    let barrier = std::sync::Barrier::new(2);
+    // Each thread records its outcomes and keeps to the barrier, so a
+    // refusal is reported rather than leaving the other thread waiting.
+    let verify = |thread: &str| {
+        verify_c_sources(&source, &sources)
+            .err()
+            .map(|error| format!("{thread}: {}", error.report()))
+    };
+    let failures: Vec<String> = std::thread::scope(|scope| {
+        let thread = std::thread::Builder::new().stack_size(64 << 20);
+        let first = thread
+            .spawn_scoped(scope, || {
+                let before = verify("first thread");
+                barrier.wait();
+                barrier.wait();
+                [before, verify("first thread, after the second")]
+            })
+            .unwrap();
+        let thread = std::thread::Builder::new().stack_size(64 << 20);
+        let second = thread
+            .spawn_scoped(scope, || {
+                barrier.wait();
+                let beside = verify("second thread, beside the first");
+                barrier.wait();
+                [beside]
+            })
+            .unwrap();
+        let first = first.join().unwrap();
+        let second = second.join().unwrap();
+        first.into_iter().chain(second).flatten().collect()
+    });
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
