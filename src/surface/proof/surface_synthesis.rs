@@ -11500,7 +11500,12 @@ fn spell_minted_model_field(
         None
     };
     match &origin.minted_by {
-        ModelMint::ContractEntry { .. } => {
+        // Where the raise has the entry state, the entry is `old`. Where it
+        // has none, as when a step's requirement is raised at its pre-state,
+        // the entry is the point the contract's instance was built at.
+        ModelMint::ContractEntry { .. }
+            if SYNTHESIS_ENTRY_STATE.with(|slot| slot.borrow().is_some()) =>
+        {
             let field = SYNTHESIS_ENTRY_STATE.with(|slot| field_at(slot.borrow().as_ref()?));
             match field {
                 Some(field) => Some(SyntaxTerm::Old(Box::new(field))),
@@ -11521,9 +11526,13 @@ fn spell_minted_model_field(
                     return refuse("model field: its mint point names no recorded state");
                 };
                 let Some(field) = field_at(state) else {
-                    return refuse(
-                        "model field: the state named at its mint point does not hold it",
-                    );
+                    crate::surface::proof::raise_lower_audit::note_reason(|| {
+                        format!(
+                            "model field: the state named `{}` at its {minted_by:?} mint point does not hold it",
+                            crate::surface::diagnostics::describe_program_point_selector(&selector)
+                        )
+                    });
+                    return None;
                 };
                 Some(SyntaxTerm::At {
                     selector,

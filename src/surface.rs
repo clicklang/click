@@ -5344,6 +5344,11 @@ impl RecordedStates {
         instance: &crate::kernel::ResourceInstance,
     ) -> Option<ProgramPointSelector> {
         let introduced = instance.introduction()?;
+        // A contract-entry instance is spelled at the function's entry, by
+        // its kind of mint: see `minted_point`.
+        if let crate::kernel::model_fields::ModelMint::ContractEntry { .. } = introduced.minted_by {
+            return None;
+        }
         let (selector, state) = self.minted_point(introduced.point, &introduced.minted_by)?;
         state
             .resource_instance_at_path(instance.identity(), &[])
@@ -5353,7 +5358,8 @@ impl RecordedStates {
 
     /// The recorded point a mint at `point` is spelled at, with its state:
     /// a call's region exit for its `CallReturn` / `Produced` mint, the
-    /// named point itself for a loop head or join. One name lookup; the
+    /// named point itself for a loop head, a join or a contract's entry.
+    /// One name lookup; the
     /// caller confirms in O(1) that the state holds what was minted.
     pub(in crate::surface) fn minted_point(
         &self,
@@ -5376,12 +5382,13 @@ impl RecordedStates {
                     kind: ProgramPointKind::Exit,
                 })
             }
-            ModelMint::LoopHead | ModelMint::Join => named.clone(),
             // The entry's point is shared by the first statement's entry, which
-            // is recorded after any proof steps before it, such as an unfold:
-            // a contract-entry mint is spelled at the function's entry, by its
-            // kind of mint, not by its point.
-            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
+            // is recorded after any proof steps before it, such as an unfold;
+            // the caller's guard refuses a state that no longer holds the mint.
+            ModelMint::LoopHead | ModelMint::Join | ModelMint::ContractEntry { .. } => {
+                named.clone()
+            }
+            ModelMint::Refinement => return None,
         };
         let state = self.get(&selector)?;
         Some((selector, state))
