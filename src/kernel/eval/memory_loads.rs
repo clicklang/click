@@ -3793,10 +3793,12 @@ pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<
     let [before] = read.point.path_link().predecessors() else {
         return None;
     };
+    // The call starts from the predecessor's state, or from a view of it
+    // that named more of its cells there (observing the call's arguments).
     let before_memory = before.memory()?;
-    (before_memory.arena_id() == base.arena_id()).then(|| {
+    (before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base)).then(|| {
         Address::loaded_value_at(
-            &ProgramPoint::of_fact(before_memory.memory(), before),
+            &ProgramPoint::of_fact(base.memory(), before),
             &read.defining_address,
         )
     })
