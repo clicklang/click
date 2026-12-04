@@ -1240,7 +1240,7 @@ pub(in crate::kernel) fn evaluate_program_condition_paths(
     )
 }
 
-pub(super) fn evaluate_retained_condition_paths(
+pub(in crate::kernel) fn evaluate_retained_condition_paths(
     state: &ExecutionState,
     condition: &ProgramExpression,
     assumptions: &PureFactContext,
@@ -4573,7 +4573,7 @@ pub(in crate::kernel) struct TruthinessPath {
     pub(in crate::kernel) obligations: Vec<ProofObligation>,
 }
 
-pub(super) fn retained_program_truthiness_paths(
+pub(in crate::kernel) fn retained_program_truthiness_paths(
     value: ExecutionValue,
     facts: ExecutionFacts,
     obligations: Vec<ProofObligation>,
