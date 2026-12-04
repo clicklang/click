@@ -61,6 +61,72 @@ fn names_holding_a_count_visit_only_its_written_application() {
 }
 
 #[test]
+fn local_name_index_borrows_the_shape_of_an_observed_fold() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let ty = KernelType::Program(ProgramType::Int32);
+    let [accumulator, item, end] = [971_040, 971_041, 971_042].map(Variable);
+    let literal = KernelTerm::int32_literal;
+    let name = BindingName::from("wanted");
+    for size in [4, 16, 64] {
+        let mut body = KernelTerm::variable(ty.clone(), accumulator);
+        for _ in 0..size {
+            body = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [body, KernelTerm::variable(ty.clone(), item)],
+            );
+        }
+        let fold = crate::kernel::KernelFold::new(
+            crate::kernel::KernelFoldIndex::Int32,
+            accumulator,
+            item,
+            [
+                literal(0),
+                KernelTerm::variable(ty.clone(), end),
+                literal(1),
+                body,
+            ],
+        )
+        .unwrap()
+        .into_term();
+        let observation = SharedMachineIntegerTerm::from_shared(format, fold.clone()).unwrap();
+        let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        let state = (0..size).fold(ExecutionState::new(), |state, index| {
+            state.with_local(
+                format!("unrelated_{index}"),
+                ProgramValue::Int32(OldMachineTerm::constant(index)),
+            )
+        });
+        let exports = KernelTermExport::machine_export_count();
+        let (fingerprint, work) = crate::instrumentation::measure_deterministic_work(|| {
+            held_kernel_term_fingerprint(&selected)
+        });
+        assert_eq!(fingerprint, held_kernel_term_fingerprint(&fold));
+        assert!(fingerprint.is_some());
+        assert!(work <= 4, "{size} layers: {work} work");
+        let state = state.with_retained_local(name.clone(), selected.clone().into());
+        let (names, work) = crate::instrumentation::measure_deterministic_work(|| {
+            state
+                .locals()
+                .names_holding_kernel_integer(&selected)
+                .collect::<Vec<_>>()
+        });
+        assert_eq!(names, [&name]);
+        assert!(work <= 8, "{size} locals: {work} work");
+        let cell = SymbolicMemory::local_pointer("observed_fold_cell");
+        let before = SymbolicMemory::new().with_block(cell.base.clone(), 4u32);
+        let after = before.clone().store_retained(cell, selected.clone().into());
+        assert_eq!(
+            after.changed_cell_integer_fingerprints(Some(&before)),
+            [fingerprint.unwrap()]
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!observation.has_boxed_operand());
+    }
+}
+
+#[test]
 fn local_variable_spelling_does_not_traverse_unrelated_symbolic_values_or_heap_runs() {
     let variable = Variable(971_012);
     for depth in [4usize, 16, 64, 256, 1024] {

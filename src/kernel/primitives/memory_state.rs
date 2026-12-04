@@ -41,6 +41,10 @@ fn write_havoc_call(identity: &mut String, call: &PureApplicationIdentity) {
     let _ = write!(identity, "bclick:{:x};", hasher.finish());
 }
 
+fn write_havoc_count(identity: &mut String, application: &SharedPureApplication) {
+    let _ = write!(identity, "tpcount{};", application.id());
+}
+
 fn push_havoc_connective<const N: usize>(
     identity: &mut String,
     tasks: &mut Vec<HavocIdentityTask>,
@@ -355,9 +359,17 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                             byte_width,
                         )));
                         tasks.push(HavocIdentityTask::Text(","));
-                        tasks.push(HavocIdentityTask::Bitvector(
-                            index.structural_value().clone(),
-                        ));
+                        if let Some(application) = index
+                            .shared_operand()
+                            .and_then(|root| MachineOperandView::Shared(root).counted_application())
+                        {
+                            crate::instrumentation::record_deterministic_work(1);
+                            write_havoc_count(&mut identity, application);
+                        } else {
+                            tasks.push(HavocIdentityTask::Bitvector(
+                                index.structural_value().clone(),
+                            ));
+                        }
                     }
                 }
             }
@@ -371,7 +383,7 @@ fn write_havoc_identity(mut identity: String, mut tasks: Vec<HavocIdentityTask>)
                         let _ = write!(identity, "thread-handle:{id:?};");
                     }
                     OldMachineTerm::PureApplicationCount(application) => {
-                        let _ = write!(identity, "tpcount{};", application.id());
+                        write_havoc_count(&mut identity, &application);
                     }
                     OldMachineTerm::Cast {
                         spelling: MachineCastSpelling::Generic,
@@ -2275,6 +2287,9 @@ enum HeldMachineShape {
     Call,
     Conditional,
     WordCall,
+    Read,
+    Address,
+    Fold,
 }
 
 fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
@@ -2299,6 +2314,9 @@ fn held_term_atom(term: &OldMachineTerm, hasher: &mut impl std::hash::Hasher) {
         OldMachineTerm::PureFunctionApplication { .. } => HeldMachineShape::WordCall,
         OldMachineTerm::ClickFunctionApplication { .. } => HeldMachineShape::Call,
         OldMachineTerm::If { .. } => HeldMachineShape::Conditional,
+        OldMachineTerm::MemoryLoad(..) => HeldMachineShape::Read,
+        OldMachineTerm::IntegerAddress(..) => HeldMachineShape::Address,
+        OldMachineTerm::RangeFold { .. } => HeldMachineShape::Fold,
         other => return std::mem::discriminant(other).hash(hasher),
     };
     shape.hash(hasher);
@@ -2375,10 +2393,9 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
         N::BoolCast { .. } => HeldMachineShape::BoolCast,
         N::IntegerToMachine { .. } => HeldMachineShape::IntegerToMachine,
         N::MachineIf { .. } => HeldMachineShape::Conditional,
-        N::MemoryLoad { .. } => {
-            held_term_atom(term.machine_read_leaf()?, hash);
-            return Some(());
-        }
+        N::MemoryLoad { .. } => HeldMachineShape::Read,
+        N::IntegerAddress { .. } => HeldMachineShape::Address,
+        N::Fold(_) => HeldMachineShape::Fold,
         N::ApplicationCount(_) => {
             "application count".hash(hash);
             return Some(());
@@ -2388,6 +2405,11 @@ fn held_kernel_term_atom(term: &KernelTerm, hash: &mut impl Hasher) -> Option<()
             return Some(());
         }
         N::MachineObservationInput { observation, .. } => {
+            if let Some(root) = observation.written_root()
+                && held_kernel_term_atom(root, hash).is_some()
+            {
+                return Some(());
+            }
             held_term_atom(observation.value(), hash);
             return Some(());
         }
@@ -7539,11 +7561,24 @@ impl SymbolicMemory {
             .into_iter()
             .filter_map(|value| {
                 if let Some(root) = value.value().shared()
-                    && matches!(root.node(), KernelTermNode::MemoryLoad { .. })
                     && MachineIntegerType::from_program_type(value.program_type()).is_some()
-                    && let Some(fingerprint) = held_kernel_term_fingerprint(root)
                 {
-                    return Some(fingerprint);
+                    let producer = match root.node() {
+                        KernelTermNode::MachineObservationInput { observation, .. } => {
+                            observation.written_root().unwrap_or(root)
+                        }
+                        _ => root,
+                    };
+                    if matches!(
+                        producer.node(),
+                        KernelTermNode::MemoryLoad { .. }
+                            | KernelTermNode::IntegerAddress { .. }
+                            | KernelTermNode::ApplicationCount(_)
+                            | KernelTermNode::Fold(_)
+                    ) && let Some(fingerprint) = held_kernel_term_fingerprint(producer)
+                    {
+                        return Some(fingerprint);
+                    }
                 }
                 match value.native().numeric_value() {
                     ProgramValue::Bool(term) | crate::kernel::integer_c_value!(term) => {
