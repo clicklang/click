@@ -5,6 +5,43 @@
 use super::*;
 
 #[test]
+fn havoc_offset_identity_reads_a_count_without_opening_its_arguments() {
+    let _session = crate::kernel::VerificationSession::enter();
+    for arity in [4, 16, 64] {
+        let application = SharedPureApplication::intern(
+            "havoc_count".into(),
+            (0..arity)
+                .map(|index| {
+                    PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(
+                        index,
+                    )))
+                })
+                .collect(),
+        );
+        let format = MachineIntegerType::UInt64;
+        let root = KernelTerm::application_count(&application);
+        let exports = KernelTermExport::machine_export_count();
+        let observation = SharedMachineIntegerTerm::from_shared(format, root).unwrap();
+        let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        assert!(!observation.has_boxed_operand());
+        let index = SharedMachineIntegerTerm::from_shared(format, selected).unwrap();
+        let offset = AddressOffset::int64_scaled(index.clone(), 4, true);
+        let (identity, work) = crate::instrumentation::measure_deterministic_work(|| {
+            write_havoc_identity(
+                String::new(),
+                vec![HavocIdentityTask::PointerOffset(offset)],
+            )
+        });
+        assert_eq!(identity, format!("os(tpcount{};,oc4;)", application.id()));
+        assert!(work <= 4, "{arity} arguments: {work} work");
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!index.has_boxed_operand());
+        assert!(!observation.has_boxed_operand());
+        assert!(!application.has_native_call_output());
+    }
+}
+
+#[test]
 fn havoc_write_set_identity_scales_near_linearly_with_term_size() {
     let samples = [32, 64, 128, 256]
         .into_iter()

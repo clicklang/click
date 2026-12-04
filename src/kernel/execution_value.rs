@@ -1927,7 +1927,7 @@ impl StoredProgramPayload {
             } => slot.written_leaf(),
             Self::Machine { .. } | Self::PointerInteger { .. } => None,
             Self::Value(ExecutionValue::Shared(root)) => {
-                MachineOperandView::Shared(root).written_leaf()
+                MachineOperandView::Shared(root.retained_observation_producer()).written_leaf()
             }
             Self::Value(ExecutionValue::Native(_)) => None,
         }
