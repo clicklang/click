@@ -10369,6 +10369,7 @@ impl Parser {
                         | "byte_offset"
                         | "sizeof"
                         | "alignof"
+                        | "offsetof"
                         | "float32_from_bits"
                         | "float64_from_bits"
                 )
@@ -15332,6 +15333,40 @@ impl Parser {
         }
     }
 
+    /// Parse `offsetof(record, field)` using the selected record declaration.
+    fn parse_offsetof_expression(&mut self) -> Result<ProgramExpression, ClickError> {
+        let parsed_type = if self.verifies_rust() {
+            self.parse_rust_type()?
+        } else {
+            self.parse_type()?
+        };
+        let Some(name) = parsed_type
+            .struct_name
+            .filter(|_| !parsed_type.struct_pointer)
+        else {
+            return Err(self.error("`offsetof` expects a record type"));
+        };
+        self.expect(Token::Comma)?;
+        let field = self.expect_ident("field name")?;
+        self.expect(Token::RParen)?;
+        let layout = self
+            .struct_layouts
+            .get(&name)
+            .ok_or_else(|| self.error(format!("unknown struct declaration `{name}`")))?;
+        let offset = layout
+            .field(&field)
+            .ok_or_else(|| self.error(format!("struct `{name}` has no field `{field}`")))?
+            .offset();
+        Ok(match offset {
+            crate::kernel::LayoutOffset::Bytes(bytes) => {
+                crate::kernel::program_expression::uint64_literal(u64::from(bytes))
+            }
+            crate::kernel::LayoutOffset::Field(layout, field) => {
+                layout.offset_program_expression(field)
+            }
+        })
+    }
+
     /// A struct value written by its fields: `(struct pair){ .x = a, .y = b }`
     /// in C and `crate_name::Pair { x: a, y: b }` in Rust. Every field is
     /// named once; the value is the struct's constructor of them.
@@ -17833,6 +17868,13 @@ impl Parser {
 
         if self.peek() == Some(&Token::LBracket) {
             return self.parse_contract_sequence_literal();
+        }
+
+        if self.peek_ident() == Some("offsetof") && self.peek_next() == Some(&Token::LParen) {
+            self.position += 2;
+            return self
+                .parse_offsetof_expression()
+                .map(SyntaxTerm::ProgramExpression);
         }
 
         // `alignof(type)`: a number, or an abstract type's `alignof(T)` term.
@@ -21252,6 +21294,71 @@ mod exact_syntax_tests {
                 .unwrap(),
             SyntaxProposition::Comparison { .. }
         ));
+    }
+}
+
+#[cfg(test)]
+mod layout_query_syntax_tests {
+    use super::*;
+    use crate::languages::interface::RecordLayout;
+
+    #[test]
+    fn generic_member_offset_round_trips_through_the_selected_layout() {
+        let name = "ExpansionNode<T>";
+        let layout = RecordLayout::symbolic(
+            name,
+            vec![
+                (
+                    "value".into(),
+                    InterfaceType::Parameter(crate::kernel::TypeParameterName::intern("T")),
+                    None,
+                ),
+                (
+                    "next".into(),
+                    InterfaceType::Int32Pointer,
+                    Some(name.into()),
+                ),
+            ],
+            8,
+        )
+        .unwrap();
+        let crate::kernel::LayoutOffset::Field(declaration, field) =
+            layout.field("next").unwrap().offset()
+        else {
+            panic!("`next` follows a field of abstract size");
+        };
+        let parser = |source| {
+            let mut parser = Parser::new(source).unwrap();
+            parser.language = SourceLanguage::Cpp;
+            parser.struct_layouts.insert(name.into(), layout.clone());
+            parser
+        };
+        let source = "offsetof(ExpansionNode<T>, next)";
+        let comparison_source = format!("{source} == 0u64");
+        let mut comparison = parser(&comparison_source);
+        let SyntaxProposition::Comparison { left, .. } = comparison.parse_proposition().unwrap()
+        else {
+            panic!("an offset starts a value comparison");
+        };
+        let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) = &left else {
+            panic!("an offset is a retained program value");
+        };
+        assert_eq!(
+            value
+                .machine_word(crate::kernel::MachineIntegerType::UInt64)
+                .and_then(crate::kernel::SymbolicLayoutName::of_operand),
+            Some((declaration, Some(field)))
+        );
+        let printed = crate::surface::diagnostics::describe_contract_expression(&left);
+        assert_eq!(printed, source);
+        assert_eq!(parser(&printed).parse_contract_expression().unwrap(), left);
+        let error = parser("offsetof(ExpansionNode<T>, missing)")
+            .parse_contract_expression()
+            .unwrap_err();
+        assert!(
+            error.message().contains("has no field `missing`"),
+            "{error}"
+        );
     }
 }
 
