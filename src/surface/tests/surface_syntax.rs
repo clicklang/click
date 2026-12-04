@@ -5774,6 +5774,7 @@ test_batches! {
         a_hidden_record_needs_its_child_declared_first,
         a_rust_sidecar_compares_a_bitwise_operand_without_parentheses,
         a_rust_sidecar_states_its_signature_in_rust_syntax,
+        equality_of_values_whose_type_owns_a_cell_compares_the_cells,
     ],
     surface_syntax_batch_30: [
         a_missing_memory_fact_is_reported_as_a_place,
@@ -5896,4 +5897,53 @@ fn rust_fn_signatures_take_tuples_of_scalars() {
             "{source}: {error:?}"
         );
     }
+}
+
+/// Click `==` on two values of a type that owns a cell through itself,
+/// `owns *self` in its `type` declaration, compares the values: their
+/// direct parts and their cells' values, each read in its side's state, a
+/// parameter's at entry (`design/abstract-types.md`). A raised comparison of
+/// the direct parts alone prints its left side cast to that part, which
+/// reads back unexpanded. A reference declares no type, so `==` on two
+/// stays the address comparison.
+#[test]
+#[cfg_attr(feature = "fast-gate", ignore = "covered by surface_syntax_batch_29")]
+fn equality_of_values_whose_type_owns_a_cell_compares_the_cells() {
+    let ensures = |source: &str| {
+        let file = parser::parse(&format!("verifying \"boxes.rs\"; {source}"))
+            .expect("the sidecar parses");
+        let function = file.function_blocks()[0].clone();
+        crate::surface::diagnostics::enter_rust_spelling(Some(function.signature()));
+        let Ensure::Proposition(proposition) = function.ensures()[0].ensure().clone() else {
+            panic!("a proposition");
+        };
+        proposition
+    };
+    let conjuncts = |proposition: &SyntaxProposition| match proposition {
+        SyntaxProposition::And(left, right) => Some(((**left).clone(), (**right).clone())),
+        _ => None,
+    };
+    let printed = super::super::printing::source_click_proposition;
+    let value = ensures("fn same(b: Box<u32>) -> Box<u32> { ensures result == b; }");
+    let (direct, cell) = conjuncts(&value).expect("the values' equality is two comparisons");
+    assert_eq!(printed(&direct), "(result as (uint32*)) == b");
+    assert_eq!(printed(&cell), "*result == old(*b)");
+    let read_back =
+        ensures("fn same(b: Box<u32>) -> Box<u32> { ensures (result as (uint32*)) == b; }");
+    assert!(
+        conjuncts(&read_back).is_none(),
+        "a cast compares the direct parts alone: {read_back:?}"
+    );
+    let nested =
+        ensures("fn same(b: Box<Box<u32>>) -> Box<Box<u32>> { ensures result != old(b); }");
+    let SyntaxProposition::Not(nested) = nested else {
+        panic!("`!=` negates the values' equality: {nested:?}");
+    };
+    let (outer_direct, inner) = conjuncts(&nested).expect("the outer boxes' equality");
+    assert_eq!(printed(&outer_direct), "(result as (uint32**)) == old(b)");
+    let (inner_direct, innermost) = conjuncts(&inner).expect("the inner boxes' equality");
+    assert_eq!(printed(&inner_direct), "(*result as (uint32*)) == old(*b)");
+    assert_eq!(printed(&innermost), "**result == old(**b)");
+    let references = ensures("fn same(a: &u32, c: &u32) -> bool { ensures a == c; }");
+    assert!(conjuncts(&references).is_none(), "{references:?}");
 }

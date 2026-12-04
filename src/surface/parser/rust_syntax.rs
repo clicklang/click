@@ -319,7 +319,9 @@ impl Parser {
                 self.position += 1;
                 continue;
             }
+            let type_start = self.position;
             let parsed_type = self.parse_rust_type()?;
+            self.record_rust_declared_value(&parameter_name, type_start);
             self.record_rust_vec_param(&parameter_name, parsed_type.interface_type);
             let parsed = self.parse_parameter_array_suffix(parameter_name, parsed_type)?;
             if let Some(struct_name) = parsed.struct_name {
@@ -360,7 +362,9 @@ impl Parser {
                     reference: false,
                 }
             } else {
+                let type_start = self.position;
                 let parsed = self.parse_rust_type()?;
+                self.record_rust_declared_value("result", type_start);
                 self.record_rust_vec_param("result", parsed.interface_type);
                 parsed
             }
@@ -400,7 +404,10 @@ impl Parser {
                 exceptional_type: None,
                 diverges,
                 declared_loadable_bytes: Vec::new(),
-                rust_spelling: super::RustSignatureSpelling::rust(rust_slice_parameters),
+                rust_spelling: super::RustSignatureSpelling::rust(
+                    rust_slice_parameters,
+                    self.rust_declared_values.clone(),
+                ),
             },
             struct_params,
             struct_array_params: BTreeSet::new(),
@@ -1312,6 +1319,111 @@ impl Parser {
     /// Records `name` as a `Vec` parameter, or `result` as a `Vec` result,
     /// when `interface_type` is the library's `Vec<T>` or a reference to it, and
     /// brings in the library module that specifies it.
+    /// `*term`, read in `term`'s own state: `old(*e)` for `old(e)`,
+    /// `at(p, *e)` for `at(p, e)`, and `old(*x)` for a parameter `x`,
+    /// whose value is the one it held at entry.
+    fn rust_owned_cell_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
+        match term {
+            SyntaxTerm::Old(inner) => Ok(SyntaxTerm::Old(Box::new(self.rust_load_of(inner)?))),
+            SyntaxTerm::At {
+                selector,
+                expression,
+            } => Ok(SyntaxTerm::At {
+                selector: selector.clone(),
+                expression: Box::new(self.rust_load_of(expression)?),
+            }),
+            _ if self.rust_names_parameter(term) => {
+                Ok(SyntaxTerm::Old(Box::new(self.rust_load_of(term)?)))
+            }
+            _ => self.rust_load_of(term),
+        }
+    }
+
+    /// Whether `term` is, or reads through, a parameter by name rather than
+    /// `result`.
+    fn rust_names_parameter(&self, term: &SyntaxTerm) -> bool {
+        let mut expression = match term {
+            SyntaxTerm::Binding(name) | SyntaxTerm::ProgramBinding(name) => {
+                return name != "result";
+            }
+            SyntaxTerm::ProgramExpression(expression) => expression,
+            SyntaxTerm::CUnary { operand, .. } => return self.rust_names_parameter(operand),
+            _ => return false,
+        };
+        while let ProgramExpression::Load(inner) = expression {
+            expression = inner;
+        }
+        matches!(expression, ProgramExpression::Variable(crate::kernel::BindingName::Named(name)) if name != "result")
+    }
+
+    /// `*term` as the parser reads `*` on it: a struct's value is its
+    /// fields' values, any other value the cell's contents.
+    fn rust_load_of(&mut self, term: &SyntaxTerm) -> Result<SyntaxTerm, ClickError> {
+        if let Some(struct_name) = self.contract_expression_struct_name(term)
+            && self.struct_layouts.contains_key(&struct_name)
+            && !self.contract_expression_designates_struct_pointer_slot(term)
+        {
+            return self.struct_value_expression(term.clone(), &struct_name);
+        }
+        let Some(pointer) =
+            crate::surface::lowering::contract_expression_as_program_expression(term)
+        else {
+            return Err(self.error(
+                "the value this type owns through itself is read through a current C fragment only",
+            ));
+        };
+        Ok(crate::surface::lowering::contract_c_unary(
+            term.clone(),
+            ProgramExpression::Load(Box::new(pointer)),
+        ))
+    }
+
+    /// `left == right` (or `!=`) on two values of one Rust type: where the
+    /// type owns a cell through itself, `owns *self`, the values are equal
+    /// when their direct parts are and their cells' values are, each read in
+    /// its side's state (`design/abstract-types.md`). Any other comparison
+    /// is the one written.
+    pub(super) fn rust_value_comparison(
+        &mut self,
+        left: SyntaxTerm,
+        operator: ComparisonOperator,
+        right: SyntaxTerm,
+    ) -> Result<SyntaxProposition, ClickError> {
+        let expanded = matches!(
+            operator,
+            ComparisonOperator::Equal | ComparisonOperator::NotEqual
+        ) && super::rust_reference_authority::declared_owning_comparison(
+            &left,
+            &right,
+            &self.rust_declared_values,
+        )
+        .is_some();
+        if !expanded {
+            return Ok(self.specification_comparison(left, operator, right));
+        }
+        let left_cell = self.rust_owned_cell_of(&left)?;
+        let right_cell = self.rust_owned_cell_of(&right)?;
+        let cells = self.rust_value_comparison(left_cell, ComparisonOperator::Equal, right_cell)?;
+        let equal = SyntaxProposition::And(
+            Box::new(self.specification_comparison(left, ComparisonOperator::Equal, right)),
+            Box::new(cells),
+        );
+        Ok(match operator {
+            ComparisonOperator::NotEqual => SyntaxProposition::Not(Box::new(equal)),
+            _ => equal,
+        })
+    }
+
+    /// Record the Rust type the tokens from `start` to here spell as the
+    /// declared type of the value `name`.
+    fn record_rust_declared_value(&mut self, name: &str, start: usize) {
+        if let Some(declared) = super::rust_reference_authority::DeclaredRustType::of_tokens(
+            &self.tokens[start..self.position],
+        ) {
+            self.rust_declared_values.insert(name.to_string(), declared);
+        }
+    }
+
     fn record_rust_vec_param(&mut self, name: &str, interface_type: InterfaceType) {
         let (InterfaceType::Parameter(value_type) | InterfaceType::ParameterPointer(value_type)) =
             interface_type

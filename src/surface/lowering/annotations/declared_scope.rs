@@ -255,8 +255,10 @@ impl TypeScope for DeclaredScope<'_> {
             .get(self.point.as_ref()?)?
             .local_object_type(name)
     }
+    /// Inside `at(selector, ..)` a call result is the one recorded at
+    /// `selector`, as the lowering context's point environment reads it.
     fn call_result_point(&self) -> Option<&ProgramPointSelector> {
-        None
+        self.point.as_ref()
     }
     fn contract_result_in_scope(&self) -> bool {
         self.contract_result_in_scope

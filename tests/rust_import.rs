@@ -5398,10 +5398,25 @@ fn charon_owned_generics_move_what_a_value_owns() {
         !verified && output.contains("is `Copy` in one function and not in another"),
         "{output}"
     );
+    // `==` on two boxes compares the values in them: `wrap`'s
+    // `*result == b` holds the inner `u32` too, so its opposite fails.
+    let wrapped = "    ensures *result == b;\n";
+    assert!(OWNED_GENERICS_SIDECAR.contains(wrapped));
+    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(
+        wrapped,
+        "    ensures *result == b;\n    ensures **result != old(*b);\n",
+        1,
+    ));
+    assert!(
+        !verified && output.contains("owned_generics::wrap"),
+        "a box of a box keeps the inner `u32`: {output}"
+    );
     // Smart search lowers candidates naming the `Box<u32>` local `b` of
     // `drop_nested` where `b` is not yet assigned. Such a candidate is
-    // refused where its base is lowered, before its width is compared, so
-    // the unproved goal is an ordinary proof failure, not a panic.
+    // refused where its base is lowered, before its width is compared, and
+    // a call's result inside `at(..)` is typed at that call's point, so the
+    // result's equality proves and what remains unproved is an ordinary
+    // proof failure, not a panic: the program frees only the outer box.
     let (verified, output) = verify(&format!(
         "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::drop_nested(x: u32) -> u32 {{\n    \
          ensures result == x;\n}} by {{\n    step_until(statement(0).call(1).entry);\n    \
@@ -5409,7 +5424,10 @@ fn charon_owned_generics_move_what_a_value_owns() {
          step_until(function.exit);\n}}\n"
     ));
     assert!(
-        !verified && output.contains("owned_generics::drop_nested") && !output.contains("panicked"),
+        !verified
+            && output.contains("owned_generics::drop_nested")
+            && output.contains("live allocation obligation was neither returned nor freed")
+            && !output.contains("panicked"),
         "{output}"
     );
 }

@@ -474,11 +474,26 @@ pub(super) fn print_proposition(
             left,
             operator,
             right,
-        } => format!(
-            "{} {operator} {}",
-            comparison_operand(left, right, mode),
-            comparison_operand(right, left, mode)
-        ),
+        } => {
+            let left_operand = comparison_operand(left, right, mode);
+            // Two values whose type owns a cell through itself, compared
+            // by their direct parts alone: `left` is cast to that part, so
+            // the comparison reads back as itself.
+            let left_operand = match matches!(
+                operator,
+                ComparisonOperator::Equal | ComparisonOperator::NotEqual
+            )
+            .then(|| super::diagnostics::direct_part_cast(left, right))
+            .flatten()
+            {
+                Some(direct_part) => format!("({left_operand} as ({direct_part}))"),
+                None => left_operand,
+            };
+            format!(
+                "{left_operand} {operator} {}",
+                comparison_operand(right, left, mode)
+            )
+        }
         SyntaxProposition::FloatClassification {
             expression,
             classification,

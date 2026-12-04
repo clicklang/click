@@ -54,6 +54,7 @@ mod rust_spelling;
 use cpp_model::describe_model_accessor;
 pub(in crate::surface) use cpp_model::{CapturedModelAccessors, ModelAccessorScope};
 pub(crate) use object_fields::{clear_ambient_object_fields, enter_ambient_object_fields};
+pub(crate) use rust_spelling::direct_part_cast;
 use rust_spelling::rust_scalar_spelling;
 pub(crate) use rust_spelling::{
     LoopPhaseSpelling, enter_rust_spelling, has_surface_iterator_binding,

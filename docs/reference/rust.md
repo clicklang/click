@@ -1966,11 +1966,31 @@ the box it frees. A box of a box, `Box<Box<u32>>`, is a `uint32**`, and
 `Box::new` of one moves the inner box's resource into the outer box. A generic
 call at a box type argument, `boxed(Box::new(x))` at `T = Box<u32>`, consumes
 the argument's `Box<u32>(x)` and produces the result's in place of `T(x)` and
-`T(result)`; the fixture's `drop_nested` imports so, and moving the inner box
-back out of the outer one is later work. A sidecar type resource whose box
+`T(result)`; the fixture's `drop_nested` imports so, though its drop frees
+only the outer box, and freeing the inner one is later work. A sidecar type resource whose box
 holds a name that is not a crate struct, a Rust scalar, a box, or a type
 parameter some function of the sidecar declares, such as `Box<Integer>(b)`,
 is a type error.
+
+Click `==` is equality of values, never executed. A value of a type whose
+`type` declaration says `owns *self` is its direct part, a box's address, and
+the value of the cell it owns through itself, read in that value's own
+state: a parameter's at entry, `result`'s where it is read, `old(e)`'s and
+`at(p, e)`'s at that point. So on two values of one such type `a == b` is
+`a == b` on the direct parts and `*a == *b` on the cells: for `b: Box<u32>`
+and `-> Box<u32>`, `result == b` says `result`'s address is `b`'s and
+`*result == old(*b)`, and on `Box<Box<u32>>` the comparison goes one cell
+deeper. The type is the one the signature declares for a parameter or
+`result`, and `*e`'s is the cell's type its declaration gives,
+`owns T(*self)`; no rule names `Box`. A comparison of the direct parts alone
+casts one side, `(result as (uint32*)) == b`, and raised facts print that way.
+A reference, a raw pointer, a field and a call result declare no such type,
+and `==` on them compares what they are. `Box::new`'s `*result == x` at
+`T = Box<u32>` therefore keeps the inner `u32`: the fixture's `wrap`, `boxed`
+at `Box<u32>`, proves `*result == b`, and `unwrap_nested` proves
+`result == old(*b)`, the inner box with its value. A generic function's
+proof at an abstract `T` never opens `T(x)`, so its `*result == x` holds at
+every instance.
 
 A function contract may also state clauses under a condition, `if c {
 produces ...; allocates(result, n); consumes ...; }`. A condition that
