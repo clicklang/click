@@ -575,6 +575,13 @@ impl Pointer {
         self
     }
 
+    /// [`Self::with_provenance`] for tests outside the kernel that need a
+    /// value at one address with another value's provenance.
+    #[cfg(test)]
+    pub(crate) fn with_test_provenance(self, provenance: Address) -> Self {
+        self.with_provenance(provenance)
+    }
+
     /// The same value at another type. Retyping never adds or removes a
     /// wide pointer's metadata: a thin pointer takes a thin type and a wide
     /// one a slice pointer type ([`check_retyping`]). Widening is

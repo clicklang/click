@@ -13,9 +13,14 @@ pub(in crate::surface::proof) fn variable(expression: &SyntaxTerm) -> Option<Var
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(literal_value))
             if let Some(pointer) = literal_value.value().pointer() =>
         {
+            // A binding names the variable only when it holds the variable's
+            // own pointer. A read at the variable's address, such as a field
+            // the address was recovered into, keeps the read's provenance; its
+            // name lowers to the read, not to the variable.
             match (&pointer.address().base, &pointer.address().offset) {
                 (crate::kernel::AddressBase::Symbolic(variable), offset)
-                    if matches!(offset.view(), OffsetView::Constant(0)) =>
+                    if matches!(offset.view(), OffsetView::Constant(0))
+                        && pointer.provenance() == pointer.address() =>
                 {
                     Some(*variable)
                 }
