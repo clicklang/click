@@ -6436,6 +6436,23 @@ fn is_parenthesized(rendered: &str) -> bool {
     depth == 0
 }
 
+/// A pointer displaced by `bytes`: `byte_offset(p, 8)`, or, at a symbolic
+/// layout's field, which has no number, the field's address `&p->f`, which
+/// lowers to the same displacement.
+fn describe_pointer_offset_bytes(pointer: &str, bytes: crate::kernel::LayoutOffset) -> String {
+    match bytes {
+        crate::kernel::LayoutOffset::Bytes(_) => format!("byte_offset({pointer}, {bytes})"),
+        crate::kernel::LayoutOffset::Field(layout, field) => {
+            let field = layout.field_name(field);
+            if is_place_spelling(pointer) {
+                format!("&{pointer}->{field}")
+            } else {
+                format!("&({pointer})->{field}")
+            }
+        }
+    }
+}
+
 /// Whether a rendered pointer reads as one operand under a prefix `*`.
 fn is_place_spelling(rendered: &str) -> bool {
     let mut delimiters = Vec::new();
@@ -6962,10 +6979,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             )
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
-            format!(
-                "byte_offset({}, {bytes})",
-                describe_program_expression(pointer)
-            )
+            describe_pointer_offset_bytes(&describe_program_expression(pointer), *bytes)
         }
         ProgramExpression::Subobject { pointer, .. } => describe_program_expression(pointer),
         ProgramExpression::LessThan(left, right) => {
@@ -8162,7 +8176,7 @@ fn describe_contract_expression_grouping_casts(
                     }
                 }
                 ProgramExpression::PointerOffsetBytes { bytes, .. } => {
-                    format!("byte_offset({operand}, {bytes})")
+                    describe_pointer_offset_bytes(&operand, *bytes)
                 }
                 ProgramExpression::TypedLoad {
                     value_type,

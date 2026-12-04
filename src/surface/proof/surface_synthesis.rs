@@ -9268,13 +9268,28 @@ fn parameter_element_pointer(
         None => element_width,
         Some(crate::kernel::LayoutSize::Bytes(size)) => size,
         // A symbolic struct has no element stride; its pointer is
-        // spelled only at its own address.
-        Some(crate::kernel::LayoutSize::Of(_)) => {
-            return (pointer
-                .element_index_from_base_with_width(base, 1)?
-                .as_const()
-                == Some(0))
-            .then_some(SyntaxTerm::ProgramExpression(name));
+        // spelled at its own address, and a field at a layout term,
+        // `p + offsetof(L, f)`, as that field's address, `&p->f`.
+        Some(crate::kernel::LayoutSize::Of(layout)) => {
+            let at_object = |offset: &AddressOffset| {
+                pointer
+                    .with_offset(offset.clone())
+                    .element_index_from_base_with_width(base, 1)
+                    .and_then(|bytes| bytes.as_const())
+                    == Some(0)
+            };
+            if at_object(&pointer.offset) {
+                return Some(SyntaxTerm::ProgramExpression(name));
+            }
+            let (rest, field_layout, field) =
+                crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)?;
+            let start = rest.cloned().unwrap_or_else(|| AddressOffset::constant(0));
+            return (field_layout == layout && at_object(&start)).then(|| {
+                SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+                    pointer: Box::new(name),
+                    bytes: crate::kernel::LayoutOffset::Field(layout, field),
+                })
+            });
         }
     };
     named_element_pointer(
@@ -9351,6 +9366,19 @@ fn named_element_pointer(
                         ),
                         inner => synthesize_byte_offset(inner, bytes),
                     };
+                }
+                // A constant count of elements added to a pointer that
+                // already has an index, `(p + k) + 3`.
+                OffsetView::Constant(bytes)
+                    if bytes > 0
+                        && bytes % i64::from(element_width) == 0
+                        && let Ok(count) = u32::try_from(bytes / i64::from(element_width))
+                        && count <= i32::MAX as u32 =>
+                {
+                    let count = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        ProgramValue::Int32(OldMachineTerm::constant(count)),
+                    ));
+                    return Some(sum(inner_pointer()?, count));
                 }
                 // An index added to a pointer that already has one.
                 OffsetView::Int32Scaled { index, byte_width }
