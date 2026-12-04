@@ -1866,10 +1866,6 @@ impl PureFactStore {
         self.quantified_matches(required).next().cloned()
     }
 
-    pub(crate) fn matching_quantified_facts(&self, required: &Proposition) -> Vec<Proposition> {
-        self.quantified_matches(required).cloned().collect()
-    }
-
     fn quantified_matches<'a>(
         &'a self,
         required: &'a Proposition,

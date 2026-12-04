@@ -1250,53 +1250,6 @@ fn written_integer_observations_with_entry<'s>(
     written
 }
 
-/// Whether `proposition` reads `result` inside a state that precedes the
-/// return, which the parser refuses.
-fn reads_result_before_return(proposition: &SyntaxProposition) -> bool {
-    let too_early = |selector: Option<&ProgramPointSelector>| {
-        !crate::surface::program_point_can_name_result(selector)
-    };
-    let proposition_reads = match proposition {
-        SyntaxProposition::At {
-            selector,
-            proposition,
-        } => {
-            (too_early(Some(selector)) && crate::surface::proposition_names_result(proposition))
-                || reads_result_before_return(proposition)
-        }
-        SyntaxProposition::Not(inner) => reads_result_before_return(inner),
-        SyntaxProposition::And(left, right)
-        | SyntaxProposition::Or(left, right)
-        | SyntaxProposition::Implies(left, right) => {
-            reads_result_before_return(left) || reads_result_before_return(right)
-        }
-        _ => false,
-    };
-    if proposition_reads {
-        return true;
-    }
-    let mut found = false;
-    crate::surface::proof::fixed_state_proofs::conversion_conditions::walk_written_expressions_in_proposition(
-        proposition,
-        &mut |expression| {
-            let (selector, inner) = match expression {
-                SyntaxTerm::At {
-                    selector,
-                    expression,
-                } => (Some(selector), expression),
-                SyntaxTerm::Old(inner) => (None, inner),
-                _ => return,
-            };
-            if too_early(selector) {
-                let mut names = BTreeSet::new();
-                crate::surface::collect_current_contract_expression_variables(inner, &mut names);
-                found |= names.contains("result");
-            }
-        },
-    );
-    found
-}
-
 /// The Integer readings of a native fact: a native comparison read as an
 /// Integer one (`1u32 <= x` as `1 <= to_integer(x)`), and a signed
 /// definedness fact read as the two bounds of its exact result
@@ -3918,44 +3871,6 @@ const MAX_TRANSPORT_SOURCE_POINTS: usize = 8;
 /// offers, in turn, as the headroom premise that keeps `pivot + 1` from
 /// wrapping.
 const MAX_INCREMENT_HEADROOM_PREMISES: usize = 4;
-
-/// The entry-anchored spelling of a constructor equality whose written form no
-/// longer lowers to `equality` at this frontier. `None` when the written form
-/// still denotes the fact, when the equality is not a constructor equation, or
-/// when anchoring does not recover the same fact. Anchoring is a last resort in
-/// [`Proof::available_surface_fact`]: it renames one premise the source already
-/// stated, never a fact no spelling reached.
-fn entry_anchored_constructor_equality(
-    proof: &Proof<'_>,
-    surface: &SyntaxProposition,
-    equality: &Proposition,
-) -> Option<SyntaxProposition> {
-    let SyntaxProposition::Comparison {
-        left,
-        operator: ComparisonOperator::Equal,
-        right,
-    } = surface
-    else {
-        return None;
-    };
-    if !matches!(right, SyntaxTerm::AlgebraicConstructor { .. })
-        || matches!(left, SyntaxTerm::Old(_))
-        || proof
-            .lower_surface_proposition_direct(surface, "entry-anchored premise form")
-            .is_ok_and(|lowered| &lowered == equality)
-    {
-        return None;
-    }
-    let anchored = SyntaxProposition::Comparison {
-        left: SyntaxTerm::Old(Box::new(left.clone())),
-        operator: ComparisonOperator::Equal,
-        right: right.clone(),
-    };
-    proof
-        .lower_surface_proposition_direct(&anchored, "entry-anchored premise form")
-        .is_ok_and(|lowered| &lowered == equality)
-        .then_some(anchored)
-}
 
 /// The direct logical closing steps, in their fixed order, whose kernel rule
 /// can match the goal's outer connective. `close()` closes a conjunction
