@@ -3693,6 +3693,18 @@ fn kept_call_read_equality_work(
     fact_count: usize,
     kept_by_caller: bool,
 ) -> (bool, usize) {
+    kept_call_read_equality_work_from(residual_size, fact_count, kept_by_caller, false)
+}
+
+/// `viewed`: before the call, a proof-only view names an unrelated cell at
+/// the read's point (as opening a resource does), so the call starts from
+/// that view rather than from the point's recorded memory.
+fn kept_call_read_equality_work_from(
+    residual_size: usize,
+    fact_count: usize,
+    kept_by_caller: bool,
+    viewed: bool,
+) -> (bool, usize) {
     const LENT: u64 = 3_000_000;
     let _session = crate::kernel::VerificationSession::enter();
     let assumptions = PureFactContext::new();
@@ -3710,11 +3722,24 @@ fn kept_call_read_equality_work(
         &assumptions,
     );
     let before = crate::kernel::ExecutionState::new().with_memory(SymbolicMemory::new());
+    let start = if viewed {
+        let named = before.memory().clone().materialize_named_cell(
+            external_field(UNCACHED_MEMBER + 1, 0),
+            ProgramValue::Int32(OldMachineTerm::constant(3)),
+        );
+        let start = before
+            .clone()
+            .with_materialized_memory_at_current_point(named);
+        assert_eq!(start.program_point_id(), before.program_point_id());
+        start
+    } else {
+        before.clone()
+    };
     // The callee's footprint shares the parameters' block, so only the
     // caller's kept ownership shows the cell unwritten.
-    let after = before
+    let after = start
         .clone()
-        .with_memory(before.memory().clone().with_call_memory_havoc(
+        .with_memory(start.memory().clone().with_call_memory_havoc(
             Variable(LENT + 1),
             &[external_range(LENT, 0, 16)],
             &assumptions,
@@ -3763,4 +3788,13 @@ fn a_read_across_a_call_of_kept_memory_ignores_unrelated_members_and_facts() {
 fn a_read_across_a_call_is_kept_only_by_kept_ownership() {
     assert!(kept_call_read_equality_work(2, 2, true).0);
     assert!(!kept_call_read_equality_work(2, 2, false).0);
+}
+
+/// A call reached from a proof-only view of the read's point (opening a
+/// resource names its cells without a program step) starts from that view.
+/// The kept read still crosses it: the predecessor link carries the view.
+#[test]
+fn a_read_across_a_call_from_a_viewed_point_is_kept() {
+    assert!(kept_call_read_equality_work_from(2, 2, true, true).0);
+    assert!(!kept_call_read_equality_work_from(2, 2, false, true).0);
 }
