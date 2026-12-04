@@ -151,6 +151,7 @@ pub(in crate::kernel) use separation_classes::SeparatedAddressIndex;
 mod memory_reasoning;
 pub(in crate::kernel) use memory_reasoning::additive_base_spellings;
 pub(crate) use memory_reasoning::arm_frame_composite_definitions;
+pub(crate) use memory_reasoning::entry_loadability_read_range;
 pub(in crate::kernel) use memory_reasoning::parameter_alias_bucket;
 pub(in crate::kernel) use memory_reasoning::parameter_partition_root;
 pub(in crate::kernel) use memory_reasoning::parameter_partition_variable;
