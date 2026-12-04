@@ -281,6 +281,39 @@ theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
         );
     }
 
+    /// Right after `step(Raw)` runs the callback to its return, before any
+    /// tactic focuses that outcome, the step's fact about the returned value
+    /// raises as `result` and lowers back to it in the step's own context.
+    #[test]
+    fn a_step_fact_reports_the_unfocused_returned_value_as_result() {
+        let source = r#"contract int32 Raw(int32 x) { ensures result == x; }
+contract int32 Target(int32 x) { ensures result == x; }
+theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
+    requires Raw(callback);
+    ensures Target(callback) by { step(Raw); close(); }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        let step_lines = lines
+            .iter()
+            .filter(|line| line.split('\t').nth(4) == Some("step"))
+            .collect::<Vec<_>>();
+        assert!(
+            step_lines
+                .iter()
+                .any(|line| line.starts_with("same\t") && line.contains("result")),
+            "{lines:#?}"
+        );
+        assert!(
+            step_lines
+                .iter()
+                .all(|line| !line.starts_with("unraised\t") && !line.starts_with("unlowered\t")),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }

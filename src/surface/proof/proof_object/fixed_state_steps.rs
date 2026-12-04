@@ -2969,17 +2969,21 @@ impl<'a> Proof<'a> {
             return None;
         };
         let execution = self.focused_branch()?.state.execution.as_deref()?;
+        let fixed_state = FixedStateFrame::new(
+            context.old_reference_state(&execution.core.frontier, &execution.core.state),
+            &execution.core.state,
+            None,
+            &execution.presentation.recorded_states,
+        );
         Some(FixedStateOperationView {
             claim_label: context.claim_label,
             tactic_index: context.tactic_index,
             effect_facts: &execution.core.effect_facts,
             parameter_binding: context.parameter_binding(),
-            fixed_state: FixedStateFrame::new(
-                context.old_reference_state(&execution.core.frontier, &execution.core.state),
-                &execution.core.state,
-                None,
-                &execution.presentation.recorded_states,
-            ),
+            fixed_state: match frontier_returned_value(&execution.core.frontier) {
+                Some(value) => fixed_state.with_retained_result(value),
+                None => fixed_state,
+            },
             surface_propositions: &execution.presentation.surface_propositions,
             spec_definitions: SpecDefinitions::new(
                 context.spec_definitions.predicates,
@@ -3334,6 +3338,26 @@ impl<'a> Proof<'a> {
                 "the kernel native view checker did not establish `{target}` in the current proof context; `solve` did not construct a checked source proof"
             )
         })
+    }
+}
+
+/// The value a completed execution returned, while its single return path
+/// is still unfocused: a step that runs the body to its `return` leaves the
+/// frontier at the function exit, and `result` names that path's value
+/// there, as it does once the outcome is focused. Several paths, or a throw,
+/// leave `result` unbound until a path is focused.
+pub(in crate::surface::proof) fn frontier_returned_value(
+    frontier: &ExecutionFrontier,
+) -> Option<&crate::kernel::StoredExecutionValue> {
+    let FrontierPosition::FunctionExit { execution } = &frontier.position else {
+        return None;
+    };
+    if execution.path_count() != 1 {
+        return None;
+    }
+    match execution.candidate_at(0)?.outcome() {
+        FunctionOutcome::Return { value, .. } => Some(value),
+        _ => None,
     }
 }
 
