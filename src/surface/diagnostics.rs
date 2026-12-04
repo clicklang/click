@@ -2789,19 +2789,24 @@ pub(super) fn describe_memory_range(
     // A wide range is spelled from its base and its own 64-bit bounds.
     let (start, end) = range.retained_bounds();
     if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
+        let describe_bound = |bound: &StoredMachineTerm| {
+            let operand = bound.operand_view();
+            // A written range bound names its field in this diagnostic.
+            // Retaining the read descriptor also makes its point available
+            // to the proof printer, which has a separate spelling policy.
+            if bound.root().is_none()
+                && matches!(operand, MachineOperandView::Shared(_))
+                && operand.read_kind().is_some()
+            {
+                return describe_machine_operand(operand, parameter_binding);
+            }
+            describe_machine_word(operand, MachineIntegerType::UInt64, parameter_binding)
+        };
         return format!(
             "{}[{}..{}]",
             describe_pointer(range.base(), parameter_binding),
-            describe_machine_word(
-                start.operand_view(),
-                MachineIntegerType::UInt64,
-                parameter_binding
-            ),
-            describe_machine_word(
-                end.operand_view(),
-                MachineIntegerType::UInt64,
-                parameter_binding
-            )
+            describe_bound(start),
+            describe_bound(end)
         );
     }
     if let Some(place) = describe_struct_place_range(range, parameter_binding) {
@@ -9277,20 +9282,38 @@ fn describe_parameter_machine_operand(
     if term.written_literal_bits().is_some() {
         return None;
     }
-    describe_matching_parameter(parameter_binding, |value| {
-        value.same_predicate_operand(term)
-    })
+    let matches = |value: MachineOperandView<'_>| value.same_predicate_operand(term);
+    // The naming index holds, in order, the arguments whose operand has this
+    // term's scalar key: the only ones the scan below could accept.
+    match parameter_binding.naming {
+        Some(naming) => first_matching_parameter(naming.predicate_sources(term), matches),
+        None => describe_matching_parameter(parameter_binding, matches),
+    }
 }
 
 fn describe_matching_parameter(
     parameter_binding: ParameterBinding<'_>,
     matches: impl Fn(MachineOperandView<'_>) -> bool,
 ) -> Option<String> {
-    for (parameter, argument) in parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-    {
+    first_matching_parameter(
+        parameter_binding
+            .parameters
+            .iter()
+            .zip(parameter_binding.arguments),
+        matches,
+    )
+}
+
+fn first_matching_parameter<'p>(
+    candidates: impl Iterator<
+        Item = (
+            &'p crate::languages::interface::ImportedParameter,
+            &'p ProgramExpression,
+        ),
+    >,
+    matches: impl Fn(MachineOperandView<'_>) -> bool,
+) -> Option<String> {
+    for (parameter, argument) in candidates {
         if let ProgramExpression::Value(value) = argument
             && value.program_type() == parameter.interface_type().to_kernel_type()
             && let Some(format) = MachineIntegerType::from_program_type(value.program_type())

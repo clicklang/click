@@ -10884,8 +10884,25 @@ pub(in crate::kernel) fn quantity_comparison_holds(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> bool {
+    quantity_comparison_holds_views(
+        assumptions,
+        format,
+        relation,
+        [left, right].map(MachineOperandView::Old),
+    )
+}
+
+pub(in crate::kernel) fn quantity_comparison_holds_views(
+    assumptions: &PureFactContext,
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> bool {
     let mut import = KernelTermImport::for_exact_field_inputs();
-    let operands = [left, right].map(|operand| import.machine(format, operand));
+    let operands = operands.map(|operand| match operand {
+        MachineOperandView::Shared(root) => root.clone(),
+        MachineOperandView::Old(word) => import.machine(format, word),
+    });
     let root = KernelTerm::boolean_comparison_raw(format, relation, operands);
     quantity_condition_holds(
         assumptions,

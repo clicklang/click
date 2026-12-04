@@ -7355,24 +7355,8 @@ impl SymbolicMemory {
     ) -> Self {
         crate::kernel::debug_assert_widths(
             "a stored value",
-            || match value.value().shared().map(KernelTerm::node) {
-                // The written width check treats a machine match as a word
-                // with no implied width. Its typed arms were checked at construction.
-                Some(KernelTermNode::Match(_)) => None,
-                // A machine read fixes its entire width at the selected kind.
-                // Leave a mismatch to the existing diagnostic.
-                Some(KernelTermNode::MemoryLoad { kind, .. })
-                    if MachineIntegerType::from_program_type(value.program_type()).is_some_and(
-                        |format| {
-                            CarrierWidth::of_machine_type(format) == CarrierWidth::of_load(*kind)
-                        },
-                    ) =>
-                {
-                    None
-                }
-                _ => crate::kernel::value_mismatch(value.native()),
-            },
-            value.value(),
+            || value.store_width_mismatch(),
+            &value,
         );
         let base = intern_derivation_base(&mut self);
         // Cache invalidation is internal to this store, not a memory event.
@@ -7553,11 +7537,35 @@ impl SymbolicMemory {
     }
 
     /// Borrow an exact cell value, including the payload of a constant run.
+    #[cfg(test)]
     pub(in crate::kernel) fn indexed_stored_value(
         &self,
         pointer: &Address,
     ) -> Option<&ProgramValue> {
-        self.cells.exact_stored_value(pointer)
+        self.cells
+            .exact_stored_value(pointer)
+            .map(CellValueRef::native)
+    }
+
+    /// Read a literal at its exact address, optionally admitting a constant
+    /// array run. No alias, history, or generated load can supply a value.
+    pub(in crate::kernel) fn indexed_integer_constant(
+        &self,
+        pointer: &Address,
+        format: MachineIntegerType,
+        include_constant_run: bool,
+    ) -> Option<MachineIntegerConstant> {
+        if include_constant_run {
+            match self.cells.exact_stored_value(pointer)? {
+                CellValueRef::Stored(value) => value.written_integer_constant(format),
+                CellValueRef::Written(value) => format.constant_from_value(value),
+            }
+        } else {
+            self.cells
+                .concrete()
+                .get(pointer)?
+                .written_integer_constant(format)
+        }
     }
 
     /// Check the exact typed cell or a fully initialized declared word
@@ -7575,8 +7583,17 @@ impl SymbolicMemory {
         {
             return false;
         }
-        if let Some(value) = self.indexed_scalar_value(pointer) {
-            return value_type.accepts(value) || value_type.read_cell(value).is_some();
+        if let Some(value) = self.cells.concrete().get(pointer) {
+            if let Some(stored) = MachineIntegerType::from_program_type(value.program_type())
+                && stored.format().bits() <= 64
+            {
+                return MachineIntegerType::from_program_type(value_type).is_some_and(|read| {
+                    read == stored
+                        || (read.format().bits() == stored.format().bits()
+                            && !value.has_pointer_integer_payload())
+                });
+            }
+            return value_type.accepts(value.native());
         }
         match self.cells.exact_run_slot_type(pointer) {
             Ok(Some(stored_type)) => stored_type == value_type,
@@ -7732,8 +7749,9 @@ impl SymbolicMemory {
     /// also for an element index the facts bound: `a[u]` under `0 <= u < n`
     /// reads bytes of `a[0..n]`, so a run or cells covering all of those
     /// cover the read wherever `u` lands. The bound is the index's signed
-    /// interval; the offset must be the block's base plus one scaled index
-    /// and a constant, as an element access is.
+    /// interval, or for an unsigned 64-bit index its unsigned interval; the
+    /// offset must be the block's base plus one scaled index and a constant,
+    /// as an element access is.
     pub(in crate::kernel) fn has_initialized_bytes_under(
         &self,
         pointer: &Address,
@@ -7773,20 +7791,32 @@ impl SymbolicMemory {
         let [atom] = atoms.as_slice() else {
             return false;
         };
-        let OffsetView::Int32Scaled {
-            index: value,
-            byte_width: scale,
-        } = atom.view()
-        else {
-            return false;
+        let (interval, scale) = match atom.view() {
+            OffsetView::Int32Scaled {
+                index: value,
+                byte_width: scale,
+            } => (
+                match value.operand_view().read_source() {
+                    Some(leaf) => assumptions.signed_interval(&leaf),
+                    None => assumptions.signed_interval_view(value.operand_view()),
+                },
+                scale,
+            ),
+            // `values[x]` for an unsigned index scales its zero-extended
+            // 64-bit value; its range is the index's unsigned range.
+            OffsetView::Int64Scaled {
+                index: value,
+                byte_width: scale,
+                unsigned: true,
+            } => (
+                assumptions.unsigned_wide_index_interval_view(value.operand_view()),
+                scale,
+            ),
+            _ => return false,
         };
         if scale <= 0 {
             return false;
         }
-        let interval = match value.operand_view().read_source() {
-            Some(leaf) => assumptions.signed_interval(&leaf),
-            None => assumptions.signed_interval_view(value.operand_view()),
-        };
         let Some((low, high)) = interval else {
             return false;
         };
@@ -8295,7 +8325,7 @@ impl SymbolicMemory {
             .and_then(LoadKind::of_type)
             .filter(|kind| {
                 kind.byte_width() == bytes
-                    && self.cells.explicitly_stored_value(pointer).is_none()
+                    && !self.cells.concrete().contains_key(pointer)
                     && self.cells.exact_run_slot_type(pointer) == Ok(None)
             });
         self.record_object_initialization(pointer, bytes, kind)

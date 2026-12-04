@@ -1729,6 +1729,18 @@ fn implicit_discovery_keeps_library_dependency_proofs_outside_the_audited_source
 }
 
 #[test]
+fn implicit_discovery_skips_unwritten_named_contracts() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/c_contract_executes_acquire.md");
+    let arguments = parse_arguments([
+        "--claim".to_string(),
+        claim_location(&path, "ensures Boxed(acquire) by {"),
+        path.display().to_string(),
+    ])
+    .unwrap();
+    run_audit(arguments).expect("the selected theorem has a source proof; Boxed is unwritten");
+}
+
+#[test]
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn audit_expands_an_unnamed_witness_with_a_checked_return_pointer() {
     let directory =

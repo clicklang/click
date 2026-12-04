@@ -3474,8 +3474,8 @@ impl<'a> Proof<'a> {
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
                 super::surface_synthesis::synthesize_store_index_disequality(
-                    left.structural_value(),
-                    right.structural_value(),
+                    left.operand_view(),
+                    right.operand_view(),
                     format,
                     ParameterBinding::new(&[], &[]),
                     &context.source_state,
@@ -3493,8 +3493,8 @@ impl<'a> Proof<'a> {
                     execution_view.surface_propositions,
                 );
                 super::surface_synthesis::synthesize_store_index_disequality(
-                    left.structural_value(),
-                    right.structural_value(),
+                    left.operand_view(),
+                    right.operand_view(),
                     format,
                     context.parameter_binding(),
                     &execution.core.state,

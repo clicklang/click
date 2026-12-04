@@ -1430,15 +1430,18 @@ fn execute_program_indirect_call_paths(
         )]);
     }
     let mut paths = Vec::new();
-    for target_path in evaluate_program_expression_paths(state, pointer, assumptions, budget)? {
+    for target_path in
+        super::eval::evaluate_expression_value_paths(state, pointer, assumptions, budget)?
+    {
         let ExpressionPath {
             outcome,
             facts,
             obligations,
         } = target_path;
         let target_names = match outcome {
-            ExpressionOutcome::Value(ProgramValue::Pointer(pointer))
-                if matches!(pointer.offset.view(), OffsetView::Constant(0)) =>
+            ExpressionOutcome::Value(ref value)
+                if let Some(pointer) = value.pointer()
+                    && matches!(pointer.offset.view(), OffsetView::Constant(0)) =>
             {
                 match &pointer.base {
                     AddressBase::Function(name)
