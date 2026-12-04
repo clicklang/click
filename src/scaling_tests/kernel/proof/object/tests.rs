@@ -756,11 +756,18 @@ fn literal_constructor_field_known_work_scales_with_the_goal() {
             }
         }
         // The empty store skips indexed fact lookups. Compare populated
-        // stores to bound the additional work as those indexes grow.
+        // stores to bound the additional work as those indexes grow: each
+        // fourfold store adds a fixed amount per goal field, about 39 units
+        // at 4 fields and 32 at 16 on 2026-12-04 (150, 396, 552 and 708 units
+        // at 0, 16, 64 and 256 facts with 4 fields; 474, 1284, 1800 and 2316
+        // with 16). Allow twice that (approved by the user): a bound
+        // logarithmic in the store.
         for work in &samples {
             let populated = &work[1..];
             assert!(
-                populated.iter().all(|sample| *sample <= populated[0] + 16),
+                populated
+                    .windows(2)
+                    .all(|pair| pair[1] <= pair[0] + 80 * count),
                 "{work:?}"
             );
         }
