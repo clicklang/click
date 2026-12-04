@@ -2418,6 +2418,86 @@ fn machine_call_observation_raises_its_mixed_arguments_without_native_output() {
 }
 
 #[test]
+fn mixed_calls_raise_boxed_word_arguments_without_export() {
+    use crate::kernel::{
+        IntegerTerm, KernelTerm, KernelTermExport, KernelTermImport, MachineOperandView,
+        PureFunctionArgument, SharedMachineIntegerTerm,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let _scope = SurfaceSynthesisScope::enter();
+    let variable = Variable(1_017_201);
+    let word = OldMachineTerm::PureFunctionApplication {
+        name: "boxed_word".into(),
+        arguments: vec![OldMachineTerm::PureFunctionApplication {
+            name: "nested_word".into(),
+            arguments: vec![OldMachineTerm::var(variable)],
+        }],
+    };
+    let arguments = vec![
+        PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
+        PureFunctionArgument::Value(ProgramValue::Int32(word)),
+    ];
+    let format = MachineIntegerType::UInt32;
+    let word = OldMachineTerm::ClickFunctionApplication {
+        name: "observed_mixed".into(),
+        arguments,
+    };
+    let observation = SharedMachineIntegerTerm::intern(format, word.clone());
+    let application = observation.captured_machine_application().unwrap().clone();
+    let root = KernelTerm::machine_observation_leaf(format, observation);
+    let state = ExecutionState::new();
+    let bound = BTreeMap::from([(variable, SurfaceBinder::from("x"))]);
+    let exports = KernelTermExport::machine_export_count();
+    let raised = raise_kernel_term(&root, ParameterBinding::default(), &state, &bound).unwrap();
+    let SyntaxTerm::Call { name, arguments } = &raised else {
+        panic!("mixed application");
+    };
+    assert_eq!(name, "observed_mixed");
+    let [
+        SyntaxTerm::IntegerLiteral(integer),
+        SyntaxTerm::Call { name, arguments },
+    ] = arguments.as_slice()
+    else {
+        panic!("Integer and boxed word arguments");
+    };
+    assert_eq!(integer, "17");
+    assert_eq!(name, "boxed_word");
+    let [SyntaxTerm::Call { name, arguments }] = arguments.as_slice() else {
+        panic!("nested unsized call");
+    };
+    assert_eq!(name, "nested_word");
+    assert!(
+        matches!(&arguments[..], [SyntaxTerm::ProgramExpression(ProgramExpression::Variable(variable))] if variable == &"x".into())
+    );
+    assert!(!application.has_native_call_output());
+    let producer = application.retained_compound_machine_argument(1).unwrap();
+    assert!(!producer.node().written_call_has_native_output());
+
+    let wrapper = OldMachineTerm::PureFunctionApplication {
+        name: "wrapper".into(),
+        arguments: vec![word],
+    };
+    let wrapped = KernelTermImport::default().machine(format, &wrapper);
+    let raised_wrapper =
+        raise_kernel_term(&wrapped, ParameterBinding::default(), &state, &bound).unwrap();
+    assert_eq!(
+        raised_wrapper,
+        SyntaxTerm::Call {
+            name: "wrapper".into(),
+            arguments: vec![raised]
+        }
+    );
+    let (_, slots) = MachineOperandView::Shared(&wrapped).word_call().unwrap();
+    let mixed = slots.retained_untyped_mixed_call(0).unwrap();
+    let producer = mixed.argument(1, &mut KernelTermImport::default());
+    assert!(!producer.node().written_call_has_native_output());
+    assert!(!mixed.has_native_output());
+    assert!(!wrapped.node().written_call_has_native_output());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn function_call_synthesis_scales_with_named_arguments() {
     let state = ExecutionState::new();
     let mut previous = None;

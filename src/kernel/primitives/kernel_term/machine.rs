@@ -1243,16 +1243,7 @@ impl KernelTermImport {
     ) -> KernelTerm {
         let arguments = (0..application.arity())
             .map(|index| {
-                if let Some(root) = application
-                    .written_machine_argument(index)
-                    .and_then(crate::kernel::RetainedProgramValue::root)
-                    && (matches!(
-                        root.node(),
-                        KernelTermNode::Match(_) | KernelTermNode::MachineWordCall { .. }
-                    ) || root.node().written_word_slots().is_some())
-                {
-                    // Retain the written match arms or call slots at this
-                    // argument's type, including any unsized call slots.
+                if let Some(root) = application.retained_compound_machine_argument(index) {
                     return root.clone();
                 }
                 if self.exact_field_inputs {
