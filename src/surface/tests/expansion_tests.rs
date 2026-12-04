@@ -30045,3 +30045,44 @@ fn arithmetic_certificates_cold_replay_without_generated_normalization() {
         }
     }
 }
+
+/// A 64-bit kernel load decodes signed whatever the declaration says; an
+/// `unsigned long` field still names it, at either offset. A guessed
+/// `load<int64>(n)` does not lower back to the call's `n->word == 1u64`
+/// fact, and replay refuses the chosen `rewrite`.
+#[test]
+fn an_unsigned_long_field_read_raises_at_its_field_after_a_call() {
+    for layout in [
+        "unsigned long word; struct node *link;",
+        "struct node *link; unsigned long word;",
+    ] {
+        let c = format!(
+            "struct node {{ {layout} }};\n\
+             void set(struct node *n) {{ n->word = 1; }}\n\
+             void caller(struct node *n) {{ set(n); }}\n"
+        );
+        let source = r#"
+            verifying "unsigned_long_field.c";
+            void set(struct node* n) {
+                owns n->word;
+                ensures n->word == 1u64;
+            } by { step_until(function.exit); close(); }
+            void caller(struct node* n) {
+                owns n->word;
+                ensures ((n->word & ~3) as (struct node *)) == 0;
+            } by {
+                step_until(function.exit);
+                close();
+            }
+        "#;
+        let sources = [("unsigned_long_field.c", c.as_str())];
+        let claim = "caller.contract";
+        let expanded = expand_c_claim_source_by_label(source, &sources, claim).unwrap();
+        assert!(expanded.contains("rewrite(n->word, 1u64);"), "{expanded}");
+        assert!(!expanded.contains("load<"), "{expanded}");
+        without_implicit_solve_for_claim(claim, || {
+            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{layout}: {error}\n{expanded}"));
+    }
+}

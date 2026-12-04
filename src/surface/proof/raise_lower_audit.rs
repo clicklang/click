@@ -979,6 +979,54 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         );
     }
 
+    /// A 64-bit read of an `unsigned long` field beside a `uint64` call
+    /// raises as the field, `rng->state`: a signed `load<int64>(rng)` makes
+    /// C convert the call's side, which lowers to a different equality.
+    #[test]
+    fn an_unsigned_field_beside_an_unsigned_call_round_trips_as_the_field() {
+        let lines = round_trips(
+            "a_saved_uint64_field_read_survives_a_struct_store.md",
+            include_str!("../../../mdtests/a_saved_uint64_field_read_survives_a_struct_store.md"),
+        );
+        let fact = "at(statement(1).exit, rng->state) == \
+                    click::integer::uint64_wrapping_add(old(rng->state), old(rng->inc))";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// A field read through a parameter the loop then reassigns raises at
+    /// the passed pointer, not as `p->parent_word`, whose bare `p` now names
+    /// the new pointer.
+    #[test]
+    fn a_field_read_through_a_reassigned_parameter_round_trips() {
+        let lines = round_trips(
+            "model_pointer_fields_keep_object_class.md",
+            include_str!("../../../mdtests/model_pointer_fields_keep_object_class.md"),
+        );
+        let fact = "old(p->parent_word) == q as uint64";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// Beside a signed operand, a 64-bit read of an `unsigned long` field
+    /// stays the signed `load<int64>(node)`: the field there would make C
+    /// convert the address, a different equality.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.7s in the parallel gate"]
+    fn an_unsigned_field_beside_a_signed_operand_round_trips() {
+        let lines = round_trips("rb_next.md", include_str!("../../../mdtests/rb_next.md"));
+        let fact = "old(node->__rb_parent_color) != node as uint64";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
     /// A parameter named `result` raises as `program::result`, so a read
     /// through it lowers back to that parameter, not to the returned
     /// pointer that bare `result` names after the return.
