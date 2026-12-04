@@ -517,7 +517,7 @@ construct.
      `kernel::tests::slice_cell_tests`; scaling test
      `slice_cell_store_and_read_ignore_unrelated_cells`.
    - **2b-ii-b. Symbolic slice reads.** Done. A symbolic read of a
-     slice cell (`symbolic_load_value_unrecorded`, and the slice branch of
+     slice cell (`symbolic_load_value`, and the slice branch of
      `canonicalized_retained_symbolic_load_value_with_identity`) is the
      slice its load decodes to, `Pointer::slice_read`: its data pointer is
      `AddressBase::SliceData(load)` and its count the read

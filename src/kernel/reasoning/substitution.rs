@@ -6889,13 +6889,12 @@ fn substitute_through_load_variable(
         return None;
     }
     let bytes = crate::kernel::registered_load_bytes_for_variable(&variable);
-    // Instantiation preserves the original read's byte dependency. Without
-    // it, a four-byte scalar at the rewritten address falls back to the
-    // eight-byte footprint also used by 32-bit (`Int32`) pointer coordinates.
-    if let Some(bytes) = bytes {
-        crate::kernel::eval::record_load_access_width(&substituted_pointer, bytes);
-    }
     let point = registered.reread_at_site(&substituted_pointer, bytes.or(Some(kind.byte_width())));
+    // Instantiation preserves the original read's byte dependency: the read
+    // at the rewritten address accesses what the registered read did.
+    if let Some(bytes) = bytes {
+        crate::kernel::eval::record_read_access_width(&point, &substituted_pointer, kind, bytes);
+    }
     Some(crate::kernel::eval::canonical_term(
         &crate::kernel::KernelMemoryRead::at(point, &substituted_pointer).written_scalar(kind),
     ))
@@ -6933,9 +6932,6 @@ fn substitute_read<'r>(
             return None;
         }
         // The selected entry is empty, so only the address changes.
-        // The rewritten read is an access at its new address, as a
-        // read lowered there would record.
-        crate::kernel::eval::record_load_access_width(&rewritten_pointer, kind.byte_width());
         return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
     }
     if same_producer

@@ -2081,6 +2081,7 @@ mod tests {
                     "p".into(),
                 ))),
                 field: "items".into(),
+                field_type: None,
                 lowered: ProgramExpression::TypedLoad {
                     pointer: Box::new(ProgramExpression::PointerOffsetBytes {
                         pointer: Box::new(ProgramExpression::Variable("p".into())),

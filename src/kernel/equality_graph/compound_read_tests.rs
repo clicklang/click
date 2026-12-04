@@ -36,11 +36,13 @@ fn compound_read_queries_require_explicit_equations() {
         let value = stored(format, number(format, 7));
         let memory = intern_memory(SymbolicMemory::new().store(slot.clone(), value.clone()));
         let kind = LoadKind::of_value(&value).unwrap();
-        if kind.is_word32() {
-            crate::kernel::eval::record_load_access_width(&slot, 4);
-        }
-        let read =
-            OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(slot.clone()), kind);
+        // Reads built as a typed producer builds them, which records the
+        // read's own width.
+        let read = crate::kernel::canonical_form_of_load_at(
+            &ProgramPoint::at(&memory),
+            slot.clone(),
+            kind,
+        );
         let expression = sum(format, read.clone(), number(format, 3));
         let expected = number(format, 10);
         let empty = PureFactContext::new();
@@ -63,13 +65,13 @@ fn compound_read_queries_require_explicit_equations() {
             &expected
         ));
         let alias = Address::symbolic(Variable(989101));
-        if kind.is_word32() {
-            // A typed word-read producer records this width for each address.
-            crate::kernel::eval::record_load_access_width(&alias, 4);
-        }
         let through_alias = sum(
             format,
-            OldMachineTerm::read_named(ProgramPoint::at(&memory), Box::new(alias.clone()), kind),
+            crate::kernel::canonical_form_of_load_at(
+                &ProgramPoint::at(&memory),
+                alias.clone(),
+                kind,
+            ),
             number(format, 3),
         );
         assert!(!equal(

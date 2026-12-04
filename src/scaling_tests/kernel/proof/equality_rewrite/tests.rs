@@ -452,7 +452,6 @@ fn integer_equality_rewrite_scales_with_selected_dag_not_ambient_facts() {
 fn cited_read_rewrite_requires_unchanged_cells_and_its_named_premise() {
     let _session = crate::kernel::VerificationSession::enter();
     let pointer = Address::new("rewrite-selected-read".into(), AddressOffset::constant(0));
-    crate::kernel::eval::declare_load_access_width(&pointer, 4);
     // Three states on one path: `after` adds an unrelated block, so the
     // cell's last change is still `before`; `changed` stores to the cell.
     let before = crate::kernel::ExecutionState::new()

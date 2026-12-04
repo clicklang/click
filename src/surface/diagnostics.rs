@@ -3629,9 +3629,7 @@ pub(super) fn describe_unseparated_write(
     let explanation = resource_tracker::explain_last_same(
         resource_tracker::TrackedResource::Cell {
             pointer: &read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(read.bytes),
         },
         origin,
     );
@@ -3981,9 +3979,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     let explanation = resource_tracker::explain(
         resource_tracker::TrackedResource::Cell {
             pointer: &left_read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &left_read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(left_read.bytes),
         },
         left_origin,
         right_origin,

@@ -35,7 +35,6 @@ fn call_frame_retains_a_view_without_scanning_other_views() {
         )
     };
     let target = pointer(900_000);
-    crate::kernel::eval::declare_load_access_width(&target, 4);
     let before = SymbolicMemory::new();
     let assumptions = PureFactContext::new();
     let mut samples = Vec::new();

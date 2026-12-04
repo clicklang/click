@@ -4745,3 +4745,28 @@ fn trace_marks_a_dropped_cell_beside_a_store() {
         );
     });
 }
+
+/// A report is rendered after verification returns, when the library values'
+/// names are no longer entered; it must still spell `stdout`'s value as
+/// `stdout`, not as a report-local `<pointer A>`.
+#[test]
+fn a_lazily_rendered_report_names_the_stdout_library_value() {
+    const C: &[(&str, &str)] = &[(
+        "say.c",
+        "#include <stdio.h>\nint say(const char *message) { return printf(message); }\n",
+    )];
+    let source = r#"verifying "say.c";
+        import click::c::string::{cstr_at};
+        int32 say(const char* message) {
+            let m: uint64;
+            views cstr_at(message, m);
+            requires m <= 100u64;
+            requires click::c::stdio::literal_format(message as (uint8*), 0u64, m as int32);
+            owns out: click::c::stdio::stream(stdout);
+            ensures true;
+        }
+    "#;
+    let report = verify_c_sources(source, C).unwrap_err().report();
+    assert!(report.contains("stream(stdout)"), "{report}");
+    assert!(!report.contains("<pointer"), "{report}");
+}
