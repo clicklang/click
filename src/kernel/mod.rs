@@ -74,15 +74,6 @@ mod borrows;
 #[cfg(test)]
 pub(crate) use borrows::BorrowLedger;
 
-/// The memory a canonical load projection was built from, for a read of
-/// `pointer`: the source `reasoning::memory_resolution` recorded when it
-/// built the projection. One lookup; the canonical form is not rebuilt.
-pub(crate) fn load_projection_source(
-    projected: &SharedMemory,
-    pointer: &Address,
-) -> Option<SharedMemory> {
-    reasoning::memory_resolution::canonical_load_projection_source(projected, pointer)
-}
 #[cfg(test)]
 pub(crate) use borrows::BorrowRefusal;
 pub(crate) use borrows::owned_reservation_miss_for;
@@ -374,6 +365,7 @@ pub fn verification_session_generation() -> u64 {
 pub struct VerificationSessionState {
     generation: u64,
     arena: primitives::MemoryArenaState,
+    point_nodes: primitives::program_point::session_nodes::PointNodes,
     loads: eval::LoadRegistryState,
     model_fields: model_fields::ModelFieldRegistryState,
     blocks: primitives::BlockRegistriesState,
@@ -425,6 +417,7 @@ impl VerificationSession {
             resource_conjunction::clear();
             spec::required_constructions::clear_required_constructions();
             primitives::start_fresh_memory_arena();
+            primitives::program_point::session_nodes::clear();
             eval::clear_load_variable_registry();
             model_fields::clear_model_field_registry();
             primitives::clear_block_alignment_registry();
@@ -464,6 +457,7 @@ impl VerificationSession {
         VerificationSessionState {
             generation: verification_session_generation(),
             arena: primitives::capture_memory_arena(),
+            point_nodes: primitives::program_point::session_nodes::capture(),
             loads: eval::capture_load_variable_registry(),
             model_fields: model_fields::capture_model_field_registry(),
             blocks: primitives::capture_block_registries(),
@@ -473,11 +467,13 @@ impl VerificationSession {
         }
     }
 
-    /// How many entries this thread's memory arena and load registries hold,
-    /// for regressions that a reusable session's checks leave nothing behind.
+    /// How many entries this thread's memory arena, path-graph nodes and load
+    /// registries hold, for regressions that a reusable session's checks leave
+    /// nothing behind.
     #[cfg(test)]
     pub fn state_entry_count() -> usize {
         primitives::memory_arena_entry_count()
+            + primitives::program_point::session_nodes::len()
             + eval::load_registry_entry_count()
             + resource_conjunction::len()
     }
@@ -502,6 +498,7 @@ impl VerificationSession {
         resource_conjunction::restore(&state.conjunctions);
         spec::required_constructions::restore_required_constructions(&state.required_constructions);
         primitives::restore_memory_arena(&state.arena);
+        primitives::program_point::session_nodes::restore(&state.point_nodes);
         eval::restore_load_variable_registry(&state.loads);
         model_fields::restore_model_field_registry(&state.model_fields);
         primitives::restore_block_registries(&state.blocks);

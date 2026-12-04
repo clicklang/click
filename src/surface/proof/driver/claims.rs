@@ -4568,6 +4568,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::Deduce(_)
                                 | PostExecutionTactic::Leaf(
                                     ProofTactic::FoldResource(_)
+                                        | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }
@@ -4789,6 +4790,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 | PostExecutionTactic::CloseOpen { .. }
                                 | PostExecutionTactic::Leaf(
                                     ProofTactic::FoldResource(_)
+                                        | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }
@@ -5926,6 +5928,7 @@ pub(super) fn finish_ordered_proof<'a>(
                                 if matches!(
                                     tactic,
                                     ProofTactic::FoldResource(_)
+                                        | ProofTactic::ReleaseView(_)
                                         | ProofTactic::Iterated(_)
                                         | ProofTactic::UnfoldResource(_)
                                         | ProofTactic::UnfoldWitnesses { .. }

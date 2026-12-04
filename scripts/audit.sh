@@ -6,7 +6,9 @@
 #   scripts/audit.sh [expansion|raise-lower|fact-stability] [PATH] [click audit options]
 #
 # With no audit named, all three run. PATH defaults to the repository root,
-# which covers `examples/` and `mdtests/`. Records go to
+# which covers `examples/` and `mdtests/`. Every audit takes `--claim`,
+# `--keep-going`, `--time-limit`, `--start-at` and `--max-sites`; a lowering
+# audit applies them to whole proof containers. Records go to
 # `$CLICK_NIGHTLY_REPORT_DIR` when it is set, otherwise `target/click-audit`.
 # With `CLICK_NIGHTLY_REPORT_DIR`, the audit also appends, for
 # `scripts/nightly-report.py`:
@@ -16,7 +18,8 @@
 #   counts.tsv  `<audit><TAB>outcome<TAB>count`: `failing`, `checked`,
 #               `tracked`, `unexpected` and each outcome's count
 #
-# The exit status is `click audit`'s: only expansion failures fail it.
+# The exit status is `click audit`'s: only expansion failures, or an audit
+# that stops at its `--time-limit`, fail it.
 set -euo pipefail
 
 kind=""

@@ -554,7 +554,7 @@ the implicit closer instead. The closer's recorded-footprint preservation
 
 The closer now starts a single cell read at the region whose memory the
 kernel names the read in. One index lookup by the read's own point
-(`RecordedStates::point_reading_load`) selects the newest recorded point
+(`RecordedStates::point_naming_read`) selects the newest recorded point
 with that memory. A bounded run of at most 32 write-free regions before it
 (complete, empty footprint, same memory before and after) is stepped back
 over to the region that wrote. The endpoint starts at that region's exit
@@ -585,7 +585,7 @@ Design check
   (`separate`, `preserve`). The fast walk stays one hop and its kept-range
   lookup still refuses an ambiguous bucket.
 - Slow: runs under the closer's existing budgets. The start is one
-  `point_reading_load` lookup plus at most 32 footprint lookups (one
+  `point_naming_read` lookup plus at most 32 footprint lookups (one
   deterministic work unit each), and then the existing eight-point window.
   A miss leaves the goal unproved with the closer's existing failure.
   Expansion writes the same steps as for the C analog:
@@ -650,7 +650,7 @@ Design check
   memory-walk or lowering change.
 - Why this part: choosing which region to preserve the read across is a
   search, and an explicit proof states it with `separate` and `preserve`.
-- Slow: runs under the closer's existing budgets: one `point_reading_load`
+- Slow: runs under the closer's existing budgets: one `point_naming_read`
   lookup per side and at most 32 footprint lookups, one deterministic work
   unit each, then the existing eight-point window. Expansion writes the
   existing chain above. A miss leaves the goal unproved with the closer's
