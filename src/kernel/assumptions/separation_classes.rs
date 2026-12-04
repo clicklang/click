@@ -62,11 +62,8 @@ fn fixed_span_bytes(range: &MemoryRange) -> Option<SpanWidth> {
     if let Some(layout) = range.symbolic_object() {
         return Some(SpanWidth::Layout(layout));
     }
-    if let Some((start, end)) = range.wide_bounds() {
-        return (range.element_width() == 1 && start.uint64_as_const() == Some(0))
-            .then(|| TypeParameterName::of_size_term(end))
-            .flatten()
-            .map(SpanWidth::Parameter);
+    if range.wide_bounds().is_some() {
+        return range.parameter_object().map(SpanWidth::Parameter);
     }
     let elements = range
         .signed_constant_end()?
