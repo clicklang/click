@@ -1880,21 +1880,42 @@ fn symbolic_return_boundary_expands_and_replays_its_explicit_frame_proof() {
     let end = source.rfind("    step();").unwrap();
     let mut missing = source.clone();
     missing.replace_range(start..end, "");
+    // The function's contract claim: `missing` keeps only its final `step()`.
     let error = without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&missing, &sources, "have 0 <= n by { close(); }"),
+        &crate::surface::claim_labels::claim(&missing, &sources, "} ‸by"),
         || verify_c_sources(&missing, &sources).map_err(|error| error.report()),
     )
     .expect_err("a raw symbolic output needs its frame relationship");
     assert!(error.contains("separate("), "{error}");
     verify_c_sources(&source, &sources).unwrap_or_else(|error| panic!("{}", error.report()));
-    let selected_claim =
-        crate::surface::claim_labels::claim(&source, &sources, "have 0 <= n by { close(); }");
+    let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "} ‸by");
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.report()));
-    without_implicit_solve_for_claim(&selected_claim, || {
+    let expanded_claim = claim_after_expansion(&source, &expanded, &sources, &selected_claim);
+    without_implicit_solve_for_claim(&expanded_claim, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+}
+
+/// `claim`, named in `source`, as the expansion `expanded` places it: the
+/// written proof moves every claim after its insertion point.
+fn claim_after_expansion(
+    source: &str,
+    expanded: &str,
+    sources: &[(&str, &str)],
+    claim: &str,
+) -> String {
+    crate::surface::claim_in_rewritten_source(
+        None,
+        source,
+        expanded,
+        &crate::surface::ProgramInputs::Bundle(sources.to_vec()),
+        claim,
+    )
+    .unwrap_or_else(|error| panic!("{claim}: {}", error.report()))
+    .as_str()
+    .to_string()
 }
 
 #[test]
@@ -5894,7 +5915,8 @@ fn symbolic_pointer_alignments_and_tags_expand_without_normalize() {
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
             .unwrap_or_else(|error| panic!("{label}: {}", error.report()));
         assert!(!expanded.contains("normalize()"), "{label}\n{expanded}");
-        without_implicit_solve_for_claim(&selected_claim, || {
+        let expanded_claim = claim_after_expansion(&source, &expanded, &sources, &selected_claim);
+        without_implicit_solve_for_claim(&expanded_claim, || {
             verify_c_sources(&expanded, &sources).map_err(|error| error.report())
         })
         .unwrap_or_else(|error| panic!("{label}: {error}\n{expanded}"));
