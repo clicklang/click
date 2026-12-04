@@ -960,6 +960,29 @@ int32 short_sum(int32 seed) {
         .collect()
     }
 
+    /// A `have` beside a match binder: `byte_offset` over a recorded call
+    /// result keeps its placeholder C operand through binder substitution,
+    /// so the fact lowers and round-trips.
+    #[test]
+    fn a_byte_offset_over_a_call_result_round_trips_beside_a_match_binder() {
+        let lines = round_trips(
+            "a_byte_offset_over_a_call_result_beside_a_match_binder.md",
+            include_str!(
+                "../../../mdtests/a_byte_offset_over_a_call_result_beside_a_match_binder.md"
+            ),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, original)| outcome == "same" && original.contains("== v")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unlowered"),
+            "{lines:#?}"
+        );
+    }
+
     /// A pure proof's `match` arm binds a pointer, an Integer and an
     /// algebraic payload. Each raises by the name the arm gives it, as in a
     /// program proof, so every fact about them round-trips.
