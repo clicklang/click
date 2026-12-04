@@ -46,3 +46,7 @@ void f(struct node* node, struct node* p) {
     close();
 }
 ```
+
+```expect
+pass
+```
