@@ -879,7 +879,6 @@ fn evaluate_logical_memory_load_paths_unbridged(
                             && registered_load_bytes_for_variable(variable.variable())
                                 == Some(crate::kernel::C_POINTER_BYTE_WIDTH));
                     canonicalized_pointer_value_from_int_cell(
-                        memory,
                         &pointer,
                         &stored,
                         value_type,
@@ -1657,7 +1656,6 @@ fn evaluate_retained_memory_load_case(
         }
         let native = value.native();
         if let Some(value) = canonicalized_pointer_value_from_int_cell(
-            memory,
             &pointer,
             &native,
             value_type,
@@ -1751,7 +1749,6 @@ fn evaluate_retained_memory_load_case(
         },
     ) {
         if let Some(value) = canonicalized_pointer_value_from_int_cell(
-            memory,
             &pointer,
             &value.native(),
             value_type,
@@ -2066,7 +2063,6 @@ fn evaluate_retained_memory_load_case(
             .is_some()
         {
             let equal_outcome = if let Some(value) = canonicalized_pointer_value_from_int_cell(
-                &memory,
                 &pointer,
                 &stored_value.native(),
                 value_type,
@@ -2380,30 +2376,10 @@ pub(in crate::kernel) fn abstract_value_source(
     source
 }
 
-/// The state whose read of the whole pointer cell at `pointer` `memory`
-/// still holds: both four-byte halves are held as that state's reads of
-/// them. A held lower half alone says nothing about the upper four bytes,
-/// so it never names the pointer. This reads only the two cells' contents.
-fn held_pointer_cell_state(
-    memory: &SymbolicMemory,
-    pointer: &Address,
-    lower_state: &ProgramPoint,
-) -> Option<ProgramPoint> {
-    let upper = pointer.offset_by_bytes(4);
-    let ProgramValue::Int32(OldMachineTerm::MemoryLoad(state, address, LoadKind::Int32)) =
-        memory.known_value(&upper)?
-    else {
-        return None;
-    };
-    (state.point().observation_key() == lower_state.observation_key() && *address == upper)
-        .then(|| lower_state.clone())
-}
-
 /// Reinterprets a cached scalar read as a pointer while retaining its selected
 /// descriptor. Complete-pointer frame evidence remains separate from the
 /// numeric prefix. Only the legacy volatile route still allocates a name.
 fn canonicalized_pointer_value_from_int_cell(
-    memory: &SymbolicMemory,
     pointer: &Address,
     value: &ProgramValue,
     value_type: ProgramType,
@@ -2457,23 +2433,17 @@ fn canonicalized_pointer_value_from_int_cell(
             if address.as_ref() != pointer
     );
     // A volatile read may observe a value memory does not record, so it is
-    // never named as the state's read of the cell.
+    // never named as the state's read of the cell. Otherwise the pointer is
+    // one load of this cell at this read's version: its address, provenance
+    // and bounds are all named by that load (`design/loads.md`, "Pointers"),
+    // whichever earlier read cached its prefix.
     let loaded = if let Some(fresh) = fresh {
         Address::symbolic(fresh)
-    } else if copied_prefix {
-        Address::loaded_value_at(site, pointer)
     } else {
-        let OldMachineTerm::MemoryLoad(point, cell, _) = defining_load.as_ref()? else {
+        let Some(OldMachineTerm::MemoryLoad(..)) = defining_load.as_ref() else {
             return None;
         };
-        // The cached prefix may predate a write to the upper four bytes.
-        // Only a matched pair of halves carries the older full-cell read.
-        let source = if cell.as_ref() == pointer {
-            held_pointer_cell_state(memory, pointer, point.point())
-        } else {
-            None
-        };
-        Address::loaded_value_at(source.as_ref().unwrap_or(site), cell)
+        Address::loaded_value_at(site, pointer)
     };
     let result = Pointer::from_read_at(loaded.clone(), value_type, site, pointer);
     if purpose == LoadPurpose::Program
@@ -6964,6 +6934,58 @@ pub(crate) fn proposition_mentions_scalar_read(proposition: &Proposition) -> boo
 mod tests {
 
     #[test]
+    fn a_pointer_read_over_a_seeded_int32_prefix_does_not_depend_on_alias_facts() {
+        // An unfold seeds a pointer cell's low four bytes with its int32 read,
+        // as arena_cells' `arena_state` does for `arena->occupied`. A C read of
+        // the cell through another spelling is one load of the cell it reaches:
+        // a fact equating the two spellings relates the reads in checking and
+        // does not change the term lowering produces (fact-stable lowering).
+        let _session = crate::kernel::VerificationSession::enter();
+        let owner = Address::symbolic(Variable(92_410));
+        let cursor = Address::symbolic(Variable(92_411));
+        let cell = owner.offset_by_bytes(16);
+        let reached = cursor.offset_by_bytes(16);
+        let memory = SymbolicMemory::new();
+        let seed =
+            canonical_form_of_load(intern_memory_ref(&memory), cell.clone(), LoadKind::Int32);
+        let seeded = memory.materialize_named_cell(cell.clone(), ProgramValue::Int32(seed));
+        let read = |context: &PureFactContext| {
+            let paths = evaluate_memory_load_paths(
+                &seeded,
+                reached.clone(),
+                ProgramType::Int64Pointer,
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+                true,
+                false,
+                None,
+                None,
+            );
+            let [path] = paths.as_slice() else {
+                panic!("one C read expected");
+            };
+            let ExpressionOutcome::Value(ProgramValue::Pointer(pointer)) = &path.outcome else {
+                panic!("pointer read expected");
+            };
+            pointer.clone()
+        };
+        let bare = PureFactContext::new();
+        let aliased = bare
+            .clone()
+            .assume_condition_field(StoredConditionTerm::address_equal(&owner, &cursor), true);
+        let without = read(&bare);
+        let with = read(&aliased);
+        assert_eq!(with, without, "an alias fact changed the lowered pointer");
+        let own = Address::loaded_value_at(&ProgramPoint::of_memory(&seeded), &reached);
+        assert_eq!(
+            with.address(),
+            &own,
+            "the read is the reached cell's own load"
+        );
+    }
+
+    #[test]
     fn symbolic_read_selects_a_scalar_match_cell_without_exporting_its_contents() {
         use crate::kernel::{KernelMatch, KernelMatchArm};
 
@@ -8263,7 +8285,6 @@ mod tests {
                 crate::kernel::LoadKind::Int32,
             );
             let cached = canonicalized_pointer_value_from_int_cell(
-                &memory,
                 &cell,
                 &ProgramValue::Int32(bits),
                 value_type,
@@ -9456,7 +9477,6 @@ mod tests {
             let prefix = memory.known_value(field).expect("cached prefix");
             assert!(matches!(prefix, ProgramValue::Int32(_)));
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                memory,
                 field,
                 &prefix,
                 ProgramType::Int32Pointer,
@@ -9521,7 +9541,6 @@ mod tests {
         let read_at = |cell: &Address, context: &PureFactContext| {
             let cached = memory.known_value(cell).expect("cached prefix");
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                &memory,
                 cell,
                 &cached,
                 ProgramType::Int32Pointer,
@@ -9567,7 +9586,6 @@ mod tests {
         let read = |memory: &SymbolicMemory| {
             let prefix = memory.known_value(&field).expect("cached prefix");
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                memory,
                 &field,
                 &prefix,
                 ProgramType::Int32Pointer,
@@ -9854,7 +9872,6 @@ mod tests {
         let site = crate::kernel::ProgramPoint::starting_at(&memory);
         let read = |facts: &PureFactContext, purpose| {
             canonicalized_pointer_value_from_int_cell(
-                &memory,
                 &slot,
                 &cached,
                 ProgramType::Int32Pointer,
@@ -9923,7 +9940,6 @@ mod tests {
         ] {
             let evaluate = |context: &PureFactContext| {
                 canonicalized_pointer_value_from_int_cell(
-                    &memory,
                     &destination,
                     &value,
                     ProgramType::Int32Pointer,
@@ -10103,7 +10119,6 @@ mod tests {
             }
             let mut facts = ExecutionFacts::new();
             let ProgramValue::Pointer(result) = canonicalized_pointer_value_from_int_cell(
-                state.memory(),
                 &slot,
                 &ProgramValue::Int32(OldMachineTerm::var(variable)),
                 ProgramType::Int64Pointer,
@@ -10207,7 +10222,6 @@ mod tests {
         let mut facts = crate::kernel::ExecutionFacts::new();
         let source = test_load_source(0);
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-            state.memory(),
             &address,
             &ProgramValue::Int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
@@ -10274,7 +10288,6 @@ mod tests {
         let cached = ProgramValue::Int32(OldMachineTerm::var(variable));
         let read = |state: &ExecutionState, context: &PureFactContext| {
             let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-                state.memory(),
                 &address,
                 &cached,
                 ProgramType::Int32Pointer,
@@ -10357,7 +10370,6 @@ mod tests {
         let (variable, _) = load_variable_for_term(&load).expect("load identity");
         let mut facts = crate::kernel::ExecutionFacts::new();
         let ProgramValue::Pointer(value) = canonicalized_pointer_value_from_int_cell(
-            &retained_state,
             &address,
             &ProgramValue::Int32(OldMachineTerm::var(variable)),
             ProgramType::Int64Pointer,
