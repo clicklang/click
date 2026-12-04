@@ -1177,6 +1177,40 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
+    /// A match binder's own pointer raises by the binder's name, not by a
+    /// C local `parent` that holds a read at the same address. The local's
+    /// pointer has the read's provenance, so naming it lowers to another
+    /// pointer.
+    #[test]
+    fn a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local() {
+        let lines = raised_round_trips(
+            "a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md",
+            include_str!(
+                "../../../mdtests/a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md"
+            ),
+        );
+        for raised in [
+            "parent == entry_parent",
+            "link_parent_is(Link::Node(entry_identity, entry_parent), entry_parent) == 1",
+        ] {
+            let outcomes = lines
+                .iter()
+                .filter(|(_, text)| text == raised)
+                .map(|(outcome, _)| outcome.as_str())
+                .collect::<Vec<_>>();
+            assert!(!outcomes.is_empty(), "{raised}: {lines:#?}");
+            assert!(
+                outcomes.iter().all(|outcome| *outcome == "same"),
+                "{raised}: {lines:#?}"
+            );
+        }
+        assert!(
+            !lines.iter().any(|(_, text)| text == "parent == parent"
+                || text.contains("Link::Node(entry_identity, parent)")),
+            "{lines:#?}"
+        );
+    }
+
     /// A memory range whose base raises (`dst->data`, read at the version
     /// the plain read names) but whose end bound, an integer read of the
     /// marked parameter, has no spelling names the bound as the reason.
