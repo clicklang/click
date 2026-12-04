@@ -253,16 +253,21 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// premises. A missing list permits only goal-local computation.
     /// A read through one pointer of a cited pointer equality, where memory
     /// records a store through the other. The checked `rewrite` names the
-    /// pointer the store used, so the read lowers to the stored value and
-    /// `CloseByFact` decides the rest. Each cited pointer equality is tried
+    /// pointer the store used, so the read lowers to the stored value. The
+    /// rewritten goal must hold without facts or from the listed premises
+    /// alone before `CloseByFact` closes it. Each cited pointer equality is tried
     /// in both orientations; no other premise or state is read. Expansion
     /// writes `{ rewrite(p, q); close(); }`.
     fn try_pointer_equality_rewrite_using(
         input: &Proof<'a>,
         cited: &Option<Vec<CitedPremise>>,
+        listed: &[Proposition],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_pointer_equality_rewrite_using");
+        // `deduce` closes from its listed premises only: after the rewrite,
+        // the goal must hold without facts or from those premises alone.
+        let listed = crate::kernel::proof::PureFactStore::from_ordered(listed);
         let Some(cited) = cited else {
             return Ok(None);
         };
@@ -294,6 +299,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 else {
                     continue;
                 };
+                if !rewritten.goal().is_some_and(|goal| {
+                    crate::kernel::proposition_holds_without_facts(goal) || listed.available(goal)
+                }) {
+                    continue;
+                }
                 if let Some(closed) = attempt::candidate_outcome(
                     rewritten.driver().apply_step(ProofStep::CloseByFact),
                 )? && closed.is_complete()
@@ -14595,7 +14605,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .collect::<Vec<_>>();
             // A read through one side of a cited pointer equality may name a
             // store through the other side. The checked `rewrite` decides.
-            if let Ok(Some(closed)) = Self::try_pointer_equality_rewrite_using(&proof, &cited) {
+            if let Ok(Some(closed)) = Self::try_pointer_equality_rewrite_using(&proof, &cited, &restricted) {
                 return Some(closed);
             }
             // Use the selected-context reduction only to choose a checked strategy.
