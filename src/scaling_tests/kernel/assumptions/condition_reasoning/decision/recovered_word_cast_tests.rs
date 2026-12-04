@@ -12,7 +12,8 @@ fn recovered_cast_word_decision_ignores_unrelated_word_equalities() {
         let (cast, other) = recovered_cast_and(&a, &object, &b, &object);
         let mut facts = PureFactContext::new().assume_proposition(words_equal(a, b));
         for index in 0..size {
-            facts = facts.assume_proposition(words_equal(word(100 + 2 * index), word(101 + 2 * index)));
+            facts =
+                facts.assume_proposition(words_equal(word(100 + 2 * index), word(101 + 2 * index)));
         }
         let condition = StoredConditionTerm::written_pointer_equal(&cast, &other);
         let (decision, work) = crate::instrumentation::measure_deterministic_work(|| {
