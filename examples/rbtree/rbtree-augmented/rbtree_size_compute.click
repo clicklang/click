@@ -41,6 +41,16 @@ int32 compute_size(struct sized_node* node, int32 exit) {
             apply(size_sum_defined(old(left.value), old(right.value)));
             if exit == 0 {
                 step_until(function.exit);
+                have separate(memory((&node->size)[0..1]), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+                have separate(statement(4).footprint, memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+                have at(statement(4).exit, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) by {
+                    preserve(memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size), statement(4));
+                }
+                have separate(memory((&node->size)[0..1]), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+                have separate(statement(4).footprint, memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+                have at(statement(4).exit, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) by {
+                    preserve(memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size), statement(4));
+                }
                 fold(left);
                 fold(right);
                 let parent = fold(size_metadata(node as (uint8 *) as (struct rb_node *)), {
@@ -59,6 +69,16 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                     close();
                 } else {
                     step_until(function.exit);
+                    have separate(memory((&node->size)[0..1]), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+                    have separate(statement(4).footprint, memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+                    have at(statement(4).exit, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) by {
+                        preserve(memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size), statement(4));
+                    }
+                    have separate(memory((&node->size)[0..1]), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+                    have separate(statement(4).footprint, memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+                    have at(statement(4).exit, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) by {
+                        preserve(memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size), statement(4));
+                    }
                     fold(left);
                     fold(right);
                     let parent = fold(size_metadata(node as (uint8 *) as (struct rb_node *)), {
@@ -80,6 +100,11 @@ int32 compute_size(struct sized_node* node, int32 exit) {
             apply(size_sum_defined(old(left.value), old(right.value)));
             if exit == 0 {
                 step_until(function.exit);
+                have separate(memory((&node->size)[0..1]), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+                have separate(statement(4).footprint, memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+                have at(statement(4).exit, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) by {
+                    preserve(memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size), statement(4));
+                }
                 fold(left);
                 fold(right);
                 let parent = fold(size_metadata(node as (uint8 *) as (struct rb_node *)), {
@@ -98,6 +123,11 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                     close();
                 } else {
                     step_until(function.exit);
+                    have separate(memory((&node->size)[0..1]), memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+                    have separate(statement(4).footprint, memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size));
+                    have at(statement(4).exit, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_left as (uint8 *) as (struct sized_node *))->size) by {
+                        preserve(memory((node->rb.rb_left as (uint8 *) as (struct sized_node *))->size), statement(4));
+                    }
                     fold(left);
                     fold(right);
                     let parent = fold(size_metadata(node as (uint8 *) as (struct rb_node *)), {
@@ -121,6 +151,11 @@ int32 compute_size(struct sized_node* node, int32 exit) {
             apply(size_sum_defined(old(left.value), old(right.value)));
             if exit == 0 {
                 step_until(function.exit);
+                have separate(memory((&node->size)[0..1]), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+                have separate(statement(4).footprint, memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+                have at(statement(4).exit, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) by {
+                    preserve(memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size), statement(4));
+                }
                 fold(left);
                 fold(right);
                 let parent = fold(size_metadata(node as (uint8 *) as (struct rb_node *)), {
@@ -139,6 +174,11 @@ int32 compute_size(struct sized_node* node, int32 exit) {
                     close();
                 } else {
                     step_until(function.exit);
+                    have separate(memory((&node->size)[0..1]), memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+                    have separate(statement(4).footprint, memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size));
+                    have at(statement(4).exit, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) == at(statement(4).entry, (node->rb.rb_right as (uint8 *) as (struct sized_node *))->size) by {
+                        preserve(memory((node->rb.rb_right as (uint8 *) as (struct sized_node *))->size), statement(4));
+                    }
                     fold(left);
                     fold(right);
                     let parent = fold(size_metadata(node as (uint8 *) as (struct rb_node *)), {
