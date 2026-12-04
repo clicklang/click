@@ -142,6 +142,125 @@ pub(in crate::kernel) fn evaluate_retained_memory_load_paths(
     byte_order: Option<ByteOrder>,
     uses_recorded_point: bool,
 ) -> Vec<ExecutionValuePath> {
+    // Volatile reads are observations, not values: each one is a new event.
+    if volatile || !crate::kernel::fact_stability::enabled() {
+        return evaluate_retained_memory_load_paths_observed(
+            point,
+            pointer,
+            value_type,
+            facts,
+            obligations,
+            assumptions,
+            has_external_read_resource,
+            volatile,
+            source,
+            byte_order,
+            uses_recorded_point,
+        );
+    }
+    // The observed read runs first, so the shadow never mints a name before
+    // it does; the shadow's own additions are removed when it ends.
+    let paths = evaluate_retained_memory_load_paths_observed(
+        point,
+        pointer.clone(),
+        value_type.clone(),
+        facts,
+        obligations.clone(),
+        assumptions,
+        has_external_read_resource,
+        volatile,
+        source,
+        byte_order,
+        uses_recorded_point,
+    );
+    let checkpoint = ShadowCheckpoint::capture();
+    crate::kernel::fact_stability::shadow(|| {
+        let fact_free = evaluate_retained_memory_load_paths_observed(
+            point,
+            pointer,
+            value_type,
+            ExecutionFacts::new(),
+            obligations,
+            &assumptions.without_facts(),
+            has_external_read_resource,
+            volatile,
+            source,
+            byte_order,
+            uses_recorded_point,
+        );
+        crate::kernel::fact_stability::compare_program_read(
+            &paths.iter().map(|path| &path.outcome).collect::<Vec<_>>(),
+            &fact_free
+                .iter()
+                .map(|path| &path.outcome)
+                .collect::<Vec<_>>(),
+        );
+    });
+    checkpoint.restore();
+    paths
+}
+
+/// The session state a fact-free shadow read may extend beyond the
+/// registries that journal their own entries: the persistent read
+/// observations and the shared logical pointer-read table, both restored
+/// whole, and the registry sizes and program-point sequence, which the
+/// shadow must leave unchanged: load ids hash a point's sequence, so a
+/// point the shadow minted would move every later id.
+struct ShadowCheckpoint {
+    observations: read_observations::State,
+    logical_reads: crate::kernel::equality_graph::LogicalPointerReadsState,
+    #[cfg(debug_assertions)]
+    sizes: [usize; 6],
+}
+
+impl ShadowCheckpoint {
+    fn capture() -> Self {
+        Self {
+            observations: read_observations::capture(),
+            logical_reads: crate::kernel::equality_graph::capture_logical_pointer_reads(),
+            #[cfg(debug_assertions)]
+            sizes: load_registry_sizes(),
+        }
+    }
+
+    fn restore(self) {
+        read_observations::restore(&self.observations);
+        crate::kernel::equality_graph::restore_logical_pointer_reads_in_place(&self.logical_reads);
+        #[cfg(debug_assertions)]
+        assert_eq!(
+            load_registry_sizes(),
+            self.sizes,
+            "a fact-free shadow read left a name it minted in a session registry"
+        );
+    }
+}
+
+#[cfg(debug_assertions)]
+fn load_registry_sizes() -> [usize; 6] {
+    [
+        LOAD_VARIABLE_REGISTRY.with(|registry| registry.borrow().len()),
+        crate::kernel::interned_load_count(),
+        POINTER_READ_OBSERVATIONS.with(|registry| registry.borrow().len()),
+        WIDE_LOAD_OBSERVATIONS.with(|registry| registry.borrow().len()),
+        POINTER_LOAD_SOURCES.with(|sources| sources.borrow().len()),
+        crate::kernel::program_point_sequence_count() as usize,
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn evaluate_retained_memory_load_paths_observed(
+    point: &ProgramPoint,
+    pointer: Address,
+    value_type: ProgramType,
+    facts: ExecutionFacts,
+    obligations: Vec<ProofObligation>,
+    assumptions: &PureFactContext,
+    has_external_read_resource: bool,
+    volatile: bool,
+    source: Option<&LoadSourceId>,
+    byte_order: Option<ByteOrder>,
+    uses_recorded_point: bool,
+) -> Vec<ExecutionValuePath> {
     let seen_memory = point.seen_memory();
     let memory = seen_memory.memory();
     let origin = uses_recorded_point.then_some(point);
@@ -4434,10 +4553,14 @@ pub(crate) fn record_pointer_load_source(load: &Load, read: &OldMachineTerm) {
     };
     if let Some(observation) = read_observations::existing_at(memory, address, *kind) {
         POINTER_LOAD_SOURCES.with(|sources| {
-            sources
-                .borrow_mut()
-                .entry(load.clone())
-                .or_insert(observation);
+            let mut sources = sources.borrow_mut();
+            if !sources.contains_key(load) {
+                sources.insert(load.clone(), observation);
+                let load = load.clone();
+                crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+                    POINTER_LOAD_SOURCES.with(|sources| sources.borrow_mut().remove(&load));
+                });
+            }
         });
     }
 }
@@ -6183,6 +6306,10 @@ pub(in crate::kernel) fn mint_load_variable_at(
                             },
                         },
                     );
+                    crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+                        LOAD_VARIABLE_REGISTRY
+                            .with(|registry| registry.borrow_mut().remove(&variable));
+                    });
                     return variable;
                 }
             }
@@ -6228,7 +6355,16 @@ fn record_wide_load_observation(term: &OldMachineTerm, variable: Variable) {
             return;
         }
         crate::instrumentation::record_deterministic_work(1);
-        registry.insert(key, (point, pointer.as_ref().clone()));
+        let previous = registry.insert(key.clone(), (point, pointer.as_ref().clone()));
+        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+            WIDE_LOAD_OBSERVATIONS.with(|registry| {
+                let mut registry = registry.borrow_mut();
+                match previous {
+                    Some(previous) => registry.insert(key, previous),
+                    None => registry.remove(&key),
+                };
+            });
+        });
     });
 }
 
@@ -6249,7 +6385,16 @@ fn record_pointer_read_observation(value: &Address, memory: &SymbolicMemory, add
             return;
         }
         crate::instrumentation::record_deterministic_work(1);
-        registry.insert(key, (memory, address.clone()));
+        let previous = registry.insert(key.clone(), (memory, address.clone()));
+        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+            POINTER_READ_OBSERVATIONS.with(|registry| {
+                let mut registry = registry.borrow_mut();
+                match previous {
+                    Some(previous) => registry.insert(key, previous),
+                    None => registry.remove(&key),
+                };
+            });
+        });
     });
 }
 
@@ -6378,13 +6523,17 @@ pub(crate) fn load_variable_for_term(bits: &OldMachineTerm) -> Option<(Variable,
     } else {
         crate::instrumentation::record_deterministic_work(1);
         let (variable, _) = load_variable_for_term_uncached(bits)?;
-        LOAD_VARIABLE_CACHE.with(|cache| {
-            let mut cache = cache.borrow_mut();
-            if cache.len() >= 100_000 {
-                cache.clear();
-            }
-            cache.insert(key, variable);
-        });
+        // A shadow evaluation's names are removed when it ends, so it must
+        // not leave them in this cache (`kernel::fact_stability`).
+        if !crate::kernel::fact_stability::shadowing() {
+            LOAD_VARIABLE_CACHE.with(|cache| {
+                let mut cache = cache.borrow_mut();
+                if cache.len() >= 100_000 {
+                    cache.clear();
+                }
+                cache.insert(key, variable);
+            });
+        }
         variable
     };
     // The registry owns the defining read. The live observation retains this

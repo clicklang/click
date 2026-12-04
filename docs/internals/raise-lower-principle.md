@@ -455,7 +455,7 @@ than what the verifier enforces today, and an audit that measures the gap.
 | Rule | Target | Enforced today | Audit |
 | --- | --- | --- | --- |
 | Lowering undoes raising | `lower(raise(x)) == x` for every term a proof state holds, so a raised Surface form needs no checking | Required, but premise raising lowers each candidate again and drops a mismatch (`surface_lowers_to`, premise raising's `matches_kernel`) | `scripts/audit.sh raise-lower` |
-| Lowering is fact-stable | Lowering reads no facts: one text, state and set of resources lower to one term | Facts may refuse the term, discharge its obligations, add side facts, or select one of several paths; they may not change the term | `scripts/audit.sh fact-stability`, `differs` lines |
+| Lowering is fact-stable | Lowering and C program reads read no facts: one text or read, state and set of resources produce one term | Facts may refuse the term, discharge its obligations, add side facts, or select one of several paths; they may not change the term. C program reads still let facts choose cases, definedness, versions and values | `scripts/audit.sh fact-stability`, `differs` lines, including `program read: <cause>` |
 | Definedness is an obligation | Lowering returns the term, its definedness obligations and its side facts; checking discharges the obligations | Ordinary arithmetic returns obligations beside the term, but lowering drops one the facts already prove, and some lowerings are refused instead of owing one | `scripts/audit.sh fact-stability`, `refused` and `paths:N` lines |
 
 `click audit fact-stability` and `click audit raise-lower`
@@ -829,9 +829,29 @@ each assumed interface proposition, again under the same policy with no
 facts (`kernel::fact_stability`). It records a `differs`, `refused` or
 `paths:N` line for every lowering whose fact-free result is not the same
 term ([the raise-lower principle](#the-raise-lower-principle)).
+It also evaluates each nonvolatile C program read
+(`evaluate_retained_memory_load_paths`) a second time with no facts, at the
+same program point and memory, and records a `differs` line at site
+`program read: <cause>` when the two outcome lists are not equal. The cause
+names the first difference: `prune` (different numbers of cases: facts chose
+among them), `definedness` (a value against undefined behavior: facts decided
+that the read succeeds), `version-alias` (reads of different cells or
+versions: facts selected what the read names), `value-fold` (facts replaced
+the read by another value) and `id-only` (equal but for shared-term ids).
+Each is a failure, like a proposition's `differs`. A read's term may depend
+on the memory state, including the value a store left in the cell it reads,
+but not on facts about it. The observed read runs first, and the fact-free
+one runs uncharged and removes every name it minted when it ends (load-variable
+registry, load interner, read observations, logical pointer reads), so the
+audit changes neither the verdict nor the work of the proof it observes;
+`the_program_read_audit_keeps_the_verdict_and_the_work` checks both, and
+debug builds assert the registry sizes after each read. Validity reads are
+not shadowed: a validity query's answer is whether facts permit the read,
+which facts may decide, and a specification read inside a proposition is
+already re-lowered with the proposition. Volatile reads are events, not
+values, and are not compared.
 `click audit fact-stability` runs every example and mdtest under it and
-counts each kind; each record names its proof container. It
-does not observe C execution, which may depend on facts.
+counts each kind; each record names its proof container.
 Historical defects included comparisons folded using facts, pointer and aliased
 reads resolved through known values, comparison kinds chosen by origin,
 and decided guards dropped. Such equalities belong in checking, not in the
