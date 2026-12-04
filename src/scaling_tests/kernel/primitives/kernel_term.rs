@@ -31,7 +31,11 @@ fn interner_cleanup_drains_replaced_terms() {
             assert_eq!(intern(0), sentinel);
         }
         assert_eq!(interner.terms.len(), 1, "rounds={rounds}");
-        assert_eq!(interner.terms.values().flatten().count(), 1, "rounds={rounds}");
+        assert_eq!(
+            interner.terms.values().flatten().count(),
+            1,
+            "rounds={rounds}"
+        );
         assert_eq!(interner.cleanup.len(), 1, "rounds={rounds}");
     }
 }
