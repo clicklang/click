@@ -9646,6 +9646,12 @@ impl ExecutionProofCore {
             trace.push(CheckedExecutionEvent::Condition(theorem.clone()));
             trace.push(CheckedExecutionEvent::Context(Box::new(context.clone())));
         }
+        // The case stream holds every case fact of the context this decision
+        // was proved under. Covering that context reads only what it added
+        // since the last decision, so completion's own context append reads
+        // only what was added after this one.
+        self.publication_case_facts
+            .cover_context(&context.execution_fact_projection);
         for fact in path_facts {
             let fact = ExecutionPureFact::new(fact.clone());
             if !self.publication_case_facts.contains(&fact) {

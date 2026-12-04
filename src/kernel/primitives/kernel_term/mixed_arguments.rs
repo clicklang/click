@@ -381,6 +381,132 @@ fn written_comparison_reads_keep_the_point_of_a_scalar_call_argument() {
 }
 
 #[test]
+fn a_word_call_argument_borrows_its_selected_read_before_any_written_output() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let point = crate::kernel::ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point()
+        .for_exact_read();
+    let cell = Address::symbolic(Variable(1_008_561));
+    let variable = Variable(1_008_562);
+    let bare = OldMachineTerm::var(variable);
+    let work = [2, 256].map(|arity| {
+        let inner = OldMachineTerm::PureFunctionApplication {
+            name: "written_word".into(),
+            arguments: vec![
+                bare.clone(),
+                OldMachineTerm::read_named(point.clone(), cell.clone(), LoadKind::UInt16),
+                OldMachineTerm::PureFunctionApplication {
+                    name: "unselected".into(),
+                    arguments: vec![bare.clone(); arity],
+                },
+            ],
+        };
+        let application = SharedPureApplication::intern(
+            "selected_argument".into(),
+            vec![
+                PureFunctionArgument::Value(ProgramValue::UInt32(inner.clone())),
+                PureFunctionArgument::Value(ProgramValue::UInt16(OldMachineTerm::read_named(
+                    point.clone(),
+                    cell.clone(),
+                    LoadKind::UInt16,
+                ))),
+            ],
+        );
+        let descriptor = KernelTerm::written_call_argument(&application, 0);
+        let exports = KernelTermExport::machine_export_count();
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let (name, slots) = MachineOperandView::Shared(&descriptor).word_call().unwrap();
+            assert_eq!(name, "written_word");
+            let (format, arg) = slots.argument(0).unwrap();
+            assert_eq!(format, None);
+            assert_eq!(arg.variable(), Some(&variable));
+            let (format, arg) = slots.argument(1).unwrap();
+            assert_eq!(format, None);
+            let (selected, address, kind) = arg.written_read_point().unwrap();
+            assert!(selected.written_read_key() == point.written_read_key());
+            assert_eq!((address, kind), (cell.clone(), LoadKind::UInt16));
+        });
+        assert_eq!(descriptor.ty(), &KernelType::Program(ProgramType::UInt32));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!application.has_native_call_output());
+        assert!(!application.has_written_scalar_argument_output(0));
+        assert!(!application.has_written_scalar_argument_output(1));
+        let producer = descriptor.written_machine_slot().unwrap().root().unwrap();
+        let (_, [_, _, WrittenWordSlot::Call(sibling)]) =
+            producer.node().written_word_slots().unwrap()
+        else {
+            panic!("retained unsized sibling");
+        };
+        assert!(!producer.node().written_call_has_native_output());
+        assert!(!sibling.has_native_output());
+        assert_eq!(
+            KernelTermExport::default().argument(&descriptor).unwrap(),
+            PureFunctionArgument::Value(ProgramValue::UInt32(inner)),
+        );
+        work
+    });
+    assert_eq!(work[0], work[1]);
+}
+
+#[test]
+fn selected_machine_call_values_keep_the_producer_during_typed_read_recording() {
+    use crate::kernel::ExecutionValue;
+    use crate::kernel::eval::typed_reads::{ReadScope, ReadType, get_at, record_execution_at};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let _observations = ReadScope::enter();
+    let point = crate::kernel::ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let entry = point.clone().for_exact_read();
+    let cell = Address::symbolic(Variable(1_008_571));
+    let result_cell = Address::symbolic(Variable(1_008_572));
+    let format = MachineIntegerType::UInt16;
+    let call = OldMachineTerm::PureFunctionApplication {
+        name: "selected_word".into(),
+        arguments: vec![OldMachineTerm::read_named(
+            entry.clone(),
+            cell.clone(),
+            LoadKind::UInt16,
+        )],
+    };
+    let application = SharedPureApplication::intern(
+        "mixed".into(),
+        vec![
+            PureFunctionArgument::Value(ProgramValue::UInt16(call)),
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(17).into()),
+        ],
+    );
+    let descriptor = KernelTerm::written_call_argument(&application, 0);
+    let value = ExecutionValue::from(descriptor.clone());
+    let exports = KernelTermExport::machine_export_count();
+    record_execution_at(&point, &result_cell, &value);
+    let selected = get_at(&point, &result_cell, ReadType::Integer(format)).unwrap();
+    assert_eq!(selected.root(), Some(&descriptor));
+    let (actual_format, MachineOperandView::Shared(root)) =
+        selected.value().written_machine().unwrap()
+    else {
+        panic!("retained producer");
+    };
+    assert_eq!(actual_format, format);
+    assert_eq!(
+        Some(root),
+        application.written_machine_argument(0).unwrap().root()
+    );
+    let (name, arguments) = MachineOperandView::Shared(root).word_call().unwrap();
+    assert_eq!(name, "selected_word");
+    let (_, argument) = arguments.argument(0).unwrap();
+    let (selected_point, selected_cell, kind) = argument.written_read_point().unwrap();
+    assert!(selected_point.written_read_key() == entry.written_read_key());
+    assert_eq!((selected_cell, kind), (cell, LoadKind::UInt16));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!application.has_written_scalar_argument_output(0));
+    assert!(!application.has_native_call_output());
+    assert!(!root.node().written_call_has_native_output());
+}
+
+#[test]
 fn literal_integer_comparison_reads_a_written_integer_argument() {
     let literal = SharedIntegerTerm::from_root(KernelTerm::integer_literal(7.into()));
     let source = SharedPureApplication::intern(

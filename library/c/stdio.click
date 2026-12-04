@@ -1,4 +1,5 @@
 import click::integer;
+import click::c::stdarg;
 
 spec enum WriteAttempt {
     Attempt(List<uint8>, int32),
@@ -1056,68 +1057,296 @@ theorem padded_digit_lower_bound(v: uint64, width: uint64, k: uint64) {
     }
 }
 
-// Formatted output from a format of ordinary characters and `%%`, the
-// formats Click models for `fprintf`: the characters it writes from
-// `remaining` bytes of `s` at `k`, each `%%` writing one `%`.
-function format_output(s: uint8[], k: uint64, remaining: int32) -> List<uint8>
+// Formatted output, as `printf` and `fprintf` write it (C11 7.21.6.1), from
+// a format of ordinary characters, `%%`, and the integer conversions `%d`,
+// `%i` and `%u`, each with an optional `0` flag, a field width of at most
+// four digits, and an `l` or `ll` length modifier. Each function reads `remaining`
+// bytes of the format `s` at `k`, the variable arguments `args` not yet
+// converted, first one first, and the state of the format at `k`: in
+// ordinary text, or inside a conversion specification after its `%`.
+spec enum FormatState {
+    Text,
+    // The `0` flag (`1u64` when present), the number of field-width digits
+    // read, and the number of `l` length modifiers. The width is read from
+    // its digits at the conversion, `field_width`, so a step of the format
+    // does no arithmetic on its bytes.
+    Directive(uint64, uint64, uint64),
+}
+
+// The field width written by the `digits` decimal digits of `s` at `j`.
+function field_width(s: uint8[], j: uint64, digits: int32) -> uint64
+    decreases digits
+{
+    if digits <= 0 {
+        0u64
+    } else {
+        stdio::field_width(s, j, digits - 1) * 10u64 + (s[j + digits as uint64 - 1u64] - 48u8) as uint64
+    }
+}
+
+// Whether an argument is negative, and the magnitude of its value, exact
+// even for the least value of its type.
+function argument_negative(arg: VarArg) -> Bool {
+    match arg {
+        VarArg::Int(value) => value < 0,
+        VarArg::UInt(value) => false,
+        VarArg::Long(value) => value < 0i64,
+        VarArg::ULong(value) => false,
+    }
+}
+
+function argument_magnitude(arg: VarArg) -> uint64 {
+    match arg {
+        VarArg::Int(value) => stdio::magnitude(value),
+        VarArg::UInt(value) => value as uint64,
+        VarArg::Long(value) =>
+            if value < 0i64 { 18446744073709551615u64 - value as uint64 + 1u64 } else { value as uint64 },
+        VarArg::ULong(value) => value,
+    }
+}
+
+// The characters an integer conversion writes for a value with sign
+// `negative` and magnitude `v`, in a field of `width`: a `'-'` for a
+// negative value, then the digits. A field wider than that is filled on
+// the left with spaces, or, with the `0` flag (`zero == 1u64`), with `'0'`s
+// after the sign.
+function number_length(negative: Bool, v: uint64) -> uint64 {
+    if negative { 1u64 + stdio::decimal_length(v) } else { stdio::decimal_length(v) }
+}
+
+function field_length(negative: Bool, v: uint64, width: uint64) -> uint64 {
+    if stdio::number_length(negative, v) < width { width } else { stdio::number_length(negative, v) }
+}
+
+function field_char(negative: Bool, v: uint64, width: uint64, zero: uint64, k: uint64) -> uint8 {
+    if zero == 1u64 {
+        if negative {
+            if k == 0u64 {
+                45u8
+            } else {
+                if k < 1u64 + (stdio::field_length(negative, v, width) - stdio::number_length(negative, v)) {
+                    48u8
+                } else {
+                    stdio::decimal_digit(v, k - (stdio::field_length(negative, v, width) - stdio::decimal_length(v)))
+                }
+            }
+        } else {
+            stdio::padded_digit(v, width, 48u8, k)
+        }
+    } else {
+        if k < stdio::field_length(negative, v, width) - stdio::number_length(negative, v) {
+            32u8
+        } else {
+            if negative {
+                if k == stdio::field_length(negative, v, width) - stdio::number_length(negative, v) {
+                    45u8
+                } else {
+                    stdio::decimal_digit(v, k - (stdio::field_length(negative, v, width) - stdio::decimal_length(v)))
+                }
+            } else {
+                stdio::padded_digit(v, width, 32u8, k)
+            }
+        }
+    }
+}
+
+// The characters of a field from its `k`th, `remaining` of them.
+function field_output(negative: Bool, v: uint64, width: uint64, zero: uint64, k: uint64, remaining: int32) -> List<uint8>
     decreases remaining
 {
     if remaining <= 0 {
         List<uint8>::Nil
     } else {
-        if s[k] == 37u8 {
-            if remaining >= 2 {
-                List<uint8>::Cons(37u8, stdio::format_output(s, k + 2u64, remaining - 2))
-            } else {
-                List<uint8>::Nil
-            }
-        } else {
-            List<uint8>::Cons(s[k], stdio::format_output(s, k + 1u64, remaining - 1))
+        List<uint8>::Cons(stdio::field_char(negative, v, width, zero, k),
+            stdio::field_output(negative, v, width, zero, k + 1u64, remaining - 1))
+    }
+}
+
+// The characters a conversion writes for `arg`, and how many.
+function argument_output(arg: VarArg, width: uint64, zero: uint64) -> List<uint8> {
+    stdio::field_output(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width, zero, 0u64,
+        stdio::field_length(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width) as int32)
+}
+
+function argument_length(arg: VarArg, width: uint64) -> int32 {
+    stdio::field_length(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width) as int32
+}
+
+// Whether the format is one Click models and the arguments match its
+// conversions: `%d` and `%i` read an `int`, or with `l` or `ll` a `long`
+// or `long long`; `%u` reads the unsigned type of the same rank. Both
+// `long` types are 64 bits wide. Arguments after those the format
+// converts are evaluated and ignored (C11 7.21.6.1p2).
+function format_accepts(s: uint8[], k: uint64, remaining: int32, args: List<VarArg>, state: FormatState) -> Bool
+    decreases remaining
+{
+    if remaining <= 0 {
+        match state {
+            FormatState::Text => true,
+            FormatState::Directive(zero, digits, longs) => false,
+        }
+    } else {
+        match state {
+            FormatState::Text =>
+                if s[k] == 37u8 {
+                    stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Directive(0u64, 0u64, 0u64))
+                } else {
+                    stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Text)
+                },
+            FormatState::Directive(zero, digits, longs) =>
+                if s[k] == 37u8 {
+                    if zero == 0u64 and digits == 0u64 and longs == 0u64 {
+                        stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Text)
+                    } else {
+                        false
+                    }
+                } else {
+                    if s[k] == 48u8 and digits == 0u64 {
+                        if longs == 0u64 {
+                            stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Directive(1u64, digits, longs))
+                        } else {
+                            false
+                        }
+                    } else {
+                        if s[k] >= 48u8 and s[k] <= 57u8 {
+                            if longs == 0u64 and digits < 4u64 {
+                                stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits + 1u64, longs))
+                            } else {
+                                false
+                            }
+                        } else {
+                            if s[k] == 108u8 {
+                                if longs < 2u64 {
+                                    stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits, longs + 1u64))
+                                } else {
+                                    false
+                                }
+                            } else {
+                                match args {
+                                    List::Nil => false,
+                                    List::Cons(arg, rest) => match arg {
+                                        VarArg::Int(value) =>
+                                            if s[k] == 100u8 or s[k] == 105u8 {
+                                                if longs == 0u64 {
+                                                    stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                                } else {
+                                                    false
+                                                }
+                                            } else {
+                                                false
+                                            },
+                                        VarArg::UInt(value) =>
+                                            if s[k] == 117u8 and longs == 0u64 {
+                                                stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                            } else {
+                                                false
+                                            },
+                                        VarArg::Long(value) =>
+                                            if s[k] == 100u8 or s[k] == 105u8 {
+                                                if longs > 0u64 {
+                                                    stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                                } else {
+                                                    false
+                                                }
+                                            } else {
+                                                false
+                                            },
+                                        VarArg::ULong(value) =>
+                                            if s[k] == 117u8 and longs > 0u64 {
+                                                stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                            } else {
+                                                false
+                                            },
+                                    },
+                                }
+                            }
+                        }
+                    }
+                },
         }
     }
 }
 
-// `count` plus the number of characters `format_output` writes. The count
-// is carried along, so each step adds one to a known value: evaluating it
-// over a format needs no bound on the rest of the format.
-function format_length(s: uint8[], k: uint64, remaining: int32, count: int32) -> int32
+// The characters written, for a format `format_accepts` accepts.
+function format_output(s: uint8[], k: uint64, remaining: int32, args: List<VarArg>, state: FormatState) -> List<uint8>
+    decreases remaining
+{
+    if remaining <= 0 {
+        List<uint8>::Nil
+    } else {
+        match state {
+            FormatState::Text =>
+                if s[k] == 37u8 {
+                    stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Directive(0u64, 0u64, 0u64))
+                } else {
+                    List<uint8>::Cons(s[k], stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Text))
+                },
+            FormatState::Directive(zero, digits, longs) =>
+                if s[k] == 37u8 {
+                    List<uint8>::Cons(37u8, stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Text))
+                } else {
+                    if s[k] == 48u8 and digits == 0u64 {
+                        stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Directive(1u64, digits, longs))
+                    } else {
+                        if s[k] >= 48u8 and s[k] <= 57u8 {
+                            stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits + 1u64, longs))
+                        } else {
+                            if s[k] == 108u8 {
+                                stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits, longs + 1u64))
+                            } else {
+                                match args {
+                                    List::Nil => List<uint8>::Nil,
+                                    List::Cons(arg, rest) => list::append(
+                                        stdio::argument_output(arg, stdio::field_width(s, k - longs - digits, digits as int32), zero),
+                                        stdio::format_output(s, k + 1u64, remaining - 1, rest, FormatState::Text)),
+                                }
+                            }
+                        }
+                    }
+                },
+        }
+    }
+}
+
+// `count` plus the number of characters written, for a format
+// `format_accepts` accepts. The count is carried along, so each step adds
+// to a known value.
+function format_length(s: uint8[], k: uint64, remaining: int32, args: List<VarArg>, state: FormatState, count: int32) -> int32
     decreases remaining
 {
     if remaining <= 0 {
         count
     } else {
-        if s[k] == 37u8 {
-            if remaining >= 2 {
-                stdio::format_length(s, k + 2u64, remaining - 2, count + 1)
-            } else {
-                count
-            }
-        } else {
-            stdio::format_length(s, k + 1u64, remaining - 1, count + 1)
-        }
-    }
-}
-
-// Whether `remaining` bytes of `s` at `k` are ordinary characters and `%%`
-// only, so a formatted-output call converts no argument.
-function literal_format(s: uint8[], k: uint64, remaining: int32) -> Bool
-    decreases remaining
-{
-    if remaining <= 0 {
-        true
-    } else {
-        if s[k] == 37u8 {
-            if remaining >= 2 {
-                if s[k + 1u64] == 37u8 {
-                    stdio::literal_format(s, k + 2u64, remaining - 2)
+        match state {
+            FormatState::Text =>
+                if s[k] == 37u8 {
+                    stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Directive(0u64, 0u64, 0u64), count)
                 } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            stdio::literal_format(s, k + 1u64, remaining - 1)
+                    stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Text, count + 1)
+                },
+            FormatState::Directive(zero, digits, longs) =>
+                if s[k] == 37u8 {
+                    stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Text, count + 1)
+                } else {
+                    if s[k] == 48u8 and digits == 0u64 {
+                        stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Directive(1u64, digits, longs), count)
+                    } else {
+                        if s[k] >= 48u8 and s[k] <= 57u8 {
+                            stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits + 1u64, longs), count)
+                        } else {
+                            if s[k] == 108u8 {
+                                stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits, longs + 1u64), count)
+                            } else {
+                                match args {
+                                    List::Nil => count,
+                                    List::Cons(arg, rest) => stdio::format_length(s, k + 1u64, remaining - 1, rest,
+                                        FormatState::Text,
+                                        count + stdio::argument_length(arg, stdio::field_width(s, k - longs - digits, digits as int32))),
+                                }
+                            }
+                        }
+                    }
+                },
         }
     }
 }

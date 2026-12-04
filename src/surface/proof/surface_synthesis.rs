@@ -106,6 +106,9 @@ pub(in crate::surface) fn with_synthesis_binder_names<T>(
 #[derive(Default)]
 pub(in crate::surface) struct SynthesisStructOwners {
     locals: BTreeMap<crate::kernel::BindingName, crate::languages::interface::RecordLayout>,
+    /// The function's struct layouts by tag: the fields a C name declared
+    /// to point to one has.
+    structs: crate::languages::c::syntax::DeclarationMap<crate::languages::interface::RecordLayout>,
     cast_parameters: BTreeMap<String, (String, crate::languages::interface::RecordLayout)>,
     callback_sources: std::sync::Arc<BTreeMap<crate::kernel::BindingName, syntax::CExpression>>,
     /// The function's global and static arrays by kernel and source name: the source name and
@@ -291,6 +294,7 @@ impl LocalStructLayoutScope {
             storage_scalars,
             storage_fields,
             locals,
+            structs: function.structs().clone(),
             cast_parameters,
             callback_sources: function.callback_statement_sources().clone(),
             storage_arrays,
@@ -382,7 +386,13 @@ fn struct_owners(
         });
     }
     for (name, value) in state.locals().object_values() {
-        if let (Some(layout), Some(base)) = (owners.locals.get(name), value.pointer()) {
+        // A C name declared to point to a struct reads that struct's fields,
+        // whatever its value's carrier (`PointerElement::of_name`).
+        let layout = match declared_stride(name) {
+            DeclaredStride::Struct(tag) => owners.structs.get(tag),
+            _ => owners.locals.get(name),
+        };
+        if let (Some(layout), Some(base)) = (layout, value.pointer()) {
             found.push(StructOwner {
                 base: ProgramExpression::Variable(surface_local_name(name)),
                 pointer: base.clone(),
@@ -1995,13 +2005,27 @@ fn synthesize_surface_quantified_proposition(
                 Some(ProgramType::SlicePointer(element)) => Some(element),
                 _ => None,
             };
-            let binder_type = match slice_element {
-                Some(element) => ProgramType::SlicePointer(element),
-                None => sort.machine_integer_type()?.program_type(),
+            // An Integer or algebraic binder raises at its own type and is
+            // named in its own carrier's namespace.
+            let (click_type, carrier) = match sort {
+                Sort::Integer => (ClickType::Integer, folds::BinderCarrier::Integer),
+                Sort::Algebraic(algebraic_type) => (
+                    ClickType::Algebraic(surface_algebraic_type(algebraic_type)?),
+                    folds::BinderCarrier::Algebraic,
+                ),
+                _ => {
+                    let binder_type = match slice_element {
+                        Some(element) => ProgramType::SlicePointer(element),
+                        None => sort.machine_integer_type()?.program_type(),
+                    };
+                    (
+                        ClickType::Program(
+                            crate::surface::generics::interface_type_from_program_type(binder_type),
+                        ),
+                        folds::BinderCarrier::Program,
+                    )
+                }
             };
-            let click_type = ClickType::Program(
-                crate::surface::generics::interface_type_from_program_type(binder_type),
-            );
             // The binder keeps the name it was written with when nothing the
             // body can name is spelled the same; otherwise a generated
             // binder, which never captures a source name.
@@ -2016,8 +2040,7 @@ fn synthesize_surface_quantified_proposition(
             let name = written
                 .map(|name| SurfaceBinder::Written(name.to_string()))
                 .unwrap_or_else(SurfaceBinder::fresh);
-            let _binder =
-                folds::Binding::enter((folds::BinderCarrier::Program, **var), name.clone());
+            let _binder = folds::Binding::enter((carrier, **var), name.clone());
             let _slice_binder =
                 slice_element.map(|element| folds::SliceBinding::enter(**var, element));
             let body = Box::new(synthesize_surface_proposition_with_bound_variables(
@@ -6448,6 +6471,154 @@ fn parameter_names_its_argument(
     })
 }
 
+/// How a pointer `name` steps in C, as lowering reads it
+/// (`PointerElement::of_name`): by the struct a C declaration of it names,
+/// or by four bytes, the carrier a raised offset counts in, or by another
+/// declared pointee's width.
+enum DeclaredStride<'a> {
+    Struct(&'a str),
+    FourBytes,
+    Other,
+}
+
+fn declared_stride(name: &crate::kernel::BindingName) -> DeclaredStride<'_> {
+    if name.local_id().is_none() && name.static_id().is_none() {
+        return DeclaredStride::FourBytes;
+    }
+    if let Some(tag) = name.struct_name() {
+        return DeclaredStride::Struct(tag);
+    }
+    match name.program_type().and_then(|ty| ty.pointee_type()) {
+        Some(pointee) if pointee.byte_width() != 4 => DeclaredStride::Other,
+        _ => DeclaredStride::FourBytes,
+    }
+}
+
+/// `base` cast to the four-byte carrier a raised offset counts in.
+fn as_four_byte_carrier(base: ProgramExpression) -> ProgramExpression {
+    ProgramExpression::Cast {
+        expression: Box::new(base),
+        target_type: ProgramType::Int32Pointer,
+        integer_mode: crate::kernel::IntegerCastMode::Standard,
+        pointee_struct: None,
+        pointee_struct_size: None,
+        pointee_volatile: false,
+        pointee_constant: false,
+        explicit_qualification: false,
+    }
+}
+
+/// `base` as a pointer that steps by four bytes, the units a raised index
+/// counts. A C name declared to step by anything else, such as a struct
+/// pointer, is cast to the four-byte carrier: C pointer arithmetic on it
+/// steps by its declared type.
+fn in_four_byte_units(base: ProgramExpression) -> ProgramExpression {
+    match &base {
+        ProgramExpression::Variable(name)
+            if !matches!(declared_stride(name), DeclaredStride::FourBytes) =>
+        {
+            as_four_byte_carrier(base)
+        }
+        _ => base,
+    }
+}
+
+/// The pointer `byte_offset` bytes, a multiple of four, past `base`. Off a
+/// C name declared to point to a struct, the struct's layout decides: the
+/// declared scalar field at that offset is spelled `&base->field`, and any
+/// other offset counts in the four-byte carrier, `(base as (int32 *)) + k`.
+/// A base that steps by four bytes is stepped directly, `base + k`.
+fn pointer_at_byte_offset(base: ProgramExpression, byte_offset: i64) -> SyntaxTerm {
+    let carrier_offset = |base: ProgramExpression| {
+        SyntaxTerm::ProgramExpression(ProgramExpression::Add(
+            Box::new(base),
+            Box::new(ProgramExpression::value(ProgramValue::Int32(
+                OldMachineTerm::constant((byte_offset / 4) as u32),
+            ))),
+        ))
+    };
+    let ProgramExpression::Variable(name) = &base else {
+        return carrier_offset(base);
+    };
+    match declared_stride(name) {
+        DeclaredStride::FourBytes => carrier_offset(base),
+        DeclaredStride::Other => carrier_offset(as_four_byte_carrier(base)),
+        DeclaredStride::Struct(tag) => match struct_field_at(tag, byte_offset) {
+            Some((field_name, field)) => field_address(base, field_name, &field),
+            None => carrier_offset(as_four_byte_carrier(base)),
+        },
+    }
+}
+
+/// The scalar or pointer field struct `tag` declares at `byte_offset`.
+fn struct_field_at(
+    tag: &str,
+    byte_offset: i64,
+) -> Option<(String, crate::languages::interface::RecordField)> {
+    SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        let owners = slot.borrow();
+        let layout = owners.as_ref()?.structs.get(tag)?;
+        layout
+            .fields()
+            .iter()
+            .find(|(_, field)| {
+                let ty = field.interface_type().to_kernel_type();
+                i64::from(field.offset_bytes()) == byte_offset
+                    && field.union_name().is_none()
+                    && field.boxed().is_none()
+                    && (ty.is_pointer() || field.struct_name().is_none())
+            })
+            .map(|(name, field)| (name.clone(), field.clone()))
+    })
+}
+
+/// `&base->field` as a C expression.
+fn field_address_expression(
+    base: ProgramExpression,
+    field_name: &str,
+    field: &crate::languages::interface::RecordField,
+) -> Option<ProgramExpression> {
+    match field_address(base, field_name.to_owned(), field) {
+        SyntaxTerm::CUnary { lowered, .. } => Some(lowered),
+        _ => None,
+    }
+}
+
+/// `&base->field`, as the parser spells a field's address.
+fn field_address(
+    base: ProgramExpression,
+    field_name: String,
+    field: &crate::languages::interface::RecordField,
+) -> SyntaxTerm {
+    let pointer = if field.offset_bytes() == 0 {
+        base.clone()
+    } else {
+        ProgramExpression::PointerOffsetBytes {
+            pointer: Box::new(base.clone()),
+            bytes: field.offset_bytes().into(),
+        }
+    };
+    let read = ProgramExpression::TypedLoad {
+        pointer: Box::new(pointer),
+        value_type: field.interface_type().to_kernel_type(),
+        volatile: false,
+        pointee_constant: field.pointee_is_constant(),
+        access_class: None,
+        source: Default::default(),
+    };
+    SyntaxTerm::CUnary {
+        operand: Box::new(SyntaxTerm::Field {
+            pointee_struct: None,
+            base: Box::new(program_operand(base)),
+            field: field_name,
+            field_type: Some(field.interface_type()),
+            lowered: read.clone(),
+            offset_bytes: field.offset_bytes().into(),
+        }),
+        lowered: ProgramExpression::AddressOf(Box::new(read)),
+    }
+}
+
 pub(super) fn synthesize_surface_pointer_offset(
     term: &AddressOffset,
     parameter_binding: ParameterBinding<'_>,
@@ -6494,12 +6665,7 @@ pub(super) fn synthesize_surface_pointer_offset(
                 else {
                     return None;
                 };
-                Some(SyntaxTerm::ProgramExpression(ProgramExpression::Add(
-                    Box::new(base),
-                    Box::new(ProgramExpression::value(ProgramValue::Int32(
-                        OldMachineTerm::constant((byte_offset / 4) as u32),
-                    ))),
-                )))
+                Some(pointer_at_byte_offset(base, byte_offset))
             };
             let dynamically_indexed_pointer = |base: &AddressOffset, index: &AddressOffset| {
                 let OffsetView::Int32Scaled {
@@ -6523,7 +6689,7 @@ pub(super) fn synthesize_surface_pointer_offset(
                     bound_variables,
                 )?)?;
                 Some(SyntaxTerm::ProgramExpression(ProgramExpression::Add(
-                    Box::new(base),
+                    Box::new(in_four_byte_units(base)),
                     Box::new(index),
                 )))
             };
@@ -6993,7 +7159,7 @@ fn synthesize_spelled_point_read(
     let (selector, recorded) = SYNTHESIS_RECORDED_POINTS.with(|slot| {
         let points = slot.borrow();
         let points = points.as_ref()?;
-        let Some(selector) = points.read_point_name(version.read_version_id()?) else {
+        let Some(selector) = points.point_name(version.read_version_id()?) else {
             note_reason(|| "point read: its version point has no name".to_string());
             return None;
         };
@@ -9268,13 +9434,28 @@ fn parameter_element_pointer(
         None => element_width,
         Some(crate::kernel::LayoutSize::Bytes(size)) => size,
         // A symbolic struct has no element stride; its pointer is
-        // spelled only at its own address.
-        Some(crate::kernel::LayoutSize::Of(_)) => {
-            return (pointer
-                .element_index_from_base_with_width(base, 1)?
-                .as_const()
-                == Some(0))
-            .then_some(SyntaxTerm::ProgramExpression(name));
+        // spelled at its own address, and a field at a layout term,
+        // `p + offsetof(L, f)`, as that field's address, `&p->f`.
+        Some(crate::kernel::LayoutSize::Of(layout)) => {
+            let at_object = |offset: &AddressOffset| {
+                pointer
+                    .with_offset(offset.clone())
+                    .element_index_from_base_with_width(base, 1)
+                    .and_then(|bytes| bytes.as_const())
+                    == Some(0)
+            };
+            if at_object(&pointer.offset) {
+                return Some(SyntaxTerm::ProgramExpression(name));
+            }
+            let (rest, field_layout, field) =
+                crate::kernel::SymbolicLayoutName::field_displacement(&pointer.offset)?;
+            let start = rest.cloned().unwrap_or_else(|| AddressOffset::constant(0));
+            return (field_layout == layout && at_object(&start)).then(|| {
+                SyntaxTerm::ProgramExpression(ProgramExpression::PointerOffsetBytes {
+                    pointer: Box::new(name),
+                    bytes: crate::kernel::LayoutOffset::Field(layout, field),
+                })
+            });
         }
     };
     named_element_pointer(
@@ -9352,6 +9533,19 @@ fn named_element_pointer(
                         inner => synthesize_byte_offset(inner, bytes),
                     };
                 }
+                // A constant count of elements added to a pointer that
+                // already has an index, `(p + k) + 3`.
+                OffsetView::Constant(bytes)
+                    if bytes > 0
+                        && bytes % i64::from(element_width) == 0
+                        && let Ok(count) = u32::try_from(bytes / i64::from(element_width))
+                        && count <= i32::MAX as u32 =>
+                {
+                    let count = SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        ProgramValue::Int32(OldMachineTerm::constant(count)),
+                    ));
+                    return Some(sum(inner_pointer()?, count));
+                }
                 // An index added to a pointer that already has one.
                 OffsetView::Int32Scaled { index, byte_width }
                     if byte_width == i64::from(element_width) =>
@@ -9420,13 +9614,32 @@ fn local_element_name(
         Some(element) => element.thin_pointer_type().pointee_type()?.byte_width(),
         None => base.program_type().pointee_type()?.byte_width(),
     };
+    // C pointer arithmetic on the local steps by its declared struct
+    // (`PointerElement::of_name`), whatever its value's carrier, and a field
+    // of that struct is spelled as the field.
+    let declared_struct = match declared_stride(name) {
+        DeclaredStride::Struct(tag) => Some(tag),
+        _ => None,
+    };
     let size = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
-        slot.borrow()
-            .as_ref()
-            .and_then(|owners| owners.locals.get(name))
+        let owners = slot.borrow();
+        let owners = owners.as_ref()?;
+        declared_struct
+            .and_then(|tag| owners.structs.get(tag))
+            .or_else(|| owners.locals.get(name))
             .map(crate::languages::interface::RecordLayout::size)
     });
+    let field = declared_struct.and_then(|tag| {
+        let bytes = pointer
+            .element_index_from_base_with_width(base, 1)?
+            .as_const()?;
+        struct_field_at(tag, i64::from(bytes)).filter(|_| bytes != 0)
+    });
     let surface = ProgramExpression::Variable(surface_local_name(name));
+    if let Some((field_name, field)) = field {
+        let address = field_address_expression(surface.clone(), &field_name, &field);
+        return Some((surface, Err(address)));
+    }
     let surface = if slice_element.is_some() {
         ProgramExpression::SliceData(Box::new(surface))
     } else {

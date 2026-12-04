@@ -274,12 +274,19 @@ such a relationship when callers need it; `ensures result == word` preserves
 only the number. Mathematical integers, integer model fields and pure numeric
 function arguments carry no C representation.
 
-Numeric tag arithmetic remains a separate theory. Checked low-bit additions,
-sets and clears on retained pointer representations keep their source pointer.
+Numeric tag arithmetic remains a separate theory. Low-bit additions, sets and
+clears on retained pointer representations keep their source pointer whatever
+the facts say: the evaluated word is the C expression, and facts never decide
+whether the carrier survives. The conditions that make the carrier meaningful,
+a bounded variable tag or a carry-free addition, are checked when the word is
+cast back to a pointer: a fact or a cited tag bound discharges each, an
+undecided one becomes an obligation, and a refuted one refuses the cast.
 Mask identities require the corresponding alignment and tag bounds; casting
 back requires the tag cleared. Incoming opaque words retain their identity
 through low-bit masks; newly set tag bits must be cleared before a cast can use
-the retained carrier. An address equation such as `(word & ~3) == address(p)`
+the retained carrier. A logical read of a stored word names its version under
+any spelling of the address; its stored value comes from the read-over-write
+equation, not from the cell's carrier. An address equation such as `(word & ~3) == address(p)`
 can recover numeric coordinates, but does not establish the full relationship
 or authorize a dereference. Clearing a word known to contain only tag bits
 recovers the unique null pointer.

@@ -1464,6 +1464,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "checked-only verification forbids close(); write its proof steps explicitly",
             ));
         }
+        // A goal the facts refute outright has no proof here; every strategy
+        // below would only spend its budget failing to find one.
+        if let Some(goal) = search_input.goal()
+            && search_input.facts().refutes_equality_goal(goal)
+        {
+            return Ok(None);
+        }
         // solve reaches the same failing frame question through several of
         // its strategies and candidates; one closure attempt answers each
         // exact failed question once (`with_closure_failure_memo`).
@@ -5027,6 +5034,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "checked-only verification forbids implicit solve; write its proof steps explicitly",
             ));
         }
+        // A goal the facts refute outright has no proof here; every closer
+        // below would only spend its budget failing to find one.
+        if let Some(goal) = search_input.goal()
+            && search_input.facts().refutes_equality_goal(goal)
+        {
+            return Ok(None);
+        }
         if let Some(proof) = Self::try_recorded_allocation_alignment(search_input)? {
             return Ok(Some(proof));
         }
@@ -6883,6 +6897,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         &[],
                     )
                     .and_then(|mut spelled| spelled.pop())
+                    // A fact that a `Bool` function holds, such as a
+                    // precondition's `format_accepts(..)`, evaluates to
+                    // `true` and relates nothing the goal names.
+                    && !is_bare_application(&surface)
                 {
                     surfaces.push(surface);
                 }
@@ -15607,6 +15625,7 @@ fn record_store_separation_misses<'a>(
                         cell_text,
                         store: candidate.store.clone(),
                         fact,
+                        indices_differ: candidate.indices_differ.clone(),
                     },
                 );
             }
@@ -15633,4 +15652,46 @@ fn upper_bound_split_fact(
         ),
         truth,
     )
+}
+
+/// Whether `proposition` states that one function application holds:
+/// `f(..)`, `at(p, f(..))`, or either `== true`.
+fn is_bare_application(proposition: &SyntaxProposition) -> bool {
+    fn unanchored(mut term: &SyntaxTerm) -> &SyntaxTerm {
+        while let SyntaxTerm::At { expression, .. } = term {
+            term = expression;
+        }
+        term
+    }
+    fn application(term: &SyntaxTerm) -> bool {
+        matches!(unanchored(term), SyntaxTerm::Call { .. })
+    }
+    fn truth(term: &SyntaxTerm) -> bool {
+        let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) = unanchored(term)
+        else {
+            return false;
+        };
+        match value.value() {
+            crate::kernel::ExecutionValue::Native(ProgramValue::Bool(word)) => {
+                word.bool_constant_value() == Some(true)
+            }
+            crate::kernel::ExecutionValue::Shared(term) => {
+                matches!(
+                    term.node(),
+                    crate::kernel::KernelTermNode::BoolLiteral(true)
+                )
+            }
+            _ => false,
+        }
+    }
+    match proposition {
+        SyntaxProposition::At { proposition, .. } => is_bare_application(proposition),
+        SyntaxProposition::Value(term) => application(term),
+        SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right,
+        } => (application(left) && truth(right)) || (truth(left) && application(right)),
+        _ => false,
+    }
 }

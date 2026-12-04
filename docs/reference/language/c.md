@@ -2082,7 +2082,9 @@ its calls have per-format contracts.
 On the hosted target, `printf(format, ...)` writes to `stdout` and
 `fprintf(file, format, ...)` to its `FILE *` argument. Both use the
 projected `<stdio.h>` and require ownership of the target handle's
-`stream`. The model supports formats of ordinary characters and `%%`. Each
+`stream`. The model supports formats of ordinary characters, `%%`, and the
+integer conversions `%d`, `%i` and `%u` with an optional `0` flag, a field
+width of at most four digits, and an `l` or `ll` length modifier. Each
 attempt adds the requested characters and the return value to the front of
 `write_history`. The return is the character count on success or negative
 on error. A failure can produce partial output, and success can leave data
@@ -2094,9 +2096,12 @@ defines `write_requests` for projecting the history onto just the requests.
 `library/c/printf.interface.click`; the C front end's name table selects each
 for its projected declaration. It reads
 the format as a C string the caller views: it requires
-`click::c::stdio::literal_format` of the format's `n` bytes, and states the
-characters written as `click::c::stdio::format_output` and their count as
-`click::c::stdio::format_length`. Arguments the format does not convert are
+`click::c::stdio::format_accepts` of the format's `n` bytes and the variable
+arguments, which holds when each conversion reads an argument of its type
+(`%d` and `%i` an `int`, `%u` an `unsigned int`, and with `l` or `ll` the
+64-bit type of the same signedness), and states the characters written as
+`click::c::stdio::format_output` and their count as
+`click::c::stdio::format_length`. Arguments after those the format converts are
 ignored (C11 7.21.6.1p2). The contract reads any format the caller views,
 but a format other than a string literal also needs the stream's write shown
 separate from the caller's view of it, which the abstract `stream` resource
@@ -2105,10 +2110,15 @@ in practice the format is a literal. For a literal
 format, `close()` evaluates the three functions one level at a time, so a
 caller's proof states the output it expects with no written steps
 (`mdtests/printf_and_fprintf_share_the_streams_write_history.md`,
-`mdtests/fprintf_ignores_arguments_its_format_does_not_convert.md`). A
-format with a conversion is refused at the precondition
-(`mdtests/fprintf_refuses_a_format_that_converts.md`,
-`mdtests/printf_refuses_a_format_that_converts.md`). A string literal's bytes
+`mdtests/fprintf_ignores_arguments_its_format_does_not_convert.md`,
+`mdtests/printf_writes_integer_conversions.md`). A conversion's characters
+are `click::c::stdio::argument_output` of its argument, so a postcondition
+that names them for a symbolic argument follows from the format's
+evaluation (`mdtests/printf_states_the_characters_of_a_conversion.md`, with one `have` for the evaluation). A
+conversion Click does not model, or an argument its conversion does not
+read, is refused at the precondition
+(`mdtests/printf_refuses_a_conversion_it_does_not_model.md`,
+`mdtests/fprintf_refuses_an_argument_its_conversion_does_not_read.md`). A string literal's bytes
 are known after any call, since no C function may modify them, so a hosted
 `main` that prints a literal states its output with no written steps.
 

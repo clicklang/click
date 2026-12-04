@@ -486,12 +486,15 @@ pub(super) struct BoolCastLink {
 /// The identity of a product's shared kernel term: one hash-consed root,
 /// whichever handle names it. A legacy spelling is imported, which reads its
 /// two operands and attaches nothing to them.
-fn byte_product_key(value: &crate::kernel::SharedMachineIntegerTerm) -> Option<u64> {
+/// The product's shared kernel term. A map keyed by its id holds the term
+/// too: a dropped term can be built again under a new id.
+fn byte_product_key(
+    value: &crate::kernel::SharedMachineIntegerTerm,
+) -> Option<crate::kernel::KernelTerm> {
     match value.operand_view() {
-        crate::kernel::MachineOperandView::Shared(root) => Some(root.id()),
+        crate::kernel::MachineOperandView::Shared(root) => Some(root.clone()),
         crate::kernel::MachineOperandView::Old(term) => crate::kernel::KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, term)
-            .map(|root| root.id()),
+            .machine_arithmetic(MachineIntegerType::Int32, term),
     }
 }
 
@@ -647,13 +650,21 @@ pub(super) struct TermClasses {
     additive_offsets: PersistentMap<u64, (Option<Arc<AddressOffset>>, Option<Arc<AddressOffset>>)>,
     alignment_witnesses: PersistentMap<u64, (u64, Address)>,
     // Byte products `x * K` whose `int32` multiplication the context knows
-    // does not wrap, keyed by the product's shared kernel term: the element
+    // does not wrap, keyed by the id of the product's shared kernel term,
+    // which the entry retains so that the id keeps naming it: the element
     // index `x` and stride `K` their byte offset is one exact offset with.
-    defined_byte_products: PersistentMap<u64, (crate::kernel::SharedMachineIntegerTerm, i64)>,
+    defined_byte_products: PersistentMap<
+        u64,
+        (
+            crate::kernel::KernelTerm,
+            crate::kernel::SharedMachineIntegerTerm,
+            i64,
+        ),
+    >,
     // The registered byte-offset node `Int32Scaled { x * K, 1 }` of each such
     // product spelling, keyed the same way, so a fact admitted after the node
     // finds it without a scan.
-    byte_product_nodes: PersistentMap<u64, u64>,
+    byte_product_nodes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
     // One zero-offset pointer read or pure-call value per class. Congruence emits only
     // newly identified pairs for the legacy affine/index projection.
     pointer_value_witnesses: PersistentMap<u64, AddressBase>,
@@ -694,6 +705,20 @@ pub(super) struct TermClasses {
         crate::kernel::Address,
         crate::kernel::LoadKind,
     )>,
+    // Scalar reads, by node, whose version is a call the caller kept the
+    // cell across, to be united with the same read made before that call
+    // ([`crate::kernel::eval::call_kept_scalar_read_source`]): the node,
+    // the read's point and cell, its kind and width in bytes.
+    pending_call_kept_reads: Vec<(
+        u64,
+        ProgramPoint,
+        crate::kernel::Address,
+        crate::kernel::LoadKind,
+        u32,
+    )>,
+    // The 64-bit read nodes already queued there; four-byte and narrow
+    // reads are queued once through `registered_int32_loads`.
+    registered_call_kept_reads: PersistentSet<u64>,
     // The endpoints of recorded true 64-bit equality facts, by class. A
     // consumer that needs a recorded fact about a word (a pointer recovered
     // from `word == address(p)`) finds the facts of every word equal to it.
@@ -1658,13 +1683,14 @@ impl TermClasses {
         if byte_product_stride(factors).is_none() {
             return;
         }
-        let Some(key) = byte_product_key(value) else {
+        let Some(product) = byte_product_key(value) else {
             return;
         };
+        let key = product.id();
         if self.byte_product_nodes.get(&key).is_none() {
-            self.byte_product_nodes.insert(key, id);
+            self.byte_product_nodes.insert(key, (product, id));
         }
-        if let Some((index, stride)) = self.defined_byte_products.get(&key).cloned() {
+        if let Some((_, index, stride)) = self.defined_byte_products.get(&key).cloned() {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
             self.close(vec![(id, element)]);
         }
@@ -1681,12 +1707,13 @@ impl TermClasses {
         index: crate::kernel::SharedMachineIntegerTerm,
         stride: i64,
     ) {
-        let Some(key) = byte_product_key(value) else {
+        let Some(product) = byte_product_key(value) else {
             return;
         };
+        let key = product.id();
         self.defined_byte_products
-            .insert(key, (index.clone(), stride));
-        if let Some(node) = self.byte_product_nodes.get(&key).copied() {
+            .insert(key, (product, index.clone(), stride));
+        if let Some(&(_, node)) = self.byte_product_nodes.get(&key) {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
             self.close(vec![(node, element)]);
         }
@@ -1829,6 +1856,24 @@ impl TermClasses {
         self.pending_loads.push((id, read.point, read.pointer));
     }
 
+    /// Queues a 64-bit read for [`Self::register_pending_loads`]'s call-kept
+    /// source: once per node, no scan.
+    pub(super) fn enqueue_call_kept_uint64_read(
+        &mut self,
+        id: u64,
+        point: ProgramPoint,
+        pointer: crate::kernel::Address,
+    ) {
+        if self.registered_call_kept_reads.contains(&id) {
+            return;
+        }
+        self.registered_call_kept_reads = self.registered_call_kept_reads.with_value(id);
+        let kind = crate::kernel::LoadKind::of_type(crate::kernel::ProgramType::UInt64)
+            .expect("a 64-bit word has a read kind");
+        self.pending_call_kept_reads
+            .push((id, point, pointer, kind, 8));
+    }
+
     fn enqueue_narrow_load(&mut self, id: u64, node: &Node) {
         let Node::MachineNarrow(atom) = node else {
             return;
@@ -1967,6 +2012,25 @@ impl TermClasses {
                 self.close(vec![(signed, cast)]);
                 continue;
             }
+            // A read whose version is a call the caller kept the cell across
+            // is the same read made before that call: unconditional edge
+            // metadata, one indexed lookup, one read interned, one union.
+            if let Some((id, point, pointer, kind, bytes)) = self.pending_call_kept_reads.pop() {
+                crate::instrumentation::record_deterministic_work(1);
+                let Some(source) = crate::kernel::eval::call_kept_scalar_read_source(
+                    &point, &pointer, kind, bytes,
+                ) else {
+                    continue;
+                };
+                let source = match bytes {
+                    8 => self.intern_machine(&source, true),
+                    4 => self.intern_machine(&source, false),
+                    1 => self.intern_typed_machine(&source, crate::kernel::CarrierWidth::Bits8),
+                    _ => self.intern_typed_machine(&source, crate::kernel::CarrierWidth::Bits16),
+                };
+                self.close(vec![(id, source)]);
+                continue;
+            }
             if let Some((id, point, pointer, kind)) = self.pending_narrow_loads.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 #[cfg(test)]
@@ -1977,6 +2041,16 @@ impl TermClasses {
                     id,
                     Application::NarrowLoad(point.congruence_read_key(), address, kind),
                 );
+                let bytes = if matches!(
+                    kind,
+                    crate::kernel::LoadKind::Int8 | crate::kernel::LoadKind::UInt8
+                ) {
+                    1
+                } else {
+                    2
+                };
+                self.pending_call_kept_reads
+                    .push((id, point, pointer, kind, bytes));
                 // Value equalities come from explicit producer equations.
                 continue;
             }
@@ -1999,6 +2073,13 @@ impl TermClasses {
                 id,
                 Application::Int32Load(point.congruence_read_key(), address),
             );
+            self.pending_call_kept_reads.push((
+                id,
+                point,
+                pointer,
+                crate::kernel::LoadKind::Int32,
+                4,
+            ));
             // The store's explicit equation supplies a word read's value.
             // Registering a read only establishes its address/state application;
             // it must not import additional equalities from cached memory.

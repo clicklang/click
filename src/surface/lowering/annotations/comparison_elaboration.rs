@@ -642,6 +642,10 @@ impl AnnotationLowerer<'_> {
                 } => {
                     let segment_environment =
                         self.spec_segment_environment(segment, environment)?;
+                    // A base that does not lower where the segment is read
+                    // refuses it before its width is compared.
+                    let base = self
+                        .lower_contract_segment_base_to_spec(&segment.base, &segment_environment)?;
                     #[cfg(debug_assertions)]
                     if let Ok(width) =
                         self.contract_segment_element_width(segment, &segment_environment)
@@ -653,10 +657,7 @@ impl AnnotationLowerer<'_> {
                     }
                     lowered.push(SpecProposition::MemoryLoadable {
                         point: segment_environment.current_point.clone(),
-                        base: self.lower_contract_segment_base_to_spec(
-                            &segment.base,
-                            &segment_environment,
-                        )?,
+                        base,
                         start: self.lower_program_expression_to_spec(
                             &segment.start,
                             &segment_environment,
@@ -4434,20 +4435,6 @@ impl Elaborator<'_> {
                 self.program_expression_array_element_type(&segment.base, typing)?
                     .byte_width(),
             );
-        }
-        if let ProgramExpression::Variable(name) = &segment.base
-            && let Some(width) =
-                name.metadata_in(self.declarations.parameter_pointer_element_widths.as_ref())
-        {
-            return Some(*width);
-        }
-        let element = match &segment.base {
-            ProgramExpression::Value(value) => value.value().pointer().map(PointerElement::of),
-            ProgramExpression::Variable(name) => typing.bound_pointer_element(name),
-            _ => None,
-        };
-        if let Some(element) = element {
-            return self.definitions.element_width(&element).ok();
         }
         self.program_expression_array_element_width(&segment.base, typing)
             .or_else(|| {

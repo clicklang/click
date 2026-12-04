@@ -8845,6 +8845,19 @@ impl<'a> TermRewrite<'a> {
                 }
             }
             term => match (term.as_binary(), term.as_unary()) {
+                // Wide bitwise nodes take the constant folds their lowering
+                // applies, as the shared reconstruction does.
+                (
+                    Some((
+                        op @ crate::kernel::BitvectorBinaryOp::Machine(
+                            MachineIntegerType::Int64 | MachineIntegerType::UInt64,
+                            MachineBinaryOp::BitwiseAnd | MachineBinaryOp::BitwiseOr,
+                        ),
+                        left,
+                        right,
+                    )),
+                    _,
+                ) => op.build(self.bits(left), self.bits(right)),
                 (Some((op, left, right)), _) if self.comparison_arithmetic => {
                     let left = self.bits(left);
                     let right = self.bits(right);

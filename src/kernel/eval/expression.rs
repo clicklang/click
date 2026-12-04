@@ -1026,11 +1026,24 @@ fn cast_program_value_to_type_with_integer_origin(
                 // A checked tagged value must have its tag removed before use.
                 let pointer = match record.kind {
                     PointerIntegerKind::Exact => *record.pointer,
-                    PointerIntegerKind::Word { changed_bits } => {
+                    PointerIntegerKind::Word {
+                        changed_bits,
+                        unchecked,
+                    } => {
                         if changed_bits != 0 {
                             return Err(RuntimeError::PointerConversion(
                                 "integer-to-pointer cast requires modified tag bits cleared".into(),
                             ));
+                        }
+                        // Facts only discharge or refute the recorded checks;
+                        // the pointer below never depends on them.
+                        for check in &unchecked {
+                            super::pointer_tags::discharge_word_tag_check(
+                                check,
+                                assumptions,
+                                obligations,
+                            )
+                            .map_err(RuntimeError::PointerConversion)?;
                         }
                         let bits =
                             crate::kernel::spec::program_value_bitvector_term(&record.numeric)

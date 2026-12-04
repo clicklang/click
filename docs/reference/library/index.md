@@ -4842,80 +4842,381 @@ function write_requests(history: List<WriteAttempt>) -> List<List<uint8>>
 Returns the requested byte lists in history order, regardless of their
 outcomes. Verified in [`printf_and_fprintf_share_the_streams_write_history.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_and_fprintf_share_the_streams_write_history.md).
 
-### `stdio::format_output`, `stdio::format_length` and `stdio::literal_format`
+### Formatted output
+
+`click::c::stdio` states the characters `printf` and `fprintf` write (C11 7.21.6.1) for a format of ordinary characters, `%%`, and the integer conversions `%d`, `%i` and `%u`. Each function over a format reads `remaining` bytes of `s` at `k`, the variable arguments not yet converted, first one first, and the `FormatState` at `k`. Each recurses on an `int32` measure, and `close()` evaluates them over a string literal one level at a time. Verified in [`printf_writes_integer_conversions.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_writes_integer_conversions.md), [`printf_states_the_characters_of_a_conversion.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_states_the_characters_of_a_conversion.md) and [`printf_and_fprintf_share_the_streams_write_history.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_and_fprintf_share_the_streams_write_history.md).
+
+### `FormatState`
 
 ```click
-function format_output(s: uint8[], k: uint64, remaining: int32) -> List<uint8>
+spec enum FormatState {
+    Text,
+    // The `0` flag (`1u64` when present), the number of field-width digits
+    // read, and the number of `l` length modifiers. The width is read from
+    // its digits at the conversion, `field_width`, so a step of the format
+    // does no arithmetic on its bytes.
+    Directive(uint64, uint64, uint64),
+}
+```
+
+**Meaning:** The state of a format at a byte: in ordinary text, or inside a conversion specification after its `%`, with the `0` flag (`1u64` when present), the number of field-width digits read, and the number of `l` length modifiers.
+
+**Verified use:** [`mdtests/printf_writes_integer_conversions.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_writes_integer_conversions.md).
+
+### `stdio::field_width`
+
+```click
+function field_width(s: uint8[], j: uint64, digits: int32) -> uint64
+    decreases digits
+{
+    if digits <= 0 {
+        0u64
+    } else {
+        stdio::field_width(s, j, digits - 1) * 10u64 + (s[j + digits as uint64 - 1u64] - 48u8) as uint64
+    }
+}
+```
+
+**Meaning:** The field width written by the `digits` decimal digits of `s` at `j`. A conversion reads its width from its digits only when it is converted, so a step of the format does no arithmetic on its bytes.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::field_width(args))` when a proof needs the function body.
+
+### `stdio::argument_negative`
+
+```click
+function argument_negative(arg: VarArg) -> Bool {
+    match arg {
+        VarArg::Int(value) => value < 0,
+        VarArg::UInt(value) => false,
+        VarArg::Long(value) => value < 0i64,
+        VarArg::ULong(value) => false,
+    }
+}
+```
+
+**Meaning:** Whether a variable argument's value is negative.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::argument_negative(args))` when a proof needs the function body.
+
+### `stdio::argument_magnitude`
+
+```click
+function argument_magnitude(arg: VarArg) -> uint64 {
+    match arg {
+        VarArg::Int(value) => stdio::magnitude(value),
+        VarArg::UInt(value) => value as uint64,
+        VarArg::Long(value) =>
+            if value < 0i64 { 18446744073709551615u64 - value as uint64 + 1u64 } else { value as uint64 },
+        VarArg::ULong(value) => value,
+    }
+}
+```
+
+**Meaning:** The magnitude of a variable argument's value, exact even for the least value of its type.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::argument_magnitude(args))` when a proof needs the function body.
+
+### `stdio::number_length`
+
+```click
+function number_length(negative: Bool, v: uint64) -> uint64 {
+    if negative { 1u64 + stdio::decimal_length(v) } else { stdio::decimal_length(v) }
+}
+```
+
+**Meaning:** The characters an integer conversion writes for a value with sign `negative` and magnitude `v` without padding: a `'-'` for a negative value, then the digits.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::number_length(args))` when a proof needs the function body.
+
+### `stdio::field_length`
+
+```click
+function field_length(negative: Bool, v: uint64, width: uint64) -> uint64 {
+    if stdio::number_length(negative, v) < width { width } else { stdio::number_length(negative, v) }
+}
+```
+
+**Meaning:** The characters an integer conversion writes in a field of `width`: the width, or the number's characters when they are wider.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::field_length(args))` when a proof needs the function body.
+
+### `stdio::field_char`
+
+```click
+function field_char(negative: Bool, v: uint64, width: uint64, zero: uint64, k: uint64) -> uint8 {
+    if zero == 1u64 {
+        if negative {
+            if k == 0u64 {
+                45u8
+            } else {
+                if k < 1u64 + (stdio::field_length(negative, v, width) - stdio::number_length(negative, v)) {
+                    48u8
+                } else {
+                    stdio::decimal_digit(v, k - (stdio::field_length(negative, v, width) - stdio::decimal_length(v)))
+                }
+            }
+        } else {
+            stdio::padded_digit(v, width, 48u8, k)
+        }
+    } else {
+        if k < stdio::field_length(negative, v, width) - stdio::number_length(negative, v) {
+            32u8
+        } else {
+            if negative {
+                if k == stdio::field_length(negative, v, width) - stdio::number_length(negative, v) {
+                    45u8
+                } else {
+                    stdio::decimal_digit(v, k - (stdio::field_length(negative, v, width) - stdio::decimal_length(v)))
+                }
+            } else {
+                stdio::padded_digit(v, width, 32u8, k)
+            }
+        }
+    }
+}
+```
+
+**Meaning:** The `k`th character of that field. A field wider than the number is filled on the left with spaces, or, with the `0` flag (`zero == 1u64`), with `'0'`s after the sign.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::field_char(args))` when a proof needs the function body.
+
+### `stdio::field_output`
+
+```click
+function field_output(negative: Bool, v: uint64, width: uint64, zero: uint64, k: uint64, remaining: int32) -> List<uint8>
     decreases remaining
 {
     if remaining <= 0 {
         List<uint8>::Nil
     } else {
-        if s[k] == 37u8 {
-            if remaining >= 2 {
-                List<uint8>::Cons(37u8, stdio::format_output(s, k + 2u64, remaining - 2))
-            } else {
-                List<uint8>::Nil
-            }
-        } else {
-            List<uint8>::Cons(s[k], stdio::format_output(s, k + 1u64, remaining - 1))
+        List<uint8>::Cons(stdio::field_char(negative, v, width, zero, k),
+            stdio::field_output(negative, v, width, zero, k + 1u64, remaining - 1))
+    }
+}
+```
+
+**Meaning:** The characters of a field from its `k`th, `remaining` of them.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::field_output(args))` when a proof needs the function body.
+
+### `stdio::argument_output`
+
+```click
+function argument_output(arg: VarArg, width: uint64, zero: uint64) -> List<uint8> {
+    stdio::field_output(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width, zero, 0u64,
+        stdio::field_length(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width) as int32)
+}
+```
+
+**Meaning:** The characters a `%d`, `%i` or `%u` conversion writes for `arg` in a field of `width`, with the `0` flag when `zero == 1u64`.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::argument_output(args))` when a proof needs the function body.
+
+### `stdio::argument_length`
+
+```click
+function argument_length(arg: VarArg, width: uint64) -> int32 {
+    stdio::field_length(stdio::argument_negative(arg), stdio::argument_magnitude(arg), width) as int32
+}
+```
+
+**Meaning:** The number of characters `argument_output` writes.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::argument_length(args))` when a proof needs the function body.
+
+### `stdio::format_accepts`
+
+```click
+function format_accepts(s: uint8[], k: uint64, remaining: int32, args: List<VarArg>, state: FormatState) -> Bool
+    decreases remaining
+{
+    if remaining <= 0 {
+        match state {
+            FormatState::Text => true,
+            FormatState::Directive(zero, digits, longs) => false,
+        }
+    } else {
+        match state {
+            FormatState::Text =>
+                if s[k] == 37u8 {
+                    stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Directive(0u64, 0u64, 0u64))
+                } else {
+                    stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Text)
+                },
+            FormatState::Directive(zero, digits, longs) =>
+                if s[k] == 37u8 {
+                    if zero == 0u64 and digits == 0u64 and longs == 0u64 {
+                        stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Text)
+                    } else {
+                        false
+                    }
+                } else {
+                    if s[k] == 48u8 and digits == 0u64 {
+                        if longs == 0u64 {
+                            stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Directive(1u64, digits, longs))
+                        } else {
+                            false
+                        }
+                    } else {
+                        if s[k] >= 48u8 and s[k] <= 57u8 {
+                            if longs == 0u64 and digits < 4u64 {
+                                stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits + 1u64, longs))
+                            } else {
+                                false
+                            }
+                        } else {
+                            if s[k] == 108u8 {
+                                if longs < 2u64 {
+                                    stdio::format_accepts(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits, longs + 1u64))
+                                } else {
+                                    false
+                                }
+                            } else {
+                                match args {
+                                    List::Nil => false,
+                                    List::Cons(arg, rest) => match arg {
+                                        VarArg::Int(value) =>
+                                            if s[k] == 100u8 or s[k] == 105u8 {
+                                                if longs == 0u64 {
+                                                    stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                                } else {
+                                                    false
+                                                }
+                                            } else {
+                                                false
+                                            },
+                                        VarArg::UInt(value) =>
+                                            if s[k] == 117u8 and longs == 0u64 {
+                                                stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                            } else {
+                                                false
+                                            },
+                                        VarArg::Long(value) =>
+                                            if s[k] == 100u8 or s[k] == 105u8 {
+                                                if longs > 0u64 {
+                                                    stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                                } else {
+                                                    false
+                                                }
+                                            } else {
+                                                false
+                                            },
+                                        VarArg::ULong(value) =>
+                                            if s[k] == 117u8 and longs > 0u64 {
+                                                stdio::format_accepts(s, k + 1u64, remaining - 1, rest, FormatState::Text)
+                                            } else {
+                                                false
+                                            },
+                                    },
+                                }
+                            }
+                        }
+                    }
+                },
         }
     }
 }
 ```
 
+**Meaning:** Whether the `remaining` bytes of the format `s` at `k`, in `state`, are ordinary characters, `%%`, and `%d`, `%i` and `%u` conversions, each with an optional `0` flag, a field width of at most four digits, and an `l` or `ll` length modifier, and whether `args` match the conversions: `%d` and `%i` read an `int`, or with `l` or `ll` a 64-bit `long` or `long long`; `%u` reads the unsigned type of the same rank. Arguments after those the format converts are ignored (C11 7.21.6.1p2). The [`fprintf` contract](#fprintf) requires it from `0u64` in `FormatState::Text`.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::format_accepts(args))` when a proof needs the function body.
+
+### `stdio::format_output`
+
 ```click
-function format_length(s: uint8[], k: uint64, remaining: int32, count: int32) -> int32
+function format_output(s: uint8[], k: uint64, remaining: int32, args: List<VarArg>, state: FormatState) -> List<uint8>
+    decreases remaining
+{
+    if remaining <= 0 {
+        List<uint8>::Nil
+    } else {
+        match state {
+            FormatState::Text =>
+                if s[k] == 37u8 {
+                    stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Directive(0u64, 0u64, 0u64))
+                } else {
+                    List<uint8>::Cons(s[k], stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Text))
+                },
+            FormatState::Directive(zero, digits, longs) =>
+                if s[k] == 37u8 {
+                    List<uint8>::Cons(37u8, stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Text))
+                } else {
+                    if s[k] == 48u8 and digits == 0u64 {
+                        stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Directive(1u64, digits, longs))
+                    } else {
+                        if s[k] >= 48u8 and s[k] <= 57u8 {
+                            stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits + 1u64, longs))
+                        } else {
+                            if s[k] == 108u8 {
+                                stdio::format_output(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits, longs + 1u64))
+                            } else {
+                                match args {
+                                    List::Nil => List<uint8>::Nil,
+                                    List::Cons(arg, rest) => list::append(
+                                        stdio::argument_output(arg, stdio::field_width(s, k - longs - digits, digits as int32), zero),
+                                        stdio::format_output(s, k + 1u64, remaining - 1, rest, FormatState::Text)),
+                                }
+                            }
+                        }
+                    }
+                },
+        }
+    }
+}
+```
+
+**Meaning:** The characters the format writes, for a format `format_accepts` accepts: each ordinary character, one `%` for `%%`, and `argument_output` for each conversion.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::format_output(args))` when a proof needs the function body.
+
+### `stdio::format_length`
+
+```click
+function format_length(s: uint8[], k: uint64, remaining: int32, args: List<VarArg>, state: FormatState, count: int32) -> int32
     decreases remaining
 {
     if remaining <= 0 {
         count
     } else {
-        if s[k] == 37u8 {
-            if remaining >= 2 {
-                stdio::format_length(s, k + 2u64, remaining - 2, count + 1)
-            } else {
-                count
-            }
-        } else {
-            stdio::format_length(s, k + 1u64, remaining - 1, count + 1)
-        }
-    }
-}
-```
-
-```click
-function literal_format(s: uint8[], k: uint64, remaining: int32) -> Bool
-    decreases remaining
-{
-    if remaining <= 0 {
-        true
-    } else {
-        if s[k] == 37u8 {
-            if remaining >= 2 {
-                if s[k + 1u64] == 37u8 {
-                    stdio::literal_format(s, k + 2u64, remaining - 2)
+        match state {
+            FormatState::Text =>
+                if s[k] == 37u8 {
+                    stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Directive(0u64, 0u64, 0u64), count)
                 } else {
-                    false
-                }
-            } else {
-                false
-            }
-        } else {
-            stdio::literal_format(s, k + 1u64, remaining - 1)
+                    stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Text, count + 1)
+                },
+            FormatState::Directive(zero, digits, longs) =>
+                if s[k] == 37u8 {
+                    stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Text, count + 1)
+                } else {
+                    if s[k] == 48u8 and digits == 0u64 {
+                        stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Directive(1u64, digits, longs), count)
+                    } else {
+                        if s[k] >= 48u8 and s[k] <= 57u8 {
+                            stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits + 1u64, longs), count)
+                        } else {
+                            if s[k] == 108u8 {
+                                stdio::format_length(s, k + 1u64, remaining - 1, args, FormatState::Directive(zero, digits, longs + 1u64), count)
+                            } else {
+                                match args {
+                                    List::Nil => count,
+                                    List::Cons(arg, rest) => stdio::format_length(s, k + 1u64, remaining - 1, rest,
+                                        FormatState::Text,
+                                        count + stdio::argument_length(arg, stdio::field_width(s, k - longs - digits, digits as int32))),
+                                }
+                            }
+                        }
+                    }
+                },
         }
     }
 }
 ```
 
-The characters an `fprintf` format of ordinary characters and `%%` writes,
-from `remaining` bytes at `k`: each `%%` writes one `%`. `format_length`
-counts them onto `count`, so evaluating it over a format adds one to a known
-value at each character. `literal_format` holds when the bytes are ordinary
-characters and `%%` only, which the
-[`fprintf` contract](../language/c.md#formatted-output) requires. Each
-recurses on an `int32` measure; `close()` evaluates them over a string literal
-one level at a time. Verified in [`printf_and_fprintf_share_the_streams_write_history.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_and_fprintf_share_the_streams_write_history.md) and [`fprintf_refuses_a_format_that_converts.md`](https://github.com/clicklang/click/blob/master/mdtests/fprintf_refuses_a_format_that_converts.md).
+**Meaning:** `count` plus the number of characters `format_output` writes. The count is carried along, so evaluating it adds to a known value at each step.
+
+**Verified use:** [`mdtests/stdlib_every_symbol.md`](https://github.com/clicklang/click/blob/master/mdtests/stdlib_every_symbol.md) exercises this symbol and is checked by the ordinary mdtest gate. Use `unfold(stdio::format_length(args))` when a proof needs the function body.
 
 ### Decimal formatting
 
@@ -6299,27 +6600,30 @@ int32 fprintf(FILE* file, const uint8* format, ...args) {
     let n: uint64;
     views click::c::string::cstr_at(format, n);
     requires n <= 2147483647u64;
-    requires click::c::stdio::literal_format(format, 0u64, n as int32);
+    requires click::c::stdio::format_accepts(format, 0u64, n as int32, args, FormatState::Text);
     owns out: click::c::stdio::stream(file);
-    ensures result == click::c::stdio::format_length(format, 0u64, n as int32, 0) or result < 0;
+    ensures result == click::c::stdio::format_length(format, 0u64, n as int32, args, FormatState::Text, 0) or result < 0;
     ensures out.write_history == List::Cons(
-        WriteAttempt::Attempt(click::c::stdio::format_output(format, 0u64, n as int32), result),
+        WriteAttempt::Attempt(click::c::stdio::format_output(format, 0u64, n as int32, args, FormatState::Text), result),
         old(out.write_history));
     ensures click::c::stdio::write_requests(out.write_history) == List::Cons(
-        click::c::stdio::format_output(format, 0u64, n as int32),
+        click::c::stdio::format_output(format, 0u64, n as int32, args, FormatState::Text),
         old(click::c::stdio::write_requests(out.write_history)));
 }
 ```
 
-**Meaning:** Writes the characters a format of ordinary characters and `%%`
-produces to the stream `file` and adds the attempt to the front of its
-history: the count on success, or a negative value on an error, which may
-follow partial output. The format is a C string the caller views, and its
-arguments, which such a format does not convert, are ignored. The C front end
+**Meaning:** Writes the characters its format produces to the stream `file`
+and adds the attempt to the front of its history: the count on success, or a
+negative value on an error, which may follow partial output. A count above
+`INT_MAX` is such an error (POSIX `EOVERFLOW`), so `format_length` is the
+result only when the count fits. The format is a C string the caller views,
+of ordinary characters, `%%`, and the `%d`, `%i` and `%u` conversions its
+arguments match ([`stdio::format_accepts`](#stdioformat_accepts)); arguments
+after those it converts are ignored. The C front end
 selects this contract for the projected `<stdio.h>` declaration
 ([formatted output](../language/c.md#formatted-output)).
 
-**Verified use:** [`mdtests/printf_and_fprintf_share_the_streams_write_history.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_and_fprintf_share_the_streams_write_history.md); a format that converts is refused in [`mdtests/fprintf_refuses_a_format_that_converts.md`](https://github.com/clicklang/click/blob/master/mdtests/fprintf_refuses_a_format_that_converts.md).
+**Verified use:** [`mdtests/printf_and_fprintf_share_the_streams_write_history.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_and_fprintf_share_the_streams_write_history.md); conversions are written in [`mdtests/printf_writes_integer_conversions.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_writes_integer_conversions.md); an argument its conversion does not read is refused in [`mdtests/fprintf_refuses_an_argument_its_conversion_does_not_read.md`](https://github.com/clicklang/click/blob/master/mdtests/fprintf_refuses_an_argument_its_conversion_does_not_read.md).
 
 ### `stdout`
 
@@ -6344,14 +6648,14 @@ int32 printf(const uint8* format, ...args) {
     let n: uint64;
     views click::c::string::cstr_at(format, n);
     requires n <= 2147483647u64;
-    requires click::c::stdio::literal_format(format, 0u64, n as int32);
+    requires click::c::stdio::format_accepts(format, 0u64, n as int32, args, FormatState::Text);
     owns out: click::c::stdio::stream(stdout);
-    ensures result == click::c::stdio::format_length(format, 0u64, n as int32, 0) or result < 0;
+    ensures result == click::c::stdio::format_length(format, 0u64, n as int32, args, FormatState::Text, 0) or result < 0;
     ensures out.write_history == List::Cons(
-        WriteAttempt::Attempt(click::c::stdio::format_output(format, 0u64, n as int32), result),
+        WriteAttempt::Attempt(click::c::stdio::format_output(format, 0u64, n as int32, args, FormatState::Text), result),
         old(out.write_history));
     ensures click::c::stdio::write_requests(out.write_history) == List::Cons(
-        click::c::stdio::format_output(format, 0u64, n as int32),
+        click::c::stdio::format_output(format, 0u64, n as int32, args, FormatState::Text),
         old(click::c::stdio::write_requests(out.write_history)));
 }
 ```
@@ -6361,7 +6665,7 @@ target's standard output, which the contract names as a linked library value. Th
 C front end selects this contract for the projected `<stdio.h>` declaration
 on the hosted target ([formatted output](../language/c.md#formatted-output)).
 
-**Verified use:** [`mdtests/printf_and_fprintf_share_the_streams_write_history.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_and_fprintf_share_the_streams_write_history.md); a format that converts is refused in [`mdtests/printf_refuses_a_format_that_converts.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_refuses_a_format_that_converts.md).
+**Verified use:** [`mdtests/printf_and_fprintf_share_the_streams_write_history.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_and_fprintf_share_the_streams_write_history.md); the characters of a conversion are stated in [`mdtests/printf_states_the_characters_of_a_conversion.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_states_the_characters_of_a_conversion.md); a conversion it does not model is refused in [`mdtests/printf_refuses_a_conversion_it_does_not_model.md`](https://github.com/clicklang/click/blob/master/mdtests/printf_refuses_a_conversion_it_does_not_model.md).
 
 ### `memcpy`
 

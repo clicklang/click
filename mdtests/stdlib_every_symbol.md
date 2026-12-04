@@ -138,9 +138,16 @@ function are used by
 The stream also appears in
 [`hosted_stdout_stream_follows_file_pointer_alias.md`](hosted_stdout_stream_follows_file_pointer_alias.md).
 
-The `stdio::format_output`, `stdio::format_length` and
-`stdio::literal_format` functions state the `fprintf` and `printf` contracts, used by
-[`printf_and_fprintf_share_the_streams_write_history.md`](printf_and_fprintf_share_the_streams_write_history.md).
+The `FormatState` datatype and the `stdio::format_accepts`,
+`stdio::format_output` and `stdio::format_length` functions state the
+`fprintf` and `printf` contracts, used by
+[`printf_and_fprintf_share_the_streams_write_history.md`](printf_and_fprintf_share_the_streams_write_history.md)
+and [`printf_writes_integer_conversions.md`](printf_writes_integer_conversions.md).
+They write a conversion with `stdio::field_width`, `stdio::argument_negative`,
+`stdio::argument_magnitude`, `stdio::number_length`, `stdio::field_length`,
+`stdio::field_char`, `stdio::field_output`, `stdio::argument_output` and
+`stdio::argument_length`, used by
+[`printf_states_the_characters_of_a_conversion.md`](printf_states_the_characters_of_a_conversion.md).
 
 The `VarArg` datatype, the variable arguments a variadic C call passes, is
 used by

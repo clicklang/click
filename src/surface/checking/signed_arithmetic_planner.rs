@@ -975,6 +975,40 @@ enum BoundSide {
     Upper,
 }
 
+/// The one bound an operand of `x ± c` needs for the operation to stay in
+/// int32: `x <= INT32_MAX - c` when the constant raises it, `x >= INT32_MIN
+/// - c` when it lowers it.
+#[derive(Clone, Copy)]
+enum NeededBound {
+    Upper(i64),
+    Lower(i64),
+}
+
+/// The atom operand of an int32 `x + c`, `c + x` or `x - c` and the bound it
+/// needs, read from the operation's shape alone. A zero constant, a compound
+/// operand or any other shape has none.
+fn needed_operand_bound(term: &OldMachineTerm) -> Option<(&OldMachineTerm, NeededBound)> {
+    let is_atom = |operand: &OldMachineTerm| {
+        operand.as_const().is_none()
+            && Word::from(operand).binary().is_none()
+            && crate::kernel::proof::signed_arithmetic::widened_narrowed_cast(operand).is_none()
+            && SignedArithmeticAtom::from_term(operand).is_some()
+    };
+    let constant =
+        |operand: &OldMachineTerm| operand.as_const().map(|value| i64::from(value as i32));
+    let (operand, shift) = match term {
+        binary_term!(Int32, Add, left, right) if is_atom(left) => (left, constant(right)?),
+        binary_term!(Int32, Add, left, right) if is_atom(right) => (right, constant(left)?),
+        binary_term!(Int32, Subtract, left, right) if is_atom(left) => (left, -constant(right)?),
+        _ => return None,
+    };
+    match shift.cmp(&0) {
+        std::cmp::Ordering::Greater => Some((operand, NeededBound::Upper(SIGNED_MAX - shift))),
+        std::cmp::Ordering::Less => Some((operand, NeededBound::Lower(SIGNED_MIN - shift))),
+        std::cmp::Ordering::Equal => None,
+    }
+}
+
 #[derive(Default)]
 struct BoundCandidates {
     lower: Option<BoundCandidate>,
@@ -1830,6 +1864,160 @@ impl<'a> Planner<'a> {
         Some(lower_node_index)
     }
 
+    /// The interval of an atom operand that needs only `need`: a premise
+    /// bound meeting it, or one premise linking the atom to another atom
+    /// whose own premise bound or int32 range meets it. The other side is the
+    /// atom's int32 range. Where neither meets the need, the atom's ordinary
+    /// interval ([`Self::interval_atom`]). The choice reads the bound index
+    /// and one scan of the premises; nothing is built and discarded.
+    fn interval_atom_meeting(&mut self, term: &OldMachineTerm, need: NeededBound) -> Option<usize> {
+        if !Self::is_safe_interval_atom(term) {
+            return self.interval_atom(term);
+        }
+        let atom = SignedArithmeticAtom::from_term(term)?;
+        self.ensure_bound_index()?;
+        let (side, threshold) = match need {
+            NeededBound::Upper(threshold) => (BoundSide::Upper, threshold),
+            NeededBound::Lower(threshold) => (BoundSide::Lower, threshold),
+        };
+        let meets = |bound: i64| match side {
+            BoundSide::Upper => bound <= threshold,
+            BoundSide::Lower => bound >= threshold,
+        };
+        let direct = self
+            .bound_index
+            .as_ref()?
+            .get(&atom)
+            .and_then(|candidates| match side {
+                BoundSide::Lower => candidates.lower,
+                BoundSide::Upper => candidates.upper,
+            })
+            .filter(|candidate| meets(candidate.bound));
+        let bound = match direct {
+            Some(candidate) => Some((self.bound_source(candidate)?.0, candidate.bound)),
+            None => self.one_link_bound(&atom, side, &meets)?,
+        };
+        let Some((source, bound)) = bound else {
+            return self.interval_atom(term);
+        };
+        let (lower, upper) = match side {
+            BoundSide::Upper => (SIGNED_MIN, bound),
+            BoundSide::Lower => (bound, SIGNED_MAX),
+        };
+        self.push_interval(
+            SignedArithmeticNode::IntervalFromAffine {
+                source,
+                term: term.clone(),
+                lower,
+                upper,
+            },
+            SignedArithmeticInterval {
+                carrier: SignedArithmeticCarrier::SignedInt32,
+                lower,
+                upper,
+            },
+        )
+    }
+
+    /// The first premise, in written order, relating `atom` to one other
+    /// atom such that the other atom's premise bound, or else its int32
+    /// range, gives `atom` a bound on `side` that `meets` accepts: `i < n`
+    /// with `n`'s range gives `i <= INT32_MAX - 1`. Unlike
+    /// [`Self::derived_bound`] it stops at the first sufficient bound
+    /// rather than the tightest, and never chains through a third atom, so
+    /// a chain of premises costs one link.
+    fn one_link_bound(
+        &mut self,
+        atom: &SignedArithmeticAtom,
+        side: BoundSide,
+        meets: &dyn Fn(i64) -> bool,
+    ) -> Option<Option<(usize, i64)>> {
+        let (own, other_coefficient, other_side) = match side {
+            BoundSide::Upper => (BigInt::one(), BigInt::from(-1), BoundSide::Upper),
+            BoundSide::Lower => (BigInt::from(-1), BigInt::one(), BoundSide::Lower),
+        };
+        for (position, (_, claim)) in self.claims.iter().enumerate() {
+            charge_work(1)?;
+            if claim.terms.len() != 2 || claim.terms.get(atom) != Some(&own) {
+                continue;
+            }
+            if claim.relation != SignedArithmeticRelation::LessEqual {
+                continue;
+            }
+            let Some((other, coefficient)) = claim.terms.iter().find(|(key, _)| *key != atom)
+            else {
+                continue;
+            };
+            if coefficient != &other_coefficient {
+                continue;
+            }
+            let premise_bound = self
+                .bound_index
+                .as_ref()?
+                .get(other)
+                .and_then(|candidates| match other_side {
+                    BoundSide::Lower => candidates.lower,
+                    BoundSide::Upper => candidates.upper,
+                });
+            let other_claim = match premise_bound {
+                Some(candidate) => {
+                    let (_, claim) = self.claims.get(candidate.position)?;
+                    Some((
+                        OtherBound::Premise(candidate),
+                        match candidate.equality {
+                            Some(reverse) => equality_direction(claim, reverse),
+                            None => claim.clone(),
+                        },
+                    ))
+                }
+                None => crate::kernel::proof::signed_arithmetic::int32_range_bound(
+                    other.clone(),
+                    matches!(other_side, BoundSide::Upper),
+                )
+                .map(|range| (OtherBound::Range, range)),
+            };
+            let Some((other_bound, other_claim)) = other_claim else {
+                continue;
+            };
+            let Some(sum) = add_claim(claim, &other_claim) else {
+                continue;
+            };
+            if sum.terms.len() != 1 || sum.terms.get(atom) != Some(&own) {
+                continue;
+            }
+            let Some(bound) = (match side {
+                BoundSide::Lower => sum.constant.to_i64().map(|value| value.max(SIGNED_MIN)),
+                BoundSide::Upper => (-&sum.constant).to_i64().map(|value| value.min(SIGNED_MAX)),
+            }) else {
+                continue;
+            };
+            if !meets(bound) {
+                continue;
+            }
+            let left = self
+                .bound_source(BoundCandidate {
+                    position,
+                    bound: 0,
+                    equality: None,
+                })?
+                .0;
+            let right = match other_bound {
+                OtherBound::Premise(candidate) => self.bound_source(candidate)?.0,
+                OtherBound::Range => self.push(SignedArithmeticNode::Int32Range {
+                    result: other_claim.clone(),
+                })?,
+                OtherBound::Derived(node) => node,
+            };
+            let node = self.push(SignedArithmeticNode::Add {
+                left,
+                right,
+                result: sum,
+            })?;
+            return Some(Some((node, bound)));
+        }
+        Some(None)
+    }
+
     /// A bound on `atom` that the premises state through one other atom: a
     /// premise relating the two, `atom >= other - c` for a lower bound or
     /// `atom <= other + c` for an upper one, added to the other atom's own
@@ -2073,6 +2261,25 @@ impl<'a> Planner<'a> {
                 Task::Visit(term, allow_direct) => match term {
                     literal_word if let Some(_) = literal_word.written_word32_bits() => {
                         results.push(self.interval_atom(term)?)
+                    }
+                    binary_term!(Int32, Add, left, right)
+                    | binary_term!(Int32, Subtract, left, right)
+                        if !allow_direct
+                            && let Some((operand, need)) = needed_operand_bound(term) =>
+                    {
+                        // Affine evidence only shows the operation defined.
+                        // Its atom operand needs one bound, the one the
+                        // constant pushes toward the int32 edge, and the
+                        // atom's other side is its int32 range.
+                        let atom_index = self.interval_atom_meeting(operand, need)?;
+                        let [left_index, right_index] = if std::ptr::eq(operand, &**left) {
+                            [atom_index, self.interval_atom(right)?]
+                        } else {
+                            [self.interval_atom(left)?, atom_index]
+                        };
+                        results.push(left_index);
+                        results.push(right_index);
+                        tasks.push(Task::Build(term));
                     }
                     binary_term!(Int32, Add, left, right)
                     | binary_term!(Int32, Subtract, left, right)

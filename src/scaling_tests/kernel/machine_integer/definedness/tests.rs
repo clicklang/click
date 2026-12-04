@@ -69,3 +69,27 @@ fn arithmetic_guard_classification_keeps_shared_prefixes() {
         }
     }
 }
+
+#[test]
+fn ordinary_bounds_read_each_format_range_from_its_table() {
+    // A format's range depends on the format alone: building a bound fact
+    // reads it rather than rebuilding the bounds and their constants, so a
+    // call costs the same at every width and calls add linearly.
+    let exact = IntegerTerm::var(Variable(982300));
+    let per_call = |format: MachineIntegerType, size: usize| {
+        crate::instrumentation::measure_deterministic_work(|| {
+            for _ in 0..size {
+                let _ = ordinary_bounds(format, exact.clone());
+                let _ = range::range(format);
+            }
+        })
+        .1
+    };
+    let narrow = [8, 32, 96].map(|size| per_call(MachineIntegerType::Int8, size));
+    assert_eq!(narrow[1], narrow[0] * 4, "{narrow:?}");
+    assert_eq!(narrow[2], narrow[0] * 12, "{narrow:?}");
+    for format in FORMATS {
+        let samples = [8, 32, 96].map(|size| per_call(format, size));
+        assert_eq!(samples, narrow, "{format:?}");
+    }
+}

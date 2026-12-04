@@ -1,10 +1,12 @@
 //! Opt-in observations of checked proof steps for CLI diagnostics.
 //! The trace is diagnostic only; no recorded text participates in checking.
 
-use crate::kernel::proof::BranchId;
-use crate::kernel::{Address, OldMachineTerm, Proposition, SharedMemory};
 #[cfg(test)]
-use crate::kernel::{CompareRelation, MachineIntegerType};
+use crate::kernel::CompareRelation;
+use crate::kernel::proof::BranchId;
+use crate::kernel::{
+    Address, KernelTerm, LoadKind, MachineIntegerType, ProgramPoint, Proposition, SharedMemory,
+};
 use crate::source::SourcePosition;
 use crate::surface::proof_diagnostics::ProofDiagnosticState;
 use crate::surface::proof_diagnostics::render::{self, MemoryStateLabels};
@@ -217,7 +219,7 @@ pub(super) struct TraceFact {
 #[derive(Clone)]
 pub(super) struct PointerTraceView {
     pub text: String,
-    pub retained_state: Option<(SharedMemory, Option<String>)>,
+    pub retained_state: Option<(ProgramPoint, Option<String>)>,
 }
 
 impl PointerTraceView {
@@ -225,8 +227,8 @@ impl PointerTraceView {
         let text = trace_text(&self.text, 240);
         match &self.retained_state {
             Some((_, Some(point))) => format!("at({}, {text})", trace_text(point, 128)),
-            Some((memory, None)) => {
-                format!("{text} in {}", labels.memory_state_name(memory.memory()))
+            Some((point, None)) => {
+                format!("{text} in {}", labels.read_state_name(point))
             }
             None => text,
         }
@@ -296,13 +298,13 @@ impl ChildArgumentTrace {
             view.render(labels)
         } else if pointer == &Address::null() {
             "0 (null pointer)".into()
-        } else if let Some(OldMachineTerm::MemoryLoad(memory, address, _)) =
-            pointer_definition(pointer)
+        } else if let Some(definition) = pointer_definition(pointer)
+            && let Some((point, address, _)) = definition.borrowed_read_descriptor()
         {
             format!(
                 "pointer_read(address {}, memory {})",
-                labels.pointer_value_name(&address),
-                labels.memory_state_name(memory.seen_memory().memory())
+                labels.pointer_value_name(address),
+                labels.read_state_name(point)
             )
         } else {
             labels.pointer_value_name(pointer)
@@ -346,23 +348,11 @@ impl ChildArgumentTrace {
     }
 }
 
-pub(super) fn pointer_definition(pointer: &Address) -> Option<OldMachineTerm> {
-    crate::kernel::logical_pointer_read_term(pointer).or_else(|| {
-        let read = pointer.as_loaded_value()?;
-        matches!(
-            crate::kernel::OffsetTree::view(&read.displacement),
-            crate::kernel::OffsetView::Constant(0)
-        )
-        .then(|| {
-            // Named by the version of the whole pointer cell at the read's
-            // point, as the pointer's own read is.
-            crate::kernel::KernelMemoryRead::at(
-                read.point.pointer_read_point(&read.defining_address),
-                &read.defining_address,
-            )
-            .written_scalar(crate::kernel::LoadKind::Int32)
-        })
-    })
+pub(super) fn pointer_definition(pointer: &Address) -> Option<KernelTerm> {
+    Some(
+        crate::kernel::logical_pointer_read_cell(pointer)?
+            .scalar_operand(MachineIntegerType::Int32, LoadKind::Int32),
+    )
 }
 
 /// The generated equation connecting a canonical load value to its raw
@@ -1352,6 +1342,39 @@ mod tests {
     }
 
     use crate::kernel::{Address, AddressBase, AddressOffset, OldMachineTerm, SymbolicMemory};
+
+    #[test]
+    fn pointer_trace_definitions_keep_equal_memory_reads_at_their_own_points() {
+        use crate::kernel::{ExecutionState, KernelTermExport, Variable};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let first = ExecutionState::new().begin_function_entry_memory();
+        let second = first.clone().begin_function_entry_memory();
+        assert!(first.memory().same_storage_roots(second.memory()));
+        let cell = Address::symbolic(Variable(303_068));
+        let pointers =
+            [&first, &second].map(|state| Address::loaded_value_at(&state.program_point(), &cell));
+        let exports = KernelTermExport::machine_export_count();
+        let definitions = pointers.each_ref().map(|pointer| {
+            let selected = pointer.as_loaded_value().expect("pointer read");
+            let root = pointer_definition(pointer).expect("trace read definition");
+            let (point, address, kind) = root.borrowed_read_descriptor().expect("same read cell");
+            assert!(point.read_version_id().is_some());
+            assert_eq!(point.read_version_id(), selected.point.read_version_id());
+            assert_eq!(address, &cell);
+            assert_eq!(kind, LoadKind::Int32);
+            assert!(!root.has_cached_machine_leaf());
+            assert!(pointer_definition(&pointer.offset_by_bytes(1)).is_none());
+            root
+        });
+        assert_ne!(definitions[0], definitions[1]);
+        let mut labels = MemoryStateLabels::default();
+        let names = definitions.each_ref().map(|definition| {
+            labels.read_state_name(definition.borrowed_read_descriptor().unwrap().0)
+        });
+        assert_ne!(names[0], names[1]);
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn a_load_trace_names_captured_pointer_values_without_native_output() {

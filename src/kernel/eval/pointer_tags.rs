@@ -849,6 +849,51 @@ pub(in crate::kernel) fn masked_tag_value(
 /// tag proven zero. Undecided alignment, tag-bound, and zero-tag conditions
 /// become obligations; a refuted one is an error. `Ok(None)` means the word
 /// has no recorded pointer origin.
+/// Discharge one tag check a word carrier recorded: `(term & mask) == 0`.
+/// A cited tag bound or the fact index proves it; otherwise it becomes an
+/// obligation. A refuted check refuses the cast.
+pub(in crate::kernel) fn discharge_word_tag_check(
+    check: &WordTagCheck,
+    assumptions: &PureFactContext,
+    obligations: &mut Vec<ProofObligation>,
+) -> Result<(), String> {
+    let condition = StoredConditionTerm::uint64_equal(
+        OldMachineTerm::uint64_bitwise_and(
+            check.term.clone(),
+            OldMachineTerm::uint64_constant(check.mask),
+        ),
+        OldMachineTerm::uint64_constant(0),
+    );
+    if condition.producer_view().constant() == Some(true) {
+        return Ok(());
+    }
+    if check.kind == WordTagCheckKind::VariableTag
+        && tag_bound_citing(
+            MachineOperandView::Old(&check.term),
+            assumptions,
+            &mut UsedFacts::new(),
+        )
+        .is_some_and(|bound| bound & check.mask == 0)
+    {
+        return Ok(());
+    }
+    let context = match check.kind {
+        WordTagCheckKind::VariableTag => {
+            "integer-to-pointer cast of a tagged word requires the tag bits proven cleared"
+        }
+        WordTagCheckKind::CarryFree => {
+            "integer-to-pointer cast of a tagged word requires the tag addition proven carry-free"
+        }
+    };
+    add_proof_obligation_with_context(
+        obligations,
+        assumptions,
+        Proposition::condition_is(condition, true),
+        Some(context),
+    )
+    .ok_or_else(|| format!("{context}; it is refuted"))
+}
+
 pub(in crate::kernel) fn cast_tagged_address_to_pointer(
     term: &OldMachineTerm,
     assumptions: &PureFactContext,

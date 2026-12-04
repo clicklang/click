@@ -1470,6 +1470,23 @@ fn evaluate_retained_memory_load_case(
                 obligations,
             }];
         }
+        if let Some(root) = value.shared()
+            && matches!(root.node(), KernelTermNode::Match(_))
+            && let (Some(source), Some(destination)) = (
+                MachineIntegerType::from_program_type(value.program_type()),
+                MachineIntegerType::from_program_type(value_type),
+            )
+            && source != destination
+            && source.format().bits() == destination.format().bits()
+            && source.format().bits() <= 32
+        {
+            let root = root.checking_machine_cast_preserving_sign_pairs(source, destination);
+            return vec![ExpressionPath {
+                outcome: ExpressionOutcome::Value(root.into()),
+                facts,
+                obligations,
+            }];
+        }
         if let Some(format @ (MachineIntegerType::Int128 | MachineIntegerType::UInt128)) =
             MachineIntegerType::from_program_type(value_type)
             && value.program_type() == value_type
@@ -2554,7 +2571,7 @@ fn complete_loaded_word(
     ProgramValue::PointerInteger(PointerIntegerValue {
         numeric: Box::new(value),
         pointer: Box::new(pointer),
-        kind: PointerIntegerKind::Word { changed_bits: 0 },
+        kind: PointerIntegerKind::unchanged_word(),
     })
 }
 
@@ -2611,8 +2628,11 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
         logical_memory_load_address(memory, pointer.clone(), value_type, assumptions)
     };
     // Only a complete stored word supplies a representation record. Numeric
-    // equalities between loads are not a source of complete C values.
-    if let Some(value @ ProgramValue::PointerInteger(_)) = memory.known_value(&address)
+    // equalities between loads are not a source of complete C values. A
+    // logical read names its version under any spelling; the equality graph
+    // relates it to the stored value, never an exact-spelling cell lookup.
+    if purpose != LoadPurpose::Logical
+        && let Some(value @ ProgramValue::PointerInteger(_)) = memory.known_value(&address)
         && value_type.accepts(&value)
     {
         return Some((complete_loaded_word(value, site, &address)).into());
@@ -3151,7 +3171,7 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
         }
         return inspect(operand);
     }
-    let stored = memory
+    let Some(stored) = memory
         .seen_memory()
         .known_value(&pointer)
         .or_else(|| {
@@ -3165,7 +3185,18 @@ pub(in crate::kernel) fn with_read_over_write_operand<T>(
             memory
                 .seen_memory()
                 .known_union_value(&pointer, kind.scalar_read_type()?)
-        })?;
+        })
+    else {
+        // A read across a call the caller kept the cell across returns what
+        // the same read made before that call returns.
+        let source = call_kept_scalar_read_source(
+            memory.point(),
+            pointer.address(),
+            kind,
+            kind.byte_width(),
+        )?;
+        return with_read_over_write_operand(&source, inspect);
+    };
     let read = kind.read_cell(&stored)?;
     let value = crate::kernel::spec::program_value_bitvector_input(&read)?;
     if value == term {
@@ -3761,21 +3792,28 @@ pub(crate) fn pointer_read_over_write_program_value(pointer: &Address) -> Option
     pointer_read_over_write_decoded_value(pointer, None)
 }
 
-/// The same pointer read made just before the call its version names, when
-/// the caller kept owning the whole cell across that call: owned memory is a
-/// partition at the call, so the callee, which writes only what it owns,
-/// wrote none of it. Like the read-over-write authority this is term
-/// metadata, decided from the call edge alone: its recorded kept members and
-/// their placement premises, never the querying context's facts. One indexed
-/// member lookup; it never walks older states.
-pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
+/// The point just before the call that versions a read at `point` of the
+/// `bytes` at `cell`, when the caller kept owning a range holding them across
+/// that call: owned memory is a partition at the call, so the callee, which
+/// writes only what it owns, wrote none of them, and the read there is the
+/// same read. Like the read-over-write authority this is term metadata,
+/// decided from the call edge alone: its recorded kept members and their
+/// placement premises, never the querying context's facts. One indexed
+/// member lookup; it never walks older states. Pointer and scalar reads ask
+/// this one question ([`call_kept_pointer_read_source`],
+/// [`call_kept_scalar_read_source`]).
+fn call_kept_read_source_point(
+    point: &ProgramPoint,
+    cell: &Address,
+    bytes: u32,
+) -> Option<ProgramPoint> {
     // A read registered while a placement is under way (in the kept
     // members' own graph) adds nothing that placement needs and would
     // re-enter that graph's lock.
     if crate::kernel::primitives::placing_kept_range() {
         return None;
     }
-    let derivation = read.point.seen_memory().derivation()?;
+    let derivation = point.seen_memory().derivation()?;
     let MemoryDerivation::CallHavoc {
         base,
         kept_by_caller: Some(kept),
@@ -3784,22 +3822,44 @@ pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<
     else {
         return None;
     };
-    kept.range_holding(
-        &PureFactContext::new(),
-        None,
+    kept.range_holding(&PureFactContext::new(), None, cell, bytes)?;
+    let [before] = point.path_link().predecessors() else {
+        return None;
+    };
+    // The call starts from the predecessor's state, or from a view of it
+    // that named more of its cells there (observing the call's arguments).
+    let before_memory = before.memory()?;
+    (before_memory.arena_id() == base.arena_id() || before.matches_indexed_view(base))
+        .then(|| ProgramPoint::of_fact(base.memory(), before))
+}
+
+/// The same pointer read made just before the call its version names, when
+/// the caller kept owning the whole cell across that call
+/// ([`call_kept_read_source_point`]).
+pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<Address> {
+    let before = call_kept_read_source_point(
+        &read.point,
         &read.defining_address,
         crate::kernel::C_POINTER_BYTE_WIDTH,
     )?;
-    let [before] = read.point.path_link().predecessors() else {
-        return None;
-    };
-    let before_memory = before.memory()?;
-    (before_memory.arena_id() == base.arena_id()).then(|| {
-        Address::loaded_value_at(
-            &ProgramPoint::of_fact(before_memory.memory(), before),
-            &read.defining_address,
-        )
-    })
+    Some(Address::loaded_value_at(&before, &read.defining_address))
+}
+
+/// The same scalar read of `bytes` at `cell` as `kind` made just before the
+/// call that versions a read at `point`, when the caller kept owning the
+/// whole cell across that call ([`call_kept_read_source_point`]).
+pub(crate) fn call_kept_scalar_read_source(
+    point: &ProgramPoint,
+    cell: &Address,
+    kind: LoadKind,
+    bytes: u32,
+) -> Option<OldMachineTerm> {
+    let before = call_kept_read_source_point(point, cell, bytes)?;
+    // Named at its version there, as an ordinary read at that point is.
+    let version = before
+        .unchanged_since(cell, bytes)
+        .unwrap_or_else(|| before.for_exact_read());
+    Some(scalar_read_for_exact_cell_at(&version, cell, kind, bytes))
 }
 
 /// [`pointer_read_over_write_program_value`] for the decoding of the load at

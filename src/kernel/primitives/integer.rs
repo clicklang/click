@@ -1579,7 +1579,7 @@ impl SharedMachineIntegerTerm {
         Some(Self::intern_key(
             MachineIntegerKey {
                 ty,
-                source: MachineIntegerSourceKey::Shared(term.clone()),
+                source: MachineIntegerSourceKey::Shared(term.id()),
             },
             || MachineIntegerOperand::Shared {
                 term,
@@ -1912,7 +1912,10 @@ struct MachineIntegerKey {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 enum MachineIntegerSourceKey {
-    Shared(KernelTerm),
+    // The shared operand's term id. The key does not retain the term: a dead
+    // entry must not keep the term, or readings cached on it, alive for a
+    // later verification run. Term ids are never reused.
+    Shared(u64),
     Address {
         arena: u32,
         value: AddressKey,

@@ -836,6 +836,14 @@ impl<'a> MachineOperandView<'a> {
             Self::Shared(root) if let Some((name, slots)) = root.node().written_word_slots() => {
                 Some((name, MachineCallWords::Written(slots)))
             }
+            Self::Shared(root)
+                if let Some(call) = root
+                    .written_machine_slot()
+                    .and_then(|slot| slot.root())
+                    .and_then(|producer| Self::Shared(producer).word_call()) =>
+            {
+                Some(call)
+            }
             Self::Shared(root) => match root.node() {
                 KernelTermNode::MachineWordCall { name, arguments } => {
                     Some((name, MachineCallWords::Shared(arguments)))

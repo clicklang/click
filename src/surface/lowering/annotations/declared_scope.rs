@@ -214,25 +214,29 @@ impl TypeScope for DeclaredScope<'_> {
         ))
     }
     fn bound_pointer_element(&self, name: &crate::kernel::BindingName) -> Option<PointerElement> {
-        let ty = self
-            .declarations
-            .c_variable_type(self.declarations.source_binding(name.clone()))
-            .filter(|ty| ty.is_pointer())?;
         let name = self.declarations.source_binding(name.clone());
-        let struct_name = name
-            .local_id()
-            .and_then(|id| id.struct_name())
-            .or_else(|| name.static_id().and_then(|id| id.struct_name()))
-            .or_else(|| {
-                name.named().and_then(|spelling| {
-                    self.declarations
-                        .declared_pointer_struct(spelling, self.contract_result_in_scope)
-                })
-            });
-        Some(match struct_name {
-            Some(struct_name) => PointerElement::Struct(struct_name.to_owned()),
-            None => PointerElement::Pointee(ty.pointee_type()),
-        })
+        // A name with no C declaration of its own is a parameter or
+        // `result` a function's contract spells, whose value the function
+        // declares: its struct, or its declared type's pointee.
+        PointerElement::of_name(
+            &name,
+            || self.declarations.c_variable_type(name.clone()),
+            || {
+                let ty = self
+                    .declarations
+                    .c_variable_type(name.clone())
+                    .filter(|ty| ty.is_pointer())?;
+                Some(
+                    match name.named().and_then(|spelling| {
+                        self.declarations
+                            .declared_pointer_struct(spelling, self.contract_result_in_scope)
+                    }) {
+                        Some(struct_name) => PointerElement::Struct(struct_name.to_owned()),
+                        None => PointerElement::Pointee(ty.pointee_type()),
+                    },
+                )
+            },
+        )
     }
     fn at_entry(&self, _: &PointInputs<'_>) -> Result<Box<dyn TypeScope + '_>, String> {
         Ok(Box::new(self.clone()))

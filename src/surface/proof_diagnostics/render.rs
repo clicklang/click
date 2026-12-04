@@ -617,6 +617,26 @@ impl MemoryStateLabels {
         )
     }
 
+    fn source_read_context(
+        &self,
+        point: &crate::kernel::ProgramPoint,
+    ) -> Option<(Option<String>, Option<std::sync::Arc<NamingTables>>)> {
+        let id = point.read_version_id()?;
+        if self.current_point == Some(id) {
+            return Some((None, self.naming.clone()));
+        }
+        if let Some((name, tables)) = self.source_points.get(&id) {
+            return Some((Some(name.clone()), Some(tables.get().clone())));
+        }
+        let (selector, state) = self.recorded_states.as_ref()?.point_naming_read(point)?;
+        Some((
+            Some(crate::surface::diagnostics::describe_program_point_selector(selector)),
+            Some(std::sync::Arc::new(
+                self.declared_local_naming_tables(state),
+            )),
+        ))
+    }
+
     /// The naming tables of the current state, for a value read at no state.
     fn current_naming(&self) -> Option<&NamingTables> {
         self.source_memories
@@ -1086,6 +1106,13 @@ impl MemoryStateLabels {
             |index| format!("state#{index}"),
         )
     }
+
+    pub(crate) fn read_state_name(&mut self, point: &crate::kernel::ProgramPoint) -> String {
+        self.read_label(point).map_or_else(
+            || "state<untracked>".to_owned(),
+            |index| format!("state#{index}"),
+        )
+    }
 }
 
 /// How the legend tells apart labels over one memory that reads name
@@ -1286,6 +1313,7 @@ pub(crate) fn render_memory_history_check(
                     &miss.statement,
                     miss.cell.as_deref(),
                     &miss.fact,
+                    miss.known_here,
                 )
             )
         })
@@ -3089,7 +3117,7 @@ impl Renderer<'_> {
             let name = self.labels.pointer_value_name(p);
             self.push(&name);
             self.push("=");
-            self.bitvector(&definition);
+            self.bitvector_operand(MachineOperandView::Shared(&definition));
             return;
         }
         if let Some(expression) = self

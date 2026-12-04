@@ -2345,15 +2345,28 @@ fn close_claim_directly_from_outcome<'a>(
                                     parameter_binding,
                                 )
                             };
+                            // A separation the path already states is not
+                            // offered again as the repair.
+                            let stated_facts = root.facts().propositions().collect::<Vec<_>>();
                             let unseparated = describe_read_address_mismatch(
                                 &kernel_left,
                                 &kernel_right,
                                 parameter_binding,
                             )
                             .map(|mismatch| format!("; {mismatch}"))
-                            .or_else(|| describe_unseparated_write(&kernel_left, parameter_binding))
                             .or_else(|| {
-                                describe_unseparated_write(&kernel_right, parameter_binding)
+                                describe_unseparated_write(
+                                    &kernel_left,
+                                    &stated_facts,
+                                    parameter_binding,
+                                )
+                            })
+                            .or_else(|| {
+                                describe_unseparated_write(
+                                    &kernel_right,
+                                    &stated_facts,
+                                    parameter_binding,
+                                )
                             })
                             .or_else(|| {
                                 model_field(&kernel_left, state_role(left))
@@ -2403,7 +2416,8 @@ fn close_claim_directly_from_outcome<'a>(
             format!(
                 "\n{}",
                 crate::surface::proof::smart_closures::describe_recorded_store_separation_miss(
-                    &miss
+                    &miss,
+                    root.facts(),
                 )
             )
         })

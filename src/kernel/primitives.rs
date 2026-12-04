@@ -3466,9 +3466,47 @@ pub(in crate::kernel) enum PointerIntegerKind {
     Tagged,
     /// An incoming or loaded complete word. Its identity is independent of
     /// its numeric value; only an explicit full-pointer contract gives bounds.
+    /// `changed_bits` are constant tag bits set since then; `unchecked` are the
+    /// conditions a later integer-to-pointer cast must discharge from facts.
+    /// Evaluation records both from the program operands alone, so facts never
+    /// change the term (`docs/internals/raise-lower-principle.md#lowering-is-fact-stable`).
     Word {
         changed_bits: u64,
+        unchecked: Vec<WordTagCheck>,
     },
+}
+
+/// A condition `(term & mask) == 0` that a cast of a tagged word must
+/// discharge. A variable tag's mask narrows as later masks clear its bits; a
+/// carry check on an addition's operand does not.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) struct WordTagCheck {
+    pub(in crate::kernel) term: OldMachineTerm,
+    pub(in crate::kernel) mask: u64,
+    pub(in crate::kernel) kind: WordTagCheckKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) enum WordTagCheckKind {
+    /// A variable tag OR-ed into the word: its remaining bits must be zero.
+    VariableTag,
+    /// An addition's word operand: its low bits must be clear so the
+    /// addition cannot carry beyond the tag.
+    CarryFree,
+}
+
+impl PointerIntegerKind {
+    pub(in crate::kernel) fn unchanged_word() -> Self {
+        Self::Word {
+            changed_bits: 0,
+            unchecked: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn is_unchanged_word(&self) -> bool {
+        matches!(self, Self::Word { changed_bits: 0, unchecked } if unchecked.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]

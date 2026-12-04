@@ -89,7 +89,7 @@ fn scalar_array_copy_after_call_captures_unknown_initialized_values_compactly() 
                 .unwrap()
         });
         let run = copied.cells.runs_in_block(&target.base).next().unwrap();
-        assert_eq!(run.source(), Some(&retained_state));
+        assert_eq!(run.source().as_ref(), Some(&retained_state));
         assert!(
             matches!(run.value_mode(), crate::kernel::primitives::RunValueMode::Copy {
             source_base

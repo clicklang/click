@@ -4019,12 +4019,6 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
-    /// Names for reads only: a point no recording names, by the recorded
-    /// point the path reached from it keeping the same program bytes
-    /// ([`Self::name_same_bytes_predecessors`]). A read made there is read at
-    /// that recorded point; nothing else about the two points is the same.
-    read_point_names:
-        imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4142,7 +4136,6 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
-            read_point_names: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
@@ -5378,47 +5371,6 @@ impl RecordedStates {
         .then_some(exit)
     }
 
-    /// Name, with `selector`, the unnamed points the path stood at just
-    /// before `point` with the same program bytes: a read made there is read
-    /// at `point` too (`ProgramPoint::same_bytes_predecessor`). A point
-    /// another recording names keeps its name, and the walk stops there.
-    fn name_same_bytes_predecessors(
-        &mut self,
-        point: &crate::kernel::ProgramPoint,
-        selector: &ProgramPointSelector,
-    ) {
-        let mut point = point.clone();
-        while let Some(before) = point.same_bytes_predecessor() {
-            let Some(id) = before.id() else {
-                return;
-            };
-            if self.point_names.contains_key(&id) || self.read_point_names.contains_key(&id) {
-                return;
-            }
-            self.read_point_names.insert(id, selector.clone());
-            point = before;
-        }
-    }
-
-    /// Undo [`Self::name_same_bytes_predecessors`] for a removed recording.
-    fn unname_same_bytes_predecessors(
-        &mut self,
-        point: &crate::kernel::ProgramPoint,
-        selector: &ProgramPointSelector,
-    ) {
-        let mut point = point.clone();
-        while let Some(before) = point.same_bytes_predecessor() {
-            let Some(id) = before.id() else {
-                return;
-            };
-            if self.read_point_names.get(&id) != Some(selector) {
-                return;
-            }
-            self.read_point_names.remove(&id);
-            point = before;
-        }
-    }
-
     /// The name of the recorded point a path reached, by that point's
     /// identity.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -5427,18 +5379,6 @@ impl RecordedStates {
         id: crate::kernel::program_point::ProgramPointId,
     ) -> Option<&ProgramPointSelector> {
         self.point_names.get(&id)
-    }
-
-    /// The name a read made at a point is spelled at: the point's own
-    /// recorded name, or the recorded point reached from it with the same
-    /// program bytes.
-    fn read_point_name(
-        &self,
-        id: crate::kernel::program_point::ProgramPointId,
-    ) -> Option<&ProgramPointSelector> {
-        self.point_names
-            .get(&id)
-            .or_else(|| self.read_point_names.get(&id))
     }
 
     fn get_exact<K: RecordedStateKey + ?Sized>(&self, key: &K) -> Option<&ExecutionState> {
@@ -5477,7 +5417,7 @@ impl RecordedStates {
         point: &crate::kernel::ProgramPoint,
     ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
         crate::instrumentation::record_deterministic_work(1);
-        let selector = self.read_point_name(point.id()?)?;
+        let selector = self.point_name(point.id()?)?;
         let state = self.get_exact(selector)?;
         state
             .program_point()
@@ -5800,7 +5740,6 @@ impl RecordedStates {
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
-            self.name_same_bytes_predecessors(&state.program_point(), &selector);
         }
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
@@ -5902,9 +5841,6 @@ impl RecordedStates {
             && self.point_names.get(&id) == Some(&selector)
         {
             self.point_names.remove(&id);
-        }
-        if let Some(prior) = &prior {
-            self.unname_same_bytes_predecessors(&prior.program_point(), &selector);
         }
         if let Some(memory) = prior
             .as_ref()
@@ -8783,6 +8719,33 @@ impl PointerElement {
             }
             _ => Self::Pointee(pointer.program_type().pointee_type()),
         }
+    }
+
+    /// What a pointer read through `name` steps by, decided by the kind of
+    /// name it is. C pointer arithmetic uses the static type, so a C
+    /// declaration (a local, parameter or static) steps by its declared
+    /// type, its struct included, whatever its value was made from, such as
+    /// an integer cast to the pointer type. `declared_type` gives that type
+    /// where the name does not carry it. A Click binder or an instantiated
+    /// value has no C declaration and steps by what its value, which
+    /// `value` reads, steps by.
+    /// `None` for a declaration that is not a pointer, such as an array.
+    fn of_name(
+        name: &crate::kernel::BindingName,
+        declared_type: impl FnOnce() -> Option<ProgramType>,
+        value: impl FnOnce() -> Option<Self>,
+    ) -> Option<Self> {
+        if name.local_id().is_none() && name.static_id().is_none() {
+            return value();
+        }
+        let ty = name
+            .program_type()
+            .or_else(declared_type)
+            .filter(|ty| ty.is_pointer())?;
+        Some(match name.struct_name() {
+            Some(tag) => Self::Struct(tag.to_owned()),
+            None => Self::Pointee(ty.pointee_type()),
+        })
     }
 }
 

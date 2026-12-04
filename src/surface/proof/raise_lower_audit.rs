@@ -882,6 +882,34 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A raised form that does not lower records the lowering error as its
+    /// reason.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn an_unlowered_fact_records_the_lowering_error_as_its_reason() {
+        let lines = round_trip_reasons(
+            "byte_representation_partial_memset_fresh_cell_uninitialized.md",
+            include_str!(
+                "../../../mdtests/byte_representation_partial_memset_fresh_cell_uninitialized.md"
+            ),
+        );
+        let unlowered = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unlowered")
+            .collect::<Vec<_>>();
+        assert!(!unlowered.is_empty(), "{lines:#?}");
+        assert!(
+            unlowered
+                .iter()
+                .all(|(_, _, reasons)| reasons
+                    .split("; ")
+                    .any(|reason| reason.starts_with("lowering: ")
+                        && reason.len() > "lowering: ".len())),
+            "{unlowered:#?}"
+        );
+    }
+
     #[test]
     fn an_unspelled_memory_range_base_is_named_as_the_reason() {
         let lines = round_trip_reasons(
@@ -930,6 +958,29 @@ int32 short_sum(int32 seed) {
             (fields[0].to_string(), fields[field].to_string())
         })
         .collect()
+    }
+
+    /// A `have` beside a match binder: `byte_offset` over a recorded call
+    /// result keeps its placeholder C operand through binder substitution,
+    /// so the fact lowers and round-trips.
+    #[test]
+    fn a_byte_offset_over_a_call_result_round_trips_beside_a_match_binder() {
+        let lines = round_trips(
+            "a_byte_offset_over_a_call_result_beside_a_match_binder.md",
+            include_str!(
+                "../../../mdtests/a_byte_offset_over_a_call_result_beside_a_match_binder.md"
+            ),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, original)| outcome == "same" && original.contains("== v")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unlowered"),
+            "{lines:#?}"
+        );
     }
 
     /// A pure proof's `match` arm binds a pointer, an Integer and an
@@ -1022,6 +1073,74 @@ int32 short_sum(int32 seed) {
         );
         assert!(
             lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A constant count of elements added to a pointer that already has an
+    /// index raises as written, `(bytes + prefix) + 3`.
+    #[test]
+    fn a_constant_count_after_an_index_raises_as_written() {
+        let lines = raised_round_trips(
+            "constant_count_after_an_index.md",
+            "```click\n\
+             theorem suffix(bytes: uint8[], prefix: uint64) {\n\
+             requires (bytes + prefix)[3] == 7;\n\
+             ensures (bytes + prefix)[3] + 0 == 7 by {\n\
+             have (bytes + prefix)[3] == 7;\n\
+             close();\n\
+             }\n\
+             }\n\
+             ```\n",
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("((bytes + prefix) + 3)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A C++ class template's member sits at its layout's symbolic offset,
+    /// `this + offsetof(L, second)`, which has no number. It raises as the
+    /// member's address, `&this->second`, which the parser lowers back to
+    /// that offset.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_template_member_raises_as_its_address() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/cpp_class_template_size_depends_on_its_arguments.md");
+        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let lines = capture(|| {
+            // `Pair<T>::swap`, by its exported name.
+            let _ = crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["__cpp_q_X7_506169723c543e_I4_swap".to_string()],
+            );
+        });
+        let lines = lines
+            .iter()
+            .map(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                (fields[0].to_string(), fields[7].to_string())
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("load<T>(&this->second)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
             "{lines:#?}"
         );
     }
@@ -1145,6 +1264,36 @@ int32 short_sum(int32 seed) {
             calls.iter().all(|(outcome, _)| outcome == "same"),
             "{calls:#?}"
         );
+    }
+
+    #[test]
+    fn integer_and_algebraic_quantifiers_round_trip() {
+        // A quantifier over Integer or an algebraic type raised to nothing,
+        // with no reason noted: only machine-integer and slice binders were
+        // raised.
+        for (name, text, quantifier) in [
+            (
+                "integer_exists_choose.md",
+                include_str!("../../../mdtests/integer_exists_choose.md"),
+                "exists (",
+            ),
+            (
+                "have_algebraic_existential_implication_alpha.md",
+                include_str!("../../../mdtests/have_algebraic_existential_implication_alpha.md"),
+                "exists (caller_path: Nat)",
+            ),
+        ] {
+            let lines = round_trips(name, text);
+            let quantified = lines
+                .iter()
+                .filter(|(_, original)| original.contains(quantifier))
+                .collect::<Vec<_>>();
+            assert!(!quantified.is_empty(), "{lines:#?}");
+            assert!(
+                quantified.iter().all(|(outcome, _)| outcome == "same"),
+                "{quantified:#?}"
+            );
+        }
     }
 
     #[test]

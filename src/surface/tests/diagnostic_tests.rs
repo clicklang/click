@@ -2393,11 +2393,16 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
         let source = fixture.click_source.unwrap();
         let (source, c_sources) = if fixture_name.ends_with("owns.md") {
             // The written steps stop after the first callback; the script's
-            // implicit solve tail must finish the remaining valid callbacks.
+            // implicit solve tail must finish the remaining valid callbacks
+            // and carry the table's fields across them.
+            let open = "    with(callback_suite(augment)) {\n";
+            let body = source.find(open).expect("the fixture opens the suite") + open.len();
+            let end = body
+                + source[body..]
+                    .find("    }\n}")
+                    .expect("the fixture closes the suite");
             (
-                source
-                    .replace("step_until(function.exit);", "step(); step(); step();")
-                    .replace("close();", ""),
+                format!("{}        step();\n{}", &source[..body], &source[end..]),
                 fixture.c_sources,
             )
         } else {
@@ -4746,6 +4751,36 @@ fn trace_marks_a_dropped_cell_beside_a_store() {
     });
 }
 
+// A return place has no source name: diagnostics spell what it holds by
+// where it came from, `old(*b)`, never by a `<return storage>` placeholder.
+#[test]
+fn a_return_place_is_not_a_naming_entry() {
+    use crate::kernel::{
+        Address, AddressBase, AddressOffset, LocalBindingId, LocalFunctionId, Pointer, ProgramType,
+    };
+    let pointer = ProgramValue::Pointer(Pointer::new(
+        Address::new(
+            AddressBase::Concrete("box".into()),
+            AddressOffset::constant(0),
+        ),
+        ProgramType::Int32Pointer,
+    ));
+    let owner = LocalFunctionId::new(None, "unboxed".into());
+    let state = ExecutionState::new()
+        .with_local(LocalBindingId::return_place(owner), pointer.clone())
+        .with_local("b", pointer);
+    let (parameters, _) = super::diagnostics::local_naming_tables_with_source(&state, None);
+    let names = parameters
+        .iter()
+        .map(|parameter| parameter.binding_name().to_string())
+        .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name.contains('b')), "{names:?}");
+    assert!(
+        !names.iter().any(|name| name.contains("return")),
+        "{names:?}"
+    );
+}
+
 /// A report is rendered after verification returns, when the library values'
 /// names are no longer entered; it must still spell `stdout`'s value as
 /// `stdout`, not as a report-local `<pointer A>`.
@@ -4761,7 +4796,7 @@ fn a_lazily_rendered_report_names_the_stdout_library_value() {
             let m: uint64;
             views cstr_at(message, m);
             requires m <= 100u64;
-            requires click::c::stdio::literal_format(message as (uint8*), 0u64, m as int32);
+            requires click::c::stdio::format_accepts(message as (uint8*), 0u64, m as int32, List<VarArg>::Nil, FormatState::Text);
             owns out: click::c::stdio::stream(stdout);
             ensures true;
         }
@@ -4809,4 +4844,25 @@ fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
         assert!(report.contains(expected), "{report}");
         assert!(!report.contains("did not classify"), "{report}");
     }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.7s in the parallel gate"]
+fn fold_refusal_names_an_owner_read_through_a_match_binder() {
+    let (source, sources) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_fold_refusal_names_an_owner_read_through_a_match_binder.md",
+    );
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let report = verify_c_sources(&source, &sources)
+        .unwrap_err()
+        .concise_report();
+    assert!(
+        report.contains("goal: owns (*((char *)iid + 8))[0..1]"),
+        "{report}"
+    );
+    assert!(!report.contains("owns …"), "{report}");
 }

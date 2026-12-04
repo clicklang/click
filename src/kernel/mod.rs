@@ -161,7 +161,7 @@ pub(crate) use assumptions::{
 };
 pub(crate) use assumptions::{current_memory_loads_in_count, current_memory_loads_in_term};
 pub(crate) use equality_graph::{
-    ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_term,
+    ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_cell,
 };
 pub(crate) use eval::canonical_condition_fact;
 #[cfg(test)]

@@ -174,6 +174,12 @@ impl ExecutionValue {
     /// boundary. Imported arguments can retain their own carrier and spelling.
     pub(crate) fn written_machine(&self) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
         if let Self::Shared(root) = self {
+            if let Some(slot) = root.written_machine_slot()
+                && let Some(producer) = slot.root()
+            {
+                let format = MachineIntegerType::from_program_type(slot.program_type())?;
+                return Some((format, MachineOperandView::Shared(producer)));
+            }
             if let Some(PureFunctionArgument::Value(value)) = root.written_argument() {
                 let crate::kernel::integer_c_value!(word) = value else {
                     return None;
@@ -1994,6 +2000,9 @@ impl RetainedProgramValue {
         };
         let written = match value {
             ExecutionValue::Native(value) => Some(value),
+            ExecutionValue::Shared(root) if root.written_machine_slot().is_some() => {
+                return self.clone();
+            }
             ExecutionValue::Shared(root) => match root.written_argument() {
                 Some(PureFunctionArgument::Value(value)) => Some(value),
                 _ => None,

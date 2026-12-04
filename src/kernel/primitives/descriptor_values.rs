@@ -1253,6 +1253,20 @@ impl StoredConditionTerm {
     ) -> KernelTerm {
         match operand {
             MachineOperandView::Shared(root) => root.clone(),
+            MachineOperandView::Old(written @ OldMachineTerm::AlgebraicMatch { .. })
+                if matches!(
+                    format,
+                    MachineIntegerType::Int128 | MachineIntegerType::UInt128
+                ) =>
+            {
+                KernelMatch::import_machine(
+                    &mut KernelTermImport::for_exact_field_inputs(),
+                    format,
+                    written,
+                )
+                .expect("written machine match")
+                .into_term()
+            }
             MachineOperandView::Old(written) => {
                 KernelTerm::written_machine_operand(format, written)
             }

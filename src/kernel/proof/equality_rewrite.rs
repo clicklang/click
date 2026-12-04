@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod closed_word32_tests;
-mod shared;
+pub(in crate::kernel::proof) mod shared;
 pub(in crate::kernel) use shared::canonical_index as canonical_pointer_index;
 
 /// Only a selected native leaf needs the written pattern and replacement.
@@ -1514,7 +1514,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
         && (condition.operand_view().pointer_addresses().is_some()
             || condition.operand_view().pointer_values().is_some())
         && let Some((
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+            // A complete 64-bit word can also be the numeric address of a
+            // pointer. Rewriting it retains the pointer's provenance.
+            MachineIntegerType::Int32
+            | MachineIntegerType::UInt32
+            | MachineIntegerType::Int64
+            | MachineIntegerType::UInt64,
             CompareRelation::Equal,
             [left, right],
             true,
@@ -5038,6 +5043,45 @@ mod numeric_address_annotation_tests {
             Address::from_integer_address(OldMachineTerm::var(Variable(998_823))),
             Address::from_integer_address(OldMachineTerm::var(Variable(998_824))),
         );
+    }
+}
+
+#[cfg(test)]
+mod numeric_pointer_rewrite_tests {
+    use super::*;
+
+    #[test]
+    fn unsigned_word_equality_rewrites_a_pointer_goal() {
+        let _session = VerificationSession::enter();
+        let source = OldMachineTerm::var(Variable(998_830));
+        let replacement = OldMachineTerm::var(Variable(998_831));
+        let masked = |word| {
+            Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
+                word,
+                OldMachineTerm::uint64_constant(!3),
+            ))
+        };
+        let left = Pointer::new(masked(source.clone()), ProgramType::Int32Pointer)
+            .with_provenance(Address::symbolic(Variable(998_833)));
+        let right = Pointer::new(
+            Address::symbolic(Variable(998_832)),
+            ProgramType::Int32Pointer,
+        );
+        let goal = Proposition::condition_is(
+            StoredConditionTerm::written_pointer_equal(&left, &right),
+            false,
+        );
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::uint64_equal(source, replacement.clone()),
+            true,
+        );
+        let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &equality).unwrap();
+        let ([actual, other], false) = rewritten.written_pointer_equality().unwrap() else {
+            panic!("the pointer goal must keep its false polarity");
+        };
+        assert_eq!(actual.address(), &masked(replacement));
+        assert_eq!(actual.provenance(), left.provenance());
+        assert_eq!(other, right);
     }
 }
 
