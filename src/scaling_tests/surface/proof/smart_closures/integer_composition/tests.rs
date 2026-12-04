@@ -66,24 +66,27 @@ fn signed_bound_chain(links: usize) -> String {
 }
 
 /// A signed bound's certificate keeps each premise in its written order and
-/// sums it with one `add_le`, so a chain of bounds costs a constant per link.
-/// The difference-form emitter rewrote every premise and every sum through
-/// `x - y <= 0`: measured 2026-12-04, `deduce` cost 182,487 units at one link
-/// and 602,521 at eight, and the two-bound `lower`/`upper` repros of a loop
-/// back edge's `i = i + 1` cost 170,617 and 273,807. Summed in written order,
-/// they cost about 121,000 and 362,000, and 112,000 and 171,000.
+/// sums it with one `add_le`, and the signed-interval plan reads the one bound
+/// an `x + c` operand needs through one premise link, so a chain of bounds
+/// costs the same at every length. Measured 2026-12-04: the difference-form
+/// emitter cost 182,487 units at one link and 602,521 at eight; written-order
+/// sums brought that to about 121,000 and 362,000 (582,000 at sixteen),
+/// because the plan derived the operand's tightest bound through the whole
+/// chain. Reading the one needed bound, every chain costs about 108,000 to
+/// 133,000, and the two-bound `lower`/`upper` repros of a loop back edge's
+/// `i = i + 1` cost about 102,000 and 96,000.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: signed bound chains up to sixteen links"]
-fn a_signed_bound_chain_certificate_costs_a_constant_per_link() {
+fn a_signed_bound_chain_certificate_costs_the_same_at_every_length() {
     let two_bounds = |goal: &str| {
         format!(
             "theorem bound(a: int32, n: int32) {{\n    requires 0 <= a;\n    requires a < n;\n    requires n <= 1;\n    ensures {goal} by {{ deduce(0 <= a, a < n, n <= 1); }}\n}}\n"
         )
     };
     for (goal, limit) in [
-        ("0 <= to_integer(a + 1)", 120_000),
-        ("to_integer(a + 1) <= to_integer(n)", 190_000),
+        ("0 <= to_integer(a + 1)", 115_000),
+        ("to_integer(a + 1) <= to_integer(n)", 110_000),
     ] {
         let work = deduce_work(&two_bounds(goal));
         assert!(work <= limit, "`{goal}` cost {work} units");
@@ -92,20 +95,10 @@ fn a_signed_bound_chain_certificate_costs_a_constant_per_link() {
         [1usize, 2, 4, 8, 16].map(|links| (links, deduce_work(&signed_bound_chain(links))));
     for &(links, work) in &samples {
         assert!(
-            work <= SIGNED_BOUND_CONSTANT + SIGNED_BOUND_PER_LINK * links,
+            work <= SIGNED_BOUND_CHAIN,
             "a {links}-link chain cost {work} units: {samples:?}"
         );
     }
-    // Linear growth: a link past the eighth costs at most twice a link
-    // before it.
-    let per_link = |from: usize, to: usize| {
-        (samples[to].1.saturating_sub(samples[from].1)) / (samples[to].0 - samples[from].0)
-    };
-    assert!(
-        per_link(3, 4) <= 2 * per_link(0, 3),
-        "chain links grew superlinearly: {samples:?}"
-    );
 }
 
-const SIGNED_BOUND_CONSTANT: usize = 100_000;
-const SIGNED_BOUND_PER_LINK: usize = 40_000;
+const SIGNED_BOUND_CHAIN: usize = 150_000;
