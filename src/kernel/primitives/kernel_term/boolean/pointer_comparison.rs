@@ -41,10 +41,17 @@ impl KernelTerm {
         Self::address_equal_with(arguments, SharedAddressOffset::as_const)
     }
 
+    /// A comparison with null states the null operand on the right, in
+    /// whichever order its producer wrote it. Lowering a null test, `p == 0`
+    /// or `0 == p`, builds that order, so every produced comparison raises
+    /// and lowers back to itself.
     pub(in crate::kernel::primitives) fn address_equal_with(
-        arguments: [SharedAddress; 2],
+        mut arguments: [SharedAddress; 2],
         constant: impl Fn(&SharedAddressOffset) -> Option<i64>,
     ) -> Self {
+        if arguments[0].is_null() {
+            arguments.swap(0, 1);
+        }
         let [a, b] = &arguments;
         match a.equality_value(b, constant) {
             Some(value) => Self::boolean_literal(value),
