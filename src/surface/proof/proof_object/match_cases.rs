@@ -1161,6 +1161,22 @@ impl<'a> Proof<'a> {
         }
     }
 
+    pub(in crate::surface::proof) fn finish_refuted_execution_match(
+        &self,
+        plan: &ExecutionMatchPlan,
+    ) -> Result<Self, ClickError> {
+        let view = self.execution_view()?;
+        let state = self
+            .state
+            .finish_refuted_frontier_match(
+                plan.partition.clone(),
+                view.context.function,
+                view.context.arguments,
+            )
+            .map_err(|message| self.step_error(message))?;
+        Ok(self.with_kernel_state(state))
+    }
+
     pub(in crate::surface::proof) fn finish_execution_match(
         &self,
         marker: &ProofCheckpoint<'a>,

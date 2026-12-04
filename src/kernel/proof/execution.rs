@@ -108,6 +108,8 @@ pub(crate) enum CheckedExecutionEvent {
     Context(Box<PureFactContext>),
     Branch(Box<CheckedExecutionBranch>),
     ProofCase(Box<CheckedProofCaseArm>),
+    /// An exhaustive constructor partition whose arms all prove false.
+    RefutedMatch(Arc<CheckedProofCasePartition>),
     /// Every live arm of one logical partition, rejoined at one program
     /// point and one state. What follows it is checked once.
     ProofCaseJoin(Box<CheckedProofCaseJoin>),
@@ -167,6 +169,11 @@ impl ExecutionEvidence {
                     };
                     self.presented = None;
                 }
+            }
+            CheckedExecutionEvent::RefutedMatch(_) => {
+                self.origin = Some(Arc::new(StatementOutcome::VerificationDiverges));
+                self.retained = None;
+                self.presented = None;
             }
             CheckedExecutionEvent::ViewRelease(release) => {
                 self.retained = Some(Arc::new(release.after_state.clone()));
@@ -3573,6 +3580,16 @@ impl CheckedProofCasePartition {
             .map(|(case, _)| case)
     }
 
+    fn is_refuted_match(&self) -> bool {
+        self.witness_scope.is_some()
+            && !self.excluded.is_empty()
+            && self.live_cases().next().is_none()
+    }
+
+    pub(crate) fn witness_state(&self) -> Option<&ExecutionState> {
+        self.witness_scope.as_deref()
+    }
+
     /// Excludes a constructor whose arm refutes itself after bridging steps.
     ///
     /// `arm_facts` are the facts the arm's own proof reached: this case's
@@ -6401,6 +6418,7 @@ fn collect_retained_call_events<'e>(
             | CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_)
             | CheckedExecutionEvent::ProofCase(_)
+            | CheckedExecutionEvent::RefutedMatch(_)
             | CheckedExecutionEvent::ResourceObservation(_)
             | CheckedExecutionEvent::ViewRelease(_)
             | CheckedExecutionEvent::AutomaticLifetimeEnd(_)
@@ -6869,6 +6887,14 @@ fn check_evidence_events(
             }
             CheckedExecutionEvent::ReturnProposition(_) => return None,
             CheckedExecutionEvent::ProofCase(_) => continue,
+            CheckedExecutionEvent::RefutedMatch(partition) => {
+                if !partition.is_refuted_match() || partition.witness_state()? != &state {
+                    return None;
+                }
+                remaining = None;
+                completed = Some(StatementOutcome::VerificationDiverges);
+                continue;
+            }
             CheckedExecutionEvent::ProofCaseJoin(join) => {
                 remaining = join.advance_checked(&state, &remaining)?;
                 state = join.joined_state().clone();
@@ -6976,6 +7002,7 @@ fn check_evidence_events(
                 remaining = tail;
             }
             CheckedExecutionEvent::ProofCase(_)
+            | CheckedExecutionEvent::RefutedMatch(_)
             | CheckedExecutionEvent::ProofCaseJoin(_)
             | CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_) => {
@@ -7593,6 +7620,15 @@ fn trace_completion_from_entry<E: std::borrow::Borrow<CheckedExecutionEvent>>(
                     return Err("a trace continues past its completing theorem");
                 }
             }
+            CheckedExecutionEvent::RefutedMatch(partition) => {
+                if completed.is_some() || !partition.is_refuted_match() {
+                    return Err("a retained match does not refute its open trace");
+                }
+                completed = Some((
+                    StatementOutcome::VerificationDiverges,
+                    partition.root_facts.assumptions().clone(),
+                ));
+            }
             // A post-execution case split records its arm after the path's
             // returning statement; it changes only the assumed facts.
             CheckedExecutionEvent::ProofCase(arm) => {
@@ -7670,6 +7706,7 @@ fn events_use_the_function_definitions<E: std::borrow::Borrow<CheckedExecutionEv
             | CheckedExecutionEvent::Context(_)
             | CheckedExecutionEvent::CompletedContext(_)
             | CheckedExecutionEvent::ProofCase(_)
+            | CheckedExecutionEvent::RefutedMatch(_)
             | CheckedExecutionEvent::ReturnProposition(_) => true,
         })
     }
@@ -7775,6 +7812,13 @@ fn validate_checked_event_shapes_after<'e>(
                     );
                 };
                 pending_call_views.remove(index);
+                continue;
+            }
+            CheckedExecutionEvent::RefutedMatch(partition) => {
+                pending_call_views.clear();
+                if !partition.is_refuted_match() {
+                    return Err("retained match refutation does not cover every constructor");
+                }
                 continue;
             }
             CheckedExecutionEvent::ProofCase(arm) => {
@@ -9642,6 +9686,70 @@ impl ExecutionProofCore {
             trace.push(CheckedExecutionEvent::ProofCase(Box::new(arm.clone())));
         }
         true
+    }
+
+    /// Completes the open trace without consuming any more source. The
+    /// contradiction belongs to the exact frontier the partition split.
+    pub(crate) fn finish_refuted_match(
+        &mut self,
+        partition: Arc<CheckedProofCasePartition>,
+        facts: &PureFactStore,
+        function: &ProgramFunction,
+        arguments: &[ProgramExpression],
+    ) -> Result<(), &'static str> {
+        if !partition.is_refuted_match()
+            || !partition
+                .witness_scope
+                .as_ref()
+                .is_some_and(|scope| scope.shares_storage_with(&self.state))
+            || partition.root_facts.introduced_since(facts).is_none()
+            || self.evidence_completed
+            || self.execution_evidence.len() != 1
+        {
+            return Err("match refutation does not close its exact frontier");
+        }
+        let start = self.frontier.execution_start_state(&self.state).clone();
+        self.advance_path_context(partition.root_facts.assumptions());
+        self.execution_evidence[0].push(CheckedExecutionEvent::RefutedMatch(partition));
+        self.evidence_completed = true;
+        self.evidence_state = None;
+        self.evidence_source = None;
+        self.record_completed_path_context();
+        // An impossible path has no return outcome. Use the same publication
+        // and vacuous claim closure as other checked paths with no return.
+        let mut outcomes = vec![(
+            FunctionOutcome::VerificationDiverges,
+            self.completed_execution_facts(&ExecutionFacts::default()),
+            Vec::new(),
+            self.borrow_evidence().clone(),
+        )];
+        for pending in self.complete_pending_loop_returns() {
+            outcomes.push((
+                pending.outcome,
+                pending.publication,
+                pending.obligations,
+                pending.borrow_evidence,
+            ));
+        }
+        let execution =
+            crate::kernel::program_function_execution_candidates_from_completed_outcomes(
+                start.clone(),
+                function.clone(),
+                arguments.to_vec(),
+                outcomes,
+            );
+        self.frontier.execution_start_state = Some(start);
+        self.frontier.position = FrontierPosition::FunctionExit { execution };
+        Ok(())
+    }
+
+    pub(crate) fn path_ends_in_refuted_match(&self, path: usize) -> bool {
+        self.execution_evidence.get(path).is_some_and(|trace| {
+            trace
+                .recent(2)
+                .iter()
+                .any(|event| matches!(event, CheckedExecutionEvent::RefutedMatch(_)))
+        })
     }
 
     /// Retains the sole surviving case of a logical split. The sibling's

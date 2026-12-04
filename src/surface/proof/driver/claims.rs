@@ -4315,10 +4315,18 @@ pub(super) fn finish_ordered_proof<'a>(
                             None
                         }
                     });
-                    let post_execution_tactics = loop_return
-                        .map_or(&proof_execution.presentation.post_execution_tactics, |p| {
-                            &p.tactics
-                        });
+                    let refuted_match =
+                        matches!(path.outcome(), FunctionOutcome::VerificationDiverges)
+                            && proof_execution.core.path_ends_in_refuted_match(path_index);
+                    let empty_post_tactics = PersistentSequence::default();
+                    let post_execution_tactics = if refuted_match {
+                        &empty_post_tactics
+                    } else {
+                        loop_return
+                            .map_or(&proof_execution.presentation.post_execution_tactics, |p| {
+                                &p.tactics
+                            })
+                    };
                     // Entry resource rewrites may precede the first C step.
                     // Contract `old` still denotes the original function entry,
                     // not the rewritten representation where execution began.
@@ -4477,7 +4485,7 @@ pub(super) fn finish_ordered_proof<'a>(
                     let mut closures = claims
                         .iter()
                         .map(|claim| {
-                            if claim.is_vacuous_for(&outcome) {
+                            if refuted_match || claim.is_vacuous_for(&outcome) {
                                 ClaimClosure::vacuous(
                                     &completed_execution,
                                     path_index,
