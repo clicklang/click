@@ -1126,6 +1126,14 @@ int32 short_sum(int32 seed) {
     }
 
     fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
+        round_trip_records(name, text)
+            .into_iter()
+            .map(|fields| (fields[0].clone(), fields[field].clone()))
+            .collect()
+    }
+
+    /// Every field of each audit line, in record order.
+    fn round_trip_records(name: &str, text: &str) -> Vec<Vec<String>> {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
         let sources = fixture
             .c_sources
@@ -1140,8 +1148,10 @@ int32 short_sum(int32 seed) {
         })
         .iter()
         .map(|line| {
-            let fields = line.split('\t').collect::<Vec<_>>();
-            (fields[0].to_string(), fields[field].to_string())
+            line.trim_end_matches('\n')
+                .split('\t')
+                .map(str::to_string)
+                .collect()
         })
         .collect()
     }
@@ -1470,6 +1480,78 @@ int32 short_sum(int32 seed) {
         assert!(
             compared.iter().all(|(outcome, _)| outcome == "same"),
             "{compared:#?}"
+        );
+    }
+
+    #[test]
+    fn a_uint32_comparison_over_a_computed_word_is_unraised_with_its_reason() {
+        // After `x--` the local `x` holds `x0 - 1u32`. A written `x < K`
+        // lowers to the Integer comparison of `to_integer(x0 - 1u32)`, so the
+        // execution's machine comparison over that word has no spelling: it
+        // raised to `x < K`, which lowered to a different term. A comparison
+        // over leaves, such as `0u32 < at(entry, x)`, keeps its spelling.
+        let text = r#"
+```c filename=drain.c
+int32 drain(uint32 x) {
+    while (x > 0u) {
+        x--;
+    }
+    return 0;
+}
+```
+```click
+verifying "drain.c";
+
+int32 drain(uint32 x) {
+    ensures result == 0;
+} by {
+    loop {
+        decreases x;
+        initialize by { close(); }
+        maintain by {
+            step();
+            have 0u32 < at(statement(0).statement(0).entry, x);
+            have x < 4294967295u32;
+            close();
+        }
+    }
+}
+```
+"#;
+        let records = round_trip_records("drain.md", text);
+        let uint32 = records
+            .iter()
+            .filter(|fields| fields[2] == "condition:Compare(uint32 <)")
+            .map(|fields| {
+                (
+                    fields[0].as_str(),
+                    fields.get(10).map_or("", String::as_str),
+                    fields[6].as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            uint32.iter().all(|(outcome, _, _)| *outcome != "differs"),
+            "{uint32:#?}"
+        );
+        let computed = uint32
+            .iter()
+            .filter(|(_, _, original)| original.contains("- 1u32"))
+            .collect::<Vec<_>>();
+        assert!(!computed.is_empty(), "{uint32:#?}");
+        assert!(
+            computed
+                .iter()
+                .all(|(outcome, reasons, _)| *outcome == "unraised"
+                    && reasons.contains("uint32 comparison unspelled")),
+            "{computed:#?}"
+        );
+        assert!(
+            uint32
+                .iter()
+                .any(|(outcome, _, original)| *outcome == "same"
+                    && original.starts_with("0u32 < at(")),
+            "{uint32:#?}"
         );
     }
 
