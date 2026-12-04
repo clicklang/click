@@ -1766,8 +1766,7 @@ fn evaluate_retained_memory_load_case(
             .then(|| {
                 let normalized = normalized.get_or_init(|| {
                     crate::kernel::reasoning::memory_resolution::pointer_with_exact_index_constants(
-                        &pointer,
-                        split,
+                        &pointer, split,
                     )
                 });
                 (&pointer, normalized, split)
@@ -2076,46 +2075,46 @@ fn evaluate_retained_memory_load_case(
     };
     // A load that does not split has nothing to learn from an undecided
     // alias, so it does not pay for the scan that looks for one either.
-    let unresolved = branches_on_unresolved_aliases
-        .then(|| {
-            crate::instrumentation::measure_operation(
-                "kernel",
-                "memory load",
-                "memory load: unresolved-cell scan",
-                || {
-                    // The reduction above left only candidate cells (see
-                    // `AliasCandidates`), so this scan is already local.
-                    let mut visited = 0;
-                    let found = memory
-                        .cells
-                        .retained_iter()
-                        .find_map(|(stored_pointer, stored_value)| {
-                            visited += 1;
-                            (stored_pointer != &pointer
-                                && !in_symbolically_indexed_run(stored_pointer)
-                                && !entry_observation_of_other_storage(
-                                    &pointer,
-                                    stored_pointer,
-                                    &stored_value.native(),
-                                )
-                                && !alias_cache.resolution_distinct(
-                                    &pointer,
-                                    stored_pointer,
-                                    split,
-                                )
-                                && !alias_cache.resolution_equal(
-                                    &pointer,
-                                    stored_pointer,
-                                    split,
-                                ))
-                            .then(|| (stored_pointer.clone(), stored_value.clone()))
-                        });
-                    crate::instrumentation::record_deterministic_work(visited);
-                    found
-                },
-            )
-        })
-        .flatten();
+    let unresolved =
+        branches_on_unresolved_aliases
+            .then(|| {
+                crate::instrumentation::measure_operation(
+                    "kernel",
+                    "memory load",
+                    "memory load: unresolved-cell scan",
+                    || {
+                        // The reduction above left only candidate cells (see
+                        // `AliasCandidates`), so this scan is already local.
+                        let mut visited = 0;
+                        let found = memory.cells.retained_iter().find_map(
+                            |(stored_pointer, stored_value)| {
+                                visited += 1;
+                                (stored_pointer != &pointer
+                                    && !in_symbolically_indexed_run(stored_pointer)
+                                    && !entry_observation_of_other_storage(
+                                        &pointer,
+                                        stored_pointer,
+                                        &stored_value.native(),
+                                    )
+                                    && !alias_cache.resolution_distinct(
+                                        &pointer,
+                                        stored_pointer,
+                                        split,
+                                    )
+                                    && !alias_cache.resolution_equal(
+                                        &pointer,
+                                        stored_pointer,
+                                        split,
+                                    ))
+                                .then(|| (stored_pointer.clone(), stored_value.clone()))
+                            },
+                        );
+                        crate::instrumentation::record_deterministic_work(visited);
+                        found
+                    },
+                )
+            })
+            .flatten();
     if let Some((stored_pointer, stored_value)) = unresolved {
         let mut paths = Vec::new();
         // General equality can resolve an indexed address that the narrower
@@ -2182,20 +2181,21 @@ fn evaluate_retained_memory_load_case(
                 // The distinct case is this same load over the memory without
                 // that cell. The caller's loop evaluates it next, so a memory
                 // with many undecided cells costs one frame, not one per cell.
-                *distinct_case = Some(DistinctLoadCase {
-                    memory: memory.without_cell(&stored_pointer),
-                    facts: distinct_facts,
-                    obligations,
-                    // The next case is checked under this branch's new
-                    // disequality. Extend the current context by that one
-                    // condition; do not replay all earlier case facts.
-                    assumptions: Some(assumptions.clone().assume_proposition(
-                        distinct_case_condition(&pointer, &stored_pointer),
-                    )),
-                    split: split
-                        .clone()
-                        .assume_proposition(distinct_case_condition(&pointer, &stored_pointer)),
-                });
+                *distinct_case =
+                    Some(DistinctLoadCase {
+                        memory: memory.without_cell(&stored_pointer),
+                        facts: distinct_facts,
+                        obligations,
+                        // The next case is checked under this branch's new
+                        // disequality. Extend the current context by that one
+                        // condition; do not replay all earlier case facts.
+                        assumptions: Some(assumptions.clone().assume_proposition(
+                            distinct_case_condition(&pointer, &stored_pointer),
+                        )),
+                        split: split
+                            .clone()
+                            .assume_proposition(distinct_case_condition(&pointer, &stored_pointer)),
+                    });
             } else {
                 // The cell may still hold some of the loaded bytes, so the
                 // load's value is its load over this state, which keeps
