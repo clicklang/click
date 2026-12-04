@@ -2236,7 +2236,7 @@ fn resource_law_shape(name: &str) -> Option<(usize, usize)> {
         "click::separation::contains_left" | "click::separation::contains_right" => (2, 0),
         "click::separation::contains_trans" | "click::separation::separate_star" => (3, 2),
         "click::separation::separate_symm" => (2, 1),
-        "click::separation::viewable_restrict" => (2, 2),
+        "click::separation::viewable_restrict" | "click::separation::viewable_star" => (2, 2),
         _ => return None,
     })
 }
@@ -2489,6 +2489,13 @@ fn verify_kernel_standard_theorem_axiom(
             .collect::<Vec<_>>();
         if theorem.name() == "click::separation::viewable_restrict" {
             crate::kernel::prove_viewable_restrict(
+                context.point.memory(),
+                context.point.path_link().clone(),
+                args[0].clone(),
+                args[1].clone(),
+            )
+        } else if theorem.name() == "click::separation::viewable_star" {
+            crate::kernel::prove_viewable_star(
                 context.point.memory(),
                 context.point.path_link().clone(),
                 args[0].clone(),

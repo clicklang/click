@@ -14029,6 +14029,123 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         None
     }
 
+    /// Joins two selected adjacent views on one base into the goal's range:
+    /// `viewable_star` names both, `contains_joined_ranges` covers the goal,
+    /// and `viewable_restrict` narrows to it. Only the derivation's selected
+    /// premises are paired; no ambient view is enumerated.
+    fn try_joined_viewability_ranges(
+        search_input: &Proof<'a>,
+        surfaces: &[SyntaxProposition],
+    ) -> Option<Proof<'a>> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_joined_viewability_ranges");
+        let SyntaxProposition::Loadable {
+            segment: target_segment,
+        } = search_input.surface_goal()?
+        else {
+            return None;
+        };
+        let (base, lo, hi) = target_segment.surface_range()?;
+        let ranges = surfaces
+            .iter()
+            .filter_map(|source| match source {
+                SyntaxProposition::Loadable { segment }
+                    if segment.state == target_segment.state =>
+                {
+                    let (source_base, start, end) = segment.surface_range()?;
+                    (source_base == base).then_some((source, segment, start, end))
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        for &(left_source, left, left_start, mid) in &ranges {
+            if left_start != lo {
+                continue;
+            }
+            for &(right_source, right, right_start, right_end) in &ranges {
+                if crate::instrumentation::deadline_exceeded_with_work(1) {
+                    return None;
+                }
+                if right_start != mid || right_end != hi {
+                    continue;
+                }
+                let left = ResourceSubject::Memory(left.clone());
+                let right = ResourceSubject::Memory(right.clone());
+                let joined = ResourceSubject::Star(Box::new(left.clone()), Box::new(right.clone()));
+                let child = ResourceSubject::Memory(target_segment.clone());
+                let joined_view = SyntaxProposition::ResourceViewable {
+                    resource: joined.clone(),
+                };
+                let containment = SyntaxProposition::Contains {
+                    parent: joined.clone(),
+                    child: child.clone(),
+                };
+                let resource = |resource: ResourceSubject| SyntaxTerm::Resource(Box::new(resource));
+                let observe = |value: &SyntaxTerm| SyntaxTerm::Call {
+                    name: "to_integer".into(),
+                    arguments: vec![value.clone()],
+                };
+                let joined_proof = (|| {
+                    let mut current = search_input
+                        .driver()
+                        .open_have(joined_view.clone())
+                        .ok()?
+                        .driver()
+                        .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
+                            application: TheoremApplication {
+                                name: "click::separation::viewable_star".into(),
+                                arguments: vec![resource(left), resource(right)],
+                            },
+                            premises: vec![left_source.clone(), right_source.clone()],
+                        })
+                        .ok()?
+                        .join()
+                        .ok()?;
+                    let mut bounds = Vec::new();
+                    for (low, high) in [(lo, mid), (mid, hi)] {
+                        let bound = SyntaxProposition::Comparison {
+                            left: observe(low),
+                            operator: ComparisonOperator::LessEqual,
+                            right: observe(high),
+                        };
+                        let scope = current.driver().open_have(bound.clone()).ok()?;
+                        current = scope.driver().try_deduce(surfaces)?.join().ok()?;
+                        bounds.push(bound);
+                    }
+                    current = current
+                        .driver()
+                        .open_have(containment.clone())
+                        .ok()?
+                        .driver()
+                        .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
+                            application: TheoremApplication {
+                                name: "click::separation::contains_joined_ranges".into(),
+                                arguments: vec![base.clone(), lo.clone(), mid.clone(), hi.clone()],
+                            },
+                            premises: bounds,
+                        })
+                        .ok()?
+                        .join()
+                        .ok()?;
+                    current
+                        .driver()
+                        .apply_step_then_close(ProofStep::ApplyPlannedTheorem {
+                            application: TheoremApplication {
+                                name: "click::separation::viewable_restrict".into(),
+                                arguments: vec![resource(joined), resource(child)],
+                            },
+                            premises: vec![joined_view, containment],
+                        })
+                        .ok()
+                })();
+                if let Some(closed) = joined_proof.filter(|proof| proof.focused_discharged()) {
+                    return Some(closed);
+                }
+            }
+        }
+        None
+    }
+
     pub(in crate::surface::proof) fn try_deduce_before_arithmetic(
         search_input: &Proof<'a>,
         surfaces: &[SyntaxProposition],
@@ -14636,6 +14753,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         Self::try_local_viewability_preservation(search_input, goal, premise_pairs)
                     })
                     .or_else(|| Self::try_selected_viewability_containment(search_input, &selected))
+                    .or_else(|| Self::try_joined_viewability_ranges(search_input, &selected))
             {
                 return Some(proof);
             }
