@@ -32,16 +32,11 @@ const BUBBLE_SORT3_WORK_LIMIT: usize = 100_000;
 /// Pin the explicit frame refusal under a fixed work limit.
 const PROMPT_EXPLICIT_FRAME_FAILURE_WORK_LIMIT: usize = 250_000;
 
-const UNFOLD_POINTER_READ: &str = "point-named reads: unfold exposes a pointer cell whose read the kernel cannot certify at the indexed source";
-
 /// Known-broken mdtests, skipped by default so the suite is a meaningful
 /// green gate. Run one with `MDTEST_FILTER=<name>`, or all of them with
 /// `CLICK_RUN_QUARANTINED=1`. Each entry names the reason; remove entries as
 /// they are fixed (see docs/internals/testing.md).
-const QUARANTINED: &[(&str, &str)] = &[(
-    "an_interface_resource_argument_reads_through_a_model_pointer.md",
-    UNFOLD_POINTER_READ,
-)];
+const QUARANTINED: &[(&str, &str)] = &[];
 
 /// Mdtests the ten-minute gate leaves to the nightly run
 /// (`scripts/check.sh --nightly`), with the time each took in the parallel

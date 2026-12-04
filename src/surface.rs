@@ -65,6 +65,7 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
 
 mod checking;
 mod claim_labels;
+pub use claim_labels::ClaimId;
 mod diagnostics;
 mod expansion;
 mod generics;
@@ -3608,6 +3609,10 @@ pub enum SyntaxTerm {
         pointee_struct: Option<String>,
         base: Box<SyntaxTerm>,
         field: String,
+        /// The field's declared C type, as the front end resolved it. A
+        /// read of the field has this type, so elaboration types it from
+        /// the term alone.
+        field_type: Option<InterfaceType>,
         lowered: ProgramExpression,
         /// Byte offset of `field` from the address denoted by `base`.
         /// Keeping this separately lets lowering rebuild the field load when
@@ -5302,27 +5307,32 @@ impl RecordedStates {
     }
 
     /// The region a footprint runs across, which `R.footprint` names: the
-    /// region its entry point is recorded as entering, when that region's
-    /// recorded exit is the footprint's end point and its recorded footprint
+    /// region its entry point is recorded at, when that region's recorded
+    /// entry and exit are the footprint's points and its recorded footprint
     /// is this one. A point can carry several names (a statement and the
-    /// call it makes end together), so the exit is confirmed by its identity
-    /// rather than read from the point's name.
+    /// call it makes end together, and a region that makes no transition
+    /// enters and exits at one point, recorded under its exit), so the
+    /// region is read from the point's name and both ends are confirmed by
+    /// their identity.
     pub(in crate::surface) fn footprint_region(
         &self,
         footprint: &crate::kernel::RegionFootprint,
     ) -> Option<CodeRegionRef> {
-        let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region,
-            kind: ProgramPointKind::Entry,
-        }) = self.point_names.get(&footprint.before_point.id()?)?
+        let ProgramPointSelector::ProgramPoint(ProgramPointRef { region, .. }) =
+            self.point_names.get(&footprint.before_point.id()?)?
         else {
             return None;
         };
-        let exit = ProgramPointSelector::ProgramPoint(ProgramPointRef {
-            region: region.clone(),
-            kind: ProgramPointKind::Exit,
-        });
-        if self.get(&exit)?.observation_point_id() != footprint.after_point.id() {
+        let point = |kind| {
+            self.get(&ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                region: region.clone(),
+                kind,
+            }))?
+            .observation_point_id()
+        };
+        if point(ProgramPointKind::Entry) != footprint.before_point.id()
+            || point(ProgramPointKind::Exit) != footprint.after_point.id()
+        {
             return None;
         }
         // A region of several recorded effects has a combined footprint of
@@ -5413,34 +5423,6 @@ impl RecordedStates {
             .program_point()
             .names_read_view(point)
             .then_some((selector, state))
-    }
-
-    /// Name the retained read point. Detached legacy reads may carry a
-    /// canonical projection, so they consult the index of its source memory.
-    fn point_reading_load(
-        &self,
-        point: &crate::kernel::ProgramPoint,
-        pointer: &crate::kernel::Address,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        if point.id().is_some() {
-            return self.point_naming_read(point);
-        }
-        let memory = point.shared_memory();
-        self.point_reading_memory(memory)
-            .or_else(|| {
-                let source = crate::kernel::load_projection_source(memory, pointer)?;
-                self.point_reading_memory(&source)
-            })
-            .or_else(|| self.point_holding_memory(point))
-    }
-
-    /// The recorded point a point's memory is the state at,
-    /// when that point has a name.
-    fn point_holding_memory(
-        &self,
-        point: &crate::kernel::ProgramPoint,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        self.recorded_point_holding(point.memory_point_id()?)
     }
 
     /// The recorded point a memory first occurred at, when it has a name.
@@ -9579,10 +9561,18 @@ pub enum ProofKind {
     LoopVerification,
 }
 
+/// The captured names a report is rendered with, entered until it drops.
+struct ReportScope {
+    _model_accessors: Option<diagnostics::ModelAccessorScope>,
+    _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct ReportDetail {
     /// The prepared program's accessor spellings, retained for lazy reports.
     model_accessors: Option<diagnostics::CapturedModelAccessors>,
+    /// The library values' names, such as `stdout`, retained for lazy reports.
+    c_library_pointers: Option<proof_diagnostics::render::CapturedCLibraryPointers>,
     implicit_step: Option<&'static str>,
     missing_tactic_requirement: Option<String>,
     /// Instantiated declared theorem prerequisite, for discovery diagnostics only.
@@ -9607,19 +9597,26 @@ struct ReportDetail {
     written_goal: Option<String>,
     /// Whether a write and a live view concretely overlap, when reporting a write prerequisite.
     live_view_write_overlap: Option<bool>,
+    /// The step a proof search planned that the checker refused, as
+    /// `click expand` writes it.
+    planned_step: Option<proof::PlannedStep>,
 }
 
 impl ReportDetail {
     fn capture() -> Option<std::sync::Arc<Self>> {
         let model_accessors = diagnostics::CapturedModelAccessors::capture();
+        let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
         let implicit_step = proof_trace::implicit_step();
-        (model_accessors.is_some() || implicit_step.is_some()).then(|| {
-            std::sync::Arc::new(Self {
-                model_accessors,
-                implicit_step,
-                ..Self::default()
-            })
-        })
+        (model_accessors.is_some() || c_library_pointers.is_some() || implicit_step.is_some()).then(
+            || {
+                std::sync::Arc::new(Self {
+                    model_accessors,
+                    c_library_pointers,
+                    implicit_step,
+                    ..Self::default()
+                })
+            },
+        )
     }
 }
 
@@ -10247,7 +10244,7 @@ impl TheoremDefinition {
     /// The label of ensure `index`: `T.name` when the author named it,
     /// otherwise its clause kind and position among the theorem's clauses
     /// of that kind, `T.ensures_0` or `T.owns_0`.
-    pub fn ensure_claim_label(&self, index: usize) -> String {
+    pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
         let id = self
             .ensure_claim_ids
             .get(index)
@@ -10265,11 +10262,13 @@ impl TheoremDefinition {
     /// first of them. An execution theorem's whole-contract label names
     /// its single postcondition too.
     pub fn ensure_index_by_label(&self, label: &str) -> Option<usize> {
-        if self.executes.is_some() && label == claim_labels::contract_claim_label(&self.name) {
+        if self.executes.is_some()
+            && label == claim_labels::contract_claim_label(&self.name).as_str()
+        {
             return (!self.ensures.is_empty()).then_some(0);
         }
         label.strip_prefix(self.name.as_str())?.strip_prefix('.')?;
-        (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index) == label)
+        (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index).as_str() == label)
     }
 }
 
@@ -10602,7 +10601,7 @@ impl FunctionBlock {
     /// among the block's clauses of that kind (`f.ensures_0`, `f.owns_0`,
     /// `f.produces_0`). An index past the ensures (the implicit body-safety
     /// claim of a contract without any) is `f.ensures_<index>`.
-    pub fn ensure_claim_label(&self, index: usize) -> String {
+    pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
         if self
             .ensures
             .get(index)
@@ -10628,7 +10627,7 @@ impl FunctionBlock {
 
     /// The label of exceptional ensure `index`: `f.name` or
     /// `f.exceptional_ensures_<index>`.
-    pub fn exceptional_ensure_claim_label(&self, index: usize) -> String {
+    pub fn exceptional_ensure_claim_label(&self, index: usize) -> ClaimId {
         claim_labels::claim_label(
             self.signature.name(),
             self.exceptional_ensures
@@ -10642,12 +10641,12 @@ impl FunctionBlock {
     }
 
     /// The label of the block's grouped proof, `f.contract`.
-    pub fn contract_claim_label(&self) -> String {
+    pub fn contract_claim_label(&self) -> ClaimId {
         claim_labels::contract_claim_label(self.signature.name())
     }
 
     /// The label of `claim`.
-    pub(in crate::surface) fn claim_label(&self, claim: expansion::ContractProofClaim) -> String {
+    pub(in crate::surface) fn claim_label(&self, claim: expansion::ContractProofClaim) -> ClaimId {
         match claim {
             expansion::ContractProofClaim::Ensure(index) => self.ensure_claim_label(index),
             expansion::ContractProofClaim::ExceptionalEnsure(index) => {
@@ -10669,15 +10668,15 @@ impl FunctionBlock {
         label
             .strip_prefix(self.signature.name())?
             .strip_prefix('.')?;
-        if label == self.contract_claim_label() && self.covering_proof().is_some() {
+        if label == self.contract_claim_label().as_str() && self.covering_proof().is_some() {
             return Some(expansion::ContractProofClaim::Grouped);
         }
         (0..self.ensures.len())
-            .find(|index| self.ensure_claim_label(*index) == label)
+            .find(|index| self.ensure_claim_label(*index).as_str() == label)
             .map(expansion::ContractProofClaim::Ensure)
             .or_else(|| {
                 (0..self.exceptional_ensures.len())
-                    .find(|index| self.exceptional_ensure_claim_label(*index) == label)
+                    .find(|index| self.exceptional_ensure_claim_label(*index).as_str() == label)
                     .map(expansion::ContractProofClaim::ExceptionalEnsure)
             })
     }
@@ -11707,7 +11706,7 @@ impl ClickError {
     pub fn message(&self) -> &str {
         if let Some(diagnostic) = &self.diagnostic {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_terminal_message(
                     &self.message,
                     diagnostic,
@@ -11719,7 +11718,7 @@ impl ClickError {
             })
         } else if let Some(failures) = &self.search_failures {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_search_failures(
                     &self.message,
                     failures,
@@ -11735,7 +11734,7 @@ impl ClickError {
     /// was attempted. `message()` stays the stable cause text used by tools
     /// that compare or aggregate diagnostics.
     pub fn report(&self) -> String {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         // A requested proof trace keeps its typed notation throughout.
         let typed_trace = self
             .diagnostic
@@ -11816,7 +11815,7 @@ impl ClickError {
         outcome: VerificationOutcome,
         missing_classification: bool,
     ) -> (String, Vec<String>) {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let reason = if self.verification_stopped() {
             self.message.as_str()
         } else {
@@ -11859,10 +11858,7 @@ impl ClickError {
             )
         } else if (reason.starts_with("could not prove ")
             || reason.starts_with("Click cannot yet verify "))
-            && let Some(function) = self
-                .proof_claim_label()
-                .and_then(|claim| claim.split_once('.'))
-                .map(|(function, _)| function)
+            && let Some(function) = self.proof_claim().map(ClaimId::owner)
         {
             (
                 format!("{} in `{function}`:", outcome.label()),
@@ -11874,6 +11870,11 @@ impl ClickError {
         };
         if missing_classification {
             report.push_str("\n  Click did not classify this verifier failure.");
+        }
+        if self.kind == ClickErrorKind::Internal && self.planned_step().is_some() {
+            report.push_str(
+                "\n  proof search planned a step that Click's own check refused; this is a Click defect, not an error in the proof",
+            );
         }
         for (nested, line) in concise_reason_lines(reason) {
             report.push_str(if nested { "\n    " } else { "\n  " });
@@ -11895,6 +11896,9 @@ impl ClickError {
         }
         if let Some(tactic) = self.failed_tactic {
             context.push(format!("tactic: {tactic}"));
+        }
+        if let Some(step) = self.planned_step() {
+            context.push(format!("planned step: {}", step.text()));
         }
         if let Some(required) = self.missing_tactic_requirement() {
             context.push(format!("requires: {required}"));
@@ -12076,7 +12080,7 @@ impl ClickError {
         have_body_contains: &dyn Fn(&[usize], &crate::source::SourcePosition) -> bool,
         target: Option<&crate::source::SourcePosition>,
     ) -> Option<String> {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let diagnostic = self.diagnostic.as_ref()?;
         if !matches!(
             self.kind,
@@ -12311,9 +12315,27 @@ impl ClickError {
     }
 
     pub fn proof_claim_label(&self) -> Option<&str> {
+        self.proof_claim().map(ClaimId::as_str)
+    }
+
+    /// The claim this error belongs to, when it came from a proof.
+    pub fn proof_claim(&self) -> Option<&ClaimId> {
         self.diagnostic
             .as_ref()
-            .map(|diagnostic| diagnostic.claim_label.as_str())
+            .map(|diagnostic| &diagnostic.claim_label)
+    }
+
+    /// The step a proof search planned that the checker refused, if this
+    /// failure is that refusal.
+    pub(crate) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+        self.report_detail.as_ref()?.planned_step.as_ref()
+    }
+
+    pub(crate) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
+            Some(step);
+        self.rendered = std::sync::OnceLock::new();
+        self
     }
 
     pub(crate) fn with_kind(mut self, kind: ClickErrorKind) -> Self {
@@ -12465,14 +12487,17 @@ impl ClickError {
         }
     }
 
-    fn report_model_accessor_scope(&self) -> Option<diagnostics::ModelAccessorScope> {
-        Some(
-            self.report_detail
-                .as_ref()?
-                .model_accessors
-                .as_ref()?
-                .enter(),
-        )
+    /// Enters the names the failure captured, for rendering its report.
+    fn report_scope(&self) -> ReportScope {
+        let detail = self.report_detail.as_deref();
+        ReportScope {
+            _model_accessors: detail
+                .and_then(|detail| detail.model_accessors.as_ref())
+                .map(diagnostics::CapturedModelAccessors::enter),
+            _c_library_pointers: detail
+                .and_then(|detail| detail.c_library_pointers.as_ref())
+                .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+        }
     }
 
     /// Records `goal`, the proposition a refused C operation needed, for the

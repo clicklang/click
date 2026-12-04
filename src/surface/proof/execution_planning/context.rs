@@ -64,7 +64,7 @@ pub(in crate::surface::proof) struct LoopProofCertificates {
 #[derive(Clone)]
 pub(in crate::surface::proof) struct FrontierLoopProofSource {
     pub(in crate::surface::proof) proof_site: Option<ProofSite>,
-    pub(in crate::surface::proof) claim_label: String,
+    pub(in crate::surface::proof) claim_label: crate::surface::ClaimId,
     /// The `loop` tactic's position among its proof's tactics, as the
     /// claim's refusals number them.
     pub(in crate::surface::proof) loop_tactic_index: usize,
@@ -78,7 +78,7 @@ impl FrontierLoopProofSource {
     pub(in crate::surface::proof) fn new(
         clause: &StructuralClause,
         proof_site: Option<ProofSite>,
-        claim_label: &str,
+        claim_label: &crate::surface::ClaimId,
         loop_tactic_index: usize,
         loop_source_index: usize,
     ) -> Self {
@@ -98,7 +98,7 @@ impl FrontierLoopProofSource {
         let otherwise_source_index = clause.otherwise_proof().map(|_| next_source_index);
         Self {
             proof_site,
-            claim_label: claim_label.to_string(),
+            claim_label: claim_label.clone(),
             loop_tactic_index,
             loop_source_index,
             initialize_source_index,
@@ -1463,7 +1463,11 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
-            crate::kernel::load_access_width_or_widest(&pointer),
+            crate::kernel::load_term_access_width_at(
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &pointer,
+                crate::kernel::LoadKind::Int32,
+            ),
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         use crate::kernel::{
@@ -1537,7 +1541,11 @@ mod tests {
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
             &dynamic_pointer,
             crate::kernel::LoadKind::Int32,
-            crate::kernel::load_access_width_or_widest(&dynamic_pointer),
+            crate::kernel::load_term_access_width_at(
+                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &dynamic_pointer,
+                crate::kernel::LoadKind::Int32,
+            ),
             &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
         );
         let dynamic_load = Proposition::condition_is(

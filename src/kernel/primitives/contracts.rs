@@ -2679,7 +2679,8 @@ impl MemoryRange {
         )
     }
 
-    /// Wide bounds read signed inputs by sign extension. Two constants that
+    /// Wide bounds read signed inputs by sign extension and `uint32` inputs by
+    /// zero extension. Two constants that
     /// fit an int32 stay narrow unless both were written as uint64.
     pub(crate) fn from_retained_address_bounds(
         base: Address,
@@ -2701,7 +2702,10 @@ impl MemoryRange {
             if !both_unsigned
                 && (start.narrow_range_bits().is_some() && end.narrow_range_bits().is_some()
                     || ![&start, &end].iter().any(|v| {
-                        matches!(v.program_type(), ProgramType::Int64 | ProgramType::UInt64)
+                        matches!(
+                            v.program_type(),
+                            ProgramType::UInt32 | ProgramType::Int64 | ProgramType::UInt64
+                        )
                     }))
             {
                 return None;
@@ -2818,6 +2822,16 @@ impl MemoryRange {
             (layout, None) => Some(layout),
             _ => None,
         }
+    }
+
+    /// The type parameter this range is one whole value of,
+    /// `[p, p + sizeof(T))` in bytes.
+    pub(crate) fn parameter_object(&self) -> Option<super::TypeParameterName> {
+        let (start, end) = self.wide_bounds()?;
+        if self.element_width != 1 || start.uint64_as_const() != Some(0) {
+            return None;
+        }
+        super::TypeParameterName::of_size_term(end)
     }
 
     /// The object and field this range is exactly, when it is all the bytes
@@ -4022,6 +4036,8 @@ impl ExecutionValue {
         let encoding = match source {
             T::UInt64 => return Some(self),
             T::Int32 => MachineCastSpelling::UInt64FromInt32,
+            // An unsigned 32-bit bound zero-extends: every value is kept.
+            T::UInt32 => MachineCastSpelling::UInt64From32,
             T::Int64 => MachineCastSpelling::UInt64FromInt64,
             _ => return None,
         };

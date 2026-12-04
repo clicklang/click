@@ -71,7 +71,7 @@ fn opening_control_retains_loaded_pointer_facts() {
         initial_claim_context(block, &parsed, &resources, specs, "loaded control").unwrap();
     let environment = ExecutionEnvironment::new();
     let root = Proof::for_execution_frontier(
-        "loaded control",
+        crate::surface::ClaimId::test("loaded control"),
         0,
         ExecutionProofState::at_entry(
             state,

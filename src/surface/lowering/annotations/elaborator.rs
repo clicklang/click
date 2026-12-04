@@ -202,6 +202,11 @@ impl Elaborator<'_> {
             },
 
             SyntaxTerm::ResourceField(access) => access.click_type.clone(),
+            // A field read has the type its declaration gives the field.
+            SyntaxTerm::Field {
+                field_type: Some(field_type),
+                ..
+            } => Some(ClickType::Program(*field_type)),
             SyntaxTerm::IntegerLiteral(_) => None,
             SyntaxTerm::Binding(name) => {
                 if let Some((_, click_type)) = lexical_bindings
@@ -1225,7 +1230,7 @@ impl Elaborator<'_> {
                 .or_else(|| typing.program_binding_click_type(name))
                 .or_else(|| self.contract_expression_click_type(argument, typing))),
             SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => Ok(Some(
-                generics::click_type_from_retained_value(value.value()),
+                generics::click_type_from_stored_value(value.retained()),
             )),
             // A Rust slice named as the program resolves it, `program::s`,
             // has its declared slice type.

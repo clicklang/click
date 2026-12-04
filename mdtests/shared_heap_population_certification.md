@@ -105,6 +105,7 @@ int32 run_second_destroyed(int32 payload) {
 ```
 
 ```click
+import click::separation;
 import click::integer;
 
 spec enum ParentLink {
@@ -219,7 +220,32 @@ void parent_attach(struct parent* p, struct child* kid) {
     ensures link.link == ParentLink::Linked(kid);
     ensures kid->payload == old(kid->payload);
 } by {
+    step();
+    have p->kid == kid by close();
+    have separate(statement(0).footprint, memory(kid->payload)) by {
+        deduce(separate(memory(p->kid), memory(kid->payload)));
+    }
+    have kid->payload == old(kid->payload) by {
+        preserve(memory(kid->payload), statement(0));
+    }
+    mark before_retain;
     step_until(function.exit);
+    have separate(at(before_retain, child_control(kid)), memory(p->kid)) by close();
+    have contains(at(before_retain, child_control(kid)), statement(1).footprint) by close();
+    apply(separation::contains_refl(memory(p->kid)));
+    apply(separation::separate_restrict(at(before_retain, child_control(kid)), memory(p->kid),
+        statement(1).footprint, memory(p->kid)));
+    have p->kid == at(before_retain, p->kid) by {
+        preserve(memory(p->kid), statement(1));
+    }
+    have p->kid == kid by {
+        rewrite(p->kid, at(before_retain, p->kid));
+        close();
+    }
+    have kid->payload == old(kid->payload) by {
+        rewrite(kid->payload, at(before_retain, kid->payload));
+        close();
+    }
     let link = fold(parent(p), { link: ParentLink::Linked(kid) }) {
         requires defined(p->kid) by {
             close();

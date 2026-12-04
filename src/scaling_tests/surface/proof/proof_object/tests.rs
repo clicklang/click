@@ -47,7 +47,7 @@ fn a_missing_premise_spelling_walks_recorded_history_only_once() {
             kind: ProgramPointKind::Entry,
         };
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "missing premise raising",
+            crate::surface::ClaimId::test("missing premise raising"),
             0,
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
@@ -250,7 +250,7 @@ fn same_block_offset_rewrite_work(
         kind: ProgramPointKind::Entry,
     };
     let root = Proof::for_fixed_state_goal_with_requirements(
-        "same-block offset equality",
+        crate::surface::ClaimId::test("same-block offset equality"),
         0,
         &facts,
         Proposition::condition_is(
@@ -327,7 +327,7 @@ fn both_and_scopes_are_isolated_check_lineage_and_scale() {
             })
             .collect::<Vec<_>>();
         let root = Proof::for_pure_goal(
-            "all",
+            crate::surface::ClaimId::test("all"),
             &facts,
             goal.clone(),
             &context,
@@ -432,7 +432,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
             .collect::<Vec<_>>();
         facts.push(goal.clone());
         let root = Proof::for_fixed_state_frontier(
-            "loop entry unraisable assumption",
+            crate::surface::ClaimId::test("loop entry unraisable assumption"),
             0,
             &facts,
             ParameterBinding::new(parsed.parameters(), &arguments),
@@ -465,7 +465,7 @@ fn loop_entry_solve_keeps_checked_unraisable_assumptions_and_scales() {
         }
         previous_work = Some(work);
         let missing = Proof::for_fixed_state_frontier(
-            "loop entry missing assumption",
+            crate::surface::ClaimId::test("loop entry missing assumption"),
             0,
             &facts[..facts.len() - 1],
             ParameterBinding::new(parsed.parameters(), &arguments),
@@ -569,7 +569,7 @@ fn choose_body_indexing_scales_with_selected_body_size() {
         );
         let before = fact_node_allocations();
         let root = Proof::for_execution_frontier(
-            "chosen projection scaling",
+            crate::surface::ClaimId::test("chosen projection scaling"),
             0,
             ExecutionProofState::at_entry(
                 state.clone(),
@@ -672,7 +672,7 @@ fn explicit_loop_have_checks_complete_invariant_bundle() {
             ..ExecutionFrontier::default()
         };
         let root = Proof::for_execution_frontier(
-            "checked loop have",
+            crate::surface::ClaimId::test("checked loop have"),
             0,
             ExecutionProofState::at_entry(
                 ExecutionState::new(),
@@ -787,7 +787,7 @@ fn explicit_invariant_body_scales_and_supplies_kernel_validation() {
     )];
     let samples = [16, 32, 64, 128].map(|size| {
         let root = Proof::for_execution_frontier(
-            "explicit invariant body",
+            crate::surface::ClaimId::test("explicit invariant body"),
             0,
             ExecutionProofState::at_entry(
                 ExecutionState::new(),
@@ -922,7 +922,7 @@ fn cursor_execution_load_binding_work_is_deterministic_and_output_sized() {
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
     let run = |size: u32| {
         let root = Proof::for_execution_frontier(
-            "cursor load scaling proof",
+            crate::surface::ClaimId::test("cursor load scaling proof"),
             0,
             ExecutionProofState::at_entry(
                 state.clone(),
@@ -1055,7 +1055,7 @@ fn integer_equality_rewrite_builds_names_only_on_refusal_and_scales() {
                 .collect(),
         };
         let root = Proof::for_pure_goal(
-            "Integer rewrite names",
+            crate::surface::ClaimId::test("Integer rewrite names"),
             &context.requires,
             goal.clone(),
             &context,
@@ -1087,7 +1087,7 @@ fn integer_equality_rewrite_builds_names_only_on_refusal_and_scales() {
             "size {size}: unrelated locals changed rewrite work"
         );
         let empty = Proof::for_pure_goal(
-            "Integer rewrite refusal names",
+            crate::surface::ClaimId::test("Integer rewrite refusal names"),
             &[],
             goal.clone(),
             &context,
@@ -1266,7 +1266,7 @@ fn wide_bound_direct_rewrite_ignores_connected_ambient_equalities() {
             native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
-            "direct wide bound",
+            crate::surface::ClaimId::test("direct wide bound"),
             &facts,
             goal.clone(),
             Some(goal_surface.clone()),
@@ -1368,7 +1368,7 @@ fn loop_entry_wide_span_guard_retains_its_own_source_and_scales() {
         }
         let facts = vec![goal.clone()];
         let root = Proof::for_fixed_state_frontier(
-            "wide loop view guard",
+            crate::surface::ClaimId::test("wide loop view guard"),
             0,
             &facts,
             ParameterBinding::new(parsed.parameters(), &arguments),
@@ -1431,7 +1431,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
         }
         let facts = vec![old_goal.clone(), current_goal.clone()];
         let root = Proof::for_fixed_state_surface_goal(
-            "current retained bound",
+            crate::surface::ClaimId::test("current retained bound"),
             0,
             &facts,
             current_goal.clone(),
@@ -1458,7 +1458,7 @@ fn completed_goal_retention_validates_current_source_after_stale_recording() {
         work.push(units);
         let empty_surfaces = SurfacePropositionMap::default();
         let wrong = Proof::for_fixed_state_surface_goal(
-            "mismatched retained bound",
+            crate::surface::ClaimId::test("mismatched retained bound"),
             0,
             std::slice::from_ref(&old_goal),
             old_goal.clone(),
@@ -1562,7 +1562,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             true,
         );
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "registered read rewrite candidates",
+            crate::surface::ClaimId::test("registered read rewrite candidates"),
             0,
             &facts,
             goal,
@@ -1614,7 +1614,7 @@ fn indexed_rewrite_does_not_spell_registered_read_definitions() {
             .unwrap();
         for (premises, expected) in [(&alias_facts, true), (&facts, false)] {
             let proof = Proof::for_fixed_state_goal_with_requirements(
-                "different reads remain usable",
+                crate::surface::ClaimId::test("different reads remain usable"),
                 0,
                 premises,
                 alias.clone(),
@@ -1682,7 +1682,7 @@ fn current_scalar_premise_spelling_ignores_unrelated_recorded_states() {
             kind: ProgramPointKind::Entry,
         };
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "current scalar premise",
+            crate::surface::ClaimId::test("current scalar premise"),
             0,
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
@@ -1799,7 +1799,7 @@ fn mixed_entry_and_current_premise_spelling_ignores_unrelated_states() {
         .unwrap();
         let facts = [kernel.clone()];
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "mixed entry/current premise",
+            crate::surface::ClaimId::test("mixed entry/current premise"),
             0,
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
@@ -1967,7 +1967,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             true,
         );
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "stored read rewrite candidates",
+            crate::surface::ClaimId::test("stored read rewrite candidates"),
             0,
             &facts,
             goal,
@@ -2036,7 +2036,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .record_lowering(&alias_surface, &facts[0])
             .unwrap();
         let recorded = Proof::for_fixed_state_goal_with_requirements(
-            "retained store source",
+            crate::surface::ClaimId::test("retained store source"),
             0,
             &facts,
             facts[0].clone(),
@@ -2077,7 +2077,7 @@ fn indexed_rewrite_does_not_search_history_for_unrecorded_store_facts() {
             .unwrap();
         for (premises, expected) in [(&alias_facts, true), (&facts, false)] {
             let proof = Proof::for_fixed_state_goal_with_requirements(
-                "different reads remain usable",
+                crate::surface::ClaimId::test("different reads remain usable"),
                 0,
                 premises,
                 alias.clone(),
@@ -2194,7 +2194,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal_with_surface(
-            "intrinsically impossible integer offset",
+            crate::surface::ClaimId::test("intrinsically impossible integer offset"),
             &facts,
             goal.clone(),
             Some(surface_goal.clone()),
@@ -2218,7 +2218,7 @@ fn check_impossible_offset_rewrite_search(already_intrinsic: bool, native: bool)
             ..context.clone()
         };
         let unreachable = Proof::for_pure_goal_with_surface(
-            "unreachable integer offset",
+            crate::surface::ClaimId::test("unreachable integer offset"),
             &contradictory,
             goal,
             Some(surface_goal),
@@ -2327,7 +2327,7 @@ fn typed_intro_records_bound_spellings_without_scanning_ambient_facts() {
     let samples = [4, 16, 64, 256].map(|size| {
         let facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         let root = Proof::for_pure_surface_goal(
-            "typed intro spelling",
+            crate::surface::ClaimId::test("typed intro spelling"),
             &facts,
             crate::kernel::quantifiers::test_forall(
                 Default::default(),
@@ -2394,7 +2394,7 @@ fn smart_goal_spelling_does_not_scan_ambient_facts_or_same_value_names() {
         }
         let facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         let root = Proof::for_fixed_state_goal(
-            "structural smart goal",
+            crate::surface::ClaimId::test("structural smart goal"),
             0,
             &facts,
             goal.clone(),
@@ -2493,7 +2493,7 @@ fn fixed_state_goal_opening_ignores_load_equality_buckets() {
                 }
                 let (holds, work) = crate::instrumentation::measure_deterministic_work(|| {
                     let proof = Proof::for_fixed_state(
-                        "load equality",
+                        crate::surface::ClaimId::test("load equality"),
                         0,
                         FixedStateFacts::Slice(&[]),
                         |state| OpenBranch::proposition_in(state, goal.clone()),
@@ -2566,7 +2566,7 @@ fn exact_goal_solve_stops_at_known_as_related_and_unrelated_facts_grow() {
             facts.push(bound(variable.clone(), 2)); // Also offers a longer derivation.
             facts.push(goal.clone());
             let root = Proof::for_fixed_state_frontier(
-                "exact solve",
+                crate::surface::ClaimId::test("exact solve"),
                 0,
                 &facts,
                 ParameterBinding::default(),
@@ -2661,7 +2661,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
         let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
         facts.push(premise_kernel.clone());
         let root = Proof::for_fixed_state_goal(
-            "fixed theorem obligations",
+            crate::surface::ClaimId::test("fixed theorem obligations"),
             0,
             &facts,
             goal_kernel.clone(),
@@ -2699,7 +2699,7 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
         assert!(replay.is_complete());
         assert!(root.certificate().steps().is_empty());
         let missing = Proof::for_fixed_state_goal(
-            "missing fixed premise",
+            crate::surface::ClaimId::test("missing fixed premise"),
             0,
             &[],
             goal_kernel.clone(),
@@ -2779,7 +2779,7 @@ fn cold_theorem_application_ignores_declaration_proof_length() {
         forms.record_lowering(&premise, &goal).unwrap();
         let facts = vec![goal.clone()];
         let root = Proof::for_fixed_state_goal(
-            "cold generic application",
+            crate::surface::ClaimId::test("cold generic application"),
             0,
             &facts,
             goal,
@@ -2862,7 +2862,7 @@ fn retained_conditional_premise_spelling_does_not_search_state_history() {
             kind: ProgramPointKind::Entry,
         };
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "retained conditional spelling",
+            crate::surface::ClaimId::test("retained conditional spelling"),
             0,
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
@@ -3110,7 +3110,7 @@ fn check_local_predicate_unfold_scaling(quantified: bool, present: bool) {
                 facts.push(selected_fact.clone());
             }
             let root = Proof::for_fixed_state_surface_goal(
-                "local unfold scaling",
+                crate::surface::ClaimId::test("local unfold scaling"),
                 0,
                 &facts,
                 selected.clone(),

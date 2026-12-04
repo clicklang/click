@@ -837,7 +837,7 @@ fn charon_shared_reference_signature_mismatch_displays_constness() {
     assert!(
         error
             .message()
-            .contains(".click has struct Lanes* state, C has const struct Lanes* state"),
+            .contains(".click has `struct Lanes *state`, C has `const struct Lanes *state`"),
         "{}",
         error.message()
     );
@@ -5171,7 +5171,8 @@ const OWNED_GENERICS_SIDECAR: &str =
     include_str!("../design/charon-trial/owned-generics/owned.click");
 
 // A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
-// from its caller and the box it returns holds it. At `u32` it is nothing.
+// from its caller and the box it returns holds it, and `unboxed` moves it
+// back out of a box it owns. At `u32` it is nothing.
 // A contract that also keeps `T(x)` for the caller is refused, and so is a
 // sidecar that bounds `T` by `Copy` in one function and not another.
 #[test]
@@ -5209,6 +5210,13 @@ fn charon_owned_generics_move_what_a_value_owns() {
     assert!(
         !verified && output.contains("owned_generics::boxed"),
         "a box and its caller cannot both own what `x` owns: {output}"
+    );
+    let consumed = "    consumes Box<T>(b);\n";
+    assert!(OWNED_GENERICS_SIDECAR.contains(consumed));
+    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(consumed, "", 1));
+    assert!(
+        !verified && output.contains("owned_generics::unboxed"),
+        "`unboxed` cannot move out of and free a box it does not own: {output}"
     );
     let (verified, output) = verify(&format!(
         "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::other<T: Copy>(x: T) -> T {{\n    ensures result == x;\n}}\n"
@@ -6291,19 +6299,23 @@ fn rust_byte_slice_unsupported_shapes_and_borrow_errors_are_refused() {
 
     assert_native_boundary_proof(
         "pub fn bad(bytes:&mut [u8], index:usize) { bytes[index] += 1; }",
-        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8], index: usize) { requires index < bytes.len(); requires bytes[index] < 255; owns *bytes; ensures bytes[index] == old(bytes[index]) + 1; }",
+        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8], index: usize) { requires index < bytes.len(); requires bytes[index] < 255; owns *bytes; ensures bytes[index] == old(bytes[index]) + 1; } by { \
+             step_until(function.exit); \
+             have bytes[index] == ((old(bytes[index]) + 1u8) as u8) by { close(); } \
+             have to_integer((old(bytes[index]) as i32) + 1) == to_integer(old(bytes[index])) + 1 by { close(); } \
+             have to_integer((old(bytes[index]) as i32) + 1) <= 255 by { close(); } \
+             have to_integer((old(bytes[index]) as i32) + 1) >= 0 by { close(); } }",
     );
 
-    for (source, message) in [
-        (
-            "pub fn bad(bytes:&[u8])->&[u8] { bytes }",
-            "returns are not supported",
-        ),
-        (
-            "pub fn bad(bytes:&mut [u8]) { let child = &mut *bytes; bytes[0] = 1; child[0] = 2; }",
-            "cannot",
-        ),
-    ] {
+    // A returned slice is one wide value since 5195ba5a; it imports.
+    Project::new("pub fn bad(bytes:&[u8])->&[u8] { bytes }")
+        .refresh()
+        .unwrap();
+
+    for (source, message) in [(
+        "pub fn bad(bytes:&mut [u8]) { let child = &mut *bytes; bytes[0] = 1; child[0] = 2; }",
+        "cannot",
+    )] {
         let p = Project::new(source);
         let result = p.refresh();
         assert!(result.unwrap_err().contains(message), "{source}");
@@ -6424,9 +6436,18 @@ fn rust_fixed_array_access_requires_memory_authority() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 12 s, over the gate's per-test budget (2026-10-06)"]
 fn rust_fixed_array_unsupported_shapes_and_conflicting_borrows_are_refused() {
+    // An array reference returned as a slice unsizes into one slice value.
+    Project::new("pub fn bad(bytes: &[u8; 4]) -> &[u8] { bytes }")
+        .refresh()
+        .unwrap();
     assert_native_boundary_proof(
         "pub fn bad(bytes: &mut [u8; 4]) { bytes[0] += 1; }",
-        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8; 4]) { requires bytes[0] < 255; owns bytes[0..1]; ensures bytes[0] == old(bytes[0]) + 1; }",
+        "verifying \"borrow.rs\"; fn bad(bytes: &mut [u8; 4]) { requires bytes[0] < 255; owns bytes[0..1]; ensures bytes[0] == old(bytes[0]) + 1; } by { \
+             step_until(function.exit); \
+             have bytes[0] == ((old(bytes[0]) + 1u8) as u8) by { close(); } \
+             have to_integer((old(bytes[0]) as i32) + 1) == to_integer(old(bytes[0])) + 1 by { close(); } \
+             have to_integer((old(bytes[0]) as i32) + 1) <= 255 by { close(); } \
+             have to_integer((old(bytes[0]) as i32) + 1) >= 0 by { close(); } }",
     );
 
     for (source, message) in [
@@ -6441,10 +6462,6 @@ fn rust_fixed_array_unsupported_shapes_and_conflicting_borrows_are_refused() {
         (
             "pub fn bad(bytes: [u8; 4]) -> u8 { bytes[0] }",
             "by-value Rust arrays",
-        ),
-        (
-            "pub fn bad(bytes: &[u8; 4]) -> &[u8] { bytes }",
-            "reference/aggregate returns",
         ),
         (
             "pub fn bad(bytes: &mut [u8; 4]) { let child = &mut bytes[0]; bytes[0] = 1; *child = 2; }",

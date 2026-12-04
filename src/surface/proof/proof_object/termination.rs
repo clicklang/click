@@ -10,7 +10,7 @@ impl<'a> Proof<'a> {
         theorems: &'a TheoremEnvironment,
     ) -> Self {
         let mut root = Self::for_pure_surface_goal(
-            "program.termination",
+            crate::surface::ClaimId::program_termination(),
             &[],
             scope.goal().clone(),
             surface.clone(),

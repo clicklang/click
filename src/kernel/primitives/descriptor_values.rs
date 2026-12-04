@@ -597,6 +597,15 @@ impl StoredAlgebraicTerm {
                 .expect("algebraic field output"),
         }
     }
+    pub(crate) fn algebraic_type(&self) -> &AlgebraicType {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => &value.algebraic_type,
+            StoredAlgebraic::Shared(root) => match root.ty() {
+                KernelType::Algebraic(ty) => ty,
+                _ => unreachable!("stored algebraic type"),
+            },
+        }
+    }
     pub(crate) fn old_form(&self) -> &AlgebraicTerm {
         match &self.0 {
             StoredAlgebraic::Input(value) => value,

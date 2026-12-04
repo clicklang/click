@@ -800,13 +800,19 @@ pub(in crate::kernel) fn literal_machine_match_operand<'a>(
     relation: CompareRelation,
     [left, right]: [MachineOperandView<'a>; 2],
 ) -> Option<&'a crate::kernel::KernelMatch> {
-    if format.format().bits() != 32 || relation != CompareRelation::Equal {
+    if relation != CompareRelation::Equal {
         return None;
     }
     for (matched, literal) in [(left, right), (right, left)] {
         if let MachineOperandView::Shared(root) = matched
             && let KernelTermNode::Match(matched) = root.node()
-            && literal.written_word32().is_some()
+            && match format.format().bits() {
+                32 => literal.written_word32().is_some(),
+                64 => literal
+                    .written_literal_bits()
+                    .is_some_and(|(carrier, _)| carrier.format().bits() == 64),
+                _ => false,
+            }
         {
             return Some(matched);
         }
@@ -2269,6 +2275,12 @@ fn loads_equal_by_bounded_state_match(
             left_memory.shared_memory(),
             right_memory.shared_memory(),
             left_pointer,
+            crate::kernel::reasoning::read_pair_access_width(
+                left_memory,
+                right_memory,
+                left_pointer,
+                *left_kind,
+            ),
             &PureFactContext::new(),
         )
 }
@@ -8252,29 +8264,37 @@ impl PureFactContext {
                             && self.contains_known(&Proposition::condition_is(read, truth))
                     });
         }
-        if let Some((format, relation, [a, b])) = field.written_comparison_operands() {
-            if let Some(source) =
-                self.observation_comparisons
-                    .written_machine_source(format, relation, [a, b], value)
-            {
-                record_implicit_consulted_premises(self, source);
-                return true;
-            }
-            let known = |relation, operands: [&OldMachineTerm; 2]| {
-                self.equality_graph.knows_machine_comparison(
-                    format,
-                    relation,
-                    operands.map(MachineOperandView::Old),
-                    value,
-                )
-            };
-            return known(relation, [a, b])
+        let knows_machine =
+            |format: MachineIntegerType,
+             relation: CompareRelation,
+             operands @ [a, b]: [MachineOperandView<'_>; 2]| {
+                if let Some(source) = self
+                    .observation_comparisons
+                    .machine_source(format, relation, operands, value)
+                {
+                    record_implicit_consulted_premises(self, source);
+                    return true;
+                }
+                let known = |relation, operands| {
+                    self.equality_graph
+                        .knows_machine_comparison(format, relation, operands, value)
+                };
+                known(relation, [a, b])
                 // An order fact over a widening may be indexed in the opposite direction.
                 || (matches!(format, MachineIntegerType::Int32 | MachineIntegerType::UInt32)
                     && relation != CompareRelation::Equal
                     && known(relation.mirrored(), [b, a]))
                 || sign_bit_known(self.sign_bit_equivalent_conditions(view))
-                || (!value && self.indexed_address_separation(view));
+                || (!value && self.indexed_address_separation(view))
+            };
+        if let Some((BitvectorComparisonOp::Compare(format, relation), operands)) =
+            field.root().and_then(KernelTerm::machine_predicate_roots)
+            && operands.iter().any(|operand| operand.has_machine_folds())
+        {
+            return knows_machine(format, relation, operands.map(MachineOperandView::Shared));
+        }
+        if let Some((format, relation, operands)) = field.written_comparison_operands() {
+            return knows_machine(format, relation, operands.map(MachineOperandView::Old));
         }
         if let Some(condition) = field.is_pointer_equality().then_some(field) {
             self.equality_graph.knows_condition(condition, value)
@@ -12037,6 +12057,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12052,6 +12073,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12072,6 +12094,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12094,6 +12117,17 @@ impl ExecutionPureFact {
             checked_pointer_read: evidence,
             ..Self::logical_read_equation(value, observed)
         }
+    }
+
+    /// Records the two addresses this address case compared.
+    pub(in crate::kernel) fn with_compared_addresses(mut self, addresses: [Address; 2]) -> Self {
+        self.compared_addresses = Some(Box::new(addresses));
+        self
+    }
+
+    /// The two addresses an address case compared, when its producer kept them.
+    pub(crate) fn compared_addresses(&self) -> Option<&[Address; 2]> {
+        self.compared_addresses.as_deref()
     }
 
     pub(crate) fn has_checked_pointer_read(&self) -> bool {
@@ -12153,6 +12187,7 @@ impl ExecutionPureFact {
             transport: None,
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -12177,6 +12212,7 @@ impl ExecutionPureFact {
             self.logical_read_equation = false;
             self.generated_load_binding = None;
             self.checked_pointer_read = None;
+            self.compared_addresses = None;
             self.generated_load_source_events = Default::default();
             self.reference_observation = Default::default();
             if let Some(store) = &mut self.certified_store {
@@ -12222,6 +12258,7 @@ impl ExecutionPureFact {
             })),
             generated_load_binding: None,
             checked_pointer_read: None,
+            compared_addresses: None,
             generated_load_source_events: Default::default(),
             reference_observation: Default::default(),
         }
@@ -15042,6 +15079,12 @@ mod resource_alias_scaling_tests {
 mod condition_bucket_scaling_tests {
     use super::*;
     include!("../scaling_tests/kernel/assumptions/condition_buckets.rs");
+}
+
+#[cfg(test)]
+mod fold_lookup_scaling_tests {
+    use super::*;
+    include!("../scaling_tests/kernel/assumptions/fold_lookup.rs");
 }
 
 #[cfg(test)]

@@ -1,4 +1,8 @@
 # A do-while returns its reconstructed path and remaining list
+
+The `otherwise` proof records `p == 0` from the false post-test. The exit
+then uses that fact to rebuild the path and empty list at the null pointer.
+
 ```c filename=walk.c
 struct Node { struct Node *next; };
 void walk(struct Node *p, int *marker) {
@@ -64,6 +68,9 @@ void walk(struct Node* p, int32* marker) {
                     }
                 },
             }
+        }
+        otherwise {
+            have p == 0 by close();
         }
     }
     have c.model != Path::Top by close();

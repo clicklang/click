@@ -1152,8 +1152,6 @@ impl<'a> Proof<'a> {
                         split_state,
                         other_abstraction,
                         recorded_states: &common_states,
-                        proof: self,
-                        entry_facts: parent_facts,
                     },
                 ),
                 join_next_kernel_variable,
@@ -4255,7 +4253,7 @@ mod progress_tests {
         let click_functions = ClickFunctionEnvironment::new(&[]);
         let theorems = TheoremEnvironment::new(&[]);
         let proof = Proof::for_execution_frontier(
-            "identity.contract",
+            crate::surface::ClaimId::test("identity.contract"),
             0,
             ExecutionProofState::at_entry(
                 ExecutionState::new(),
@@ -4400,7 +4398,7 @@ mod progress_tests {
 
         for size in [8_u32, 32, 128] {
             let root = Proof::for_execution_frontier(
-                "execution proof if scaling",
+                crate::surface::ClaimId::test("execution proof if scaling"),
                 0,
                 ExecutionProofState::at_entry(
                     ExecutionState::new(),

@@ -1,3 +1,4 @@
+use crate::surface::ClaimId;
 mod parsed_blocks;
 mod source_index;
 pub use source_index::ProofSourceIndex;
@@ -451,7 +452,7 @@ fn function_expansion_claim_by_label(
                 function.contract_claim_label(),
             ]
             .iter()
-            .any(|label| label == claim_label))
+            .any(|label| label.as_str() == claim_label))
         .then_some(ContractProofClaim::Grouped)
     })
 }
@@ -2029,10 +2030,22 @@ fn sequential_early_returns(
     tactics: Vec<ProofTactic>,
     function: &ProgramFunction,
 ) -> Vec<ProofTactic> {
-    sequential_early_return_tactics(tactics, &returning_then_arms(function.body()))
+    let (returns, fall_through) = branch_shapes(function.body());
+    let mut tactics = sequential_early_return_tactics(tactics, &returns);
+    hoist_fall_through_continuation(&mut tactics, &fall_through);
+    tactics
 }
 
 fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<usize>> {
+    branch_shapes(statement).0
+}
+
+/// The `if`s whose then arm returns on every path, with the checked entry
+/// steps of an absent else arm, and the `if`s with an absent else arm whose
+/// then arm may fall through to the shared continuation.
+fn branch_shapes(
+    statement: &ProgramStatement,
+) -> (BTreeMap<usize, Option<usize>>, BTreeSet<usize>) {
     // Use the same executable preorder as source statement anchors: sequences
     // add no node; if/while/try visit their bodies; other operations are atomic.
     // Some(false) may fall through; Some(true) returns on every path.
@@ -2041,13 +2054,14 @@ fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<u
         statement: &ProgramStatement,
         index: &mut usize,
         returns: &mut BTreeMap<usize, Option<usize>>,
+        fall_through: &mut BTreeSet<usize>,
         catches_exceptions: bool,
     ) -> Option<bool> {
         crate::instrumentation::record_deterministic_work(1);
         if let ProgramStatement::Seq(statements) = statement {
             let mut flow = Some(false);
             for statement in statements.iter() {
-                let next = visit(statement, index, returns, catches_exceptions);
+                let next = visit(statement, index, returns, fall_through, catches_exceptions);
                 if flow == Some(false) {
                     flow = next;
                 }
@@ -2062,8 +2076,20 @@ fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<u
                 else_branch,
                 ..
             } => {
-                let then_returns = visit(then_branch, index, returns, catches_exceptions);
-                let else_returns = visit(else_branch, index, returns, catches_exceptions);
+                let then_returns = visit(
+                    then_branch,
+                    index,
+                    returns,
+                    fall_through,
+                    catches_exceptions,
+                );
+                let else_returns = visit(
+                    else_branch,
+                    index,
+                    returns,
+                    fall_through,
+                    catches_exceptions,
+                );
                 if then_returns == Some(true) {
                     // An absent C else arm has two checked entry steps.
                     // Later steps belong to the shared continuation, even
@@ -2072,6 +2098,10 @@ fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<u
                         head,
                         matches!(else_branch.as_ref(), ProgramStatement::Skip).then_some(2),
                     );
+                } else if then_returns == Some(false)
+                    && matches!(else_branch.as_ref(), ProgramStatement::Skip)
+                {
+                    fall_through.insert(head);
                 }
                 then_returns.zip(else_returns).map(|(a, b)| a && b)
             }
@@ -2083,26 +2113,28 @@ fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<u
             } => {
                 let test = loop_test.source_region();
                 for region in crate::kernel::program_loop_regions(body, update.as_deref(), test) {
-                    visit(region, index, returns, catches_exceptions);
+                    visit(region, index, returns, fall_through, catches_exceptions);
                 }
                 None
             }
             ProgramStatement::TryCatchInt32 {
                 try_body, handler, ..
             } => {
-                let body_returns = visit(try_body, index, returns, true);
-                let handler_returns = visit(handler, index, returns, catches_exceptions);
+                let body_returns = visit(try_body, index, returns, fall_through, true);
+                let handler_returns =
+                    visit(handler, index, returns, fall_through, catches_exceptions);
                 body_returns.zip(handler_returns).map(|(a, b)| a && b)
             }
             // Numbered as the source layout numbers it: the body, then the
             // cleanup and the point where the exception continues.
             ProgramStatement::UnwindCleanup { body, cleanup } => {
-                let body_returns = visit(body, index, returns, true);
+                let body_returns = visit(body, index, returns, fall_through, true);
                 let unwinding = crate::kernel::program_unwind_continuation(
                     cleanup,
                     crate::kernel::program_expression::int32_literal(0),
                 );
-                let cleanup_returns = visit(&unwinding, index, returns, catches_exceptions);
+                let cleanup_returns =
+                    visit(&unwinding, index, returns, fall_through, catches_exceptions);
                 body_returns.zip(cleanup_returns).map(|(a, b)| a && b)
             }
             ProgramStatement::Return(_) => Some(true),
@@ -2126,8 +2158,93 @@ fn returning_then_arms(statement: &ProgramStatement) -> BTreeMap<usize, Option<u
         }
     }
     let mut returns = BTreeMap::new();
-    visit(statement, &mut 0, &mut returns, false);
-    returns
+    let mut fall_through = BTreeSet::new();
+    visit(statement, &mut 0, &mut returns, &mut fall_through, false);
+    (returns, fall_through)
+}
+
+/// Writes a falling-through C `if`'s continuation once, after its proof `if`.
+///
+/// A certificate copies the shared continuation into every path through the
+/// C `if`. When the then arm splits again (a call's `outcomes`, or a nested
+/// `if`) and the absent else arm only steps, the checker drives the proof `if`
+/// as one C `branch`, whose arms stop at the shared continuation. The else
+/// arm keeps its two entry steps; its remaining steps are the continuation,
+/// which must end every then-arm path that reaches it. Paths that leave the
+/// function without a step, such as a call's thrown exception, keep their
+/// own closers. Anything else keeps the certificate's shape.
+fn hoist_fall_through_continuation(tactics: &mut Vec<ProofTactic>, fall_through: &BTreeSet<usize>) {
+    fn strip(tactics: &mut Vec<ProofTactic>, continuation: &[ProofTactic]) -> Option<usize> {
+        match tactics.last_mut() {
+            Some(ProofTactic::If(proof_if)) => {
+                return Some(
+                    strip(&mut proof_if.then_tactics, continuation)?
+                        + strip(&mut proof_if.else_tactics, continuation)?,
+                );
+            }
+            Some(ProofTactic::CallOutcomes(outcomes)) => {
+                return Some(
+                    strip(&mut outcomes.returned_tactics, continuation)?
+                        + strip(&mut outcomes.threw_tactics, continuation)?,
+                );
+            }
+            _ => {}
+        }
+        match () {
+            _ if tactics.ends_with(continuation) => {
+                tactics.truncate(tactics.len() - continuation.len());
+                Some(1)
+            }
+            _ if !tactics.iter().any(|tactic| {
+                matches!(
+                    tactic,
+                    ProofTactic::Step
+                        | ProofTactic::StepContract(_)
+                        | ProofTactic::StepBind(_)
+                        | ProofTactic::StepCall(_)
+                        | ProofTactic::StepProved { .. }
+                )
+            }) =>
+            {
+                Some(0)
+            }
+            _ => None,
+        }
+    }
+    let Some(ProofTactic::If(proof_if)) = tactics.last() else {
+        return;
+    };
+    let fall_through_if = matches!(
+        super::proof::surface_program_point_selector(&proof_if.condition),
+        Some(ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(index), kind: ProgramPointKind::Entry,
+        })) if fall_through.contains(&index)
+    );
+    if !fall_through_if
+        || proof_if.ensuring.is_some()
+        || !matches!(
+            proof_if.then_tactics.last(),
+            Some(ProofTactic::If(_) | ProofTactic::CallOutcomes(_))
+        )
+        || proof_if.else_tactics.len() <= 2
+        || !proof_if
+            .else_tactics
+            .iter()
+            .all(|tactic| matches!(tactic, ProofTactic::Step))
+    {
+        return;
+    }
+    let continuation = proof_if.else_tactics[2..].to_vec();
+    let mut then_tactics = proof_if.then_tactics.clone();
+    if strip(&mut then_tactics, &continuation).is_none_or(|reached| reached == 0) {
+        return;
+    }
+    let Some(ProofTactic::If(proof_if)) = tactics.last_mut() else {
+        unreachable!("the last tactic is the proof `if` just inspected")
+    };
+    proof_if.then_tactics = then_tactics;
+    proof_if.else_tactics.truncate(2);
+    tactics.extend(continuation);
 }
 
 fn sequential_early_return_tactics(
@@ -4056,7 +4173,7 @@ fn select_smart_tactic_file(
 /// clause or proof starts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceClaim {
-    pub label: String,
+    pub label: ClaimId,
     pub owner: String,
     /// Where the claim's clause, or its proof when that is all the claim
     /// writes, starts, in the Click source's own coordinates.
@@ -4174,7 +4291,7 @@ struct ClaimRegion {
     anchor: usize,
     /// The claim's label; for a written phase of a `loop` tactic, which
     /// checked execution binds, a description of it until it is bound.
-    label: String,
+    label: ClaimId,
     owner: String,
     /// The `loop` tactic and phase a written loop phase proof in a proof
     /// script belongs to.
@@ -4208,7 +4325,7 @@ fn claim_source_regions(
         regions.push(ClaimRegion {
             anchor: span.start,
             span,
-            label: "program.termination".into(),
+            label: ClaimId::program_termination().clone(),
             owner: "program.termination".into(),
             written_phase: None,
         });
@@ -4310,9 +4427,14 @@ fn claim_source_regions(
                 regions.push(ClaimRegion {
                     anchor: keyword,
                     span: keyword..edit.span().end,
-                    label: format!(
-                        "the `{phase}` proof of the `loop` tactic in `{}`",
-                        tactic.claim_label
+                    // Which C loop the tactic proves is bound later; until
+                    // then the phase is described by where it is written.
+                    label: ClaimId::new(
+                        &tactic.function_name,
+                        format!(
+                            "the `{phase}` proof of the `loop` tactic in `{}`",
+                            tactic.claim_label
+                        ),
                     ),
                     owner: tactic.function_name.clone(),
                     written_phase: Some((tactic.clone(), phase)),
@@ -4712,7 +4834,7 @@ fn proof_tactic_entries(
     edit: &ProofSourceEdit,
     proof: &SourceProof,
     site: &ProofSite,
-    claim_label: &str,
+    claim_label: &ClaimId,
     entries: &mut Vec<SourceTacticEntry>,
 ) -> Result<(), ClickError> {
     let whole_proof = |span: Range<usize>, anchor: usize, name: &str| SourceTacticEntry {
@@ -5430,8 +5552,9 @@ fn tactic_source_offsets(
         for (ensure_index, ensure) in theorem.ensures().iter().enumerate() {
             let execution_claim = theorem.executes.is_some()
                 && ensure_index == 0
-                && claim_label == claim_labels::contract_claim_label(theorem.name());
-            if theorem.ensure_claim_label(ensure_index) != claim_label && !execution_claim {
+                && claim_label == claim_labels::contract_claim_label(theorem.name()).as_str();
+            if theorem.ensure_claim_label(ensure_index).as_str() != claim_label && !execution_claim
+            {
                 continue;
             }
             let source = declarations.theorem(theorem)?;
@@ -5453,7 +5576,7 @@ fn tactic_source_offsets(
         if !file.function_is_selected(tactic.name()) {
             continue;
         }
-        if claim_label != tactic.function_block().contract_claim_label() {
+        if claim_label != tactic.function_block().contract_claim_label().as_str() {
             continue;
         }
         let function = declarations.function(tactic.function_block())?;

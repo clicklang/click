@@ -779,25 +779,21 @@ pub(super) fn explicit_cast_click_type(expression: &SyntaxTerm) -> Option<ClickT
 }
 
 pub(super) fn click_type_from_retained_value(value: &crate::kernel::ExecutionValue) -> ClickType {
-    fixed_program_click_type(value.program_type(), value.pointer())
+    fixed_program_click_type(value.program_type(), value.pointer_object_class())
 }
 
-pub(super) fn click_type_from_program_value(value: &ProgramValue) -> ClickType {
-    fixed_program_click_type(
-        value.program_type(),
-        match value {
-            ProgramValue::Pointer(pointer) => Some(pointer),
-            _ => None,
-        },
-    )
+pub(super) fn click_type_from_stored_value(
+    value: &crate::kernel::RetainedProgramValue,
+) -> ClickType {
+    fixed_program_click_type(value.program_type(), value.pointer_object_class())
 }
 
 fn fixed_program_click_type(
     ty: ProgramType,
-    pointer: Option<&crate::kernel::Pointer>,
+    object_class: Option<crate::kernel::effective_type::CAccessClass>,
 ) -> ClickType {
     let interface_type = interface_type_from_program_type(ty);
-    if let Some(class) = pointer.and_then(|pointer| pointer.object_class()) {
+    if let Some(class) = object_class {
         return ClickType::from_object_pointer_class(interface_type, &class);
     }
     ClickType::Program(interface_type)
@@ -808,7 +804,7 @@ pub(super) fn default_numeral_click_type(expression: &SyntaxTerm) -> Option<Clic
     else {
         return None;
     };
-    Some(click_type_from_retained_value(value.value()))
+    Some(click_type_from_stored_value(value.retained()))
 }
 
 pub(super) fn syntactic_expression_type(
@@ -840,7 +836,7 @@ pub(super) fn syntactic_expression_type(
             Some(ClickType::Algebraic(algebraic_type.clone()))
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-            Some(click_type_from_retained_value(value.value()))
+            Some(click_type_from_stored_value(value.retained()))
         }
         SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -861,8 +857,8 @@ pub(super) fn concrete_variable_types(
     algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
 ) -> BTreeMap<String, ClickType> {
     values
-        .iter()
-        .map(|(name, value)| (name.clone(), click_type_from_program_value(value)))
+        .iter_retained()
+        .map(|(name, value)| (name.clone(), click_type_from_stored_value(value)))
         .chain(algebraic_values.iter().map(|(name, value)| {
             (
                 name.clone(),
@@ -933,6 +929,12 @@ pub(super) fn instantiate_predicate_for_surface_call(
     instantiate_predicate(definition, &substitution)
 }
 
+/// Substitutes `substitution` into a theorem, its proof included. Proving
+/// a generic theorem uses this once, with each type parameter replaced by a
+/// rigid type that stands for an arbitrary one, so a generic theorem is
+/// proved once, not per use (`verify_theorem_definition`). Applying a
+/// theorem at concrete types uses [`instantiate_theorem_statement`], which
+/// leaves the proof out.
 pub(super) fn instantiate_theorem(
     definition: &TheoremDefinition,
     substitution: &TypeSubstitution,
@@ -940,7 +942,9 @@ pub(super) fn instantiate_theorem(
     instantiate_theorem_with_proof(definition, substitution, true)
 }
 
-/// Instantiate a checked declaration for application without visiting its proof.
+/// Instantiate a checked declaration for application without visiting its
+/// proof: a use of the theorem at concrete types. Proving it is
+/// [`instantiate_theorem`] at rigid types.
 pub(super) fn instantiate_theorem_statement(
     definition: &TheoremDefinition,
     substitution: &TypeSubstitution,

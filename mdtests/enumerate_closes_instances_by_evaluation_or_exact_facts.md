@@ -47,6 +47,22 @@ theorem mirrored_values(p: int32*, q: int32*, left: Choice, right: Choice) {
     }
 }
 
+theorem singleton_guards() {
+    requires f(2) == 2;
+    ensures forall (k: int32) { k == 2 implies f(k) == k } by {
+        enumerate();
+    }
+    ensures forall (k: int32) { 2 == k implies f(k) == k } by {
+        enumerate();
+    }
+    ensures forall (k: int32) { k == -2 implies k < 0 } by {
+        enumerate();
+    }
+    ensures forall (k: uint64) { 9223372036854775807u64 == k implies k > 0u64 } by {
+        enumerate();
+    }
+}
+
 theorem empty_range() {
     ensures forall (k: int32) { 0 <= k and k < 0 implies f(k) == 7 } by {
         enumerate();

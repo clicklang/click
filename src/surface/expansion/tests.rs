@@ -183,6 +183,32 @@ fn c_builtin_constant_p_expands_using_its_source_region() {
     verify_c_sources(&expanded, &sources).unwrap();
 }
 
+/// A read after a store at a symbolic index splits on whether the two cells
+/// are one. The case keeps only their offsets, so it is spelled from the
+/// addresses the load compared, by the array's name, and that spelling lowers
+/// after the function returns.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.0s in the parallel gate"]
+fn a_load_address_case_expands_as_the_address_comparison() {
+    let name = "an_unplaced_store_keeps_a_local_array_initialized.md";
+    let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
+        .expect("read the unplaced store fixture");
+    let source = fixture.click_source.as_deref().unwrap();
+    let sources = fixture
+        .c_sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let expanded =
+        expand_c_claim_source_by_label(source, &sources, "may_hit_either.contract").unwrap();
+    assert!(
+        expanded.contains("if at(region(4).entry, &loc[0]) == at(region(4).entry, &loc[u])"),
+        "{expanded}"
+    );
+    verify_c_sources(&expanded, &sources).unwrap();
+}
+
 #[test]
 fn cpp_reference_binding_expands_with_its_source_path() {
     let path =

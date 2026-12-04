@@ -122,7 +122,7 @@ fn plan_signed_arithmetic_with_mode(
         .iter()
         .map(native_certificate_proposition)
         .collect::<Option<Vec<_>>>()?;
-    if unsigned_order_terms(&goal).is_some() {
+    if is_unsigned_order_goal(&goal) {
         return plan_unsigned_order_goal(&goal, &premises, false)
             .or_else(|| plan_unsigned_order_goal(&goal, &premises, true));
     }
@@ -337,16 +337,22 @@ fn plan_affine_from_selected_claims(
 /// syntactic; the actual certificate remains the kernel's authority.
 pub(in crate::surface) fn signed_arithmetic_premise_supported(proposition: &Proposition) -> bool {
     signed_claim(proposition).is_some_and(|claim| charge_claim_comparison(&claim).is_some())
-        || unsigned_order_terms(proposition).is_some_and(|(lower, upper, _)| {
-            SignedArithmeticAtom::from_term(lower).is_some()
-                && SignedArithmeticAtom::from_term(upper).is_some()
+        || unsigned_order(proposition).is_some_and(|(condition, order, _)| {
+            condition
+                .producer_view()
+                .comparison()
+                .is_some_and(|(_, _, operands)| {
+                    order
+                        .into_iter()
+                        .all(|index| SignedArithmeticAtom::from_operand(operands[index]).is_some())
+                })
         })
 }
 
 /// Whether `goal` is a `uint32` order the signed planner reads through its
 /// operands' signed intervals ([`plan_unsigned_order_goal`]).
 pub(in crate::surface) fn is_unsigned_order_goal(goal: &Proposition) -> bool {
-    unsigned_order_terms(goal).is_some()
+    unsigned_order(goal).is_some()
 }
 
 fn certificate(nodes: Vec<SignedArithmeticNode>, conclusion: usize) -> SignedArithmeticPlan {
@@ -2501,8 +2507,8 @@ fn plan_interval_goal(
     Some(certificate(planner.nodes, conclusion))
 }
 
-/// The operands of a held `uint32` order goal, as `(lower, upper, strict)`.
-fn unsigned_order_terms(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
+/// The selected order and strictness of a held `uint32` comparison.
+fn unsigned_order(goal: &Proposition) -> Option<(&StoredConditionTerm, [usize; 2], bool)> {
     let Proposition::ConditionIs(condition, value) = goal else {
         return None;
     };
@@ -2516,6 +2522,12 @@ fn unsigned_order_terms(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMach
         Relation::LessEqual => false,
         Relation::Equal | Relation::NotEqual => return None,
     };
+    Some((condition, order, strict))
+}
+
+/// The operands of a held `uint32` order goal, as `(lower, upper, strict)`.
+fn unsigned_order_terms(goal: &Proposition) -> Option<(&OldMachineTerm, &OldMachineTerm, bool)> {
+    let (condition, order, strict) = unsigned_order(goal)?;
     let [left, right] = written_interval_operands(condition, order)?;
     Some((left, right, strict))
 }
@@ -2751,6 +2763,38 @@ mod tests {
             assert!(!root.has_cached_machine_leaf());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
+    }
+
+    #[test]
+    fn unsigned_order_admission_keeps_the_selected_word_and_guard_cold() {
+        use crate::kernel::{
+            ExecutionState, KernelTerm, KernelTermExport, StoredMachineTerm, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let state = ExecutionState::new().begin_function_entry_memory();
+        let cell = crate::kernel::Address::symbolic(Variable(1_085_427));
+        let format = MachineIntegerType::UInt32;
+        let stored = StoredMachineTerm::read_at(&state, &cell, format);
+        let read = stored.root().unwrap();
+        let limit = KernelTerm::written_machine_literal(format, 10);
+        let guard = KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::LessEqual,
+            [read.clone(), limit],
+        );
+        let condition = StoredConditionTerm::from_root(guard.clone()).unwrap();
+        let goal = Proposition::condition_is(condition, false);
+        let exports = KernelTermExport::machine_export_count();
+        let (_, order, strict) = unsigned_order(&goal).expect("directed unsigned order");
+        assert_eq!(order, [1, 0]);
+        assert!(strict);
+        assert!(is_unsigned_order_goal(&goal));
+        assert!(signed_claim(&goal).is_none());
+        assert!(signed_arithmetic_premise_supported(&goal));
+        assert!(!guard.has_cached_machine_leaf());
+        assert!(!read.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     fn equal(left: OldMachineTerm, right: OldMachineTerm) -> Proposition {

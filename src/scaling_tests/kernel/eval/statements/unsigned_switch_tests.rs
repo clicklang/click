@@ -264,11 +264,29 @@ fn switch_match_reaches_case_comparison_without_export() {
 
 #[test]
 fn a_symbolic_switch_match_with_an_unrelated_premise_reaches_both_paths() {
+    assert_unresolved_switch_match_stays_retained(crate::kernel::KernelMatch::test_scrutinee(
+        vec![],
+    ));
+}
+
+#[test]
+fn a_switch_match_on_an_opaque_algebraic_call_reaches_both_paths_without_export() {
+    use crate::kernel::{AlgebraicTermNode, KernelMatch};
+
+    let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
+    scrutinee.node = AlgebraicTermNode::PureFunctionApplication {
+        name: "opaque_switch_scrutinee".into(),
+        arguments: Vec::new(),
+    };
+    assert_unresolved_switch_match_stays_retained(scrutinee);
+}
+
+fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::AlgebraicTerm) {
     use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
 
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(ProgramType::Int32);
-    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let scrutinee = KernelTermImport::default().algebraic(&scrutinee);
     let matched = KernelMatch::new(
         ty.clone(),
         scrutinee,

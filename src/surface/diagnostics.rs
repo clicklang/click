@@ -1334,7 +1334,7 @@ pub(super) fn describe_unverified_contract_claims(
 ) -> String {
     use crate::kernel::FunctionContractClaimKey;
     let function_name = function_block.signature().name();
-    let describe_clause = |label: String, clause: &EnsureClause| {
+    let describe_clause = |label: crate::surface::ClaimId, clause: &EnsureClause| {
         format!("{label} `{}`", describe_ensure_clause(clause))
     };
     let item_limit = diagnostic_item_limit();
@@ -1350,14 +1350,14 @@ pub(super) fn describe_unverified_contract_claims(
                 let label = function_block.ensure_claim_label(*index);
                 match function_block.ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
             FunctionContractClaimKey::ExceptionalEnsure(index) => {
                 let label = function_block.exceptional_ensure_claim_label(*index);
                 match function_block.exceptional_ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
         })
@@ -1737,6 +1737,14 @@ pub(super) fn describe_function_outcome(
     }
 }
 
+/// A call to a function that no verified source defines and no contract
+/// describes, wherever verification first meets it.
+pub(super) fn unknown_function_message(name: &str) -> String {
+    format!(
+        "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
+    )
+}
+
 pub(super) fn describe_runtime_error(
     error: &crate::kernel::RuntimeError,
     parameter_binding: ParameterBinding<'_>,
@@ -1752,11 +1760,7 @@ pub(super) fn describe_runtime_error(
                 "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
             )
         }
-        crate::kernel::RuntimeError::UnknownFunction(name) => {
-            format!(
-                "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
-            )
-        }
+        crate::kernel::RuntimeError::UnknownFunction(name) => unknown_function_message(name),
         crate::kernel::RuntimeError::TypeMismatch => "type mismatch".to_string(),
         crate::kernel::RuntimeError::HeapAllocationSize => {
             crate::kernel::RuntimeError::HEAP_ALLOCATION_SIZE_MESSAGE.to_string()
@@ -3629,9 +3633,7 @@ pub(super) fn describe_unseparated_write(
     let explanation = resource_tracker::explain_last_same(
         resource_tracker::TrackedResource::Cell {
             pointer: &read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(read.bytes),
         },
         origin,
     );
@@ -3918,7 +3920,7 @@ pub(super) fn describe_read_memory(
         return Some(name);
     }
     let (selector, state) =
-        recorded.and_then(|recorded| recorded.point_reading_load(&read.point, &read.pointer))?;
+        recorded.and_then(|recorded| recorded.point_naming_read(&read.point))?;
     if let Some(name) = named(state.observation_point_id()) {
         return Some(name);
     }
@@ -3981,9 +3983,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     let explanation = resource_tracker::explain(
         resource_tracker::TrackedResource::Cell {
             pointer: &left_read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &left_read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(left_read.bytes),
         },
         left_origin,
         right_origin,
@@ -6414,6 +6414,28 @@ pub(super) fn describe_program_value(
     }
 }
 
+/// Whether `rendered` is wholly one parenthesized group, `(a as (T *))`.
+fn is_parenthesized(rendered: &str) -> bool {
+    let Some(inner) = rendered
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    for character in inner.chars() {
+        match character {
+            '(' => depth += 1,
+            ')' => match depth.checked_sub(1) {
+                Some(next) => depth = next,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
 /// Whether a rendered pointer reads as one operand under a prefix `*`.
 fn is_place_spelling(rendered: &str) -> bool {
     let mut delimiters = Vec::new();
@@ -6519,10 +6541,12 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
                 describe_contract_expression(start),
                 describe_contract_expression(end),
             );
-            // The same place once its base is an address value.
-            match rendered_base.strip_prefix('&') {
-                Some(_) => format!("({rendered_base})[{start}..{end}]"),
-                _ => format!("{rendered_base}[{start}..{end}]"),
+            // A postfix range binds tighter than a prefix operator: a base
+            // that is not one operand, `&a` or `*slot`, is parenthesized.
+            if is_place_spelling(&rendered_base) || is_parenthesized(&rendered_base) {
+                format!("{rendered_base}[{start}..{end}]")
+            } else {
+                format!("({rendered_base})[{start}..{end}]")
             }
         }
         ContractSegmentSurface::Field {

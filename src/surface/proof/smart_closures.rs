@@ -1441,6 +1441,14 @@ fn identity_operands(
 fn kernel_upper_bound_split_candidate(
     proposition: &Proposition,
 ) -> Option<(Variable, crate::kernel::SharedMachineIntegerTerm)> {
+    kernel_upper_bound_split(proposition).map(|(variable, pivot, _)| (variable, pivot))
+}
+
+/// [`kernel_upper_bound_split_candidate`], with whether the bound is the
+/// strict successor form `x < pivot + 1` rather than `x <= pivot`.
+fn kernel_upper_bound_split(
+    proposition: &Proposition,
+) -> Option<(Variable, crate::kernel::SharedMachineIntegerTerm, bool)> {
     let Proposition::ConditionIs(condition, true) = proposition else {
         return None;
     };
@@ -1453,6 +1461,7 @@ fn kernel_upper_bound_split_candidate(
     }
     let variable = *comparison.operands[0].operand_view().variable()?;
     let right = comparison.operands[1].operand_view();
+    let successor = comparison.relation == CompareRelation::LessThan;
     let pivot = match comparison.relation {
         CompareRelation::LessEqual => right,
         CompareRelation::LessThan => {
@@ -1470,7 +1479,7 @@ fn kernel_upper_bound_split_candidate(
     };
     // Candidate inspection retains the shared pivot. Rejected candidates
     // must not export arithmetic or depend on an earlier export's cache.
-    Some((variable, pivot.retain(MachineIntegerType::Int32)))
+    Some((variable, pivot.retain(MachineIntegerType::Int32), successor))
 }
 
 /// An Integer observation, `to_integer(x)`, possibly under the `let`s of a
@@ -1514,8 +1523,13 @@ fn native_uint32_split_operand(operand: SyntaxTerm) -> SyntaxTerm {
     native_machine_operand(operand, crate::kernel::ProgramType::UInt32)
 }
 
+/// The split condition `x < pivot` written from the spelling of an upper
+/// bound on `x`. The spelling must have the kernel bound's own shape:
+/// `x <= pivot`, or `x < pivot + 1` when `successor`. Another spelling
+/// states the bound some other way, and gives no spelling of the split.
 fn surface_upper_bound_split_condition(
     proposition: &SyntaxProposition,
+    successor: bool,
 ) -> Option<SyntaxProposition> {
     match proposition {
         SyntaxProposition::At {
@@ -1523,13 +1537,13 @@ fn surface_upper_bound_split_condition(
             proposition,
         } => Some(SyntaxProposition::At {
             selector: selector.clone(),
-            proposition: Box::new(surface_upper_bound_split_condition(proposition)?),
+            proposition: Box::new(surface_upper_bound_split_condition(proposition, successor)?),
         }),
         SyntaxProposition::Comparison {
             left,
             operator: ComparisonOperator::LessEqual,
             right,
-        } => Some(SyntaxProposition::Comparison {
+        } if !successor => Some(SyntaxProposition::Comparison {
             left: left.clone(),
             operator: ComparisonOperator::LessThan,
             right: native_int32_split_operand(right.clone()),
@@ -1538,27 +1552,15 @@ fn surface_upper_bound_split_condition(
             left,
             operator: ComparisonOperator::LessThan,
             right: SyntaxTerm::Add(pivot, one),
-        } if **one == SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))) => {
+        } if successor
+            && **one == SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))) =>
+        {
             Some(SyntaxProposition::Comparison {
                 left: left.clone(),
                 operator: ComparisonOperator::LessThan,
                 right: native_int32_split_operand(pivot.as_ref().clone()),
             })
         }
-        SyntaxProposition::Comparison {
-            left,
-            operator: ComparisonOperator::LessThan,
-            right,
-        } => Some(SyntaxProposition::Comparison {
-            left: left.clone(),
-            operator: ComparisonOperator::LessThan,
-            right: native_int32_split_operand(SyntaxTerm::Subtract(
-                Box::new(right.clone()),
-                Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-                    int32(1),
-                ))),
-            )),
-        }),
         _ => None,
     }
 }
@@ -5187,6 +5189,7 @@ fn caller_embedded_record_argument(
         result = SyntaxTerm::Field {
             base: Box::new(result),
             field: name.to_owned(),
+            field_type: None,
             pointee_struct: None,
             lowered: crate::kernel::program_expression::pointer_offset_bytes(
                 source_root.clone(),

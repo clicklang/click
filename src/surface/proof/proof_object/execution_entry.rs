@@ -10,7 +10,7 @@ impl<'a> Proof<'a> {
     /// facts, and outcome_evidence are structurally shared by checked descendants.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_execution_frontier(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         mut execution: ExecutionProofState,
         pure_facts: impl PropositionSource,

@@ -23993,6 +23993,62 @@ fn loop_maintain_expansion_preserves_pointer_arm_binding() {
     verify_c_sources(&expanded, &sources).expect("the expanded proof checks");
 }
 
+/// A `maintain` proof that splits on a proof `if` closes the invariant
+/// bundle member by member, the planner guarding `i <= n` by the earlier
+/// `i >= 0`. The expansion writes that member as `have i <= n`, as the
+/// bundle closure publishes it: the ranking measure's proof that follows
+/// cites it, and cold replay's `close()` only checks available facts.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 4.8s in the parallel gate"]
+fn guarded_invariant_member_expands_to_the_member_the_measure_cites() {
+    let sources = [(
+        "count.c",
+        r#"
+            void count(int32 n) {
+                int32 i;
+                i = 0;
+                while (i < n) {
+                    i = i + 1;
+                }
+            }
+        "#,
+    )];
+    let source = r#"
+        verifying "count.c";
+        void count(int32 n) {
+            requires n >= 0;
+            ensures 1 == 1;
+        } by {
+            step();
+            step();
+            loop {
+                decreases n - i;
+                invariant i >= 0;
+                invariant i <= n;
+                initialize by close();
+                maintain by {
+                    if i < 5 {
+                        step();
+                    } else {
+                        step();
+                    }
+                }
+            }
+            step();
+            close();
+        }
+    "#;
+    let claim = "count.contract";
+    let expanded = expand_c_claim_source_by_label(source, &sources, claim).unwrap();
+    assert!(expanded.contains("have i <= n by {"), "{expanded}");
+    assert!(!expanded.contains("implies"), "{expanded}");
+    crate::surface::check_audit_claim(claim, true, || {
+        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
@@ -24074,26 +24130,30 @@ fn a_written_loop_phase_expands_alone_by_label_and_by_line() {
         .unwrap()
     };
     let selected = at(written, ClaimLocationScope::Innermost);
-    assert_eq!(selected.label, label);
+    assert_eq!(selected.label.as_str(), label);
     assert_eq!(selected.owner, function);
     assert_eq!(
-        at("initialize by {", ClaimLocationScope::Innermost).label,
+        at("initialize by {", ClaimLocationScope::Innermost)
+            .label
+            .as_str(),
         format!("{function}.loop(0).initialize")
     );
     // A line of the phase inside the loop tactic, past its first line.
     assert_eq!(
-        at("intro() {", ClaimLocationScope::Innermost).label,
+        at("intro() {", ClaimLocationScope::Innermost)
+            .label
+            .as_str(),
         format!("{function}.loop(0).initialize")
     );
     // The proof unit that checks the phase is the contract proof writing it,
     // which is what audit and proof tracing select, without verifying.
     assert_eq!(
-        at(written, ClaimLocationScope::ProofUnit).label,
+        at(written, ClaimLocationScope::ProofUnit).label.as_str(),
         format!("{function}.contract")
     );
     // The `loop` keyword's own line belongs to the contract proof.
     assert_eq!(
-        at("loop {", ClaimLocationScope::Innermost).label,
+        at("loop {", ClaimLocationScope::Innermost).label.as_str(),
         format!("{function}.contract")
     );
     let by_line = expand_claim_by_label(
@@ -28321,7 +28381,14 @@ fn instantiated_bound_to_result_expands_without_transport() {
             requires limit < 2147483647;
             requires forall (i: int32) { 0 <= i and i < n implies p[i] <= limit };
             ensures forall (i: int32) { 0 <= i and i < n implies p[i] < result };
-        } by { step_until(function.exit); close(); }
+        } by {
+            step_until(function.exit);
+            // `close()` does not promise to choose the instance; name it.
+            intro(i) {
+                instantiate(forall (i: int32) { 0 <= i and i < n implies old(p[i]) <= limit }, i);
+                close();
+            }
+        }
     "#;
     let sources = [("stronger.c", c_source)];
     let expanded = expand_function_proof_source(source, &sources, "stronger").unwrap();
@@ -29866,6 +29933,23 @@ fn expanded_call_names_the_folded_supplier() {
         })
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
     }
+}
+
+#[test]
+fn returned_view_release_replays_on_each_returned_path() {
+    let (source, inputs) = mdtest_sources("mdtests/release_view_after_return.md");
+    let inputs = inputs
+        .iter()
+        .map(|(name, body)| (name.as_str(), body.as_str()))
+        .collect::<Vec<_>>();
+    let expanded = expand_function_proof_source(&source, &inputs, "pick").unwrap();
+    // Whole-file expansion leaves other functions' proofs in place.
+    let (_, pick) = expanded.split_once("int32* pick(").unwrap();
+    assert!(pick.contains("release_view("), "{pick}");
+    without_proof_search_for_claim("pick.contract", || {
+        verify_c_sources(&expanded, &inputs).map_err(|error| error.report())
+    })
+    .unwrap();
 }
 
 #[test]

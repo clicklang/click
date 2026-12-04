@@ -23,6 +23,7 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
 ```
 
 ```click
+import click::separation;
 verifying "owned_string_push.c";
 predicate terminated_at(data: int32[], length: int32) {
     data[length] == 0
@@ -70,7 +71,24 @@ int32 owned_string_push(struct owned_string* owner, int32 value) {
         unfold(terminated_at(owner->data, owner->len));
         close();
     }
+    have at(statement(3).entry, separate(memory(owner->len), memory(owner->data[old(owner->len)]))) by close();
+    have at(statement(3).entry, separate(statement(3).footprint, memory(owner->data[old(owner->len)]))) by {
+        deduce(at(statement(3).entry, separate(memory(owner->len), memory(owner->data[old(owner->len)]))));
+    }
+    have at(statement(3).exit, owner->data[old(owner->len)]) == at(statement(3).entry, owner->data[old(owner->len)]) by {
+        preserve(at(statement(3).entry, memory(owner->data[old(owner->len)])), statement(3));
+    }
+    have old(owner->len) != old(owner->len) + 1 by close();
+    have separate(memory(old(owner->data)[old(owner->len)]), memory(old(owner->data)[old(owner->len) + 1])) by {
+        apply(separation::separate_elements(old(owner->data), old(owner->len), old(owner->len) + 1));
+    }
+    have at(statement(4).entry, separate(statement(4).footprint, memory(owner->data[old(owner->len)]))) by close();
+    have at(statement(4).exit, owner->data[old(owner->len)]) == at(statement(4).entry, owner->data[old(owner->len)]) by {
+        preserve(at(statement(4).entry, memory(owner->data[old(owner->len)])), statement(4));
+    }
     have owner->data[old(owner->len)] == value by {
+        rewrite(at(statement(4).exit, owner->data[old(owner->len)]), at(statement(4).entry, owner->data[old(owner->len)]));
+        rewrite(at(statement(3).exit, owner->data[old(owner->len)]), at(statement(3).entry, owner->data[old(owner->len)]));
         close();
     }
     have owner->data[owner->len] == 0 by {

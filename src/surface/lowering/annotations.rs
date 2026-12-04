@@ -9609,6 +9609,16 @@ impl AnnotationLowerer<'_> {
                     ProgramType::UInt8Pointer,
                 )))
             }
+            // An automatic array names its storage, decayed to a pointer to
+            // its first element, in the recorded state, including after it
+            // leaves scope: `&loc[u]` at a point after the function returns.
+            None if let Some((pointer, _)) = environment
+                .reference_state
+                .as_ref()
+                .and_then(|state| state.locals().array_object_value(&name)) =>
+            {
+                Ok(SpecExpression::value(pointer))
+            }
             // An entry read names the aggregate place recorded at entry,
             // including a by-value parameter's private copy. Later automatic
             // locals have no entry binding. Static storage also keeps its
@@ -10899,7 +10909,7 @@ fn spec_expression_click_type(expression: &SpecExpression) -> Option<ClickType> 
     let program_type = match expression {
         SpecExpression::ResourceField { program_type, .. } => *program_type,
         SpecExpression::Value(value) => {
-            return Some(generics::click_type_from_retained_value(value.value()));
+            return Some(generics::click_type_from_stored_value(value.retained()));
         }
         SpecExpression::PureFunctionApplication {
             result_type,

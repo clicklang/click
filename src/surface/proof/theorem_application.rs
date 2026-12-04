@@ -948,16 +948,16 @@ fn theorem_application_argument_type(
             return Ok(Some(ClickType::Algebraic(algebraic_type.clone())));
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-            return Ok(Some(generics::click_type_from_retained_value(
-                value.value(),
+            return Ok(Some(generics::click_type_from_stored_value(
+                value.retained(),
             )));
         }
         SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
         )) => {
-            if let Some(value) = context.values.get(name) {
-                return Ok(Some(generics::click_type_from_program_value(value)));
+            if let Some(value) = context.values.get_retained(name) {
+                return Ok(Some(generics::click_type_from_stored_value(value)));
             }
         }
         _ => {}
@@ -1531,6 +1531,77 @@ fn theorem_application_error(
 #[cfg(test)]
 mod observed_integer_argument_tests {
     use super::*;
+
+    #[test]
+    fn proof_type_inference_keeps_bound_words_and_object_pointers_retained() {
+        use crate::kernel::effective_type::{CAccessClass, CStructClass};
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType, Pointer};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::UInt64),
+            "selected_word".into(),
+            Vec::new(),
+        );
+        let pointer = Pointer::new(crate::kernel::Address::null(), ProgramType::Int32Pointer)
+            .with_object_class(Some(CAccessClass::Struct(CStructClass::opaque("Record"))));
+        let pointer = KernelTerm::shared_pointer_value(pointer.shared().clone());
+        let mut values = ProgramValueBindings::new();
+        values.insert_retained("word".into(), ExecutionValue::Shared(word.clone()));
+        values.insert_retained("object".into(), ExecutionValue::Shared(pointer.clone()));
+        let state = ExecutionState::new();
+        let arrays = BTreeMap::new();
+        let algebraic = BTreeMap::new();
+        let integers = PersistentBinderMap::default();
+        let recorded = RecordedStates::new();
+        let context = TheoremApplicationContext {
+            parameters: ParameterBinding::default(),
+            values: &values,
+            array_refs: &arrays,
+            algebraic_values: &algebraic,
+            pre_state: &state,
+            post_state: &state,
+            result: None,
+            recorded_states: &recorded,
+            integer_values: &integers,
+            pointer_element_widths: BTreeMap::new(),
+        };
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let definitions = SpecDefinitions::new(&predicates, &functions);
+        let expected = BTreeMap::from([
+            (
+                "word".into(),
+                ClickType::Program(InterfaceType::UInt64(LongRank::Long)),
+            ),
+            (
+                "object".into(),
+                ClickType::CObjectPointer {
+                    interface_type: InterfaceType::Int32Pointer,
+                    struct_name: "Record".into(),
+                },
+            ),
+        ]);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            generics::concrete_variable_types(&values, &algebraic),
+            expected
+        );
+        for (name, ty) in expected {
+            assert_eq!(
+                theorem_application_argument_type(
+                    &SyntaxTerm::Binding(name),
+                    &PureFactContext::new(),
+                    &context,
+                    definitions,
+                ),
+                Ok(Some(ty)),
+            );
+        }
+        assert!(!word.has_cached_native_argument());
+        assert!(!pointer.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
