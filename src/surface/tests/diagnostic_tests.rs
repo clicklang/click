@@ -2393,11 +2393,16 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
         let source = fixture.click_source.unwrap();
         let (source, c_sources) = if fixture_name.ends_with("owns.md") {
             // The written steps stop after the first callback; the script's
-            // implicit solve tail must finish the remaining valid callbacks.
+            // implicit solve tail must finish the remaining valid callbacks
+            // and carry the table's fields across them.
+            let open = "    with(callback_suite(augment)) {\n";
+            let body = source.find(open).expect("the fixture opens the suite") + open.len();
+            let end = body
+                + source[body..]
+                    .find("    }\n}")
+                    .expect("the fixture closes the suite");
             (
-                source
-                    .replace("step_until(function.exit);", "step(); step(); step();")
-                    .replace("close();", ""),
+                format!("{}        step();\n{}", &source[..body], &source[end..]),
                 fixture.c_sources,
             )
         } else {
