@@ -523,14 +523,18 @@ impl SharedMachineIntegerTerm {
     pub(crate) fn cast_operand(&self, destination: MachineIntegerType) -> Self {
         let extension =
             crate::kernel::machine_integer::conversion::extension_encoding(self.ty(), destination);
-        if let Some(root) = self.shared_operand() {
+        let root = self.shared_operand().cloned().or_else(|| {
+            self.captured_machine_application()
+                .map(|_| KernelTerm::machine_observation_input(self.ty(), self.clone(), true))
+        });
+        if let Some(root) = root {
             Self::from_shared(
                 destination,
                 KernelTerm::machine_cast_shared(
                     extension.unwrap_or(MachineCastSpelling::Generic),
                     self.ty(),
                     destination,
-                    root.clone(),
+                    root,
                 ),
             )
             .expect("cast over shared operand")

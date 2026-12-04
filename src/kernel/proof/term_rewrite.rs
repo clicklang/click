@@ -7142,36 +7142,74 @@ impl<'a> TermRewrite<'a> {
         &self,
         format: MachineIntegerType,
         operands: [MachineOperandView<'term>; 2],
-    ) -> Option<[&'term KernelTerm; 2]> {
-        let bits = format.format().bits();
-        let retained_format = bits != 32 || !self.preserves_algebraic_matches();
-        match operands {
-            [
-                MachineOperandView::Shared(left),
-                MachineOperandView::Shared(right),
-            ] if retained_format
-                && !renaming()
-                && left.is_shared_machine_operand()
-                && right.is_shared_machine_operand()
-                && [left, right]
-                    .iter()
-                    .any(|root| matches!(root.node(), KernelTermNode::Match(_))) =>
-            {
-                Some([left, right])
-            }
-            _ => None,
+    ) -> Option<[(&'term KernelTerm, bool); 2]> {
+        let [
+            MachineOperandView::Shared(left),
+            MachineOperandView::Shared(right),
+        ] = operands
+        else {
+            return None;
+        };
+        let roots = [left, right];
+        if renaming()
+            || roots.iter().any(|root| !root.is_shared_machine_operand())
+            || !roots
+                .iter()
+                .any(|root| matches!(root.node(), KernelTermNode::Match(_)))
+        {
+            return None;
         }
+        let preserve = if format.format().bits() == 32 && self.preserves_algebraic_matches() {
+            if format != MachineIntegerType::Int32 {
+                return None;
+            }
+            let [Some(left), Some(right)] = roots.map(Self::preserve_simple_machine_match) else {
+                return None;
+            };
+            [left, right]
+        } else {
+            [false; 2]
+        };
+        Some([(left, preserve[0]), (right, preserve[1])])
+    }
+
+    fn preserve_simple_machine_match(root: &KernelTerm) -> Option<bool> {
+        let KernelTermNode::Match(matched) = root.node() else {
+            return matches!(
+                root.node(),
+                KernelTermNode::MachineLiteral(_) | KernelTermNode::Variable(_)
+            )
+            .then_some(false);
+        };
+        for (arm, body) in matched.arms.iter().zip(&matched.arguments[1..]) {
+            match body.node() {
+                KernelTermNode::MachineLiteral(_)
+                    if MachineOperandView::Shared(body).written_word32().is_some() => {}
+                KernelTermNode::Variable(variable) => {
+                    if !arm.bindings.iter().any(|binding| {
+                        binding.ty() == &KernelType::Program(ProgramType::Int32)
+                            && matches!(binding.node(), KernelTermNode::Variable(id) if id == variable)
+                    }) {
+                        return Some(false);
+                    }
+                }
+                _ => return None,
+            }
+        }
+        Some(true)
     }
 
     fn rewrite_retained_machine_comparison(
         &mut self,
         format: MachineIntegerType,
         relation: CompareRelation,
-        roots: [&KernelTerm; 2],
+        roots: [(&KernelTerm, bool); 2],
     ) -> StoredConditionTerm {
-        let [Some(left), Some(right)] = roots.map(|root| {
-            let rewritten = self.shared_machine_operand(root)?;
+        let preserve_written = roots.iter().any(|(_, preserve)| *preserve);
+        let [Some(left), Some(right)] = roots.map(|(root, preserve)| {
+            let rewritten = self.shared_machine_operand_with_match_policy(root, preserve)?;
             if format.format().bits() == 32
+                && !preserve_written
                 && let Some((MachineIntegerType::UInt32, bits)) =
                     MachineOperandView::Shared(&rewritten).written_literal_bits()
             {
@@ -7190,9 +7228,13 @@ impl<'a> TermRewrite<'a> {
         if format == MachineIntegerType::Int64 && relation == CompareRelation::Equal {
             return self.finish_int64_equality(operands);
         }
-        self.finish_condition(StoredConditionTerm::written_machine_comparison(
-            format, relation, operands,
-        ))
+        self.finish_condition(if preserve_written {
+            StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                format, relation, operands,
+            )
+        } else {
+            StoredConditionTerm::written_machine_comparison(format, relation, operands)
+        })
     }
 
     fn rewrite_algebraic_equality(
@@ -8366,7 +8408,7 @@ impl<'a> TermRewrite<'a> {
         let bytes = observation
             .as_ref()
             .map(|read| read.bytes)
-            .unwrap_or_else(|| crate::kernel::load_term_access_width(pointer, kind));
+            .unwrap_or_else(|| crate::kernel::load_term_access_width_at(&memory, pointer, kind));
         // Changing the address changes which cell's last write matters. A
         // registered observation supplies the point at which to select it.
         if use_origin

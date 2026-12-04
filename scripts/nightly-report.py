@@ -34,6 +34,10 @@ import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
 SUMMARY_LIMIT = 300
+# GitHub refuses a step summary over 1024 KiB and shows nothing; the report
+# is cut below that, with a link to `report.md` on the report branch.
+STEP_SUMMARY_LIMIT = 1000 * 1024
+REPORT_BRANCH = "nightly-reports"
 SLOWEST = 15
 UNIT_ENV = "RUST_MIN_STACK=8388608 CLICK_NIGHTLY=1"
 # The aggregate tests whose fixtures are recorded one by one in *.jsonl.
@@ -548,6 +552,17 @@ def render(report):
     return "\n".join(lines)
 
 
+def step_summary(markdown, full, limit=STEP_SUMMARY_LIMIT):
+    """`markdown` cut at a line to fit GitHub's step-summary limit, ending
+    with a link to the full report when cut."""
+    if len(markdown.encode()) <= limit:
+        return markdown
+    note = (f"\n\n**Summary truncated** at GitHub's step-summary limit; "
+            f"the full report is [report.md]({full}).")
+    kept = markdown.encode()[:limit - len(note.encode())].decode(errors="ignore")
+    return kept[:kept.rfind("\n")] + note
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--input", action="append", default=[], help="a result directory; may repeat")
@@ -566,8 +581,11 @@ def main():
     (out / "report.md").write_text(markdown + "\n")
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
     if summary:
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+        repository = os.environ.get("GITHUB_REPOSITORY", "clicklang/click")
+        full = f"{server}/{repository}/blob/{REPORT_BRANCH}/report.md"
         with open(summary, "a") as handle:
-            handle.write(markdown + "\n")
+            handle.write(step_summary(markdown, full) + "\n")
     print(f"nightly report: {len(report['failures'])} failing, {len(report['fixed'])} fixed")
 
 

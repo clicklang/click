@@ -479,6 +479,10 @@ pub(in crate::kernel) fn evaluate_retained_indexed_read(
     read_observations::record_at(&version, &pointer, kind, origin, value_type.byte_width());
     let cell = crate::kernel::KernelMemoryRead::at(version, &pointer);
     let read = cell.scalar_operand(format, kind);
+    // The read term names its own point: its width is recorded there.
+    if let Some((point, address, kind)) = read.written_read_descriptor() {
+        record_read_access_width(point, &address, kind, value_type.byte_width());
+    }
     // Retain the read and publish its exact store equation separately.
     if let Some(stored) = stored {
         let equation = match value_type {
@@ -4095,6 +4099,7 @@ pub(in crate::kernel) fn select_exact_scalar_cell(
 ) -> crate::kernel::KernelMemoryRead {
     let id = read_observations::record_at(point, pointer, kind, point, bytes);
     read_observations::select(id);
+    record_read_access_width(point, pointer, kind, bytes);
     crate::kernel::KernelMemoryRead::new(point.clone(), pointer.shared().clone())
 }
 
@@ -4299,6 +4304,39 @@ pub(crate) fn load_term_access_width(pointer: &Address, kind: LoadKind) -> u32 {
     recorded_load_access_width(pointer)
         .unwrap_or_else(|| kind.unrecorded_access_byte_width())
         .max(kind.byte_width())
+}
+
+/// Records the width of the read of `pointer` named at `point`: the
+/// producer that builds a read from its C type says how many bytes it
+/// accesses.
+pub(in crate::kernel) fn record_read_access_width(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+    bytes: u32,
+) {
+    read_observations::record_width(point, pointer, kind, bytes);
+}
+
+/// The width the producer of this read recorded, if one did.
+pub(crate) fn read_access_width(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> Option<u32> {
+    read_observations::width(point, pointer, kind)
+}
+
+/// [`load_term_access_width`] for a read named at `point`: the width its
+/// producer recorded, else the address table's.
+pub(crate) fn load_term_access_width_at(
+    point: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> u32 {
+    read_access_width(point, pointer, kind)
+        .map(|bytes| bytes.max(kind.byte_width()))
+        .unwrap_or_else(|| load_term_access_width(pointer, kind))
 }
 
 /// How many bytes the access this variable names reads.
@@ -4612,6 +4650,7 @@ pub(crate) fn canonical_form_of_load_at(
     let point = site
         .point_for_read(&pointer, kind)
         .unwrap_or_else(|| site.clone().for_exact_read());
+    record_read_access_width(&point, &pointer, kind, kind.byte_width());
     OldMachineTerm::read_named(point, pointer, kind)
 }
 
@@ -4696,6 +4735,7 @@ pub(in crate::kernel) fn expected_point_named_cell_read(
         .or_else(|| {
             let kind = LoadKind::of_type(ty)?;
             let point = source.entry_cell_version(pointer, ty)?;
+            record_read_access_width(&point, pointer, kind, ty.byte_width());
             Some(crate::kernel::KernelMemoryRead::at(point, pointer).written_scalar(kind))
         })
 }
@@ -4717,6 +4757,7 @@ fn record_indexed_cell_read(source: &ProgramPoint, read: &OldMachineTerm) {
         unreachable!("indexed resource read")
     };
     read_observations::record_at(version, pointer, kind, source, kind.byte_width());
+    record_read_access_width(version, pointer, kind, kind.byte_width());
 }
 
 /// The test-only audit of the creation-time invariant (see
@@ -5637,7 +5678,13 @@ pub(crate) fn load_variable_for_cell(
     pointer: &Address,
     kind: LoadKind,
 ) -> Variable {
-    load_variable_for_cell_with_origin(at, pointer, kind, load_term_access_width(pointer, kind), at)
+    load_variable_for_cell_with_origin(
+        at,
+        pointer,
+        kind,
+        load_term_access_width_at(&at, pointer, kind),
+        at,
+    )
 }
 
 /// Mint the load identity for exactly this state and pointer.

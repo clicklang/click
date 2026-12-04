@@ -97,6 +97,59 @@ fn separation_names_loaded_pointer_fields_at_their_declared_type() {
 }
 
 #[test]
+fn parameter_naming_uses_the_selected_algebraic_variable() {
+    use crate::kernel::{
+        AlgebraicTermNode, ExecutionValue, KernelTerm, KernelTermExport, KernelType,
+        StoredMachineTerm,
+    };
+    use crate::languages::interface::ImportedParameter;
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let parameter = crate::kernel::TypeParameterName::intern("NamedAlgebraicParameter");
+    let ty = parameter.algebraic_type();
+    let selected = Variable(985_223);
+    let read = StoredMachineTerm::read_at(
+        &ExecutionState::new(),
+        &Address::symbolic(Variable(985_224)),
+        MachineIntegerType::Int32,
+    );
+    let read = read.root().expect("retained read");
+    let compound = KernelTerm::algebraic_call(
+        ty.clone(),
+        "other_result".to_owned(),
+        vec![(read.clone(), None)],
+    );
+    let variable = KernelTerm::variable(KernelType::Algebraic(ty.clone()), selected);
+    let arguments = [&compound, &variable].map(|root| {
+        ProgramExpression::value(ExecutionValue::Shared(KernelTerm::program_parameter(
+            root.clone(),
+        )))
+    });
+    let parameters = ["other", "selected"]
+        .map(|name| ImportedParameter::new(InterfaceType::Parameter(parameter), name.into(), None));
+    let term = crate::kernel::AlgebraicTerm {
+        algebraic_type: ty,
+        node: AlgebraicTermNode::Variable(selected),
+    };
+    let count = KernelTermExport::algebraic_export_count();
+    let raised = synthesize_surface_algebraic(
+        &term,
+        ParameterBinding::new(&parameters, &arguments),
+        &ExecutionState::new(),
+        &BTreeMap::new(),
+    )
+    .expect("the retained variable has its declared source name");
+    assert_eq!(
+        diagnostics::describe_contract_expression(&raised),
+        "selected"
+    );
+    assert_eq!(KernelTermExport::algebraic_export_count(), count);
+    assert!(!compound.has_cached_native_argument());
+    assert!(!variable.has_cached_native_argument());
+    assert!(!read.has_cached_machine_leaf());
+}
+
+#[test]
 fn separate_round_trips_without_generating_span_obligations() {
     use crate::kernel::{MemoryRange, Pointer, Resource};
     for wide in [false, true] {
@@ -10868,6 +10921,146 @@ fn captured_word_diagnostics_name_the_declaration_at_its_own_carrier() {
         }
     }
     assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
+fn recorded_boolean_scalar_names_keep_the_written_carriers_without_export() {
+    use crate::kernel::{
+        AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTerm, KernelTermImport,
+        KernelType, MachineOperandView,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let variable = Variable(1_083_995);
+    let logical = KernelTerm::variable(KernelType::Bool, variable);
+    let raw = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
+    let literal = KernelTerm::boolean_literal(true);
+    let guard = OldMachineTerm::BoolCast {
+        to: MachineIntegerType::UInt8,
+        value: StoredConditionTerm::variable(variable),
+    };
+    let raw_word = OldMachineTerm::var(variable);
+    let matched = OldMachineTerm::AlgebraicMatch {
+        scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
+        arms: vec![AlgebraicBitvectorMatchArm {
+            variant: "Arm".into(),
+            bindings: Vec::new(),
+            body: raw_word.clone(),
+            binding_names: Default::default(),
+        }],
+    };
+    let raw_match = KernelTermImport::default().boolean_word_match(&matched);
+    let ProgramValue::Bool(one) = ProgramValue::bool_constant(true) else {
+        unreachable!();
+    };
+    let ProgramValue::Bool(zero) = ProgramValue::bool_constant(false) else {
+        unreachable!();
+    };
+    let mut points = RecordedStates::new();
+    for (index, (root, written)) in [
+        (&logical, &guard),
+        (&raw, &raw_word),
+        (&literal, &one),
+        (&raw_match, &matched),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        points
+            .record_retained_call_result(index, Some(ExecutionValue::Shared(root.clone()).into()));
+        assert_eq!(
+            points.call_result_naming_integer(MachineOperandView::Old(written)),
+            Some(CodeRegionRef::Region(index))
+        );
+        assert!(!root.has_cached_native_argument());
+    }
+    assert!(
+        points
+            .call_result_naming_integer(MachineOperandView::Old(&zero))
+            .is_none()
+    );
+}
+
+#[test]
+fn recorded_algebraic_call_names_keep_the_selected_read_without_export() {
+    use crate::kernel::{
+        AlgebraicTerm, AlgebraicTermNode, ExecutionValue, KernelMatch, KernelTerm,
+        KernelTermExport, KernelTermNode, PureFunctionArgument, SpecExpression, SpecPoint,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let address = Address::new(
+        AddressBase::Concrete("recorded_algebraic_read".into()),
+        AddressOffset::constant(0),
+    );
+    let entry = ExecutionState::new()
+        .with_memory(SymbolicMemory::new().with_block("recorded_algebraic_read", 4));
+    let current = entry.clone().begin_function_entry_memory();
+    assert_eq!(entry.memory(), current.memory());
+    assert_ne!(entry.program_point_id(), current.program_point_id());
+    let ty = KernelMatch::test_scrutinee(Vec::new()).algebraic_type;
+    let name = "algebraic_read_result";
+    let expression = SpecExpression::MemoryLoad {
+        point: SpecPoint::Current,
+        pointer: Box::new(SpecExpression::value(ProgramValue::typed_pointer(
+            address.clone(),
+            ProgramType::Int32Pointer,
+        ))),
+        value_type: ProgramType::Int32,
+        exact: true,
+    };
+    let captured = |state: &ExecutionState| {
+        let (value, _) = crate::kernel::evaluate_checked_resource_value(
+            state,
+            &expression,
+            None,
+            &PureFactContext::new(),
+        )
+        .expect("a checked scalar read");
+        let read = value.shared().expect("a retained scalar read").clone();
+        let KernelTermNode::MemoryLoad { point, kind, .. } = read.node() else {
+            panic!("a selected memory load");
+        };
+        let result =
+            KernelTerm::algebraic_call(ty.clone(), name.into(), vec![(read.clone(), None)]);
+        let written = AlgebraicTerm {
+            algebraic_type: ty.clone(),
+            node: AlgebraicTermNode::PureFunctionApplication {
+                name: name.into(),
+                arguments: vec![PureFunctionArgument::Value(ProgramValue::Int32(
+                    OldMachineTerm::read_named(point.clone(), address.clone(), *kind),
+                ))],
+            },
+        };
+        (read, result, written)
+    };
+    let (earlier_read, earlier_result, earlier) = captured(&entry);
+    let (later_read, later_result, later) = captured(&current);
+    assert_ne!(earlier, later);
+    let exports = KernelTermExport::algebraic_export_count();
+    let region = Some(CodeRegionRef::Region(0));
+
+    for value in [
+        ExecutionValue::Shared(earlier_result.clone()),
+        ProgramValue::Parameter(Box::new(earlier.clone())).into(),
+    ] {
+        let mut recorded = RecordedStates::new();
+        recorded.record_retained_call_result(0, Some(value.into()));
+        assert_eq!(recorded.call_result_naming_algebraic(&earlier), region);
+        assert_eq!(recorded.call_result_naming_algebraic(&later), None);
+
+        let mut branch = recorded.clone();
+        branch.record_retained_call_result(
+            0,
+            Some(ExecutionValue::Shared(later_result.clone()).into()),
+        );
+        assert_eq!(branch.call_result_naming_algebraic(&earlier), None);
+        assert_eq!(branch.call_result_naming_algebraic(&later), region);
+        assert_eq!(recorded.call_result_naming_algebraic(&earlier), region);
+    }
+    assert_eq!(KernelTermExport::algebraic_export_count(), exports);
+    for root in [earlier_read, later_read, earlier_result, later_result] {
+        assert!(!root.has_cached_native_argument());
+    }
 }
 
 #[test]

@@ -29869,6 +29869,23 @@ fn expanded_call_names_the_folded_supplier() {
 }
 
 #[test]
+fn returned_view_release_replays_on_each_returned_path() {
+    let (source, inputs) = mdtest_sources("mdtests/release_view_after_return.md");
+    let inputs = inputs
+        .iter()
+        .map(|(name, body)| (name.as_str(), body.as_str()))
+        .collect::<Vec<_>>();
+    let expanded = expand_function_proof_source(&source, &inputs, "pick").unwrap();
+    // Whole-file expansion leaves other functions' proofs in place.
+    let (_, pick) = expanded.split_once("int32* pick(").unwrap();
+    assert!(pick.contains("release_view("), "{pick}");
+    without_proof_search_for_claim("pick.contract", || {
+        verify_c_sources(&expanded, &inputs).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.7s in the parallel gate"]
 fn explicit_produced_view_release_expands_and_reverifies() {

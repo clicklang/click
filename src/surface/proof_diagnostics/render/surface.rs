@@ -1039,8 +1039,8 @@ impl Printer<'_> {
                     if !self.source_mode() {
                         return None;
                     }
-                    let left = self.offset(left, depth);
-                    let right = self.offset(right, depth);
+                    let left = self.offset(left.shared(), depth);
+                    let right = self.offset(right.shared(), depth);
                     return Some(atom(format!(
                         "{left} {} {right}",
                         if polarity { "==" } else { "!=" }
@@ -1487,7 +1487,7 @@ impl Printer<'_> {
             Term::Condition(condition) => {
                 self.condition_operand(condition.producer_view(), true, depth + 1)
             }
-            Term::PointerOffset(offset) => Some(atom(self.offset(offset.old_form(), depth + 1))),
+            Term::PointerOffset(offset) => Some(atom(self.offset(offset.root(), depth + 1))),
             Term::ArrayReadPoint(point) => {
                 Some(atom(self.state_phrase(point.seen_memory().memory())))
             }
@@ -1534,8 +1534,8 @@ impl Printer<'_> {
         }
     }
 
-    fn offset(&mut self, offset: &AddressOffset, depth: usize) -> String {
-        match offset.view() {
+    fn offset(&mut self, offset: &crate::kernel::SharedAddressOffset, depth: usize) -> String {
+        match offset.written_offset_view() {
             OffsetView::Constant(bytes) => bytes.to_string(),
             OffsetView::Variable(variable) => self
                 .variable_name(variable)
@@ -1602,6 +1602,23 @@ impl Printer<'_> {
         }
         let depth = depth + 1;
         let view = Renderer::written_machine_view(view);
+        if let MachineOperandView::Shared(root) = view
+            && root.ty() == &crate::kernel::KernelType::Bool
+        {
+            let guard = BooleanOperandView::Shared(root);
+            if let Some(truth) = guard.constant() {
+                return self.machine_leaf(
+                    WrittenMachineLeaf::Literal(MachineIntegerType::UInt8, u128::from(truth)),
+                    hint,
+                    depth,
+                );
+            }
+            return if self.source_mode() {
+                self.condition_operand(guard, true, depth)
+            } else {
+                None
+            };
+        }
         if let Some(application) = view.counted_application() {
             return self.application_count(application, depth);
         }
@@ -2283,7 +2300,7 @@ impl Printer<'_> {
                     )
                 }
                 _ => {
-                    let offset = self.offset(&pointer.offset, depth + 1);
+                    let offset = self.offset(pointer.offset.shared(), depth + 1);
                     atom(format!("byte_offset({}, {offset})", data.text))
                 }
             });
@@ -2298,7 +2315,7 @@ impl Printer<'_> {
                 if matches!(pointer.offset.view(), OffsetView::Constant(0)) {
                     atom(name)
                 } else {
-                    let offset = self.offset(&pointer.offset, depth + 1);
+                    let offset = self.offset(pointer.offset.shared(), depth + 1);
                     atom(format!("byte_offset({name}, {offset})"))
                 },
             );
@@ -2311,7 +2328,7 @@ impl Printer<'_> {
                 if matches!(read.displacement.view(), OffsetView::Constant(0)) {
                     place
                 } else {
-                    let offset = self.offset(&read.displacement, depth);
+                    let offset = self.offset(read.displacement.shared(), depth);
                     atom(format!("byte_offset({}, {offset})", place.text))
                 },
             );
@@ -2357,7 +2374,7 @@ impl Printer<'_> {
                     spelled(format!("{} + {}", operand(call, ADD), bytes / width), ADD)
                 }
                 _ => {
-                    let offset = self.offset(&pointer.offset, depth + 1);
+                    let offset = self.offset(pointer.offset.shared(), depth + 1);
                     atom(format!("byte_offset({}, {offset})", call.text))
                 }
             });
@@ -2421,7 +2438,7 @@ impl Printer<'_> {
             && let Some(base) = self.labels.block_base_name(pointer).map(str::to_owned)
             && base.len() <= 256
         {
-            let offset = self.offset(&pointer.offset, depth);
+            let offset = self.offset(pointer.offset.shared(), depth);
             return Some(spelled(format!("(char *){base} + {offset}"), 0));
         }
         Some(atom(self.labels.unnamed_pointer(pointer)))
@@ -2645,13 +2662,16 @@ impl Printer<'_> {
                 spelled(
                     format!(
                         "(char *){name}.as_ptr() + {}",
-                        self.offset(extra, depth + 1)
+                        self.offset(extra.shared(), depth + 1)
                     ),
                     0,
                 )
             }
             None => spelled(
-                format!("(char *){name} + {}", self.offset(extra, depth + 1)),
+                format!(
+                    "(char *){name} + {}",
+                    self.offset(extra.shared(), depth + 1)
+                ),
                 0,
             ),
         })
@@ -2909,7 +2929,21 @@ impl Printer<'_> {
         }) {
             return spelling;
         }
+        if let Some(word) = stored_bool_operand(value) {
+            if let Err(elided) = self.enter(depth) {
+                return elided;
+            }
+            return self.bool_cvalue(word, depth + 1);
+        }
         self.cvalue(value.old_form(), depth)
+    }
+
+    fn bool_cvalue(&mut self, word: MachineOperandView<'_>, depth: usize) -> Option<Spelled> {
+        if let Some((MachineIntegerType::UInt8, bits @ 0..=1)) = word.written_literal_bits() {
+            return Some(atom(if bits == 0 { "false" } else { "true" }));
+        }
+        let hint = self.source_mode().then_some(Hint::Narrow { signed: false });
+        self.bitvector_operand(word, hint, depth)
     }
 
     fn machine_cvalue(
@@ -2958,13 +2992,9 @@ impl Printer<'_> {
         }
         if !self.source_mode() {
             return match value {
-                ProgramValue::Bool(value) if value.bool_constant_value() == Some(false) => {
-                    Some(atom("false"))
+                ProgramValue::Bool(value) => {
+                    self.bool_cvalue(MachineOperandView::Old(value), depth)
                 }
-                ProgramValue::Bool(value) if value.bool_constant_value() == Some(true) => {
-                    Some(atom("true"))
-                }
-                ProgramValue::Bool(value) => self.bitvector(value, None, depth),
                 ProgramValue::Pointer(pointer) => {
                     let naming = self.labels.naming.clone()?;
                     self.exact_pointer_value(pointer, &naming).map(atom)
@@ -2976,15 +3006,7 @@ impl Printer<'_> {
             ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
             ProgramValue::Parameter(term) => self.algebraic(term, depth),
             ProgramValue::Void => Some(atom("void")),
-            ProgramValue::Bool(value) if value.bool_constant_value() == Some(false) => {
-                Some(atom("false"))
-            }
-            ProgramValue::Bool(value) if value.bool_constant_value() == Some(true) => {
-                Some(atom("true"))
-            }
-            ProgramValue::Bool(value) => {
-                self.bitvector(value, Some(Hint::Narrow { signed: false }), depth)
-            }
+            ProgramValue::Bool(value) => self.bool_cvalue(MachineOperandView::Old(value), depth),
             crate::kernel::integer_c_value!(_) => unreachable!("integer rendered above"),
             value @ (ProgramValue::Float32(_) | ProgramValue::Float64(_))
                 if crate::surface::diagnostics::exact_float_literal_spelling(value).is_some() =>
@@ -3776,7 +3798,7 @@ mod tests {
             .unwrap();
             let offset = AddressOffset::int32_scaled(observed.clone(), 4);
             let exports = crate::kernel::KernelTermExport::machine_export_count();
-            let rendered = printer(&mut labels, Mode::Source).offset(&offset, 0);
+            let rendered = printer(&mut labels, Mode::Source).offset(offset.shared(), 0);
             assert!(rendered.contains(expected), "{rendered}");
             assert!(rendered.ends_with(" * 4"), "{rendered}");
             let pointer = Address::new(crate::kernel::AddressBase::ExternalArgument, offset);
@@ -4381,6 +4403,28 @@ mod tests {
             );
             assert!(!root.has_cached_machine_leaf());
         }
+        let [before_offset, current_offset] = [&earlier, &current].map(|root| {
+            let index = crate::kernel::SharedMachineIntegerTerm::from_shared(
+                MachineIntegerType::Int32,
+                root.clone(),
+            )
+            .unwrap();
+            crate::kernel::StoredPointerOffset::from(AddressOffset::int32_scaled(index, 4))
+        });
+        let offsets = Proposition::Equal(
+            Term::PointerOffset(before_offset.clone()),
+            Term::PointerOffset(current_offset.clone()),
+        );
+        let text = source(&offsets, &mut labels);
+        assert!(
+            text.contains("at(before, ") && text.contains("before_ptr"),
+            "{text}"
+        );
+        assert!(text.contains("current_ptr"), "{text}");
+        assert!(!before_offset.has_cached_native_offset());
+        assert!(!current_offset.has_cached_native_offset());
+        assert!(!earlier.has_cached_machine_leaf());
+        assert!(!current.has_cached_machine_leaf());
         let difference = KernelTerm::machine_binary_shared(
             MachineIntegerType::Int32,
             MachineBinaryOp::Subtract,

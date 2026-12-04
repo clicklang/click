@@ -686,7 +686,8 @@ pub(crate) fn last_same(resource: TrackedResource<'_>, at: &ProgramPoint) -> Opt
 }
 
 /// [`last_same`] for a cell: the point a read there is named at, and why
-/// it is not older. `None` for a cell of no fixed width.
+/// it is not older. A `sizeof(T)` cell is named by its object
+/// (`ProgramPoint::unchanged_since_extent`).
 #[track_caller]
 pub(crate) fn last_same_named_cell(
     pointer: &Address,
@@ -695,7 +696,7 @@ pub(crate) fn last_same_named_cell(
 ) -> Option<LastSame> {
     // The touch index names the point after which nothing could have changed
     // these bytes; the step recorded there is why it is not older.
-    let point = at.unchanged_since(pointer, bytes.bytes()?)?;
+    let point = at.unchanged_since_extent(pointer, bytes)?;
     let stopped_by = Stop::at_point(&point, TrackedResource::Cell { pointer, bytes });
     Some(LastSame { point, stopped_by })
 }

@@ -3886,6 +3886,39 @@ const POINTER_POINTS_OFFERED: usize = 4;
 type ReadEventNames<T> =
     crate::persistent::PersistentMap<T, crate::persistent::PersistentSet<(usize, usize)>>;
 
+/// Borrow a raw C Boolean word. Logical Booleans have condition syntax.
+fn written_program_bool(
+    value: &crate::kernel::ExecutionValue,
+) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::{ExecutionValue, MachineOperandView};
+
+    match value {
+        ExecutionValue::Native(ProgramValue::Bool(word)) => Some(MachineOperandView::Old(word)),
+        ExecutionValue::Shared(root) => written_program_bool_root(root),
+        _ => None,
+    }
+}
+
+fn written_program_bool_root(
+    root: &crate::kernel::KernelTerm,
+) -> Option<crate::kernel::MachineOperandView<'_>> {
+    use crate::kernel::{KernelTermNode, KernelType, MachineOperandView, PureFunctionArgument};
+
+    if root.ty() != &KernelType::Program(ProgramType::Bool) {
+        return None;
+    }
+    let word = match root.node() {
+        KernelTermNode::ImportedScalar(input) => MachineOperandView::Old(input.value()),
+        _ => match root.written_argument() {
+            Some(PureFunctionArgument::Value(ProgramValue::Bool(word))) => {
+                MachineOperandView::Old(word)
+            }
+            _ => MachineOperandView::Shared(root),
+        },
+    };
+    Some(word)
+}
+
 /// Recorded Boolean binders are named directly by the variable and cast that
 /// produced them. Other operands use the kernel's exact written scalar key.
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
@@ -3896,7 +3929,15 @@ enum RecordedScalar {
 
 impl RecordedScalar {
     fn of(word: crate::kernel::MachineOperandView<'_>) -> Self {
+        use crate::kernel::{KernelTermNode, KernelType, MachineIntegerType, MachineOperandView};
+
         let word = word.written_input_view();
+        if let MachineOperandView::Shared(root) = word
+            && root.ty() == &KernelType::Bool
+            && let KernelTermNode::Variable(variable) = root.node()
+        {
+            return Self::BooleanVariable(MachineIntegerType::UInt8, *variable);
+        }
         if let Some((destination, condition)) = word.boolean_conversion()
             && let Some(variable) = condition.producer_view().variable()
         {
@@ -4019,7 +4060,7 @@ struct RecordedStates {
     read_event_pointer_names: ReadEventNames<crate::kernel::Address>,
     /// The call that produced each algebraic value a call returned, a Rust
     /// enum's: the value is spelled `<region>.result`.
-    algebraic_call_results: crate::persistent::PersistentMap<crate::kernel::AlgebraicTerm, usize>,
+    algebraic_call_results: crate::persistent::PersistentMap<StoredProgramValue, usize>,
     /// The call that produced each pointer a call returned, by the
     /// pointer's address: the value is spelled `<region>.result`, which
     /// lowers to the exact returned value.
@@ -4520,17 +4561,20 @@ impl RecordedStates {
     }
 
     fn read_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {
-        if let Some((_, word)) = value.value().written_machine() {
+        use crate::kernel::{KernelType, MachineOperandView};
+
+        let value = value.value();
+        if let Some((_, word)) = value.written_machine() {
             return Some(RecordedScalar::of(word));
         }
-        if value.program_type() == ProgramType::Bool
-            && let ProgramValue::Bool(word) = value.old_form()
-        {
-            return Some(RecordedScalar::of(crate::kernel::MachineOperandView::Old(
-                word,
-            )));
-        }
-        None
+        written_program_bool(value)
+            .or_else(|| {
+                value
+                    .shared()
+                    .filter(|root| root.ty() == &KernelType::Bool)
+                    .map(MachineOperandView::Shared)
+            })
+            .map(RecordedScalar::of)
     }
 
     fn call_scalar_key(value: &RetainedProgramValue) -> Option<RecordedScalar> {
@@ -4554,13 +4598,8 @@ impl RecordedStates {
         })
     }
 
-    fn recorded_algebraic(value: &RetainedProgramValue) -> Option<&crate::kernel::AlgebraicTerm> {
-        if matches!(value.program_type(), ProgramType::Parameter(_))
-            && let ProgramValue::Parameter(term) = value.old_form()
-        {
-            return Some(term);
-        }
-        None
+    fn recorded_algebraic_key(value: &RetainedProgramValue) -> Option<StoredProgramValue> {
+        matches!(value.program_type(), ProgramType::Parameter(_)).then(|| value.clone().into())
     }
 
     fn record_read_retained_event_values(
@@ -4877,10 +4916,10 @@ impl RecordedStates {
             if let Some(key) = Self::call_scalar_key(previous) {
                 self.call_result_points.remove(&(key, index));
             }
-            if let Some(term) = Self::recorded_algebraic(previous)
-                && self.algebraic_call_results.get(term) == Some(&index)
+            if let Some(key) = Self::recorded_algebraic_key(previous)
+                && self.algebraic_call_results.get(&key) == Some(&index)
             {
-                self.algebraic_call_results.remove(term);
+                self.algebraic_call_results.remove(&key);
             }
             if let Some(pointer) = previous.value().pointer()
                 && self.pointer_call_results.get(pointer.address()) == Some(&index)
@@ -4897,10 +4936,10 @@ impl RecordedStates {
             if let Some(key) = Self::call_scalar_key(&value) {
                 self.call_result_points.insert((key, index), ());
             }
-            if let Some(term) = Self::recorded_algebraic(&value)
-                && self.algebraic_call_results.get(term).is_none()
+            if let Some(key) = Self::recorded_algebraic_key(&value)
+                && self.algebraic_call_results.get(&key).is_none()
             {
-                self.algebraic_call_results.insert(term.clone(), index);
+                self.algebraic_call_results.insert(key, index);
             }
             if let Some(pointer) = value.value().pointer()
                 && self.pointer_call_results.get(pointer.address()).is_none()
@@ -5086,8 +5125,9 @@ impl RecordedStates {
         term: &crate::kernel::AlgebraicTerm,
     ) -> Option<CodeRegionRef> {
         crate::instrumentation::record_deterministic_work(1);
-        let index = *self.algebraic_call_results.get(term)?;
-        (Self::recorded_algebraic(self.call_results.get(&index)?) == Some(term))
+        let key = StoredProgramValue::from(ProgramValue::Parameter(Box::new(term.clone())));
+        let index = *self.algebraic_call_results.get(&key)?;
+        (Self::recorded_algebraic_key(self.call_results.get(&index)?)? == key)
             .then_some(CodeRegionRef::Region(index))
     }
 

@@ -224,7 +224,10 @@ Each step is one pull request.
      cell. A pointer's address has an indexed canonical read today; its
      provenance does not, and the per-cell version lookup that would give it
      one is a walk. Until then, moving a box out of a box, `unboxed<T>` for
-     an unbounded `T`, and acceptance case 3 wait.
+     an unbounded `T`, and acceptance case 3 wait. Point-named reads now
+     name a `sizeof(T)` read by the last change to its object
+     (`ProgramPoint::unchanged_since_extent`), since its width is not a
+     constant.
    - 4b: the abstract drop.
 5. Derived type resources and drop glue for generic structs and enums (case
    4), then a first library container with its own `type` declaration.
