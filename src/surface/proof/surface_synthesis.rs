@@ -10045,6 +10045,42 @@ fn named_element_pointer(
     Some(sum(SyntaxTerm::ProgramExpression(name), index))
 }
 
+/// The pointer local `pointer` was derived from, with its Surface name and
+/// stride as [`local_element_name`] gives them. Deriving a pointer from a
+/// local's adds a displacement to the local's offset, so the source's
+/// address is the pointer itself or an inner sum of its offset, and a
+/// pointer formed from its block's start has the block's start. Each of
+/// those addresses is one probe of the held-address index, outermost first;
+/// the first that a local holds is the derivation, and the first eligible
+/// holder there in name order names it. No other local is tried when its
+/// spelling fails.
+fn derivation_holder<'s>(
+    pointer: &Address,
+    state: &'s ExecutionState,
+) -> Option<(
+    ProgramExpression,
+    &'s crate::kernel::Pointer,
+    Result<u32, Option<ProgramExpression>>,
+)> {
+    let mut offset = pointer.offset.clone();
+    loop {
+        crate::instrumentation::record_deterministic_work(1);
+        let source = pointer.with_offset(offset.clone());
+        let mut holders = state.locals().pointer_objects_at(&source).peekable();
+        if holders.peek().is_some() {
+            return holders.find_map(|(name, base)| {
+                let (name, element_width) = local_element_name(pointer, name, base)?;
+                Some((name, base, element_width))
+            });
+        }
+        offset = match offset.view() {
+            OffsetView::Add(inner, _) => inner.clone(),
+            OffsetView::Constant(0) => return None,
+            _ => AddressOffset::constant(0),
+        };
+    }
+}
+
 /// How a pointer local names pointers into its block: its Surface name and
 /// element stride, or, for a symbolic struct with no stride, the spelling
 /// at its own address (`Err`).
@@ -10201,40 +10237,24 @@ fn synthesize_surface_pointer_in_frame(
     {
         return Some(expression);
     }
-    let mut unspellable_index: Option<(Address, u32)> = None;
-    if let Some(expression) = state
-        .locals()
-        .pointer_objects_in_block(&pointer.base)
-        .find_map(|(name, base)| {
-            crate::instrumentation::record_deterministic_work(1);
-            // Raising the displacement does not depend on the local name. Reuse a
-            // failed attempt only for the same address handle and stride.
-            let (name, element_width) = local_element_name(pointer, name, base)?;
-            let (name, element_width) = match element_width {
-                Ok(width) => (name, width),
-                Err(spelled) => return spelled,
-            };
-            if unspellable_index.as_ref().is_some_and(|(address, width)| {
-                *width == element_width && address.shared().same_handle(base.address().shared())
-            }) {
-                return None;
-            }
-            match named_element_pointer(
+    // The local the pointer was derived from names it: one decision, from
+    // the pointer's own offset, never a trial of each local in its block.
+    if let Some((name, base, element_width)) = derivation_holder(pointer, state)
+        && let Some(expression) = match element_width {
+            Ok(width) => match named_element_pointer(
                 pointer,
                 base.address(),
-                element_width,
+                width,
                 name,
                 parameter_binding,
                 state,
                 bound_variables,
             ) {
                 Some(SyntaxTerm::ProgramExpression(expression)) => Some(expression),
-                _ => {
-                    unspellable_index = Some((base.address().clone(), element_width));
-                    None
-                }
-            }
-        })
+                _ => None,
+            },
+            Err(spelled) => spelled,
+        }
     {
         return Some(expression);
     }
@@ -10963,23 +10983,16 @@ fn synthesize_surface_pointer_expression_routes(
     }
     // The same through a pointer local, as the locals route above spells
     // it when the index is a program expression.
-    if let Some(sum) = state
-        .locals()
-        .pointer_objects_in_block(&pointer.base)
-        .find_map(|(name, base)| {
-            let (name, Ok(element_width)) = local_element_name(pointer, name, base)? else {
-                return None;
-            };
-            named_element_pointer(
-                pointer,
-                base.address(),
-                element_width,
-                name,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        })
+    if let Some((name, base, Ok(element_width))) = derivation_holder(pointer, state)
+        && let Some(sum) = named_element_pointer(
+            pointer,
+            base.address(),
+            element_width,
+            name,
+            parameter_binding,
+            state,
+            bound_variables,
+        )
     {
         return Some(sum);
     }
