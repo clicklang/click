@@ -405,7 +405,7 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_implication_s
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_implication_solve_closure	try_solve_closure_with_surfaces	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_implication_solve_closure	try_upper_bound_split_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	available_rewrite_equality	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	driver	1
+src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	driver	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	scalar_offset_goal_is_refuted	2
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	try_direct_logical_closure	3
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_indexed_direct_equality_rewrite	try_goal_operand_constant_equality	1
