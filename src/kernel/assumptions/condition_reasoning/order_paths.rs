@@ -1453,16 +1453,16 @@ impl PureFactContext {
         use crate::kernel::machine_integer::{Relation, comparison::comparison_field_view};
         let format = MachineIntegerType::Int32;
         let bridging = crate::kernel::api::extended_dag_bridging_active();
-        let terms_match = |current: V<'_>, other: V<'_>| {
-            Key::for_format(format, current) == Key::for_format(format, other)
-                || (bridging
-                    && current.read_source().zip(other.read_source()).is_some_and(
-                        |(current, other)| {
-                            crate::kernel::api::atomic_loads_equal_along_memory_derivations(
-                                &current, &other,
-                            )
-                        },
-                    ))
+        let loads_match = |current: V<'_>, other: V<'_>| {
+            bridging
+                && current
+                    .read_source()
+                    .zip(other.read_source())
+                    .is_some_and(|(current, other)| {
+                        crate::kernel::api::atomic_loads_equal_along_memory_derivations(
+                            &current, &other,
+                        )
+                    })
         };
         let constant = |operand: V<'_>| {
             operand
@@ -1474,16 +1474,22 @@ impl PureFactContext {
                 .zip(constant(other))
                 .and_then(|(current, other)| (current <= other).then_some(current < other))
         };
+        // Each node is the key its index stored. Keys are built only for the
+        // two query operands and for edges read from condition facts; an
+        // endpoint-index edge is followed by its stored key.
+        let right_key = Key::for_format(format, right);
         let mut stack = vec![(Key::for_format(format, left), false)];
         let mut seen = BTreeSet::new();
-        while let Some((current, strict_so_far)) = stack.pop() {
-            if !seen.insert((current.clone(), strict_so_far)) {
+        while let Some((current_key, strict_so_far)) = stack.pop() {
+            if !seen.insert((current_key.clone(), strict_so_far)) {
                 continue;
             }
             crate::instrumentation::record_deterministic_work(1);
-            let current = current.operand_view();
+            let current = current_key.operand_view();
             let constant_connection = connection(current, right);
-            if (terms_match(current, right) || constant_connection.is_some())
+            if (current_key == right_key
+                || loads_match(current, right)
+                || constant_connection.is_some())
                 && (!require_strict || strict_so_far || constant_connection == Some(true))
             {
                 return true;
@@ -1513,7 +1519,10 @@ impl PureFactContext {
                         .each_ref()
                         .map(|operand| operand.operand_view());
                     let constant_connection = connection(current, edge_left);
-                    if terms_match(current, edge_left) || constant_connection.is_some() {
+                    if constant_connection.is_some()
+                        || Key::for_format(format, edge_left) == current_key
+                        || loads_match(current, edge_left)
+                    {
                         stack.push((
                             Key::for_format(format, edge_right),
                             strict_so_far
@@ -1524,15 +1533,15 @@ impl PureFactContext {
                 }
                 continue;
             }
-            let Some(bounds) = self.signed_order_bounds.get_operand(current) else {
+            let Some(bounds) = self.signed_order_bounds.get_key(format, &current_key) else {
                 continue;
             };
-            for (lower, upper, edge_strict, outgoing) in bounds.operand_keys() {
+            for (lower, upper, edge_strict, outgoing) in bounds.stored_keys() {
                 crate::instrumentation::record_deterministic_work(1);
                 // Canonical aliases are indexed, but an exact walk still
                 // requires the written endpoint to match.
-                if outgoing && Key::for_format(format, lower) == Key::for_format(format, current) {
-                    stack.push((Key::for_format(format, upper), strict_so_far || edge_strict));
+                if outgoing && *lower == current_key {
+                    stack.push((upper.clone(), strict_so_far || edge_strict));
                 }
             }
         }
@@ -4527,6 +4536,19 @@ mod unsigned_signed_range_tests {
         use super::*;
         include!(
             "../../../scaling_tests/kernel/assumptions/condition_reasoning/order_paths/unsigned_signed_range_tests.rs"
+        );
+    }
+}
+
+#[cfg(test)]
+mod order_path_stored_key_tests {
+    use super::*;
+
+    #[cfg(test)]
+    mod scaling_tests {
+        use super::*;
+        include!(
+            "../../../scaling_tests/kernel/assumptions/condition_reasoning/order_paths/order_path_stored_key_tests.rs"
         );
     }
 }
