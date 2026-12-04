@@ -42,6 +42,71 @@ fn havoc_offset_identity_reads_a_count_without_opening_its_arguments() {
 }
 
 #[test]
+fn call_havoc_checks_retained_cell_width_without_opening_the_payload() {
+    let at = |offset| {
+        Address::new(
+            "local:retained-havoc".into(),
+            AddressOffset::constant(offset),
+        )
+    };
+    let facts = PureFactContext::new();
+    let cell = at(16);
+    let inside = at(23);
+    let beyond = at(24);
+    let range = MemoryRange::new_with_element_width(inside.clone(), 0u32.into(), 1u32.into(), 1);
+    let ranges = std::slice::from_ref(&range);
+    let mut samples = Vec::new();
+    let _session = crate::kernel::VerificationSession::enter();
+    for arity in [4, 16, 64] {
+        let application = SharedPureApplication::intern(
+            "stored_havoc_count".into(),
+            (0..arity)
+                .map(|index| {
+                    PureFunctionArgument::Value(ProgramValue::Int32(OldMachineTerm::constant(
+                        index,
+                    )))
+                })
+                .collect(),
+        );
+        let format = MachineIntegerType::UInt64;
+        let observation = SharedMachineIntegerTerm::from_shared(
+            format,
+            KernelTerm::application_count(&application),
+        )
+        .unwrap();
+        let selected = KernelTerm::machine_observation_leaf(format, observation.clone());
+        let mut before = SymbolicMemory::new().with_block(cell.base.clone(), 32);
+        // Isolate the width readers from the store's debug term-width checker.
+        Arc::make_mut(&mut before.cells).insert_retained(
+            cell.clone(),
+            StoredMemoryValue::from(ExecutionValue::Shared(selected)),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let (after, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(before.stored_bytes_overlap(&inside, 1));
+            assert!(!before.stored_bytes_overlap(&beyond, 1));
+            let after =
+                before
+                    .clone()
+                    .with_call_memory_havoc(Variable(944_025), ranges, &facts, None);
+            assert!(after.matches_call_memory_havoc_result(&before, ranges, &facts, None));
+            after
+        });
+        assert!(!after.stored_bytes_overlap(&inside, 1));
+        assert!(before.stored_bytes_overlap(&inside, 1));
+        assert!(after.has_initialized_bytes_at(&cell, 8));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!observation.has_boxed_operand());
+        assert!(!application.has_native_call_output());
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn havoc_write_set_identity_scales_near_linearly_with_term_size() {
     let samples = [32, 64, 128, 256]
         .into_iter()
