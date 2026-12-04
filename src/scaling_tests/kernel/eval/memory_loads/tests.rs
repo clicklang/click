@@ -2185,7 +2185,10 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
             ),
             true,
         ));
-        let pointer = Address::new(block, AddressOffset::scale_int32(OldMachineTerm::var(index), 4));
+        let pointer = Address::new(
+            block,
+            AddressOffset::scale_int32(OldMachineTerm::var(index), 4),
+        );
         let (outcomes, work) = crate::instrumentation::measure_deterministic_work(|| {
             evaluate_memory_load_paths(
                 &memory,
@@ -2218,7 +2221,9 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
     let unrelated = [0, 64, 256].map(|unrelated| work(32, unrelated));
     eprintln!("refused cases beside unrelated blocks: {unrelated:?}");
     assert!(
-        unrelated.iter().all(|&work| work <= unrelated[0] + unrelated[0] / 10),
+        unrelated
+            .iter()
+            .all(|&work| work <= unrelated[0] + unrelated[0] / 10),
         "{unrelated:?}"
     );
 }
