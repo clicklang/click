@@ -1663,6 +1663,109 @@ mod tests {
     }
 
     #[test]
+    fn signed_and_unsigned_64_bit_matches_keep_their_truth_test_producer() {
+        use crate::kernel::{AlgebraicValueType, KernelMatch, KernelMatchArm, KernelTermExport};
+
+        for carrier in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+            let _session = crate::kernel::VerificationSession::enter();
+            let field = carrier.program_type();
+            let ty = KernelType::Program(field);
+            let scrutinee =
+                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
+                    AlgebraicValueType::Program(field),
+                ]));
+            let binding = KernelTerm::variable(ty.clone(), Variable(996_037));
+            let matched = KernelMatch::new(
+                ty,
+                scrutinee,
+                vec![(
+                    KernelMatchArm {
+                        variant: "Arm".into(),
+                        bindings: vec![binding.clone()],
+                        binding_names: Default::default(),
+                    },
+                    binding,
+                )],
+            )
+            .unwrap()
+            .into_term();
+            let expression = ProgramExpression::Ternary {
+                condition: Box::new(ProgramExpression::value(ExecutionValue::from(
+                    matched.clone(),
+                ))),
+                then_branch: Box::new(ProgramExpression::value(int32(5))),
+                else_branch: Box::new(ProgramExpression::value(int32(8))),
+            };
+            let facts = PureFactContext::new().assume_condition_field(
+                StoredConditionTerm::int32_equal(
+                    OldMachineTerm::var(Variable(996_038)),
+                    OldMachineTerm::constant(17),
+                ),
+                true,
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let arm_outputs = KernelMatch::scalar_output_count();
+            let paths = evaluate_expression_value_paths(
+                &ExecutionState::new(),
+                &expression,
+                &facts,
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 2);
+            for (path, (expected, is_zero)) in paths.iter().zip([(5, false), (8, true)]) {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    panic!("ternary result");
+                };
+                assert_eq!(value.machine().unwrap().1.word32_constant(), Some(expected));
+                let condition = path
+                    .facts
+                    .iter()
+                    .find_map(|fact| {
+                        let Proposition::ConditionIs(condition, holds) = fact.proposition() else {
+                            return None;
+                        };
+                        (*holds == is_zero).then_some(condition)
+                    })
+                    .expect("truth test fact");
+                let Some((MachineIntegerType::Int64, CompareRelation::Equal, [operand, zero])) =
+                    condition.producer_view().comparison()
+                else {
+                    panic!("64-bit word equality");
+                };
+                assert!(matches!(operand, MachineOperandView::Shared(root) if root == &matched));
+                assert_eq!(zero.written_literal_bits(), Some((carrier, 0)));
+            }
+            let zero = match carrier {
+                MachineIntegerType::Int64 => OldMachineTerm::int64_constant(0),
+                MachineIntegerType::UInt64 => OldMachineTerm::uint64_constant(0),
+                _ => unreachable!(),
+            };
+            let condition = StoredConditionTerm::machine_compare_views(
+                carrier,
+                CompareRelation::Equal,
+                [
+                    MachineOperandView::Shared(&matched),
+                    MachineOperandView::Old(&zero),
+                ],
+            );
+            let facts = facts.assume_condition_field(condition, true);
+            let selected = evaluate_expression_value_paths(
+                &ExecutionState::new(),
+                &expression,
+                &facts,
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert!(matches!(selected.as_slice(),
+                [ExecutionValuePath { outcome: ExpressionOutcome::Value(value), .. }]
+                    if value.machine().unwrap().1.word32_constant() == Some(8)));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        }
+    }
+
+    #[test]
     fn retained_pointer_numeric_results_match_native_casts_and_differences() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = ProgramExpression::value(ProgramValue::Pointer(Pointer::new(

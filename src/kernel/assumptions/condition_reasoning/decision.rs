@@ -1134,7 +1134,7 @@ impl PureFactContext {
             let field = view.stored_field();
             // The graph and decision memo can both inspect a retained match.
             // Other predicates still use the written reader's fuel boundary.
-            let retained_match = format.format().bits() == 32
+            let narrow_match = format.format().bits() == 32
                 && arguments
                     .iter()
                     .any(|argument| matches!(argument.node(), KernelTermNode::Match(_)))
@@ -1147,7 +1147,16 @@ impl PureFactContext {
                     .is_some_and(|matched| {
                         matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
                     }));
-            let operands = if retained_match {
+            let wide_literal_match = format.format().bits() == 64
+                && literal_machine_match_operand(
+                    *format,
+                    *relation,
+                    arguments.each_ref().map(MachineOperandView::Shared),
+                )
+                .is_some_and(|matched| {
+                    matches!(matched.arguments[0].node(), KernelTermNode::Variable(_))
+                });
+            let operands = if narrow_match || wide_literal_match {
                 view.comparison()?.2
             } else {
                 field
@@ -1297,7 +1306,19 @@ impl PureFactContext {
         {
             return None;
         }
-        self.known_stored_condition_value(&view.stored_field())
+        let known = self.known_stored_condition_value(&view.stored_field());
+        if format.format().bits() == 64 {
+            return known
+                .or_else(|| {
+                    (relation == CompareRelation::Equal
+                        && self
+                            .equality_graph
+                            .are_uint64_equal(operands[0], operands[1]))
+                    .then_some(true)
+                })
+                .or_else(|| self.decide_uint64_constant_order_bounds(view));
+        }
+        known
             .or_else(|| self.decide_exact_signed_constant_order(view))
             .or_else(|| self.decide_exact_unsigned32_constant_order(view))
             .or_else(|| self.decide_match_order_facts(view, format, relation, operands))
@@ -1370,14 +1391,7 @@ impl PureFactContext {
         {
             return None;
         }
-        let (
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32,
-            CompareRelation::Equal,
-            [left, right],
-        ) = condition.written_comparison_operands()?
-        else {
-            return None;
-        };
+        let [left, right] = condition.written_word32_equality_operands()?;
         let (byte, target) = if let Some(byte) = left.signed_byte_operand() {
             (byte, right)
         } else {
@@ -1800,6 +1814,9 @@ impl PureFactContext {
                 record_implicit_consulted_premises(self, source);
                 return Some(truth);
             }
+        }
+        if format.format().bits() == 64 {
+            return None;
         }
         let signed_literal = operands.map(|operand| {
             (format == MachineIntegerType::Int32 || relation == CompareRelation::Equal)
