@@ -173,6 +173,15 @@ thread_local! {
     static CHAIN_SOLVE_DECISIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     /// Connected chain searches entered.
     static CHAIN_SEARCHES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Checked rewrite steps a connected chain search applied.
+    static CHAIN_REWRITE_STEPS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Steps whose goal differed from the one the applicability scan predicted.
+    static CHAIN_PREDICTION_MISSES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// The goals the steps reached, with the depth left after each.
+    static CHAIN_EXPLORED: std::cell::RefCell<Vec<(search::RewriteGoalKey, usize)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+    /// Turns off the skip of a rewrite whose predicted goal was explored.
+    static CHAIN_SEEN_SKIP_DISABLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 thread_local! {
