@@ -3869,7 +3869,7 @@ fn synthesize_surface_atomic_proposition(
             )
         {
             synthesize_uint32_operand(expression)
-        } else if matches!(
+        } else if (matches!(
             term,
             OldMachineTerm::RetainedBinary {
                 format: operand_format,
@@ -3879,13 +3879,14 @@ fn synthesize_surface_atomic_proposition(
                     | MachineBinaryOp::Divide,
                 ..
             } if *operand_format == format
-        )
-            // A machine comparison over C arithmetic at its own format lowers
-            // as an Integer comparison of observations, so it raises as one:
-            // both sides become `to_integer(..)` below. The kernel term
-            // decides, not its spelling: arithmetic the store now holds under
-            // a variable's name raises as that name, and `i <= n` would lower
-            // to an Integer comparison of the names. `>` and `>=` keep their
+        ) || matches!(term, OldMachineTerm::Cast { to, .. } if *to == format))
+            // A machine comparison over C arithmetic, or over a conversion,
+            // at its own format lowers as an Integer comparison of
+            // observations, so it raises as one: both sides become
+            // `to_integer(..)` below. The kernel term decides, not its
+            // spelling: arithmetic the store now holds under a variable's
+            // name raises as that name, and `i <= n` would lower to an
+            // Integer comparison of the names. `>` and `>=` keep their
             // spelling, whose Integer form lowers with its operands swapped.
             && !matches!(
                 relation,
