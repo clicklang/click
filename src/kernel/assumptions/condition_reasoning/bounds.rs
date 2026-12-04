@@ -851,7 +851,7 @@ impl PureFactContext {
                 let Proposition::ConditionIs(condition, true) = bound else {
                     unreachable!()
                 };
-                self.known_stored_condition_value(&condition) == Some(true)
+                self.known_stored_condition_value(condition) == Some(true)
             })
         };
         // Preserve the native add-domain rule's two written operand orders.

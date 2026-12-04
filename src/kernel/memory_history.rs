@@ -971,7 +971,7 @@ fn call_havoc_version(
     pointer: &Address,
     kind: LoadKind,
 ) -> Option<SharedMemory> {
-    let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     let version = point.unchanged_since(pointer, bytes)?;
     matches!(
         version.seen_memory().derivation().as_deref(),
@@ -1635,7 +1635,7 @@ fn version_is_state(
     kind: LoadKind,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     point
         .unchanged_since(pointer, bytes)
         .is_some_and(|version| version.seen_memory() == other.seen_memory())
@@ -1649,7 +1649,7 @@ fn read_cell_version(
     kind: LoadKind,
 ) -> Option<crate::kernel::program_point::ProgramPointId> {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     point.unchanged_since(pointer, bytes)?.id()
 }
 
@@ -2622,7 +2622,7 @@ fn pointer_reads_share_recorded_cell(
         let cell = crate::kernel::equality_graph::logical_pointer_read_cell(value)?;
         let (point, address) = cell.parts();
         let address = address.written().ok()?;
-        (crate::kernel::load_term_access_width_at(&point, address, LoadKind::Int32)
+        (crate::kernel::load_term_access_width_at(point, address, LoadKind::Int32)
             == crate::kernel::C_POINTER_BYTE_WIDTH)
             .then(|| (point.seen_memory(), address.clone()))
     };
@@ -2689,7 +2689,7 @@ pub(in crate::kernel) fn pointer_read_stored_value(
     let (point, address) = read.parts();
     let address = address.written().ok()?;
     let kind = LoadKind::Int32;
-    let bytes = crate::kernel::load_term_access_width_at(&point, address, kind);
+    let bytes = crate::kernel::load_term_access_width_at(point, address, kind);
     if bytes != crate::kernel::C_POINTER_BYTE_WIDTH {
         return None;
     }
@@ -2920,7 +2920,7 @@ pub(in crate::kernel) fn touch_load_equality(
         }
     }
     let shown = |point: &ProgramPoint| {
-        let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+        let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
         crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
             .and_then(|value| kind.read_cell(&value.native()))
     };
@@ -2962,7 +2962,7 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
             let Some((point, pointer, kind)) = load.read_point() else {
                 return false;
             };
-            let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+            let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
             matches!(
                 crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
                     .and_then(|value| kind.read_cell(&value.native())),
@@ -3907,18 +3907,16 @@ fn wide_read_observations_have_value(
             right_pointer,
             assumptions,
         )
-    {
-        if left_memory.point() == right_memory.point()
+        && (left_memory.point() == right_memory.point()
             || wide_reads_share_a_version(
                 left_memory.point(),
                 left_pointer,
                 right_memory.point(),
                 right_pointer,
-            )
+            ))
         {
             return true;
         }
-    }
     let stored_value_matches = |read: Option<&OldMachineTerm>, other: &OldMachineTerm| {
         let Some(OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Bits64)) = read else {
             return false;
@@ -4729,7 +4727,7 @@ pub(super) fn store_value_equation_at(
             value.program_type(),
         );
         return Some(Proposition::condition_is(
-            StoredConditionTerm::reduced_pointer_equal(&read, &value),
+            StoredConditionTerm::reduced_pointer_equal(&read, value),
             true,
         ));
     }
@@ -5550,7 +5548,7 @@ fn transport_framed_atomic_bitvector(
                     memory.seen_memory().memory(),
                     after.seen_memory().memory(),
                     pointer,
-                    crate::kernel::load_term_access_width_at(&memory, &pointer, kind),
+                    crate::kernel::load_term_access_width_at(memory, pointer, kind),
                     facts,
                 )
             } else {
@@ -7801,8 +7799,7 @@ mod common_boolean_transport_tests {
                     ProgramType::Int32Pointer,
                 ),
                 &Pointer::new(Address::null(), ProgramType::Int32Pointer),
-            )
-            .into(),
+            ),
             StoredConditionTerm::written_address_equal(
                 &Address::new(
                     AddressBase::Symbolic(Variable(972_003)),
@@ -7816,8 +7813,7 @@ mod common_boolean_transport_tests {
                     ),
                 ),
                 &Address::null(),
-            )
-            .into(),
+            ),
             StoredConditionTerm::written_offset_equal(
                 &AddressOffset::raw_add(
                     AddressOffset::constant(0),
@@ -7831,8 +7827,7 @@ mod common_boolean_transport_tests {
                     ),
                 ),
                 &AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(972_002)), 8, true),
-            )
-            .into(),
+            ),
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
@@ -7893,11 +7888,11 @@ mod common_boolean_transport_tests {
         );
         assert_eq!(
             transport_framed_atomic_condition(
-                &source.clone().into(),
+                &source.clone(),
                 &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
                 None
             ),
-            Some(source.into())
+            Some(source)
         );
     }
 
@@ -7933,8 +7928,8 @@ mod common_boolean_transport_tests {
         );
         let source = StoredConditionTerm::written_pointer_equal(&slice.clone(), &other);
         assert_eq!(
-            transport_framed_atomic_condition(&source.clone().into(), &after, None),
-            Some(source.into())
+            transport_framed_atomic_condition(&source.clone(), &after, None),
+            Some(source)
         );
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),

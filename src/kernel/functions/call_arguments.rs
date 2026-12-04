@@ -328,7 +328,7 @@ pub(super) fn complete_aggregate_return(
         return Err(AggregateReturnRefusal::InvalidValue);
     }
     let source = pointer.address().clone();
-    if aggregate_copy_reads_uninitialized(&state.memory(), &source, layout) {
+    if aggregate_copy_reads_uninitialized(state.memory(), &source, layout) {
         return Err(AggregateReturnRefusal::UninitializedRead);
     }
     let frame = state.next_local_frame;
@@ -429,7 +429,7 @@ pub(super) fn incompatible_pointer_argument(
             }
             if assumptions.decide_boolean_operand(
                 crate::kernel::StoredConditionTerm::address_equal(
-                    &pointer.address(),
+                    pointer.address(),
                     &Address::null(),
                 )
                 .producer_view(),
@@ -473,7 +473,7 @@ pub(super) fn incompatible_pointer_return(
         return None;
     }
     if assumptions.decide_boolean_operand(
-        crate::kernel::StoredConditionTerm::address_equal(&pointer.address(), &Address::null())
+        crate::kernel::StoredConditionTerm::address_equal(pointer.address(), &Address::null())
             .producer_view(),
     ) == Some(true)
     {

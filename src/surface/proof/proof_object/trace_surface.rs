@@ -15,7 +15,7 @@ impl Proof<'_> {
         let view = self.execution_fixed_state_view()?;
         let locals = self.proof_local_values();
         let fact = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::address_equal(&left, &right),
+            crate::kernel::StoredConditionTerm::address_equal(left, right),
             true,
         );
         let surface = crate::kernel::search::ProofSearch::available_surface_fact(
@@ -26,7 +26,7 @@ impl Proof<'_> {
         )
         .or_else(|| {
             let reversed = Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::address_equal(&right, &left),
+                crate::kernel::StoredConditionTerm::address_equal(right, left),
                 true,
             );
             crate::kernel::search::ProofSearch::available_surface_fact(

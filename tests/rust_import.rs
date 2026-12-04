@@ -5195,7 +5195,7 @@ fn charon_owned_generics_move_what_a_value_owns() {
     fs::write(p.root.join("borrow.click"), OWNED_GENERICS_SIDECAR).unwrap();
     ProgramVerificationSession::new_program_prepared(
         OWNED_GENERICS_SIDECAR,
-        &p.prepared().unwrap(),
+        p.prepared().unwrap(),
     )
     .unwrap_or_else(|error| panic!("{error:?}"));
     let (verified, output) = verify(OWNED_GENERICS_SIDECAR);
@@ -6326,10 +6326,11 @@ fn rust_byte_slice_unsupported_shapes_and_borrow_errors_are_refused() {
         .refresh()
         .unwrap();
 
-    for (source, message) in [(
+    {
+        let (source, message) = (
         "pub fn bad(bytes:&mut [u8]) { let child = &mut *bytes; bytes[0] = 1; child[0] = 2; }",
         "cannot",
-    )] {
+    );
         let p = Project::new(source);
         let result = p.refresh();
         assert!(result.unwrap_err().contains(message), "{source}");

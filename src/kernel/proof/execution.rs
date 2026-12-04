@@ -855,7 +855,7 @@ impl CheckedPopulationAuthorityRewrite {
     fn advance_checked(&self, state: &ExecutionState) -> Option<&ExecutionState> {
         if !state
             .memory()
-            .same_storage_roots(&self.before_state.memory())
+            .same_storage_roots(self.before_state.memory())
             || !state.shares_non_memory_storage_with(&self.before_state)
         {
             return None;
@@ -2665,7 +2665,7 @@ impl CheckedViewRelease {
     fn advance_checked(&self, state: &ExecutionState) -> Option<&ExecutionState> {
         (state
             .memory()
-            .same_storage_roots(&self.before_state.memory())
+            .same_storage_roots(self.before_state.memory())
             && state.shares_non_memory_storage_with(&self.before_state))
         .then_some(&self.after_state)
     }

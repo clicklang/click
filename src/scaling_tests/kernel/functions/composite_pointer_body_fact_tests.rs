@@ -24,7 +24,7 @@ fn fold_copied_wide_word_preserves_scope_width_and_scales() {
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 [
-                    &word,
+                    word,
                     &OldMachineTerm::written_binary(
                         MachineIntegerType::UInt64,
                         MachineBinaryOp::Add,
@@ -120,7 +120,7 @@ fn a_narrow_equality_between_wide_words_is_not_an_alias() {
                 MachineIntegerType::Int64,
                 CompareRelation::Equal,
                 [
-                    &word,
+                    word,
                     &OldMachineTerm::written_binary(
                         MachineIntegerType::UInt64,
                         MachineBinaryOp::Add,

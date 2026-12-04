@@ -3030,7 +3030,7 @@ fn indexed_loop_exit_load_equality(
             .exact_stored_condition_value(&condition)
             .map(|answer| answer == expected);
     };
-    if let Some(answer) = context.exact_condition_value(&native) {
+    if let Some(answer) = context.exact_condition_value(native) {
         return Some(answer == expected);
     }
     let [left, right] = native.operand_view().written_address_operands()?;

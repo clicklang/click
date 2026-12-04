@@ -3149,18 +3149,14 @@ impl KernelTermExport {
         }
         // A typed variable is already a complete native leaf descriptor.
         // Reading it does not invoke an expression-tree exporter.
-        if let KernelTermNode::Variable(variable) = term.node() {
-            match term.ty() {
-                KernelType::Algebraic(ty) => {
-                    crate::instrumentation::record_deterministic_work(1);
-                    return Ok(PureFunctionArgument::Algebraic(AlgebraicTerm {
-                        algebraic_type: ty.clone(),
-                        node: AlgebraicTermNode::Variable(*variable),
-                    }));
-                }
-                _ => {}
+        if let KernelTermNode::Variable(variable) = term.node()
+            && let KernelType::Algebraic(ty) = term.ty() {
+                crate::instrumentation::record_deterministic_work(1);
+                return Ok(PureFunctionArgument::Algebraic(AlgebraicTerm {
+                    algebraic_type: ty.clone(),
+                    node: AlgebraicTermNode::Variable(*variable),
+                }));
             }
-        }
         if term.ty() == &KernelType::Integer {
             return Ok(PureFunctionArgument::Integer(SharedIntegerTerm::from_root(
                 term.clone(),

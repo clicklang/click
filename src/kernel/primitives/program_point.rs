@@ -2204,9 +2204,7 @@ impl ProgramPoint {
     /// point's memory is known to hold, as a C read there is named, else
     /// [`Self::unchanged_since`].
     pub(crate) fn point_for_read(&self, pointer: &Address, kind: LoadKind) -> Option<Self> {
-        if self.path.id().is_none() {
-            return None;
-        }
+        self.path.id()?;
         let node = self.path.clone();
         let at = Self {
             memory: PointMemory::OfPoint,

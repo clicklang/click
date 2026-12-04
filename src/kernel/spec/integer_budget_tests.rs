@@ -407,7 +407,7 @@ fn integer_fold_loadable_obligation_sees_integer_in_registered_pointer() {
         ),
     );
     let load = crate::kernel::eval::load_variable_for_cell(
-        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+        &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         &pointer,
         crate::kernel::LoadKind::Int32,
     );
@@ -465,7 +465,7 @@ fn integer_fold_loadable_obligation_keeps_accumulator_for_two_hop_direct_offset(
     let item = Variable(71_109);
     let memory = crate::kernel::intern_memory(SymbolicMemory::new().with_block("array", 16));
     let inner = crate::kernel::eval::load_variable_for_cell(
-        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+        &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         &Address::new(
             AddressBase::Concrete("array".into()),
             AddressOffset::scaled_int32_node(
@@ -479,7 +479,7 @@ fn integer_fold_loadable_obligation_keeps_accumulator_for_two_hop_direct_offset(
         crate::kernel::LoadKind::Int32,
     );
     let outer = crate::kernel::eval::load_variable_for_cell(
-        &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+        &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         &Address::new(
             AddressBase::Concrete("array".into()),
             AddressOffset::raw_add(AddressOffset::constant(0), AddressOffset::variable(inner)),

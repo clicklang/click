@@ -118,7 +118,7 @@ impl crate::kernel::OldMachineTerm {
         to: super::MachineIntegerType,
         value: StoredConditionTerm,
     ) -> Self {
-        Self::BoolCast { to, value: value }
+        Self::BoolCast { to, value }
     }
 
     pub(crate) fn bool_cast_stored(

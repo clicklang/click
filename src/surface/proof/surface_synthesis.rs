@@ -912,7 +912,7 @@ fn synthesize_recorded_held_value_local(
 ) -> Option<SyntaxTerm> {
     let crate::kernel::AlgebraicTermNode::MemoryLoad {
         point: memory,
-        pointer: address,
+        pointer: _address,
     } = &term.node
     else {
         return None;
@@ -6470,7 +6470,7 @@ pub(super) fn synthesize_surface_resource_subject(
         base
     };
     let cast = |base: SyntaxTerm, to: ProgramType| {
-        let cast = synthesize_observation_operand(base, to.clone());
+        let cast = synthesize_observation_operand(base, to);
         if cast.is_none() {
             unspelled(&format!("base cast to {to:?}"));
         }
@@ -7142,14 +7142,14 @@ fn synthesize_storage_field(
                 field: field.field.clone(),
                 field_type: None,
                 lowered: ProgramExpression::TypedLoad {
-                    pointer: Box::new(owner_field_pointer(&base, field.offset.clone())),
+                    pointer: Box::new(owner_field_pointer(&base, field.offset)),
                     value_type: field.ty,
                     volatile: false,
                     pointee_constant: false,
                     access_class: None,
                     source: Default::default(),
                 },
-                offset_bytes: field.offset.clone(),
+                offset_bytes: field.offset,
             },
             field.ty,
         ))

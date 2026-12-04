@@ -3253,7 +3253,7 @@ pub(in crate::kernel) fn pointers_proven_equal_by_reasoning(
                     .producer_view(),
             ) == Some(true)
         || assumptions.decide_boolean_operand(
-            StoredConditionTerm::address_equal(&left, &right).producer_view(),
+            StoredConditionTerm::address_equal(left, right).producer_view(),
         ) == Some(true)
 }
 

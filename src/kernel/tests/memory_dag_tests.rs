@@ -2172,7 +2172,8 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
         // The copy reads its source where it runs, a point held before it.
         let site = ProgramPoint::starting_at(&written);
         let (copied, work) = crate::instrumentation::measure_deterministic_work(|| {
-            let copied = written
+            
+            written
                 .clone()
                 .write_scalar_array_region_at(
                     &target,
@@ -2184,8 +2185,7 @@ fn initialized_array_copy_preserves_source_history_with_constant_work() {
                     &assumptions,
                     Some(&site),
                 )
-                .unwrap();
-            copied
+                .unwrap()
         });
         assert!(matches!(
             crate::kernel::intern_memory_ref(&copied)

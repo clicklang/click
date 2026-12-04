@@ -49,7 +49,7 @@ fn eq(a: &AlgebraicTerm, b: &AlgebraicTerm) -> Proposition {
 }
 fn condition(a: &AlgebraicTerm, b: &AlgebraicTerm, truth: bool) -> Proposition {
     Proposition::condition_is(
-        crate::kernel::StoredConditionTerm::algebraic_equal(&a, &b),
+        crate::kernel::StoredConditionTerm::algebraic_equal(a, b),
         truth,
     )
 }
@@ -325,11 +325,11 @@ fn scalar_read_conflicts_require_the_same_state() {
     let changed = crate::kernel::intern_memory(after);
     let read = |memory: crate::kernel::SharedMemory| {
         OldMachineTerm::var(crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &p,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         ))
     };
     let value = |term, n| {

@@ -183,7 +183,7 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
                         then_term,
                         else_term,
                     },
-                )) = FloatOperandView::from_value(&stored)
+                )) = FloatOperandView::from_value(stored)
                 else {
                     panic!("the written floating conditional");
                 };

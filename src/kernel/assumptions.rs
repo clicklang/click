@@ -8315,7 +8315,7 @@ impl PureFactContext {
                     } else if let Some(written) =
                         equivalent.is_pointer_equality().then_some(&equivalent)
                     {
-                        self.equality_graph.knows_condition(&written, value)
+                        self.equality_graph.knows_condition(written, value)
                     } else {
                         self.equality_graph
                             .knows_bool_value(equivalent.producer_view(), value)
@@ -9389,7 +9389,7 @@ impl PureFactContext {
                     logical.insert(guard, value);
                 }
             } else if let Some(written) = guard.is_pointer_equality().then_some(&guard) {
-                if let Some(value) = self.exact_condition_value(&written) {
+                if let Some(value) = self.exact_condition_value(written) {
                     native.insert(written.clone(), value);
                 }
             } else if guard.producer_view().is_integer_comparison() {
@@ -12744,8 +12744,7 @@ mod dynamic_current_load_tests {
                 .written(
                     integer,
                     SharedIntegerTerm::intern(IntegerTerm::constant_i64(0)),
-                )
-                .into(),
+                ),
         );
         assert_eq!(
             current_memory_loads_in_term(&condition, &memory).unwrap(),
@@ -14590,7 +14589,7 @@ mod execution_variable_ceiling_tests {
                 ProgramValue::Int32(OldMachineTerm::var(execution_variable(71))),
             ));
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &word(4),
             LoadKind::Int32,
             4,
@@ -15633,7 +15632,7 @@ mod shared_load_atom_comparison_tests {
             OverflowOperation::Add,
             operands.each_ref().map(MachineOperandView::Shared),
         );
-        let root = condition.root().expect("stored overflow");
+        let _root = condition.root().expect("stored overflow");
 
         let source = std::sync::Arc::new(Proposition::condition_is(condition.clone(), false));
         let stored = PureFactContext::new().assume_shared_proposition(source.clone());
@@ -15705,7 +15704,7 @@ mod shared_load_atom_comparison_tests {
         let source = Proposition::condition_is(stated.clone(), false);
         let facts = PureFactContext::new().assume_proposition(source.clone());
         let reversed = add([&b, &a]);
-        let root = reversed.root().expect("stored overflow");
+        let _root = reversed.root().expect("stored overflow");
 
         let (known, premises) = collect_consulted_premises(|| {
             capture_implicit_consulted_premises(|| {

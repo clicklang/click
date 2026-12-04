@@ -324,7 +324,7 @@ fn held_body_construction_uses_the_parent_partition_and_fresh_child_occurrences(
             &frame,
             &head,
             &[definition()],
-            &ProgramPoint::of_memory(&state.memory()),
+            &ProgramPoint::of_memory(state.memory()),
             &facts,
             selected,
             None,

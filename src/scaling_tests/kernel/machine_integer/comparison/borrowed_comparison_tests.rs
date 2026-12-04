@@ -223,7 +223,7 @@ fn reflexive_variable_comparisons_do_not_walk_arithmetic_operands() {
                     matches!(retained.producer_view().comparison(), Some((f, R::Equal, [left, right]))
                     if f == word_format && left.variable() == Some(&Variable(999950)) && right.variable() == left.variable())
                 );
-                let other = logical_condition_for_operand_views(
+                let _other = logical_condition_for_operand_views(
                     format,
                     R::Equal,
                     [V::Shared(&arithmetic), V::Shared(&arithmetic)],

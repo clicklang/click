@@ -1012,9 +1012,9 @@ mod tests {
                 relation,
                 operands.map(MachineOperandView::Old),
             );
-            let claim = affine_claim(&Proposition::condition_is(field.clone(), truth));
+            
 
-            claim
+            affine_claim(&Proposition::condition_is(field.clone(), truth))
         };
         let [a, b] = words.each_ref();
         let signed = MachineIntegerType::Int32;

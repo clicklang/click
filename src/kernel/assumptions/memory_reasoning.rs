@@ -3266,7 +3266,7 @@ impl PureFactContext {
 
         let offsets_equal = |left: &AddressOffset, right: &AddressOffset| {
             self.decide_boolean_operand(
-                StoredConditionTerm::address_offset_equal(&left, &right).producer_view(),
+                StoredConditionTerm::address_offset_equal(left, right).producer_view(),
             ) == Some(true)
         };
         if let OffsetView::Add(left, right) = pointer.offset.view() {
@@ -5922,12 +5922,12 @@ impl PureFactContext {
         // attempt costs two decisions.
         if let OffsetView::Add(left, right) = range.base.offset.view() {
             let forward_offset = if self.decide_boolean_operand(
-                StoredConditionTerm::address_offset_equal(&pointer.offset, &left).producer_view(),
+                StoredConditionTerm::address_offset_equal(&pointer.offset, left).producer_view(),
             ) == Some(true)
             {
                 shared_element_index_from_offset(right, range.element_width())
             } else if self.decide_boolean_operand(
-                StoredConditionTerm::address_offset_equal(&pointer.offset, &right).producer_view(),
+                StoredConditionTerm::address_offset_equal(&pointer.offset, right).producer_view(),
             ) == Some(true)
             {
                 shared_element_index_from_offset(left, range.element_width())
@@ -6887,7 +6887,7 @@ mod shared_range_index_tests {
         let unsigned_factor = KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 4);
         let unrecognized = multiply([count.clone(), unsigned_factor]);
         let wide = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 13);
-        let signed_coordinate = wide.with_machine_observation_type(MachineIntegerType::Int32);
+        let _signed_coordinate = wide.with_machine_observation_type(MachineIntegerType::Int32);
         let cases = [
             (multiply([count.clone(), four.clone()]), count.clone(), 4),
             (multiply([four, count.clone()]), count.clone(), 4),

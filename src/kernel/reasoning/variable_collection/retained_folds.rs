@@ -123,7 +123,6 @@ pub(crate) fn collect_boolean_variables(
                 .iter()
                 .copied(),
         );
-        return;
     }
 }
 
@@ -1577,7 +1576,7 @@ mod tests {
                 comparison.clone(),
                 crate::kernel::StoredConditionTerm::constant(true),
             ),
-            comparison.into(),
+            comparison,
         ]
         .into_iter()
         .enumerate()

@@ -336,8 +336,7 @@ fn int32_graph_conditions_do_not_cross_sorts_or_admit_disequality() {
                 IntegerTerm::from_machine(MachineIntegerType::Int32, b)
                     .unwrap()
                     .into(),
-            )
-            .into(),
+            ),
     ] {
         let proposition = Proposition::condition_is(condition, true);
         assert_eq!(rewrite.proposition(&proposition), proposition);
@@ -569,7 +568,7 @@ fn stored_algebraic_constructor_equality_rewrites_only_its_selected_operand() {
         let subject = if exported {
             let root = subject.root().unwrap();
             for child in root.children() {
-                KernelTermExport::default().algebraic(&child).unwrap();
+                KernelTermExport::default().algebraic(child).unwrap();
             }
             KernelTermExport::stored_condition(root).unwrap()
         } else {

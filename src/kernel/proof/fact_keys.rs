@@ -5005,18 +5005,18 @@ mod memory_state_alpha_tests {
             ProgramValue::Int32(OldMachineTerm::constant(11)),
         ));
         let before_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&before).memory()),
+            &crate::kernel::ProgramPoint::starting_at(before.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&before).memory()),
+            &crate::kernel::ProgramPoint::starting_at(before.memory()),
         );
         let after_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+            &crate::kernel::ProgramPoint::starting_at(after.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+            &crate::kernel::ProgramPoint::starting_at(after.memory()),
         );
 
         let make = |load: Variable, accumulator: Variable, item: Variable| {
@@ -5242,20 +5242,20 @@ mod memory_state_alpha_tests {
             crate::kernel::intern_memory(SymbolicMemory::new().with_block(block.clone(), 4096));
         let mut pointer = Address::new(block.into(), AddressOffset::constant(0));
         let mut load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         for _ in 0..depth {
             pointer = pointer.with_offset(AddressOffset::variable(load));
             load = crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             );
         }
         (memory, load)
@@ -5267,11 +5267,11 @@ mod memory_state_alpha_tests {
             crate::kernel::intern_memory(SymbolicMemory::new().with_block(block.clone(), 4096));
         let mut pointer = Address::new(block.into(), AddressOffset::constant(0));
         let mut load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         for _ in 0..depth {
             pointer = pointer.with_offset(AddressOffset::raw_add(
@@ -5279,11 +5279,11 @@ mod memory_state_alpha_tests {
                 AddressOffset::variable(load),
             ));
             load = crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             );
         }
         (memory, load)

@@ -346,7 +346,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             right,
         };
         let view_range = Resource::Memory(crate::kernel::MemoryRange::new_with_element_width(
-            current_read.defining_address.into(),
+            current_read.defining_address,
             0u32.into(),
             1u32.into(),
             field_type.byte_width(),

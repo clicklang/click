@@ -2149,12 +2149,12 @@ fn abstract_execution_state_for_join_across_with_policy(
         && sibling_states.iter().all(|sibling| {
             state
                 .memory()
-                .differs_only_within(&sibling.memory(), preserved)
+                .differs_only_within(sibling.memory(), preserved)
         });
     if !common_memory {
         if let Some(ledger) = abstract_state.borrow_ledger() {
             for sibling in sibling_states {
-                branch_memory_delta_supported(&abstract_state.memory(), &sibling.memory(), ledger)?;
+                branch_memory_delta_supported(abstract_state.memory(), sibling.memory(), ledger)?;
             }
         }
         if preserve_exact_common_memory {
@@ -8137,7 +8137,7 @@ pub(crate) fn prove_program_function_contract_refinement(
                         .value_arguments()
                         .iter()
                         .cloned()
-                        .map(|value| Term::ProgramValue(value.into())),
+                        .map(Term::ProgramValue),
                 )
                 .collect(),
             };
@@ -8261,7 +8261,7 @@ pub(crate) fn prove_executed_contract_refinement(
                 source_values
                     .iter()
                     .cloned()
-                    .map(|value| Term::ProgramValue(value.into())),
+                    .map(Term::ProgramValue),
             )
             .collect(),
         };

@@ -23989,8 +23989,7 @@ fn loop_otherwise_proof_steps_export_facts_and_replay() {
 
     let invalid = source.replace("apply(zero_application(n));", "step();");
     let error = verify_c_sources(&invalid, &sources)
-        .err()
-        .expect("joining otherwise must stay at its false-guard state");
+        .expect_err("joining otherwise must stay at its false-guard state");
     assert!(error.report().contains("`step`"), "{}", error.report());
 }
 

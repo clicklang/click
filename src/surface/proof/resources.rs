@@ -2341,7 +2341,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
     let substitutions = resource_value_substitutions_with_witnesses(
         definition,
         resource_arguments,
-        &state,
+        state,
         available_pure_facts.assumptions(),
         resource_environment,
         spec_definitions,

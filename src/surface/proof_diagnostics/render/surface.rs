@@ -981,12 +981,12 @@ impl Printer<'_> {
                         self.cvalue(&crate::kernel::ProgramValue::Pointer(left.clone()), depth)?;
                     let right =
                         self.cvalue(&crate::kernel::ProgramValue::Pointer(right.clone()), depth)?;
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{} {} {}",
                         operand(left, SHIFT),
                         if polarity { "==" } else { "!=" },
                         operand(right, SHIFT)
-                    )));
+                    )))
                 }
                 crate::kernel::WrittenPointerEquality::Address([left, right]) => {
                     if !self.source_mode() {
@@ -1020,7 +1020,7 @@ impl Printer<'_> {
                     let address_only = *left != Address::null() && *right != Address::null();
                     let left = self.pointer(left, depth)?;
                     let right = self.pointer(right, depth)?;
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{} {} {}",
                         if address_only {
                             format!("address({})", left.text)
@@ -1033,7 +1033,7 @@ impl Printer<'_> {
                         } else {
                             operand(right, SHIFT)
                         }
-                    )));
+                    )))
                 }
                 crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
                     if !self.source_mode() {
@@ -1041,10 +1041,10 @@ impl Printer<'_> {
                     }
                     let left = self.offset(left.shared(), depth);
                     let right = self.offset(right.shared(), depth);
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{left} {} {right}",
                         if polarity { "==" } else { "!=" }
-                    )));
+                    )))
                 }
             })
     }
@@ -1823,12 +1823,9 @@ impl Printer<'_> {
         let written = view.written_predicate_operand();
         let value = written.as_ref();
         use OldMachineTerm as B;
-        match value {
-            B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) => {
-                let place = self.place_at(read.load().cell(), depth);
-                return Some(atom(slice_component("len", &place, false)));
-            }
-            _ => {}
+        if let B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) = value {
+            let place = self.place_at(read.load().cell(), depth);
+            return Some(atom(slice_component("len", &place, false)));
         }
         if !self.source_mode() {
             return None;
@@ -4454,7 +4451,7 @@ mod tests {
         });
         for (root, name) in [(&earlier, "before_ptr"), (&current, "current_ptr")] {
             let text = printer(&mut labels, Mode::Source)
-                .bitvector_operand(MachineOperandView::Shared(&root), Some(Hint::Signed32), 0)
+                .bitvector_operand(MachineOperandView::Shared(root), Some(Hint::Signed32), 0)
                 .unwrap()
                 .text;
             assert!(text.contains(name), "{text}");

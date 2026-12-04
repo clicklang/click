@@ -2313,7 +2313,7 @@ mod tests {
         };
         for (index, value) in values.iter().enumerate() {
             context.integer_values = context.integer_values.with_inserted(
-                &format!("x{index}"),
+                format!("x{index}"),
                 SpecIntegerExpression::Term(value.clone()),
             );
         }

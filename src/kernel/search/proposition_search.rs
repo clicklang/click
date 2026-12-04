@@ -2148,7 +2148,7 @@ mod condition_premise_tests {
         assert!(
             connected_condition_premises(&replaced, &goal, false)
                 .unwrap()
-                .contains(&(condition.into(), true))
+                .contains(&(condition, true))
         );
         let stated = context.assume_proposition(goal.clone());
         assert_eq!(

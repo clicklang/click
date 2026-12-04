@@ -957,7 +957,7 @@ mod tests {
         let address = Address::symbolic(Variable(998_301));
         let memory = intern_memory(SymbolicMemory::new());
         let name = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &address,
             LoadKind::Int32,
         );

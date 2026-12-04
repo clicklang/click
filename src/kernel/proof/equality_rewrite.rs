@@ -1127,7 +1127,7 @@ fn rewrite_term(
     // matching, checked 32-to-64-bit cast of the cited constant; the
     // replacement keeps that cast, including its signedness. Never
     // identify a full-width literal by truncating it to 32 bits.
-    if let Some(_) = from.written_word32_bits() {
+    if from.written_word32_bits().is_some() {
         let casts: &[fn(OldMachineTerm) -> OldMachineTerm] = match term {
             literal_word
                 if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
@@ -3050,7 +3050,7 @@ mod tests {
             true,
         );
         let facts = PureFactStore::default().with_fact(cited.clone());
-        let point = crate::kernel::ProgramPoint::starting_at((&memory).memory());
+        let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
         let read = |address: &Address| {
             Address::symbolic(crate::kernel::eval::load_variable_for_exact_cell(
                 &point,

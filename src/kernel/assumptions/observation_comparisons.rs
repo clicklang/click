@@ -829,7 +829,7 @@ mod compound_observation_lookup_tests {
                         .cloned()
                 };
                 let exports = KernelTermExport::machine_export_count();
-                index.adjust(&source.clone().into(), truth);
+                index.adjust(&source.clone(), truth);
                 assert_eq!(
                     query(&index, truth),
                     (width == 4).then(|| Proposition::condition_is(source.clone(), truth))

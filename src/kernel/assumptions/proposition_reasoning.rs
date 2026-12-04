@@ -5121,7 +5121,7 @@ mod guided_condition_instantiation_tests {
             )
             .is_empty()
         );
-        let Proposition::ConditionIs(pattern, _) = &body else {
+        let Proposition::ConditionIs(_pattern, _) = &body else {
             unreachable!()
         };
     }

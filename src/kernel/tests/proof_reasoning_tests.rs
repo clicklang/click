@@ -7204,14 +7204,14 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
         for goal in [&condition, &reversed, &based] {
             assert_eq!(
                 TermRewrite::for_decided_guards(&HashMap::new(), &no_wrap)
-                    .condition(&goal)
+                    .condition(goal)
                     .operand_view()
                     .constant(),
                 Some(true)
             );
             assert_ne!(
                 TermRewrite::for_conditions(&HashMap::new())
-                    .condition(&goal)
+                    .condition(goal)
                     .operand_view()
                     .constant(),
                 Some(true)
@@ -7221,7 +7221,7 @@ fn pointer_association_rejects_wrapping_and_incompatible_displacements() {
                     &HashMap::new(),
                     &HashMap::from([(overflow.clone(), true)])
                 )
-                .condition(&goal)
+                .condition(goal)
                 .operand_view()
                 .constant(),
                 Some(true)

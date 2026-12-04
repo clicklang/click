@@ -12078,7 +12078,7 @@ pub(super) fn resolve_region_result_read(
         access_class: None,
         source: Default::default(),
     };
-    let exit = (!through_pointer).then(|| {
+    let exit = (!through_pointer).then_some({
         ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
             kind: ProgramPointKind::Exit,
