@@ -3260,7 +3260,7 @@ fn captured_segment_bound(
         &SyntaxTerm::ProgramExpression(expression.clone()),
         &PureFactContext::new(),
         environment,
-        BTreeMap::new(),
+        Default::default(),
         FixedStateFrame::new(state, state, None, &RecordedStates::new()),
         definitions,
         &BTreeSet::new(),
