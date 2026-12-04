@@ -3287,11 +3287,14 @@ impl<'a> Proof<'a> {
             // store on this path dropped because the store search missed.
             return self
                 .store_separation_miss_for_goal(goal)
-                .map(|(miss, _)| describe_recorded_store_separation_miss(&miss));
+                .map(|(miss, _)| describe_recorded_store_separation_miss(&miss, self.facts()));
         };
         if let Some(miss) = self.store_separation_miss(&explanation) {
             message.push_str("\n  ");
-            message.push_str(&describe_recorded_store_separation_miss(&miss));
+            message.push_str(&describe_recorded_store_separation_miss(
+                &miss,
+                self.facts(),
+            ));
         }
         Some(message)
     }
@@ -5964,15 +5967,32 @@ impl<'a> Proof<'a> {
 mod driver;
 
 /// One line naming the statement that may have overwritten a cell and the
-/// fact that keeps it, as the store search spelled that fact.
+/// fact that keeps it, as the store search spelled that fact. `facts` are
+/// the refusal's own: where they already hold the fact, it was learned
+/// after the statement, and stating it again is no repair.
 pub(in crate::surface::proof) fn describe_recorded_store_separation_miss(
     miss: &crate::surface::proof::proof_object::StoreSeparationMiss,
+    facts: &crate::kernel::proof::PureFactStore,
 ) -> String {
     crate::surface::diagnostics::describe_store_separation_miss(
         &miss.statement,
         miss.cell_text.as_deref(),
         &crate::surface::printing::source_click_proposition(&miss.fact),
+        store_separation_fact_known(miss, facts),
     )
+}
+
+/// Whether `facts` already hold the disequality `miss` could not prove, in
+/// either orientation: a case split states `0 != u` where the search spelled
+/// `u != 0`.
+pub(in crate::surface::proof) fn store_separation_fact_known(
+    miss: &crate::surface::proof::proof_object::StoreSeparationMiss,
+    facts: &crate::kernel::proof::PureFactStore,
+) -> bool {
+    let assumptions = facts.assumptions();
+    assumptions.proves_exact(&miss.indices_differ)
+        || crate::kernel::mirrored_equality(&miss.indices_differ)
+            .is_some_and(|mirrored| assumptions.proves_exact(&mirrored))
 }
 
 mod division;

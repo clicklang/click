@@ -68,6 +68,8 @@ pub(crate) struct StoreSearchMiss {
     /// The dropped cell as the statement's C locals spelled it.
     pub cell: Option<String>,
     pub fact: String,
+    /// Whether the refusal's own facts hold `fact`.
+    pub known_here: bool,
 }
 
 impl MemoryHistoryDiagnostic {

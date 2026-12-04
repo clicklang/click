@@ -716,6 +716,9 @@ pub(in crate::surface::proof) struct StoreSeparationMiss {
     pub(in crate::surface::proof) store: crate::kernel::Address,
     /// The spelled disequality the search tried at the statement's pre-state.
     pub(in crate::surface::proof) fact: SyntaxProposition,
+    /// That disequality as the store-time check reads it, so a later
+    /// refusal can tell whether its own facts hold it.
+    pub(in crate::surface::proof) indices_differ: Proposition,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2691,6 +2694,10 @@ impl Proof<'_> {
             })
             .map(|(miss, explanation)| {
                 let miss = miss.map(|miss| crate::surface::proof_diagnostics::StoreSearchMiss {
+                    known_here: crate::surface::proof::smart_closures::store_separation_fact_known(
+                        &miss,
+                        self.facts(),
+                    ),
                     statement: miss.statement,
                     cell: miss.cell_text,
                     fact: crate::surface::printing::source_click_proposition(&miss.fact),

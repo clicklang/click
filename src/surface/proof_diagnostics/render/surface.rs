@@ -2816,10 +2816,25 @@ impl Printer<'_> {
                 }
                 // A base only a recorded state names, a call's result.
                 let (parameters, arguments) = self.labels.naming_with_state_values();
-                crate::surface::diagnostics::describe_memory_range(
+                let text = crate::surface::diagnostics::describe_memory_range(
                     range,
                     ParameterBinding::new(&parameters, &arguments),
-                )
+                );
+                // A base the tables cannot name, such as a pointer read
+                // through a proof binding (`iid->right`), is spelled as the
+                // printer spells any address, so the owner is named.
+                match text.strip_prefix('…') {
+                    Some(elements) => match self.pointer(range.base(), 0) {
+                        // `*p` binds looser than indexing, so a
+                        // dereferenced base is parenthesized.
+                        Some(base) if base.text.starts_with(['*', '&']) => {
+                            format!("({}){elements}", base.text)
+                        }
+                        Some(base) => format!("{}{elements}", operand(base, ATOM)),
+                        None => text,
+                    },
+                    None => text,
+                }
             }
             Resource::Instance(instance) => {
                 let application = self.resource_arguments(instance.name(), instance.arguments());
