@@ -1973,6 +1973,41 @@ impl ProgramPoint {
         self.path.0.as_deref()
     }
 
+    /// The point this one was reached from when the path kept the same
+    /// program bytes between them: one predecessor, no writes held at this
+    /// point, and every step only cached an observed cell value (or there was
+    /// none). A read named at the predecessor is read here too. `None` after
+    /// any other step or at a join.
+    pub(crate) fn same_bytes_predecessor(&self) -> Option<Self> {
+        let node = self.memory_node()?;
+        let [predecessor] = node.predecessors.as_ref() else {
+            return None;
+        };
+        let before = predecessor.0.as_ref()?;
+        if node.point_writes.is_some()
+            || node.memory.read_identity() != before.memory.read_identity()
+        {
+            return None;
+        }
+        let start = before.memory.arena_id();
+        let mut steps = node.steps.as_deref();
+        while let Some(log) = steps {
+            crate::instrumentation::record_deterministic_work(1);
+            if !matches!(log.step.as_ref(), MemoryDerivation::CellObserved { .. }) {
+                return None;
+            }
+            if log.step.base().arena_id() == start {
+                break;
+            }
+            steps = log.previous.as_deref();
+        }
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: predecessor.clone(),
+            read: ReadSelection::Unselected,
+        })
+    }
+
     /// The point on a path a read through this point was made at: the
     /// point's own path. `None` for a point with no path.
     pub(crate) fn read_site(&self) -> Option<PathLink> {
