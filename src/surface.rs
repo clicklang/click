@@ -1983,11 +1983,27 @@ pub struct FunctionSignature {
 pub(crate) struct RustSignatureSpelling(
     Option<Vec<String>>,
     std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]>,
+    /// The Rust type the signature declares for each parameter and
+    /// `result`, which tells whether `==` on it compares what it owns.
+    std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>>,
 );
 
 impl RustSignatureSpelling {
-    pub(crate) fn rust(slice_parameters: Vec<String>) -> Self {
-        Self(Some(slice_parameters), std::sync::Arc::from([]))
+    pub(crate) fn rust(
+        slice_parameters: Vec<String>,
+        declared_values: BTreeMap<String, parser::DeclaredRustType>,
+    ) -> Self {
+        Self(
+            Some(slice_parameters),
+            std::sync::Arc::from([]),
+            std::sync::Arc::new(declared_values),
+        )
+    }
+
+    pub(in crate::surface) fn declared_values(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
+        &self.2
     }
 
     pub(crate) fn slice_parameters(&self) -> Option<&[String]> {
@@ -11073,6 +11089,14 @@ impl FunctionSignature {
         &self,
     ) -> &std::sync::Arc<[Option<crate::languages::interface::RustLoopIterator>]> {
         self.rust_spelling.loop_iterators()
+    }
+
+    /// The Rust type a signature written in Rust syntax declares for each
+    /// parameter and `result`.
+    pub(in crate::surface) fn rust_declared_values(
+        &self,
+    ) -> &std::sync::Arc<BTreeMap<String, parser::DeclaredRustType>> {
+        self.rust_spelling.declared_values()
     }
 
     pub(crate) fn with_rust_loop_iterators(

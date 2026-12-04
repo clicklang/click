@@ -23,3 +23,7 @@ pub fn drop_nested(x: u32) -> u32 {
 pub fn unwrap_nested(b: Box<Box<u32>>) -> Box<u32> {
     *b
 }
+
+pub fn wrap(b: Box<u32>) -> Box<Box<u32>> {
+    boxed(b)
+}

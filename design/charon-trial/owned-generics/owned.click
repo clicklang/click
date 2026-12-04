@@ -30,15 +30,16 @@ fn owned_generics::unboxed_word(x: u32) -> u32 {
 }
 
 // `unwrap_nested` moves the inner box out of the outer one and frees the
-// outer one. The freed 8 bytes and the outer allocation token are separate
-// from the inner box, so the drop's footprint is too; restricted to the
-// inner box's cell, that footprint leaves `**b` unchanged.
+// outer one. A box's value is its address and the value in it, so
+// `result == old(*b)` says the inner box comes out with its `u32`:
+// `**b` read at entry. The freed 8 bytes and the outer allocation token are
+// separate from the inner box, so the drop's footprint is too; restricted to
+// the inner box's cell, that footprint leaves `**b` unchanged.
 
 fn owned_generics::unwrap_nested(b: Box<Box<u32>>) -> Box<u32> {
     consumes Box<Box<u32>>(b);
     produces Box<u32>(result);
     ensures result == old(*b);
-    ensures *result == old(**b);
 } by {
     step_until(call(Box::drop<Box<u32>>, 0).entry);
     have separate(memory((b as (uint8*))[0..8]), Box<u32>(old(*b)));
@@ -71,4 +72,14 @@ fn owned_generics::unwrap_nested(b: Box<Box<u32>>) -> Box<u32> {
         preserve(memory(old(*b)[0]), call(Box::drop<Box<u32>>, 0));
     }
     step_until(function.exit);
+}
+
+// `wrap` boxes a box by the generic `boxed`. At `T = Box<u32>`, `boxed`'s
+// `*result == x` compares box values, so the inner box keeps the `u32` it
+// held: `**result == old(*b)`.
+
+fn owned_generics::wrap(b: Box<u32>) -> Box<Box<u32>> {
+    consumes Box<u32>(b);
+    produces Box<Box<u32>>(result);
+    ensures *result == b;
 }

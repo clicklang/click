@@ -10,6 +10,10 @@ pub(super) struct RustLoopSpelling {
     /// The bindings that hold a loop iterator's own fields, each of which a
     /// proof names through an `iter` accessor.
     iterator_fields: std::collections::BTreeSet<crate::kernel::BindingName>,
+    /// The Rust type the signature declares for each parameter and
+    /// `result`: a comparison of two values whose type owns a cell through
+    /// itself prints its direct part by a cast.
+    declared_values: std::sync::Arc<BTreeMap<String, crate::surface::parser::DeclaredRustType>>,
 }
 
 impl RustLoopSpelling {
@@ -37,6 +41,7 @@ impl RustLoopSpelling {
         Self {
             iterators,
             iterator_fields,
+            declared_values: signature.rust_declared_values().clone(),
         }
     }
 }
@@ -381,4 +386,16 @@ fn subslice_of(slice: &str, start: &str, end: &str) -> String {
         usize_bound(end)
     };
     format!("{slice}[{start}..{end}]")
+}
+
+/// `left == right` compares only the direct parts of two values whose
+/// declared type owns a cell through itself, as a raised fact does: the
+/// spelling of that part, which `left` is cast to so the comparison reads
+/// back as itself and not as the values' equality
+/// (`design/abstract-types.md`, "Values that own memory, and `==`").
+pub(crate) fn direct_part_cast(left: &SyntaxTerm, right: &SyntaxTerm) -> Option<String> {
+    with_rust_loop_spelling(|loops| {
+        crate::surface::parser::declared_owning_comparison(left, right, &loops.declared_values)?
+            .direct_part_spelling()
+    })
 }

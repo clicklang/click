@@ -9,6 +9,9 @@ mod rust_generic_resources;
 mod rust_generic_traits;
 mod rust_literals;
 mod rust_reference_authority;
+pub(in crate::surface) use rust_reference_authority::{
+    DeclaredRustType, declared_owning_comparison,
+};
 mod rust_type_resources;
 use super::names;
 use crate::kernel::constant_u32;
@@ -1200,6 +1203,10 @@ struct Parser {
     /// `result` when it returns one: each reads `v.len()` and `v[i]`, through
     /// `*v` when the parameter is a reference (`true`).
     rust_vec_params: BTreeMap<String, bool>,
+    /// The Rust types the signature being parsed gives its parameters, and
+    /// `result`, as written: `==` on a value of a type that owns a cell
+    /// through itself compares that cell's value too.
+    rust_declared_values: BTreeMap<String, rust_reference_authority::DeclaredRustType>,
     /// The iterator each loop of the Rust function being parsed advances,
     /// by loop index: `loop(i).iter` names its state.
     rust_loop_iterators: Vec<Option<crate::languages::interface::RustLoopIterator>>,
@@ -2347,6 +2354,7 @@ impl Parser {
             rust_slice_locals: Default::default(),
             abstract_pointer_params: BTreeMap::new(),
             rust_vec_params: BTreeMap::new(),
+            rust_declared_values: BTreeMap::new(),
             rust_loop_iterators: Vec::new(),
             loop_block_depth: 0,
             rust_impl_type: None,
@@ -6726,6 +6734,7 @@ impl Parser {
         }
         self.rust_slice_params.clear();
         self.rust_vec_params.clear();
+        self.rust_declared_values.clear();
         if self.peek_ident() == Some("fn") {
             return self.parse_rust_function_signature();
         }
@@ -10918,7 +10927,9 @@ impl Parser {
         }
         let operator = self.parse_comparison_operator("proposition")?;
         let right = self.parse_comparison_operand()?;
-
+        if self.verifies_rust() {
+            return self.rust_value_comparison(left, operator, right);
+        }
         Ok(self.specification_comparison(left, operator, right))
     }
 
