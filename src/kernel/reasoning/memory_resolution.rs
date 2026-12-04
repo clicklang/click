@@ -2166,7 +2166,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     }
     if let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32) = left
         && let Some(ProgramValue::Int32(value)) =
-            stored_value_at_equal_pointer(memory.memory(), pointer, assumptions)
+            stored_value_at_equal_pointer(memory.seen_memory().memory(), pointer, assumptions)
         && &value != left
         && bitvector_terms_proven_equal_for_memory_resolution(&value, right, assumptions)
     {
@@ -2174,7 +2174,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
     }
     if let OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Int32) = right
         && let Some(ProgramValue::Int32(value)) =
-            stored_value_at_equal_pointer(memory.memory(), pointer, assumptions)
+            stored_value_at_equal_pointer(memory.seen_memory().memory(), pointer, assumptions)
         && &value != right
         && bitvector_terms_proven_equal_for_memory_resolution(left, &value, assumptions)
     {
@@ -2236,8 +2236,8 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
                     *left_kind,
                 )
                 && memory_states_match_for_resolution(
-                    left_memory.shared_memory(),
-                    right_memory.shared_memory(),
+                    &left_memory.seen_memory(),
+                    &right_memory.seen_memory(),
                     left_pointer,
                     read_pair_access_width(left_memory, right_memory, left_pointer, *left_kind),
                     assumptions,
@@ -2350,7 +2350,7 @@ pub(in crate::kernel) fn int32_operand_values_equal_for_memory_resolution(
         for (read, other) in [(left, right), (right, left)] {
             if let Some((memory, pointer, LoadKind::Int32)) = read.read()
                 && let Some(ProgramValue::Int32(value)) =
-                    stored_value_at_equal_pointer(memory, pointer, assumptions)
+                    stored_value_at_equal_pointer(&memory, pointer, assumptions)
                 && equal(V::Old(&value), other)
             {
                 return true;
@@ -2627,8 +2627,8 @@ pub(in crate::kernel) fn memory_load_terms_equal_for_fact_transport(
                 && assumptions
                     .has_pointer_offset_state_fact(&left_pointer.offset, &right_pointer.offset))
         && memory_states_match_for_resolution(
-            left_memory.shared_memory(),
-            right_memory.shared_memory(),
+            &left_memory.seen_memory(),
+            &right_memory.seen_memory(),
             left_pointer,
             read_pair_access_width(left_memory, right_memory, left_pointer, *left_kind),
             assumptions,
@@ -2654,11 +2654,11 @@ pub(in crate::kernel) fn loads_lack_recorded_equality(
     {
         return false;
     }
-    let left_source = canonical_load_projection_source(left.shared_memory(), pointer);
-    let right_source = canonical_load_projection_source(right.shared_memory(), pointer);
+    let left_source = canonical_load_projection_source(&left.seen_memory(), pointer);
+    let right_source = canonical_load_projection_source(&right.seen_memory(), pointer);
     !(left_source.is_some() || right_source.is_some())
-        || left_source.as_ref().unwrap_or(left.shared_memory())
-            != right_source.as_ref().unwrap_or(right.shared_memory())
+        || left_source.as_ref().unwrap_or(&left.seen_memory())
+            != right_source.as_ref().unwrap_or(&right.seen_memory())
 }
 
 /// Gate structural comparisons of load terms on positive recorded evidence.
@@ -2991,7 +2991,7 @@ fn memory_has_materialized_load_from(
         && pointers_proven_equal_for_memory_resolution(&load_pointer, pointer, assumptions)
         && memory_states_match_for_resolution(
             source,
-            retained_state.memory(),
+            retained_state.seen_memory().memory(),
             pointer,
             load_bytes,
             assumptions,
@@ -3732,7 +3732,7 @@ pub(in crate::kernel) fn run_shape_representatives(
     // A constant run reads nothing, so no source cell can be observed.
     if run
         .source()
-        .is_some_and(|source| source_holds_cells_observable_by(source, &run.base().base))
+        .is_some_and(|source| source_holds_cells_observable_by(&source, &run.base().base))
     {
         return None;
     }
@@ -3763,8 +3763,8 @@ pub(in crate::kernel) fn run_shape_representatives(
 // to a stored value invalidates the uniform spelling argument. Walk source
 // representations, never the logical array length.
 fn copied_source_has_observable_slots(run: &crate::kernel::primitives::CellRun) -> bool {
-    let source = run.reading_source().shared_memory();
-    if !source_holds_cells_observable_by(source, &run.base().base) {
+    let source = run.reading_source().seen_memory();
+    if !source_holds_cells_observable_by(&source, &run.base().base) {
         return false;
     }
     let source = source.memory();
@@ -5223,7 +5223,7 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
             let read = value.address().as_loaded_value()?;
             return (matches!(read.displacement.view(), OffsetView::Constant(0))
                 && read.defining_address == *cell_pointer)
-                .then(|| read.point.shared_memory().clone());
+                .then(|| read.point.seen_memory());
         }
         ProgramValue::Parameter(_) => return None,
         ProgramValue::Void | ProgramValue::UInt32(_) => return None,
@@ -5245,7 +5245,7 @@ fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Opt
     // narrower or differently signed read stored in it is another value
     // than a read of the cell returns.
     (source_pointer.address() == cell_pointer && kind.reads_value(value))
-        .then_some(ProgramPoint::from(source).into_shared_memory())
+        .then_some(ProgramPoint::from(source).seen_memory())
 }
 
 pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(

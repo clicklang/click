@@ -1159,9 +1159,9 @@ impl<'a> MachineOperandView<'a> {
 
     /// Native compatibility view of a selected read. Shared addresses are adapted
     /// once at the read leaf; surrounding arithmetic is never exported.
-    pub(crate) fn read(self) -> Option<(&'a SharedMemory, &'a Address, LoadKind)> {
+    pub(crate) fn read(self) -> Option<(SharedMemory, &'a Address, LoadKind)> {
         let (point, address, kind) = self.read_point()?;
-        Some((point.shared_memory(), address, kind))
+        Some((point.seen_memory(), address, kind))
     }
 
     /// Inspect the original word inside a generic scalar or call argument.

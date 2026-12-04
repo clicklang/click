@@ -135,6 +135,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if matches!(node, PointerTranslation { .. }) {
             return Self::try_pointer_translation_using(proof, &premises);
         }
+        let premises = proof.cite_premises(&premises, "planned premise")?;
         if matches!(node, UnsignedSumBound { .. }) {
             return Self::try_widened_unsigned_sum_using(proof, &premises);
         }

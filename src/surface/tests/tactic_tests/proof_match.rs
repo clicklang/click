@@ -29,6 +29,35 @@ int read(int* p) {
 "#;
 
 #[test]
+fn refuted_execution_match_expands_and_rechecks() {
+    let source = r#"
+verifying "read.c";
+spec enum Side { Left, Right }
+resource cell(p: int*) { field model: Side; }
+int read(int* p) {
+    owns c: cell(p);
+    requires c.model != Side::Left;
+    requires c.model != Side::Right;
+    ensures result == 42;
+} by {
+    match c.model {
+        Side::Left => { close(); },
+        Side::Right => { close(); },
+    }
+}
+"#;
+    let sources = [("read.c", C)];
+    let expanded =
+        expand_c_claim_source(source, &sources, "read", ContractProofClaim::Grouped).unwrap();
+    assert!(expanded.contains("match c.model"), "{expanded}");
+    assert!(!expanded.contains("step("), "{expanded}");
+    crate::surface::check_audit_claim("read.contract", true, || {
+        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.9s in the parallel gate"]
 fn proof_match_fields_survive_function_unfold_in_have() {

@@ -97,7 +97,11 @@ impl Proof<'_> {
                         .iter()
                         .filter(|(selector, _)| !matches!(selector, ProgramPointSelector::Mark(_))),
                 )
-                .filter(|(_, state)| state.memory().same_storage_roots(memory.memory()));
+                .filter(|(_, state)| {
+                    state
+                        .memory()
+                        .same_storage_roots(memory.seen_memory().memory())
+                });
             let matching: Vec<_> = states.collect();
             let point = matching.first().map(|(selector, _)| {
                 crate::surface::diagnostics::describe_program_point_selector(selector)
@@ -110,7 +114,7 @@ impl Proof<'_> {
                     return Some(PointerTraceView {
                         text: text.to_string(),
                         retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
+                            crate::kernel::ProgramPoint::from(memory).seen_memory(),
                             point,
                         )),
                     });
@@ -127,7 +131,7 @@ impl Proof<'_> {
                     return Some(PointerTraceView {
                         text: text.to_string(),
                         retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
+                            crate::kernel::ProgramPoint::from(memory).seen_memory(),
                             Some(
                                 crate::surface::diagnostics::describe_program_point_selector(
                                     selector,
@@ -161,7 +165,7 @@ impl Proof<'_> {
                     return Some(PointerTraceView {
                         text: text.to_string(),
                         retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory).into_shared_memory(),
+                            crate::kernel::ProgramPoint::from(memory).seen_memory(),
                             point,
                         )),
                     });

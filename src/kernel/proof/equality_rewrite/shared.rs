@@ -764,6 +764,19 @@ fn rewrite_guard(
             root, &call, from, to,
         ));
     }
+    // A whole-guard rewrite of its written byte cast selects the replacement
+    // guard directly. The native leaf rule would substitute the cast and
+    // immediately unpack the same stored guard.
+    if let (MachineOperandView::Shared(from), MachineOperandView::Shared(to)) = (from, to)
+        && let KernelTermNode::BoolCast {
+            destination: T::UInt8,
+            operand: selected,
+        } = from.node()
+        && selected == root
+        && let KernelTermNode::BoolCast { operand, .. } = to.node()
+    {
+        return Some(operand.clone());
+    }
     let guard = OldMachineTerm::BoolCast {
         to: T::UInt8,
         value: crate::kernel::StoredConditionTerm::from_root(root.clone())?,
@@ -795,7 +808,14 @@ pub(super) fn rewrite<'a>(
         }
         other => other,
     };
-    let from_has_load = crate::kernel::eval::operand_mentions_a_memory_load(from);
+    let from_has_load = match from {
+        MachineOperandView::Shared(root)
+            if let KernelTermNode::BoolCast { operand, .. } = root.node() =>
+        {
+            crate::kernel::eval::shared_condition_mentions_a_memory_load(operand)
+        }
+        _ => crate::kernel::eval::operand_mentions_a_memory_load(from),
+    };
     // A load-free compound source cannot be a literal or an ordinary variable.
     // Preserve those siblings without asking the written leaf walker for the pattern.
     let shared_compound = matches!(from, MachineOperandView::Shared(_))
@@ -1639,6 +1659,31 @@ mod tests {
         };
         assert_eq!(arguments, &[guard, imported(T::Int32, &to), other]);
         assert!(!cast.has_cached_machine_leaf());
+    }
+
+    #[test]
+    fn exact_rewrite_selects_a_retained_boolean_cast_guard() {
+        let _session = VerificationSession::enter();
+        let from_guard = KernelTerm::variable(KernelType::Bool, Variable(1006240));
+        let to_guard = KernelTerm::variable(KernelType::Bool, Variable(1006241));
+        let from = KernelTerm::bool_cast(T::UInt8, from_guard.clone()).unwrap();
+        let to = KernelTerm::bool_cast(T::UInt64, to_guard.clone()).unwrap();
+        let yes = KernelTerm::int32_literal(7);
+        let no = KernelTerm::int32_literal(9);
+        let choice = KernelTerm::machine_if_shared(T::Int32, [from_guard, yes.clone(), no.clone()]);
+        let rewritten = rewrite(
+            &choice,
+            MachineOperandView::Shared(&from),
+            MachineOperandView::Shared(&to),
+            |_| panic!("a retained whole-guard rewrite needs no written leaf"),
+        )
+        .unwrap();
+        let KernelTermNode::MachineIf { arguments } = rewritten.node() else {
+            panic!("expected the rewritten choice");
+        };
+        assert_eq!(arguments, &[to_guard, yes, no]);
+        assert!(!from.has_cached_machine_leaf());
+        assert!(!to.has_cached_machine_leaf());
     }
 
     #[test]

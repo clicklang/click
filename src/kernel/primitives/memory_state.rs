@@ -3234,6 +3234,33 @@ thread_local! {
     static KEPT_CALL_RANGE_QUERIES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+thread_local! {
+    static PLACING_KEPT_RANGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Marks this thread as placing a pointer in a call's kept ranges. Placement
+/// queries the kept members' own equality graph, which registers its reads
+/// while holding that graph's lock; a read registered there must not place
+/// again, or it re-enters the lock.
+struct PlacingKeptRange(bool);
+
+impl PlacingKeptRange {
+    fn enter() -> Self {
+        Self(PLACING_KEPT_RANGE.with(|placing| placing.replace(true)))
+    }
+}
+
+impl Drop for PlacingKeptRange {
+    fn drop(&mut self) {
+        PLACING_KEPT_RANGE.with(|placing| placing.set(self.0));
+    }
+}
+
+/// Whether this thread is placing a pointer in a call's kept ranges.
+pub(crate) fn placing_kept_range() -> bool {
+    PLACING_KEPT_RANGE.with(std::cell::Cell::get)
+}
+
 impl CallKeptRanges {
     #[cfg(test)]
     pub(crate) fn take_range_queries() -> usize {
@@ -3442,6 +3469,7 @@ impl CallKeptRanges {
     ) -> Option<MemoryRange> {
         #[cfg(test)]
         KEPT_CALL_RANGE_QUERIES.with(|queries| queries.set(queries.get() + 1));
+        let _placing = PlacingKeptRange::enter();
         let query = |ranges: &ResourceContext, include_views| {
             let context = placement.unwrap_or(assumptions);
             let place = || {
@@ -9129,7 +9157,7 @@ impl ProgramPoint {
     ) -> ProgramValue {
         // A cell holding its own read (a materialization), as a named read or
         // as the load variable of its word, reads as that read.
-        match self.memory().known_value(pointer) {
+        match self.seen_memory().memory().known_value(pointer) {
             Some(ProgramValue::Pointer(stored))
                 if stored.address().as_loaded_value().is_some_and(|read| {
                     read.defining_address == *pointer
@@ -11291,7 +11319,7 @@ impl ExecutionState {
     fn record_memory_continuation(&mut self, base: &super::ProgramPoint) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = if steps.is_none() && base.shared_memory() == &shared {
+        self.state_at_mut().point = if steps.is_none() && base.seen_memory() == shared {
             base.path_link().clone()
         } else {
             base.path_link().after(shared, steps)
@@ -11330,7 +11358,7 @@ impl ExecutionState {
     /// a callee frame) starts here, so its reads stay on the point's path.
     pub(crate) fn at_point(point: &super::ProgramPoint) -> Self {
         let mut state = Self::blank();
-        state.install_memory(point.memory().clone());
+        state.install_memory(point.seen_memory().memory().clone());
         state.state_at_mut().point = point.path_link().clone();
         state
     }
@@ -11413,7 +11441,11 @@ impl ExecutionState {
     pub(crate) fn complete_staged_memory(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        if steps.is_none() && self.state_at().point.memory() == Some(&shared) {
+        let point = &self.state_at().point;
+        // A state whose observations folded into its point views it.
+        if steps.is_none()
+            && (point.memory() == Some(&shared) || point.matches_indexed_view(&shared))
+        {
             return;
         }
         self.state_at_mut().point = self.state_at().point.after(shared, steps);
@@ -11424,7 +11456,7 @@ impl ExecutionState {
     pub(crate) fn complete_staged_memory_at_new_point(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = self.state_at().point.after(shared, steps);
+        self.state_at_mut().point = self.state_at().point.at_new_point(shared, steps);
     }
 
     /// Moves this state past a record of writes whose steps lie on no path
@@ -11532,12 +11564,12 @@ impl ExecutionState {
                 .split()
                 .and_then(super::program_point::PathLink::id)
                 == split.program_point_id()
-            && self
-                .state_at()
-                .point
-                .memory()
-                .map(super::SharedMemory::arena_id)
-                == Some(super::intern_memory_ref(&self.state_at().memory).arena_id())
+            && {
+                let memory = super::intern_memory_ref(&self.state_at().memory);
+                let point = &self.state_at().point;
+                point.memory().map(super::SharedMemory::arena_id) == Some(memory.arena_id())
+                    || point.matches_indexed_view(&memory)
+            }
     }
 
     /// Apply a loop-head local replacement and its normal resource

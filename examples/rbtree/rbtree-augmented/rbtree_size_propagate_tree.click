@@ -129,9 +129,9 @@ void sized_propagate(struct rb_node* rb, struct rb_node* stop) {
                                 have parent == sized_context_parent(sized_path_context(path_model), stop);
                                 let { metadata: metadata, left: left, right: right } = unfold(repaired);
                                 have ((load<uint64>(&node->rb) & ~3) as (struct rb_node *)) == parent by { close(); }
+                                let sub = fold(sized_at(identity), { model: SizedTree::Node(identity, parent, color, value, left_model, right_model), metadata: metadata, left: left, right: right });
                                 step(); step(); step();
                                 have rb == parent by { close(); }
-                                let sub = fold(sized_at(identity), { model: SizedTree::Node(identity, parent, color, value, left_model, right_model), metadata: metadata, left: left, right: right });
                                 have rb == sized_context_parent(sized_path_context(path.model), stop) by {
                                     rewrite(rb, parent);
                                     rewrite(path.model, path_model); close();

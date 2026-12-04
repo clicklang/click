@@ -9,7 +9,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// stopped it.
     pub(in crate::surface::proof) fn try_wide_arithmetic_using(
         search_input: &Proof<'a>,
-        surface_premises: &[SyntaxProposition],
+        surface_premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Proof<'a>, Option<String>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_wide_arithmetic_using");
@@ -63,15 +63,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let stated = surface_premises
             .iter()
-            .find_map(|premise| {
-                search_input
-                    .lower_cited_surface_proposition(premise, "`deduce` premise")
-                    .ok()
-                    .as_ref()
-                    .and_then(Carrier::of)
-            })
+            .find_map(|premise| Carrier::of(&premise.kernel))
             .or_else(|| search_input.surface_goal().and_then(written))
-            .or_else(|| surface_premises.iter().find_map(written));
+            .or_else(|| {
+                surface_premises
+                    .iter()
+                    .find_map(|premise| written(&premise.spelling))
+            });
         if let Some(carrier) = stated {
             return crate::kernel::search::ProofSearch::wide_arithmetic_with(
                 search_input,
@@ -107,7 +105,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     pub(in crate::surface::proof) fn wide_arithmetic_with(
         search_input: &Proof<'a>,
         carrier: Carrier,
-        surface_premises: &[SyntaxProposition],
+        surface_premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Proof<'a>, Option<String>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("wide_arithmetic_with");
@@ -132,7 +130,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .driver()
                 .apply_step(have(
                     forward,
-                    vec![ProofStep::ArithmeticUsing(surface_premises.to_vec())],
+                    vec![ProofStep::ArithmeticUsing(
+                        crate::surface::proof::smart_closures::CitedPremise::spellings(
+                            surface_premises,
+                        ),
+                    )],
                 ))
                 .and_then(|proof| proof.driver().apply_step(ProofStep::CloseByFact))
                 .map_err(|error| Some(error.raw_summary().to_string()));
@@ -154,16 +156,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut operations = Vec::new();
         let mut atoms = Vec::new();
         let literal = |text: &str| SyntaxTerm::IntegerLiteral(text.to_string());
-        for premise in surface_premises {
-            let kernel = search_input
-                .lower_cited_surface_proposition(premise, "`deduce` premise")
-                .map_err(|error| {
-                    Some(format!(
-                        "the premise `{}` could not be read: {}",
-                        spell(premise),
-                        error.raw_summary()
-                    ))
-                })?;
+        for cited in surface_premises {
+            let kernel = cited.kernel.clone();
+            let premise = &cited.spelling;
             let equality = kernel.machine_comparison_kind()
                 == Some((MachineIntegerType::Int64, CompareRelation::Equal, true));
             // An equality the kernel already holds by identity: a local

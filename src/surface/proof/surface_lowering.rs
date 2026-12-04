@@ -456,12 +456,14 @@ impl<'a> Proof<'a> {
                 );
                 let pre_state =
                     context.old_reference_state(&execution.core.frontier, &execution.core.state);
+                let returned =
+                    super::proof_object::frontier_returned_value(&execution.core.frontier);
                 let elaborated = self.elaborate_clause_at_frontier(
                     context,
                     execution.core.frontier.next_statement_index,
                     &surface,
                     &algebraic_values,
-                    false,
+                    returned.is_some(),
                     &execution.presentation.recorded_states,
                     context.spec_definitions,
                 );
@@ -469,12 +471,18 @@ impl<'a> Proof<'a> {
                     &surface,
                     self.facts().assumptions(),
                     context.parameter_binding(),
-                    FixedStateFrame::new(
-                        pre_state,
-                        &execution.core.state,
-                        None,
-                        &execution.presentation.recorded_states,
-                    ),
+                    {
+                        let frame = FixedStateFrame::new(
+                            pre_state,
+                            &execution.core.state,
+                            None,
+                            &execution.presentation.recorded_states,
+                        );
+                        match returned {
+                            Some(value) => frame.with_retained_result(value),
+                            None => frame,
+                        }
+                    },
                     &algebraic_values,
                     &self.local_integer_values(),
                     context.spec_definitions,
@@ -634,12 +642,14 @@ impl<'a> Proof<'a> {
                 );
                 let pre_state =
                     context.old_reference_state(&execution.core.frontier, &execution.core.state);
+                let returned =
+                    super::proof_object::frontier_returned_value(&execution.core.frontier);
                 let elaborated = self.elaborate_clause_at_frontier(
                     context,
                     execution.core.frontier.next_statement_index,
                     &surface,
                     &algebraic_values,
-                    false,
+                    returned.is_some(),
                     &execution.presentation.recorded_states,
                     context.spec_definitions,
                 );
@@ -647,12 +657,18 @@ impl<'a> Proof<'a> {
                     &surface,
                     self.facts().assumptions(),
                     context.parameter_binding(),
-                    FixedStateFrame::new(
-                        pre_state,
-                        &execution.core.state,
-                        None,
-                        &execution.presentation.recorded_states,
-                    ),
+                    {
+                        let frame = FixedStateFrame::new(
+                            pre_state,
+                            &execution.core.state,
+                            None,
+                            &execution.presentation.recorded_states,
+                        );
+                        match returned {
+                            Some(value) => frame.with_retained_result(value),
+                            None => frame,
+                        }
+                    },
                     &algebraic_values,
                     &self.local_integer_values(),
                     context.spec_definitions,

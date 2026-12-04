@@ -625,6 +625,12 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 invariant successor == erase_spine_parent(c.model, child);
                                                 invariant plug(erase_context(c.model), t.model) == rl;
                                                 initialize by close();
+                                                otherwise {
+                                                    have plug(erase_context(c.model), t.model) == rl;
+                                                    have parent == erase_spine_parent(erase_spine_up(c.model), child) by {
+                                                        unfold(erase_spine_up(c.model)); close();
+                                                    }
+                                                }
                                                 maintain by {
                                                     match t.model {
                                                         RbTree::Empty => { unfold(t); have tmp != 0 by { close(); } close(); },
@@ -665,6 +671,15 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         EraseSpine::Top => { close(); },
                                                         EraseSpine::Left(mid, mp, mc, mr, mu) => {
                                                             apply(erase_spine_minimum(mu, RbTree::Node(mid, mp, mc, RbTree::Empty, mr)));
+                                                            have plug(erase_context(EraseSpine::Left(mid, mp, mc, mr, mu)), RbTree::Empty) == rl by {
+                                                                rewrite(EraseSpine::Left(mid, mp, mc, mr, mu), c.model);
+                                                                rewrite(RbTree::Empty, t.model); close();
+                                                            }
+                                                            have rl == plug(erase_context(mu), RbTree::Node(mid, mp, mc, RbTree::Empty, mr)) by {
+                                                                unfold(erase_context(EraseSpine::Left(mid, mp, mc, mr, mu)));
+                                                                unfold(plug(Context::Left(mid, mp, mc, mr, erase_context(mu)), RbTree::Empty));
+                                                                close();
+                                                            }
                                                             have rb_minimum(rl) == RbMinimum::Found(mid, mc, mr) by {
                                                                 rewrite(rl, plug(erase_context(mu), RbTree::Node(mid, mp, mc, RbTree::Empty, mr)));
                                                                 rewrite(rb_minimum(plug(erase_context(mu), RbTree::Node(mid, mp, mc, RbTree::Empty, mr))), rb_minimum(RbTree::Node(mid, mp, mc, RbTree::Empty, mr)));
@@ -705,6 +720,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have (mid->__rb_parent_color & 1) == color_bit(mc) by close();
                                                             let successor_color = fold(erase_saved_color(mid), { color: mc });
                                                             unfold(t);
+                                                            have parent == erase_spine_parent(mu, child) by {
+                                                                have erase_spine_up(EraseSpine::Left(mid, mp, mc, mr, mu)) == mu by {
+                                                                    unfold(erase_spine_up(EraseSpine::Left(mid, mp, mc, mr, mu))); close();
+                                                                }
+                                                                rewrite(mu, erase_spine_up(EraseSpine::Left(mid, mp, mc, mr, mu)));
+                                                                close();
+                                                            }
                                                             have parent == erase_spine_parent(path.model, child);
                                                             have parent == mp by {
                                                                 rewrite(parent, erase_spine_parent(path.model, child));
@@ -1500,6 +1522,12 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                 invariant successor == erase_spine_parent(c.model, child);
                                                 invariant plug(erase_context(c.model), t.model) == rl;
                                                 initialize by close();
+                                                otherwise {
+                                                    have plug(erase_context(c.model), t.model) == rl;
+                                                    have parent == erase_spine_parent(erase_spine_up(c.model), child) by {
+                                                        unfold(erase_spine_up(c.model)); close();
+                                                    }
+                                                }
                                                 maintain by {
                                                     match t.model {
                                                         RbTree::Empty => { unfold(t); have tmp != 0 by { close(); } close(); },
@@ -1539,6 +1567,15 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                         EraseSpine::Top => { close(); },
                                                         EraseSpine::Left(mid, mp, mc, mr, mu) => {
                                                             apply(erase_spine_minimum(mu, RbTree::Node(mid, mp, mc, RbTree::Empty, mr)));
+                                                            have plug(erase_context(EraseSpine::Left(mid, mp, mc, mr, mu)), RbTree::Empty) == rl by {
+                                                                rewrite(EraseSpine::Left(mid, mp, mc, mr, mu), c.model);
+                                                                rewrite(RbTree::Empty, t.model); close();
+                                                            }
+                                                            have rl == plug(erase_context(mu), RbTree::Node(mid, mp, mc, RbTree::Empty, mr)) by {
+                                                                unfold(erase_context(EraseSpine::Left(mid, mp, mc, mr, mu)));
+                                                                unfold(plug(Context::Left(mid, mp, mc, mr, erase_context(mu)), RbTree::Empty));
+                                                                close();
+                                                            }
                                                             have rb_minimum(rl) == RbMinimum::Found(mid, mc, mr) by {
                                                                 rewrite(rl, plug(erase_context(mu), RbTree::Node(mid, mp, mc, RbTree::Empty, mr)));
                                                                 rewrite(rb_minimum(plug(erase_context(mu), RbTree::Node(mid, mp, mc, RbTree::Empty, mr))), rb_minimum(RbTree::Node(mid, mp, mc, RbTree::Empty, mr)));
@@ -1581,6 +1618,13 @@ struct rb_node* __rb_erase_augmented(struct rb_node* node, struct rb_root* root,
                                                             have (mid->__rb_parent_color & 1) == color_bit(mc) by close();
                                                             let successor_color = fold(erase_saved_color(mid), { color: mc });
                                                             unfold(t);
+                                                            have parent == erase_spine_parent(mu, child) by {
+                                                                have erase_spine_up(EraseSpine::Left(mid, mp, mc, mr, mu)) == mu by {
+                                                                    unfold(erase_spine_up(EraseSpine::Left(mid, mp, mc, mr, mu))); close();
+                                                                }
+                                                                rewrite(mu, erase_spine_up(EraseSpine::Left(mid, mp, mc, mr, mu)));
+                                                                close();
+                                                            }
                                                             have parent == erase_spine_parent(path.model, child);
                                                             have parent == mp by {
                                                                 rewrite(parent, erase_spine_parent(path.model, child));

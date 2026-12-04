@@ -2,6 +2,51 @@
 use super::*;
 
 #[test]
+fn wide_integer_conversion_comparison_skips_the_dormant_arm() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let exact =
+        KernelTerm::integer_to_machine(format, KernelTerm::integer_literal((-1).into())).unwrap();
+    let selected = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, u64::MAX.into());
+    let one = KernelTerm::written_machine_literal(format, 1);
+    let mut dormant = one.clone();
+    let mut depth = 0;
+    let mut baseline = None;
+    for size in [16, 64, 256] {
+        for _ in depth..size {
+            dormant = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [dormant, one.clone()],
+            );
+        }
+        depth = size;
+        for truth in [false, true] {
+            let [yes, no] = if truth {
+                [selected.clone(), dormant.clone()]
+            } else {
+                [dormant.clone(), selected.clone()]
+            };
+            let choice = KernelTerm::machine_if_shared(
+                format,
+                [KernelTerm::boolean_literal(truth), yes, no],
+            );
+            let field = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [&choice, &exact].map(MachineOperandView::Shared),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let (value, work) =
+                crate::instrumentation::measure_deterministic_work(|| condition_value(&field));
+            assert_eq!(value, Some(true));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(work <= *baseline.get_or_insert(work) + 8, "{size}: {work}");
+        }
+    }
+}
+
+#[test]
 fn literal_conditional_computation_skips_the_dormant_arm() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;

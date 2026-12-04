@@ -68,7 +68,7 @@ impl<'a> Proof<'a> {
         let expected = case.algebraic_values.get(name).ok_or_else(|| {
             self.step_error("structural induction hypothesis expects an immediate recursive field")
         })?;
-        let actual = self.capture_pure_algebraic_witness(argument)?;
+        let actual = self.capture_pure_algebraic_value(argument)?;
         if actual.algebraic_type != expected.algebraic_type
             || !matches!((&actual.node, &expected.node),
             (crate::kernel::AlgebraicTermNode::Variable(actual), crate::kernel::SpecAlgebraicExpressionNode::Variable(expected)) if actual == expected)

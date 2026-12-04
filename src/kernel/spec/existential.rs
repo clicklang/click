@@ -114,6 +114,7 @@ impl ScopedExistential {
                 .collect(),
         );
         Ok(SpecPropositionPath {
+            conjuncts: None,
             proposition: crate::kernel::quantifiers::close_exists(
                 BinderName::binding(&self.name)
                     .as_str()
@@ -153,6 +154,7 @@ mod tests {
 
     fn path(body: Proposition, requirement: Proposition) -> SpecPropositionPath {
         SpecPropositionPath {
+            conjuncts: None,
             proposition: body,
             facts: Vec::new().into(),
             obligations: vec![

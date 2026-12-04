@@ -7768,53 +7768,34 @@ fn failing_solve_work_is_flat_along_a_variable_chain() {
 }
 
 /// The `step_until(function.exit); close();` proof of [`early_return_fan_out`] written with
-/// simple tactics only, as `click expand` writes it: the steps and C
-/// branches the execution takes, then one closer per path under the same nested conditions. A returned constant
-/// closes by `close()`; the two `-1` returns transport the postcondition
-/// from `function.exit`, since `result` cannot be named in an earlier
-/// state.
+/// simple tactics only, as `click expand` writes it. Each C test is a proof
+/// `if` written after the previous one: its `then` arm steps into the return
+/// and closes that path, and its `else` arm takes the C `if`'s two entry
+/// steps and stops at the join. Written this way the proof does not nest, so
+/// it stays within the checked region depth at every size; nesting each test
+/// in the previous `else` is refused past eleven
+/// (`mdtests/early_return_fan_out_nested_proof_if_bound_named.md`).
 fn early_return_fan_out_explicit_proof(returns: usize) -> String {
-    fn indent(depth: usize) -> String {
-        "    ".repeat(depth + 1)
-    }
-    let condition = |index: usize| {
-        let statement = 7 + 3 * index;
-        format!("at(region({statement}).entry, a) == at(region({statement}).entry, {index})")
+    let closer = "        have result == a or result == -1 by {\n            close();\n        }\n        close();\n";
+    let case = |statement: usize, variable: &str, value: usize, last: bool| {
+        format!(
+            "    if at(region({statement}).entry, {variable}) == at(region({statement}).entry, {value}) {{\n        step();\n        step();\n{closer}    }} else {{\n        step();\n        step();\n{}    }}\n",
+            if last {
+                format!("        step();\n{closer}")
+            } else {
+                String::new()
+            }
+        )
     };
-    let transported = "have result == a or result == -1 by { close(); }\n{i}close();\n";
     let mut proof = String::from(
-        "verifying \"fan_out.c\";\n\nint g(int a) {\n    ensures result == a or result == -1;\n} by {\n    step();\n    step();\n    if at(region(2).entry, p) == at(region(2).entry, 0) {\n        step();\n        step();\n    } else {\n        step();\n        step();\n        step();\n        step();\n",
+        "verifying \"fan_out.c\";\n\nint g(int a) {\n    ensures result == a or result == -1;\n} by {\n    step();\n    step();\n",
     );
+    proof.push_str(&case(2, "p", 0, false));
+    proof.push_str("    step();\n    step();\n");
     for index in 0..returns {
-        let i = indent(index + 1);
-        proof.push_str(&format!(
-            "{i}if {} {{\n{i}    step();\n{i}    step();\n{i}}} else {{\n{i}    step();\n{i}    step();\n",
-            condition(index)
-        ));
+        proof.push_str(&case(7 + 3 * index, "a", index, index + 1 == returns));
     }
-    proof.push_str(&format!("{}step();\n", indent(returns + 1)));
-    for index in (0..returns).rev() {
-        proof.push_str(&format!("{}}}\n", indent(index + 1)));
-    }
-    proof.push_str("    }\n    if at(region(2).entry, p) == at(region(2).entry, 0) {\n");
-    proof.push_str(&format!(
-        "        {}",
-        transported.replace("{i}", "        ")
-    ));
-    proof.push_str("    } else {\n");
-    for index in 0..returns {
-        let i = indent(index + 1);
-        proof.push_str(&format!(
-            "{i}if {} {{\n{i}    have result == a or result == -1 by {{\n{i}        close();\n{i}    }}\n{i}    close();\n{i}}} else {{\n",
-            condition(index)
-        ));
-    }
-    let i = indent(returns + 1);
-    proof.push_str(&format!("{i}{}", transported.replace("{i}", &i)));
-    for index in (0..returns).rev() {
-        proof.push_str(&format!("{}}}\n", indent(index + 1)));
-    }
-    proof.push_str("    }\n}\n");
+    proof.push_str("}\n");
     proof
 }
 
@@ -7824,11 +7805,11 @@ fn early_return_fan_out_explicit_proof(returns: usize) -> String {
 /// near linear, at candidate publication and at checked completion.
 fn check_completed_early_return_context_reuse(explicit: bool) {
     let mut samples = Vec::new();
-    let mut transport = Vec::new();
-    let mut execute = Vec::new();
+    let mut solving = Vec::new();
+    let mut tail = Vec::new();
     let mut finalization = Vec::new();
-    let mut spelling = Vec::new();
-    let mut selection = Vec::new();
+    let mut premises = Vec::new();
+    let mut indexing = Vec::new();
     let mut outcome_reads = Vec::new();
     let mut terminal_reads = Vec::new();
     let mut statement_entries = Vec::new();
@@ -7842,10 +7823,11 @@ fn check_completed_early_return_context_reuse(explicit: bool) {
         let click = if explicit {
             early_return_fan_out_explicit_proof(returns)
         } else {
+            // The implicit proof splits each undecided return; a written
+            // `step_until(function.exit)` stops at the first one.
             concat!(
                 "verifying \"fan_out.c\";\n",
-                "int g(int a) { ensures result == a or result == -1; } ",
-                "by { step_until(function.exit); close(); }",
+                "int g(int a) { ensures result == a or result == -1; }",
             )
             .to_string()
         };
@@ -7860,23 +7842,31 @@ fn check_completed_early_return_context_reuse(explicit: bool) {
                     verify_c_sources(&click, &[("fan_out.c", c.as_str())])
                 })
             });
-        for sample in &storage {
-            assert!(
-                sample.paths >= returns,
-                "missing completed storage measurement: {storage:?}"
-            );
-            assert!(
-                sample.fact_values <= 4 * returns + 16,
-                "shared path facts, explicit={explicit}: {storage:?}"
-            );
-        }
-        stored.push(storage);
         verified.unwrap_or_else(|error| {
             panic!(
                 "{returns} returns, explicit={explicit}: {}",
                 error.message()
             )
         });
+        // Publication stores three fact values per return: its condition
+        // true, the returning path's resource composition, and its condition
+        // false. Checked completion appends each leaf's checked context as a
+        // `FactBlock::Context`, which retains the context's ordered
+        // projection by persistent reference so publication can compare
+        // exact roots. That projection holds its own `ExecutionPureFact`
+        // wrapper (sharing the proposition) for each condition it assumed:
+        // two more per return, the previous test false and this test true.
+        for (sample, per_return) in storage.iter().zip([3, 5]) {
+            assert!(
+                sample.paths >= returns,
+                "missing completed storage measurement: {storage:?}"
+            );
+            assert!(
+                sample.fact_values <= per_return * returns + 16,
+                "shared path facts, explicit={explicit}: {storage:?}"
+            );
+        }
+        stored.push(storage);
         entries.push(crate::kernel::reasoning::path_facts::context_rebuild_entries() - before);
         contract_entries.push(
             crate::kernel::reasoning::path_facts::contract_path_context_entries() - contract_before,
@@ -7904,44 +7894,46 @@ fn check_completed_early_return_context_reuse(explicit: bool) {
                     size: returns,
                     work: *sample
                         .named_work
-                        .get("operation `implicit empty effect check`")
+                        .get("operation `contract resource outcome reconstruction`")
                         .unwrap_or_else(|| {
-                            panic!(
-                                "fan-out did not reach the implicit empty-effect check: {sample:?}"
-                            )
+                            panic!("fan-out did not close effects on retained outcomes: {sample:?}")
                         }),
                     named_work: BTreeMap::new(),
                 });
             }
-            execute.push(ScalingSample {
+            tail.push(ScalingSample {
                 size: returns,
                 work: *sample
                     .named_work
-                    .get("smart tactic `execute`")
-                    .unwrap_or_else(|| panic!("the fan-out was not run by `execute`: {sample:?}")),
+                    .get("smart tactic `implicit tail`")
+                    .unwrap_or_else(|| {
+                        panic!("the fan-out was not run by the implicit tail: {sample:?}")
+                    }),
                 named_work: BTreeMap::new(),
             });
-            transport.push(ScalingSample {
+            solving.push(ScalingSample {
                 size: returns,
                 work: *sample
                     .named_work
-                    .get("operation `solve closure: state transport`")
-                    .unwrap_or_else(|| panic!("solve did not try a state transport: {sample:?}")),
+                    .get("smart tactic `solve`")
+                    .unwrap_or_else(|| panic!("the fan-out's paths were not solved: {sample:?}")),
                 named_work: BTreeMap::new(),
             });
-            spelling.push(ScalingSample {
+            premises.push(ScalingSample {
                 size: returns,
                 work: *sample
                     .named_work
-                    .get("operation `solve closure: premise raising`")
-                    .unwrap_or(&0),
+                    .get("operation `path theorem premises`")
+                    .unwrap_or_else(|| {
+                        panic!("the fan-out's path theorems took no premises: {sample:?}")
+                    }),
                 named_work: BTreeMap::new(),
             });
-            selection.push(
+            indexing.push(
                 *sample
                     .named_work
-                    .get("operation `atomic dependency selection`")
-                    .unwrap_or(&0),
+                    .get("operation `atomic dependency indexing`")
+                    .unwrap_or_else(|| panic!("no atomic dependency was indexed: {sample:?}")),
             );
         }
         samples.push(sample);
@@ -8073,20 +8065,23 @@ fn check_completed_early_return_context_reuse(explicit: bool) {
         assert_near_linear_scaling("an explicit early-return proof", &samples[1..]);
     } else {
         // Retain the original grouped-finalization 4/8/16/32 regression.
-        // Its pre-fix per-theorem rescans cost 30/90/306/1122 units;
-        // visiting each path once cost 6/10/18/34 instead.
-        eprintln!("implicit empty-effect check work: {finalization:?}");
-        assert_near_linear_scaling("implicit empty-effect check over paths", &finalization);
-        eprintln!("fan-out execute work: {execute:?}");
-        assert_near_linear_scaling("executing a fan-out's paths", &execute);
-        eprintln!("fan-out state transport work: {transport:?}");
-        assert_near_linear_scaling("solve's state transport search", &transport);
-        eprintln!("fan-out premise raising work: {spelling:?}");
-        assert_near_linear_scaling("solve's premise raising", &spelling);
-        eprintln!("indexed fan-out: {samples:?}; selection: {selection:?}");
+        // Its pre-fix per-theorem rescans of the empty-effect check cost
+        // 30/90/306/1122 units. Effects now close on each path's retained
+        // outcome: 24/40/72/136 on 2026-12-04.
+        eprintln!("retained-outcome effect closing work: {finalization:?}");
+        assert_near_linear_scaling("closing effects over a fan-out's paths", &finalization);
+        eprintln!("fan-out implicit tail work: {tail:?}");
+        assert_near_linear_scaling("executing a fan-out's paths", &tail);
+        eprintln!("fan-out solve work: {solving:?}");
+        assert_near_linear_scaling("solving a fan-out's paths", &solving);
+        // Each path theorem's premises must not grow with the other paths.
+        // On 2026-12-04 they cost 68/134/314/866/2738 units, quadratic.
+        eprintln!("fan-out path theorem premise work: {premises:?}");
+        assert_near_linear_scaling("a fan-out's path theorem premises", &premises);
+        eprintln!("indexed fan-out: {samples:?}; atomic dependency indexing: {indexing:?}");
         assert!(
-            selection.windows(2).all(|pair| pair[1] <= pair[0] * 2 + 8),
-            "indexed constant selection must stay linear: {selection:?}"
+            indexing.windows(2).all(|pair| pair[1] <= pair[0] * 2 + 8),
+            "atomic dependency indexing must stay linear: {indexing:?}"
         );
         assert!(
             samples

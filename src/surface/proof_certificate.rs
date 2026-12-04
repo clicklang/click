@@ -562,7 +562,19 @@ impl ProofCertificate {
 
 impl ProofStep {
     pub(in crate::surface) fn ends_refuted_path(&self) -> bool {
-        matches!(self, Self::CloseUnreachable)
+        match self {
+            Self::CloseUnreachable => true,
+            Self::Match { arms, .. } => {
+                !arms.is_empty()
+                    && arms.iter().all(|arm| {
+                        arm.proof
+                            .steps()
+                            .last()
+                            .is_some_and(Self::ends_refuted_path)
+                    })
+            }
+            _ => false,
+        }
     }
 
     pub(super) fn from_validated_tactic(tactic: &ProofTactic) -> Self {

@@ -525,6 +525,41 @@ impl<T> PersistentSequence<T> {
         self.iter().cloned().collect()
     }
 
+    /// The entries of this sequence after the newest node it shares with
+    /// `other`, oldest first. Visits only the nodes after that shared node in
+    /// either sequence, so a fork or a restored prefix costs its own delta.
+    pub(crate) fn suffix_after_shared(&self, other: &Self) -> Vec<T>
+    where
+        T: Clone,
+    {
+        let mut suffix = Vec::new();
+        let (mut current, mut current_len) = (self.tail.as_ref(), self.len);
+        let (mut shared, mut shared_len) = (other.tail.as_ref(), other.len);
+        while current_len > shared_len {
+            let node = current.expect("sequence length counts its nodes");
+            suffix.push(node.value.clone());
+            current = node.parent.as_ref();
+            current_len -= 1;
+        }
+        while shared_len > current_len {
+            shared = shared
+                .expect("sequence length counts its nodes")
+                .parent
+                .as_ref();
+            shared_len -= 1;
+        }
+        while let (Some(node), Some(other_node)) = (current, shared) {
+            if Arc::ptr_eq(node, other_node) {
+                break;
+            }
+            suffix.push(node.value.clone());
+            current = node.parent.as_ref();
+            shared = other_node.parent.as_ref();
+        }
+        suffix.reverse();
+        suffix
+    }
+
     /// The entries appended after `ancestor`'s tail, oldest first.
     ///
     /// Returns `None` when `ancestor` is not a prefix of this sequence by
@@ -742,6 +777,35 @@ mod tests {
         // Shorter than the ancestor.
         let shorter = SharedVec::from(vec![1, 2]);
         assert_eq!(shorter.suffix_since(&ancestor), None);
+    }
+
+    #[test]
+    fn suffix_after_shared_lists_only_entries_past_the_shared_node() {
+        let mut base = PersistentSequence::default();
+        base.push(1);
+        base.push(2);
+        let mut listed = base.clone();
+        listed.push(3);
+        let mut extended = listed.clone();
+        extended.push(4);
+        extended.push(5);
+        assert_eq!(extended.suffix_after_shared(&listed), vec![4, 5]);
+        assert_eq!(listed.suffix_after_shared(&listed), Vec::<i32>::new());
+        // A restored prefix of the listed sequence has nothing new.
+        assert_eq!(base.suffix_after_shared(&extended), Vec::<i32>::new());
+        // A fork lists its own entries past the fork point, equal values
+        // included: shared means the same node, not an equal entry.
+        let mut fork = base.clone();
+        fork.push(3);
+        fork.push(6);
+        assert_eq!(fork.suffix_after_shared(&extended), vec![3, 6]);
+        assert_eq!(
+            fork.suffix_after_shared(&PersistentSequence::default()),
+            vec![1, 2, 3, 6]
+        );
+        let mut cleared = extended.clone();
+        cleared.clear();
+        assert_eq!(cleared.suffix_after_shared(&extended), Vec::<i32>::new());
     }
 
     #[test]

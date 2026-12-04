@@ -2489,14 +2489,14 @@ fn verify_kernel_standard_theorem_axiom(
             .collect::<Vec<_>>();
         if theorem.name() == "click::separation::viewable_restrict" {
             crate::kernel::prove_viewable_restrict(
-                context.point.memory(),
+                context.point.seen_memory().memory(),
                 context.point.path_link().clone(),
                 args[0].clone(),
                 args[1].clone(),
             )
         } else if theorem.name() == "click::separation::viewable_star" {
             crate::kernel::prove_viewable_star(
-                context.point.memory(),
+                context.point.seen_memory().memory(),
                 context.point.path_link().clone(),
                 args[0].clone(),
                 args[1].clone(),

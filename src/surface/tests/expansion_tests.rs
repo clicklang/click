@@ -4685,7 +4685,8 @@ theorem bounded(flag: Bool, a: Integer, b: Integer) {
     assert!(!expanded.contains("normalize()"), "{expanded}");
     assert!(!expanded.contains("solve()"), "{expanded}");
     without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
-    let missing = source.replace("0 <= a; 0 <= b; };", "0 <= a; };");
+    let missing = source.replace("deduce(0 <= a, 0 <= b)", "deduce(0 <= a)");
+    assert_ne!(missing, source);
     assert!(verify_c_sources(&missing, &[]).is_err());
 }
 
@@ -7299,7 +7300,7 @@ theorem unsigned_compound(n: int32) {
     let expanded = expand_c_claim_source_by_label(source, &[], "unsigned_compound.ensures_0")
         .expect("compound unsigned arithmetic should expand to a source certificate");
     assert!(
-        expanded.contains("apply(click::integer::difference_le("),
+        expanded.contains("apply(click::integer::le_rearrange("),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize("), "{expanded}");
@@ -11012,10 +11013,8 @@ fn deduce_expands_negated_strict_order_to_greater_equal() {
 
     let expanded = expand_c_tactic_source_at(click_source, &[], line, column)
         .expect("negated strict-order solve should expand");
-    assert!(
-        (expanded.contains("click::integer::") || expanded.contains("normalize")),
-        "{expanded}"
-    );
+    // The negated premise is read as `0 <= x` directly; no law is needed.
+    assert!(!expanded.contains("normalize"), "{expanded}");
     assert!(!expanded.contains("derive using"), "{expanded}");
     verify_click_theorems(&expanded).expect("expanded negated-order proof should check");
 }
@@ -25606,7 +25605,8 @@ fn sign_changes_in_integer_certificates_expand_without_normalize() {
         expand_c_claim_source_by_label(&source, &sources, "set_before_terminator.contract")
             .expect("a memory predicate proof should expand");
     assert!(
-        expanded.contains("apply(click::integer::equal_negate("),
+        // A reversed equality is read as an order in its written direction.
+        expanded.contains("apply(click::integer::equal_ge("),
         "{expanded}"
     );
     assert!(!expanded.contains("normalize();"), "{expanded}");
@@ -30054,6 +30054,47 @@ fn arithmetic_certificates_cold_replay_without_generated_normalization() {
             })
             .unwrap_or_else(|error| panic!("{claim}: {error}\n{expanded}"));
         }
+    }
+}
+
+/// A 64-bit kernel load decodes signed whatever the declaration says; an
+/// `unsigned long` field still names it, at either offset. A guessed
+/// `load<int64>(n)` does not lower back to the call's `n->word == 1u64`
+/// fact, and replay refuses the chosen `rewrite`.
+#[test]
+fn an_unsigned_long_field_read_raises_at_its_field_after_a_call() {
+    for layout in [
+        "unsigned long word; struct node *link;",
+        "struct node *link; unsigned long word;",
+    ] {
+        let c = format!(
+            "struct node {{ {layout} }};\n\
+             void set(struct node *n) {{ n->word = 1; }}\n\
+             void caller(struct node *n) {{ set(n); }}\n"
+        );
+        let source = r#"
+            verifying "unsigned_long_field.c";
+            void set(struct node* n) {
+                owns n->word;
+                ensures n->word == 1u64;
+            } by { step_until(function.exit); close(); }
+            void caller(struct node* n) {
+                owns n->word;
+                ensures ((n->word & ~3) as (struct node *)) == 0;
+            } by {
+                step_until(function.exit);
+                close();
+            }
+        "#;
+        let sources = [("unsigned_long_field.c", c.as_str())];
+        let claim = "caller.contract";
+        let expanded = expand_c_claim_source_by_label(source, &sources, claim).unwrap();
+        assert!(expanded.contains("rewrite(n->word, 1u64);"), "{expanded}");
+        assert!(!expanded.contains("load<"), "{expanded}");
+        without_implicit_solve_for_claim(claim, || {
+            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{layout}: {error}\n{expanded}"));
     }
 }
 

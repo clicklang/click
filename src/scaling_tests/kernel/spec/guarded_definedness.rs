@@ -38,6 +38,13 @@ fn guarded_conjunction_chains_scale_with_their_length() {
     for pair in samples.windows(2) {
         assert!(pair[1] <= pair[0] * 5 + 256, "conjuncts: {samples:?}");
     }
+    // One more conjunct costs the same at any length below the limit: the
+    // conjunction rule reads its guard's count rather than walking the
+    // guard. A walk made the step from 64 conjuncts about 2 * 48 units
+    // dearer than the step from 16, whatever each conjunct's own cost.
+    let step = |conjuncts: u32| work(conjuncts + 1) - work(conjuncts);
+    let steps = [16, 64].map(step);
+    assert!(steps[1] <= steps[0] + 8, "added conjunct: {steps:?}");
 }
 
 // `defined(e)` evaluates each operand once and its root once: a nested sum's

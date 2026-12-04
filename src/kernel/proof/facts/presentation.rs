@@ -12,13 +12,11 @@ struct WrittenSyntax {
 }
 
 impl WrittenSyntax {
+    /// Interns a conjunction's structure. A presented atomic fact needs no
+    /// entry: [`FactPresentation::locations`] already answers membership for
+    /// it, and only a conjunction's operands need IDs to form its pairs.
     fn admit(&mut self, fact: &Arc<Proposition>) {
         if !matches!(fact.as_ref(), Proposition::And(..)) {
-            if self.atoms.get(fact.as_ref()).is_none() {
-                let id = self.next;
-                self.next += 1;
-                self.atoms = self.atoms.with_inserted(fact.clone(), id);
-            }
             return;
         }
         enum Task<'a> {
@@ -97,12 +95,15 @@ impl WrittenSyntax {
 }
 
 /// These maps are order indexes: all values reference the same proposition
-/// objects as the semantic indexes. `first` supplies set presentation, while
-/// `entries` additionally retains repeated explicitly supplied occurrences.
+/// objects as the semantic indexes. `entries` retains every occurrence,
+/// including repeated explicitly supplied ones; set presentation reads the
+/// first occurrence of each. Until an occurrence repeats, those are the same
+/// map, so `first` is kept separately only once `duplicates` is nonempty and
+/// each admitted fact is written to one order index, not two.
 #[derive(Clone, Default)]
 pub(super) struct FactPresentation {
     entries: PersistentMap<i128, Arc<Proposition>>,
-    first: PersistentMap<i128, Arc<Proposition>>,
+    first: Option<PersistentMap<i128, Arc<Proposition>>>,
     locations: imbl::OrdMap<Arc<Proposition>, i128>,
     duplicates: imbl::OrdMap<Arc<Proposition>, imbl::OrdSet<i128>>,
     syntax: WrittenSyntax,
@@ -119,23 +120,29 @@ impl FactPresentation {
     pub(super) fn iter(&self) -> impl DoubleEndedIterator<Item = &Proposition> + ExactSizeIterator {
         self.entries.values().map(Arc::as_ref)
     }
+    /// The first occurrence of each presented fact, in presentation order.
+    fn first(&self) -> &PersistentMap<i128, Arc<Proposition>> {
+        self.first.as_ref().unwrap_or(&self.entries)
+    }
     pub(super) fn shared_unique_iter(&self) -> impl Iterator<Item = Arc<Proposition>> + '_ {
-        self.first.values().cloned()
+        self.first().values().cloned()
     }
     pub(super) fn unique_iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = &Proposition> + ExactSizeIterator {
-        self.first.values().map(Arc::as_ref)
+        self.first().values().map(Arc::as_ref)
     }
     pub(super) fn contains(&self, fact: &Proposition) -> bool {
         self.locations.contains_key(fact)
     }
+    /// A presented fact, or a conjunction or operand written inside one.
     pub(super) fn has_conjunct(&self, fact: &Proposition) -> bool {
-        self.syntax.contains(fact)
+        self.locations.contains_key(fact) || self.syntax.contains(fact)
     }
     pub(super) fn unique(&self) -> Self {
         Self {
-            entries: self.first.clone(),
+            entries: self.first().clone(),
+            first: None,
             duplicates: imbl::OrdMap::default(),
             ..self.clone()
         }
@@ -144,6 +151,11 @@ impl FactPresentation {
         let sequence = self.next;
         self.next += 1;
         if self.locations.contains_key(fact.as_ref()) {
+            // The first repeated occurrence separates the unique view from
+            // the occurrence view; until then they share one map.
+            if self.first.is_none() {
+                self.first = Some(self.entries.clone());
+            }
             self.duplicates
                 .entry(fact.clone())
                 .or_default()
@@ -151,7 +163,9 @@ impl FactPresentation {
         } else {
             self.syntax.admit(&fact);
             self.locations.insert(fact.clone(), sequence);
-            self.first = self.first.with_inserted(sequence, fact.clone());
+            if let Some(first) = &mut self.first {
+                *first = first.with_inserted(sequence, fact.clone());
+            }
         }
         self.entries = self.entries.with_inserted(sequence, fact);
     }
@@ -166,7 +180,9 @@ impl FactPresentation {
             }
             if let Some(sequence) = self.locations.remove(fact.as_ref()) {
                 self.entries = self.entries.without_key(&sequence);
-                self.first = self.first.without_key(&sequence);
+                if let Some(first) = &mut self.first {
+                    *first = first.without_key(&sequence);
+                }
                 if let Some(duplicates) = self.duplicates.remove(fact.as_ref()) {
                     for sequence in duplicates {
                         self.entries = self.entries.without_key(&sequence);
@@ -186,7 +202,9 @@ impl FactPresentation {
         for (offset, fact) in prefix.into_iter().enumerate() {
             let sequence = start + offset as i128;
             self.locations.insert(fact.clone(), sequence);
-            self.first = self.first.with_inserted(sequence, fact.clone());
+            if let Some(first) = &mut self.first {
+                *first = first.with_inserted(sequence, fact.clone());
+            }
             self.entries = self.entries.with_inserted(sequence, fact);
         }
     }
@@ -234,6 +252,25 @@ mod tests {
         assert_eq!(root.len(), 3);
     }
     #[test]
+    fn an_atom_written_only_inside_a_conjunction_is_a_stated_conjunct() {
+        let (a, b, c) = (atom("a"), atom("b"), atom("c"));
+        let mut facts = FactPresentation::default();
+        facts.append(c.clone());
+        facts.append(Arc::new(Proposition::And(
+            Box::new(a.as_ref().clone()),
+            Box::new(b.as_ref().clone()),
+        )));
+        assert!(facts.has_conjunct(&a) && facts.has_conjunct(&b) && facts.has_conjunct(&c));
+        assert!(!facts.contains(&a));
+        assert!(!facts.has_conjunct(&Proposition::And(
+            Box::new(a.as_ref().clone()),
+            Box::new(c.as_ref().clone()),
+        )));
+        let mut view = facts.unique();
+        view.prioritize([b.clone()]);
+        assert!(view.has_conjunct(&b) && view.has_conjunct(&a));
+    }
+    #[test]
     fn strict_conjunction_membership_requires_the_written_shape() {
         let (a, b, c) = (atom("a"), atom("b"), atom("c"));
         let pair = Arc::new(Proposition::And(
@@ -250,6 +287,8 @@ mod tests {
         )));
         assert!(facts.has_conjunct(&pair));
         assert!(facts.has_conjunct(&a));
+        assert!(facts.has_conjunct(&c));
+        assert!(!facts.has_conjunct(&atom("d")));
         assert!(!facts.has_conjunct(&Proposition::And(
             Box::new(b.as_ref().clone()),
             Box::new(a.as_ref().clone())

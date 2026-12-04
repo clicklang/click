@@ -124,7 +124,7 @@ impl TermRewrite<'_> {
             }
             _ => return None,
         };
-        Self::empty().reduce_retained_match(matched).ok()?
+        Self::reduce_constructor_match(matched)
     }
 
     pub(crate) fn reduce_known_integer_match(
@@ -162,6 +162,10 @@ impl TermRewrite<'_> {
             return Err(refusal);
         }
         result.ok_or(RewriteRefusal::UnsupportedScope)
+    }
+
+    pub(in crate::kernel) fn reduce_constructor_match(matched: &KernelMatch) -> Option<KernelTerm> {
+        Self::empty().reduce_retained_match(matched).ok().flatten()
     }
 
     /// Select only a checked constructor and substitute its fields simultaneously.

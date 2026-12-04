@@ -375,7 +375,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 right: surface_signed_integer_literal(&BigInt::from(i32::MAX)),
             };
             let scope = input.driver().open_have(bound)?;
-            if let Some(closed) = scope.driver().try_integer_composition_using(sources)? {
+            let cited = scope.body().cite_premises(sources, "pointer premise")?;
+            if let Some(closed) = scope.driver().try_integer_composition_using(&cited)? {
                 let proof = closed.join()?.driver().apply_step(ProofStep::CloseByFact)?;
                 return Ok(proof.focused_discharged().then_some(proof));
             }

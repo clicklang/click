@@ -692,7 +692,7 @@ pub(in crate::kernel) fn evaluate_composite_resource_loadable_propositions(
     let mut propositions = Vec::new();
     for range in ranges {
         propositions.extend(crate::kernel::admitted_memory_range_span_facts(&range));
-        propositions.push(range.loadable_fact(at.memory(), at.path_link().clone()));
+        propositions.push(range.loadable_fact(at.seen_memory().memory(), at.path_link().clone()));
     }
     Some(propositions)
 }
