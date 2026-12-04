@@ -1137,6 +1137,7 @@ impl fmt::Debug for SharedMachineIntegerTerm {
         formatter
             .debug_struct("SharedMachineIntegerTerm")
             .field("id", &self.id())
+            .field("fingerprint", &self.0.fingerprint)
             .field("type", &self.ty())
             .finish()
     }
