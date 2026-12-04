@@ -5646,11 +5646,23 @@ fn raise_kernel_term_dispatch(
         Node::BoolIf { arguments } | Node::MachineIf { arguments } => {
             let arm = |index: usize| {
                 let term = &arguments[index];
-                // A literal arm the conditional reads at another format is
-                // spelled as written, as its source wrote it; the join of the
-                // two arms gives the conditional its format again.
+                // Lowering joins the two arms at one format. A literal arm
+                // filed at a format its sibling arm's spelling does not lower
+                // at is spelled at that format, so the arms join again. A
+                // machine operation's spelling lowers at its own format,
+                // whatever format the conditional files it at.
+                let sibling = &arguments[3 - index];
+                let sibling_format = match sibling.node() {
+                    Node::MachineBinary { format, .. } => Some(*format),
+                    _ => match sibling.ty() {
+                        KernelType::Program(sibling_type) => {
+                            MachineIntegerType::from_program_type(*sibling_type)
+                        }
+                        _ => None,
+                    },
+                };
                 if let Node::MachineLiteral(literal) = term.node()
-                    && let (format, _) = literal.written_bits()
+                    && let Some(format) = sibling_format
                     && term.ty() != &KernelType::Program(format.program_type())
                 {
                     return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
@@ -5679,6 +5691,10 @@ fn raise_kernel_term_dispatch(
                     bound_variables,
                 ) {
                 condition
+            } else if matches!(arguments[0].node(), Node::BoolLiteral(_)) {
+                // A literal guard stays a retained comparison, `true == true`:
+                // bare `true` would lower to its selected arm alone.
+                bool_truth(recurse(&arguments[0])?)
             } else {
                 raise_value_if_guard(&arguments[0], recurse(&arguments[0])?)
             };
