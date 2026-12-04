@@ -1152,8 +1152,6 @@ impl<'a> Proof<'a> {
                         split_state,
                         other_abstraction,
                         recorded_states: &common_states,
-                        proof: self,
-                        entry_facts: parent_facts,
                     },
                 ),
                 join_next_kernel_variable,

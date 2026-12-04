@@ -3349,29 +3349,6 @@ pub(in crate::kernel) fn read_program_lvalue_expression_paths(
     )
 }
 
-pub(in crate::kernel) fn read_program_lvalue_paths(
-    state: &ExecutionState,
-    outcome: LValueOutcome,
-    facts: ExecutionFacts,
-    obligations: Vec<ProofObligation>,
-    source: Option<&LoadSourceId>,
-    assumptions: &PureFactContext,
-    budget: &mut ExecutionBudget,
-) -> ExecutionResult<Vec<ExpressionPath>> {
-    Ok(read_retained_lvalue_paths(
-        state,
-        outcome,
-        facts,
-        obligations,
-        source,
-        assumptions,
-        budget,
-    )?
-    .into_iter()
-    .map(ExecutionValuePath::into_native)
-    .collect())
-}
-
 fn retained_value_accepted(ty: ProgramType, value: &ExecutionValue) -> bool {
     if value.shared().is_some()
         && matches!(

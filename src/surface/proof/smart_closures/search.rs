@@ -13515,6 +13515,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 definition,
                 candidate.ensure,
                 goal,
+                surfaces,
             ) {
                 matched = true;
                 let application = match outcome {
@@ -13523,7 +13524,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         attempt::record_theorem_discovery_note(
                             SearchFailureKind::UndeterminedArgument,
                             format!(
-                                "theorem `{}`: argument `{name}` cannot be inferred from the goal; supply it with explicit apply(...)",
+                                "theorem `{}`: argument `{name}` cannot be inferred from the goal and listed premises; supply it with explicit apply(...)",
                                 candidate.name
                             ),
                         );

@@ -9,6 +9,49 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{IntegerRangeFoldIndex, IntegerTerm, LoweringIntroduction, SharedIntegerTerm};
 
 #[test]
+fn recorded_boolean_source_names_keep_raw_reads_without_exporting_matches() {
+    use crate::kernel::{
+        Address, AlgebraicBitvectorMatchArm, ExecutionValue, KernelMatch, KernelTermExport,
+        KernelTermImport, LoadKind, MachineOperandView, PureFunctionArgument,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = Address::symbolic(Variable(985_405));
+    let point = ExecutionState::new()
+        .begin_function_entry_memory()
+        .program_point();
+    let written = OldMachineTerm::read_named(point, cell, LoadKind::UInt8);
+    let expected = MachineOperandView::Old(&written)
+        .written_cell()
+        .expect("a written read");
+    let mut import = KernelTermImport::default();
+    let read = import.argument(&PureFunctionArgument::Value(ProgramValue::Bool(
+        written.clone(),
+    )));
+    let matched = import.boolean_word_match(&OldMachineTerm::AlgebraicMatch {
+        scrutinee: Box::new(KernelMatch::test_scrutinee(Vec::new())),
+        arms: vec![AlgebraicBitvectorMatchArm {
+            variant: "Arm".into(),
+            bindings: Vec::new(),
+            body: written,
+            binding_names: Default::default(),
+        }],
+    });
+    let exports = KernelTermExport::machine_export_count();
+    let Some(DiagnosticSourceValue::Read(actual)) =
+        DiagnosticSourceValue::of(&ExecutionValue::Shared(read.clone()))
+    else {
+        panic!("a recorded raw Boolean read");
+    };
+    assert_eq!(actual, expected);
+    let compound = ExecutionValue::Shared(matched.clone());
+    assert!(DiagnosticSourceValue::of(&compound).is_none());
+    assert!(diagnostic_result_variable(&compound).is_none());
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert!(!read.has_cached_native_argument());
+    assert!(!matched.has_cached_native_argument());
+}
+
+#[test]
 fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
     use crate::kernel::{
         Address, ExecutionValue, KernelFloatType, KernelTerm, KernelTermExport, KernelType,
@@ -79,6 +122,73 @@ fn recorded_float_names_keep_the_captured_cell_kind_and_declaration() {
         Some(DiagnosticSourceValue::Read((_, LoadKind::Int32)))
     ));
     assert_eq!(KernelTermExport::float_export_count(), exports);
+}
+
+#[test]
+fn recorded_bool_names_keep_the_written_declaration_without_a_native_word() {
+    use crate::kernel::{ExecutionValue, KernelTerm, KernelType, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    for variable in [Variable(985_219), Variable(985_220)] {
+        let written = KernelTerm::variable(KernelType::Program(ProgramType::Bool), variable);
+        let value = ExecutionValue::Shared(written.clone());
+        assert!(matches!(
+            DiagnosticSourceValue::of(&value),
+            Some(DiagnosticSourceValue::Variable(named, ProgramType::Bool)) if named == variable
+        ));
+        assert_eq!(diagnostic_result_variable(&value), Some(variable));
+        assert!(!written.has_cached_native_argument());
+
+        let guard = KernelTerm::variable(KernelType::Bool, variable);
+        let value = ExecutionValue::Shared(guard.clone());
+        assert!(DiagnosticSourceValue::of(&value).is_none());
+        assert_eq!(diagnostic_result_variable(&value), Some(variable));
+        assert!(!guard.has_cached_native_argument());
+    }
+
+    for truth in [false, true] {
+        let guard = KernelTerm::boolean_literal(truth);
+        let value = ExecutionValue::Shared(guard.clone());
+        assert!(DiagnosticSourceValue::of(&value).is_none());
+        assert_eq!(diagnostic_result_variable(&value), None);
+        assert!(!guard.has_cached_native_argument());
+    }
+}
+
+#[test]
+fn recorded_algebraic_call_result_names_only_the_retained_variable() {
+    use crate::kernel::{
+        ExecutionValue, KernelTerm, KernelTermExport, KernelType, TypeParameterName,
+        VerificationSession,
+    };
+
+    let _session = VerificationSession::enter();
+    let parameter = TypeParameterName::intern("DiagnosticCallParameter");
+    let ty = parameter.algebraic_type();
+    let variable = Variable(985_221);
+    let named = KernelTerm::variable(KernelType::Algebraic(ty.clone()), variable);
+    let state = ExecutionState::new();
+    let address = crate::kernel::Address::symbolic(Variable(985_222));
+    let read =
+        crate::kernel::StoredMachineTerm::read_at(&state, &address, MachineIntegerType::Int32);
+    let read_root = read.root().unwrap();
+    let call = KernelTerm::algebraic_call(
+        ty,
+        "diagnostic_result".to_owned(),
+        vec![(read_root.clone(), None)],
+    );
+    let exports = KernelTermExport::algebraic_export_count();
+    for (operand, expected) in [(&named, Some(variable)), (&call, None)] {
+        let wrapped = KernelTerm::program_parameter(operand.clone());
+        for root in [operand, &wrapped] {
+            let value = ExecutionValue::Shared(root.clone());
+            assert_eq!(diagnostic_result_variable(&value), expected);
+            assert!(DiagnosticSourceValue::of(&value).is_none());
+            assert!(!root.has_cached_native_argument());
+        }
+    }
+    assert!(!read_root.has_cached_machine_leaf());
+    assert_eq!(KernelTermExport::algebraic_export_count(), exports);
 }
 
 // These tests measure local proof updates rather than fixture setup.

@@ -1477,7 +1477,7 @@ int32 check(struct link* node) {
             (
                 "cases_arms_that_do_not_rejoin_are_refused.md",
                 "tactic error",
-                "do not rejoin",
+                "could not prove that the next C `if` condition",
             ),
             (
                 "loop_body_proof_match_missing_arm.md",
@@ -1612,7 +1612,7 @@ int32 check(struct link* node) {
             (
                 "a_contract_that_cannot_be_applied_names_the_clause_that_refused.md",
                 "type error",
-                "cannot infer type argument T",
+                "cannot infer type arguments for function `click::rust::slice::from_raw_parts`",
             ),
             (
                 "exceptional_named_contract_rejects_throwing_implementation.md",
@@ -1869,18 +1869,16 @@ theorem bad(p: int32*, q: int32*) {
         ])
         .unwrap_err();
         // The ordinary report spells the goal in source terms; the requested
-        // trace keeps the typed checked goal.
+        // trace keeps the typed checked goal. Neither prints a memory state.
         assert!(ordinary_goal.contains("tag("), "{ordinary}");
         assert!(!ordinary_goal.contains("state#"), "{ordinary}");
         assert_eq!(report.matches("goal:").count(), 1, "{report}");
         let checked = report.lines().find(|line| line.contains("goal:")).unwrap();
-        assert!(checked.contains("tag("), "{report}");
-        assert!(checked.contains("array-ref<int32>(state#1,"), "{report}");
-        assert!(checked.contains("ptr<int32*>(q)"), "{report}");
         assert!(
-            report.contains("state#1 = initial empty memory"),
+            checked.contains("tag(array-ref<int32>(ptr<int32*>(q)))"),
             "{report}"
         );
+        assert!(!report.contains("state#"), "{report}");
         fs::remove_dir_all(directory).unwrap();
     }
 

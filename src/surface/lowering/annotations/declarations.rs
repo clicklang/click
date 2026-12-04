@@ -329,13 +329,16 @@ impl Declarations<'_> {
                     // A slice local read at a recorded point, `at(p,
                     // view[0])`, is the slice that point's state binds it
                     // to, though no local of the current state declares it
-                    // (`design/rust-slice-values.md`, step 3c-i).
+                    // (`design/rust-slice-values.md`, step 3c-i). A scope
+                    // read from declarations alone binds no value there, and
+                    // answers with the local that point's state declares.
                     .or_else(|| {
                         typing
                             .program_binding_click_type(name)?
                             .interface_type()
                             .map(|interface_type| interface_type.to_kernel_type())
                     })
+                    .or_else(|| typing.point_local_type(name.named()?))
             }
             ProgramExpression::Value(literal_value)
                 if let Some(pointer) = literal_value.value().pointer() =>

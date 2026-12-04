@@ -523,16 +523,31 @@ mod tests {
     }
 
     #[test]
-    fn wide_match_comparison_rewrites_the_selected_payload_without_legacy_arms() {
+    fn machine_match_comparison_rewrites_the_selected_payload_without_legacy_arms() {
         let _session = VerificationSession::enter();
-        for format in [MachineIntegerType::Int128, MachineIntegerType::UInt128] {
+        for format in [
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int16,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+        ] {
             let carrier = format.program_type();
             let ty = KernelType::Program(carrier);
             let symbolic = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(carrier)]);
             let payload_id = Variable(996_026);
             let payload = KernelTerm::variable(ty.clone(), payload_id);
             let binding = KernelTerm::variable(ty.clone(), Variable(996_027));
-            let other = KernelTerm::variable(ty.clone(), Variable(996_028));
+            let other = if format == MachineIntegerType::UInt32 {
+                KernelTerm::written_machine_literal(format, 3)
+            } else {
+                KernelTerm::variable(ty.clone(), Variable(996_028))
+            };
             let mut known = symbolic.clone();
             known.node = AlgebraicTermNode::Constructor {
                 variant: "Arm".into(),
@@ -574,7 +589,14 @@ mod tests {
                     (actual_format, relation),
                     (format, CompareRelation::LessThan)
                 );
-                assert_eq!(right.variable(), Some(&Variable(996_028)));
+                if format == MachineIntegerType::UInt32 {
+                    assert_eq!(
+                        right.written_literal_bits(),
+                        Some((MachineIntegerType::Int32, 3))
+                    );
+                } else {
+                    assert_eq!(right.variable(), Some(&Variable(996_028)));
+                }
                 if scrutinee == &known {
                     assert_eq!(left, expected);
                 } else {
@@ -588,6 +610,192 @@ mod tests {
                 assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
             }
         }
+    }
+
+    #[test]
+    fn retained_int64_match_equality_uses_unsigned_order_premises() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let ty = KernelType::Program(format.program_type());
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+        let left = KernelMatch::new(
+            ty.clone(),
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                KernelTerm::variable(ty.clone(), Variable(996_029)),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let right = KernelTerm::variable(ty, Variable(996_030));
+        let [a, b] = [&left, &right].map(MachineOperandView::Shared);
+        let comparison = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [a, b],
+        );
+        let before = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let facts = HashMap::from([
+            (
+                StoredConditionTerm::unsigned_word64_order_views(CompareRelation::LessEqual, a, b),
+                true,
+            ),
+            (
+                StoredConditionTerm::unsigned_word64_order_views(CompareRelation::LessThan, a, b),
+                false,
+            ),
+        ]);
+        let mut rewrite = TermRewrite::empty();
+        rewrite.logical_conditions = Some(&facts);
+        assert_eq!(
+            rewrite
+                .rewrite_written_field(&comparison)
+                .producer_view()
+                .constant(),
+            Some(true)
+        );
+        assert!(!left.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    }
+
+    #[test]
+    fn known_match_integer_address_uses_the_written_null_comparison() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int64;
+        let ty = KernelType::Program(format.program_type());
+        let pointer = Pointer::new(
+            Address::symbolic(Variable(996_031)),
+            ProgramType::UInt8Pointer,
+        );
+        let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
+        scrutinee.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![],
+        };
+        let matched = KernelMatch::new(
+            ty,
+            KernelTermImport::default().algebraic(&scrutinee),
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![],
+                    binding_names: Default::default(),
+                },
+                KernelTerm::rewritten_integer_address(format, &pointer, None),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let zero = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, 0)
+            .with_machine_observation_type(format);
+        let comparison = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [&matched, &zero].map(MachineOperandView::Shared),
+        );
+        let expected = StoredConditionTerm::address_equal(pointer.address(), &Address::null());
+        let before = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let result = TermRewrite::empty().rewrite_written_field(&comparison);
+        assert!(
+            result
+                .producer_view()
+                .syntax_equal(expected.producer_view())
+        );
+        assert!(!matched.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    }
+
+    #[test]
+    fn algebraic_rewrite_preserves_a_simple_int32_comparison_match_after_an_iota_read() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(format.program_type());
+        let from =
+            KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
+        let mut to = from.clone();
+        to.node = AlgebraicTermNode::Constructor {
+            variant: "Arm".into(),
+            fields: vec![AlgebraicValue::Program(ProgramValue::Int32(
+                OldMachineTerm::constant(7),
+            ))],
+        };
+        let binding = KernelTerm::variable(ty.clone(), Variable(996_032));
+        let original = KernelMatch::new(
+            ty.clone(),
+            KernelTermImport::default().algebraic(&from),
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![binding.clone()],
+                    binding_names: Default::default(),
+                },
+                binding.clone(),
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let literal = KernelTerm::written_machine_literal(MachineIntegerType::UInt32, 7)
+            .with_machine_observation_type(format);
+        let comparison = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [&original, &literal].map(MachineOperandView::Shared),
+        );
+        let before = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+
+        let mut rewrite = TermRewrite::new(&from, &to);
+        let reduced = rewrite
+            .shared_machine_operand(&original)
+            .expect("ordinary iota");
+        assert_eq!(
+            MachineOperandView::Shared(&reduced).word32_constant(),
+            Some(7)
+        );
+        let result = rewrite.rewrite_written_field(&comparison);
+        let (_, _, [MachineOperandView::Shared(left), right]) =
+            result.producer_view().comparison().unwrap()
+        else {
+            panic!("expected retained comparison operands");
+        };
+        let KernelTermNode::Match(matched) = left.node() else {
+            panic!("the proof rewrite keeps the written match");
+        };
+        assert!(matches!(
+            matched.arguments[0].node(),
+            KernelTermNode::Constructor(_)
+        ));
+        assert_eq!(matched.arms[0].bindings, [binding.clone()]);
+        assert_eq!(matched.arguments[1], binding);
+        assert_eq!(
+            right.written_literal_bits(),
+            Some((MachineIntegerType::UInt32, 7))
+        );
+
+        let replacement = KernelTerm::variable(ty, Variable(996_033));
+        let mut exact = TermRewrite::new(&from, &to);
+        exact.bitvector = Some((
+            MachineOperandView::Shared(&original),
+            MachineOperandView::Shared(&replacement),
+        ));
+        let result = exact.rewrite_written_field(&comparison);
+        assert_eq!(
+            result.producer_view().comparison().unwrap().2[0].variable(),
+            Some(&Variable(996_033))
+        );
+        assert!(!original.has_cached_machine_leaf());
+        assert!(!left.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), before);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
     }
 
     #[test]

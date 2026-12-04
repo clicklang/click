@@ -12,6 +12,7 @@ void call(struct node *p, struct node *q, int32 *anchor) { p->right = q->left; q
 
 ```click
 verifying "changed_link.c";
+import click::separation;
 resource links(p: struct node*) {
     field model: int32;
     owns p->tag; owns p->left; owns p->right;
@@ -41,15 +42,43 @@ void call(struct node* p, struct node* q, int32* anchor) {
 } by {
     unfold(x); unfold(y);
     have separate(memory(p->left), memory(q->left)) by close();
-    step(); step();
+    have separate(memory(p->right), memory(q->left)) by close();
+    step(); mark stored; step();
     have p->left == 0;
+    have separate(statement(1).footprint, at(stored, memory(p->right))) by close();
+    have p->right == at(stored, p->right) by {
+        preserve(at(stored, memory(p->right)), statement(1));
+    }
+    have at(stored, p->right) == 0 by { deduce(old(q->left) == 0); }
     have p->right == 0 by { close(); }
     mark before;
+    have separate(memory(p->left), memory(p->tag)) by close();
+    have separate(memory(p->left), memory(q->tag)) by close();
+    have separate(memory(p->right), memory(p->tag)) by close();
+    have separate(memory(p->right), memory(q->tag)) by close();
+    with(c) {
+        have separate(memory(p->left), memory(*anchor)) by close();
+        have separate(memory(p->right), memory(*anchor)) by close();
+    }
     let { b: c } = step(retarget, { a: c });
+    have separate(at(before, c) * memory(p->tag) * memory(q->tag), memory(p->left)) by close();
+    have contains(at(before, c) * memory(p->tag) * memory(q->tag), call(retarget, 0).footprint) by close();
+    apply(separation::contains_refl(memory(p->left)));
+    apply(separation::separate_restrict(at(before, c) * memory(p->tag) * memory(q->tag),
+        memory(p->left), call(retarget, 0).footprint, memory(p->left)));
+    have p->left == at(before, p->left) by {
+        preserve(memory(p->left), call(retarget, 0));
+    }
     have p->left == 0;
+    have separate(at(before, c) * memory(p->tag) * memory(q->tag), memory(p->right)) by close();
+    apply(separation::contains_refl(memory(p->right)));
+    apply(separation::separate_restrict(at(before, c) * memory(p->tag) * memory(q->tag),
+        memory(p->right), call(retarget, 0).footprint, memory(p->right)));
+    have p->right == at(before, p->right) by {
+        preserve(memory(p->right), call(retarget, 0));
+    }
     have p->right == 0 by {
-        rewrite(at(before, p->right), 0);
-        close();
+        deduce(p->right == at(before, p->right), at(before, p->right) == 0);
     }
     have q->left == p by { deduce(); }
     unfold(c);

@@ -365,15 +365,15 @@ struct ReadVersionPoint {
 }
 
 impl ReadVersionPoint {
+    /// The anchor's node as a read point. The anchor's view is a verified
+    /// view of that node's state, so the point reads the node's recorded
+    /// state; the view stays in the anchor for the checks that need it.
     fn read(&self, read: ReadSelection) -> Option<ProgramPoint> {
-        Some(
-            ProgramPoint {
-                memory: PointMemory::Snapshot(self.memory.clone()),
-                path: PathLink(Some(self.point.upgrade()?), self.view.clone()),
-                read,
-            }
-            .settled(),
-        )
+        Some(ProgramPoint {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(self.point.upgrade()?), IndexedView::Recorded),
+            read,
+        })
     }
 }
 
@@ -530,14 +530,11 @@ impl ExternalEntryWrites {
         {
             return None;
         }
-        Some(
-            ProgramPoint {
-                memory: PointMemory::Snapshot(entry.memory.clone()),
-                path: PathLink(Some(entry), IndexedView::Recorded),
-                read: ReadSelection::Entry,
-            }
-            .settled(),
-        )
+        Some(ProgramPoint {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(entry), IndexedView::Recorded),
+            read: ReadSelection::Entry,
+        })
     }
 }
 
@@ -731,6 +728,60 @@ impl ArrayBlockVersions {
             BlockVersionEffect::Unchanged => Some(()),
             _ => None,
         }
+    }
+}
+
+/// The session's path graph: every node a path reached in the current
+/// verification session, owned here until the session ends or a reusable
+/// session restores an earlier capture (`design/point-named-reads.md`,
+/// "Step 4: the path-graph context"). Nodes are registered when built; the
+/// table is the owner terms will reach their point's node through by id.
+pub(in crate::kernel) mod session_nodes {
+    use super::PointNode;
+    use std::cell::RefCell;
+    use std::sync::Arc;
+
+    /// The nodes in the order they were built.
+    #[derive(Clone, Default)]
+    pub(in crate::kernel) struct PointNodes(Vec<Arc<PointNode>>);
+
+    impl Drop for PointNodes {
+        /// Newest first: each node then releases only itself, since every
+        /// predecessor is still held by an older entry.
+        fn drop(&mut self) {
+            while self.0.pop().is_some() {}
+        }
+    }
+
+    thread_local! {
+        static NODES: RefCell<PointNodes> = RefCell::new(PointNodes::default());
+    }
+
+    pub(super) fn register(node: &Arc<PointNode>) {
+        NODES.with(|nodes| nodes.borrow_mut().0.push(node.clone()));
+    }
+
+    /// Empties the table for a fresh session.
+    pub(in crate::kernel) fn clear() {
+        let released = NODES.with(|nodes| std::mem::take(&mut *nodes.borrow_mut()));
+        drop(released);
+    }
+
+    /// The table as it stands, for a session capture: one handle per node.
+    pub(in crate::kernel) fn capture() -> PointNodes {
+        NODES.with(|nodes| nodes.borrow().clone())
+    }
+
+    /// Reinstalls a capture; nodes built since are released.
+    pub(in crate::kernel) fn restore(captured: &PointNodes) {
+        let released =
+            NODES.with(|nodes| std::mem::replace(&mut *nodes.borrow_mut(), captured.clone()));
+        drop(released);
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn len() -> usize {
+        NODES.with(|nodes| nodes.borrow().0.len())
     }
 }
 
@@ -1061,44 +1112,40 @@ impl PathLink {
             {
                 return None;
             }
-            let anchor = predecessor.parameter_read_start(&AddressBase::ExternalArgument);
-            Some(ReadVersionPoint {
-                point: Arc::downgrade(anchor.path.0.as_ref()?),
-                view: anchor.path.1.clone(),
-                memory: anchor.shared_memory().clone(),
-            })
+            predecessor
+                .parameter_read_anchor(&AddressBase::ExternalArgument)
+                .or_else(|| predecessor.as_read_anchor())
         });
-        Self(
-            Some(Arc::new_cyclic(|joined| PointNode {
-                id,
-                touch_index: {
-                    let touch = touches::Touch::at(joined, path_depth(&predecessors));
-                    // An arm without a recorded view restarts history.
-                    match points
-                        .iter()
-                        .map(ProgramPoint::recorded_touch_index)
-                        .collect::<Option<Vec<_>>>()
-                    {
-                        Some(arms) => touches::TouchIndex::joining(&arms, &touch),
-                        None => touches::TouchIndex::starting(&touch),
-                    }
-                },
-                depth: path_depth(&predecessors),
-                function_entry: false,
-                call_effect: false,
-                memory,
-                steps: None,
-                predecessors,
-                split: split.filter(|point| point.0.is_some()).cloned(),
-                point_read_index,
-                external_read_start,
-                array_version_after_call: None,
-                array_block_versions: ArrayBlockVersions::joining(points, joined),
-                external_entry_writes: ExternalEntryWrites::joining(points),
-                point_writes: None,
-            })),
-            IndexedView::Recorded,
-        )
+        let node = Arc::new_cyclic(|joined| PointNode {
+            id,
+            touch_index: {
+                let touch = touches::Touch::at(joined, path_depth(&predecessors));
+                // An arm without a recorded view restarts history.
+                match points
+                    .iter()
+                    .map(ProgramPoint::recorded_touch_index)
+                    .collect::<Option<Vec<_>>>()
+                {
+                    Some(arms) => touches::TouchIndex::joining(&arms, &touch),
+                    None => touches::TouchIndex::starting(&touch),
+                }
+            },
+            depth: path_depth(&predecessors),
+            function_entry: false,
+            call_effect: false,
+            memory,
+            steps: None,
+            predecessors,
+            split: split.filter(|point| point.0.is_some()).cloned(),
+            point_read_index,
+            external_read_start,
+            array_version_after_call: None,
+            array_block_versions: ArrayBlockVersions::joining(points, joined),
+            external_entry_writes: ExternalEntryWrites::joining(points),
+            point_writes: None,
+        });
+        session_nodes::register(&node);
+        Self(Some(node), IndexedView::Recorded)
     }
 
     fn reached_from(
@@ -1172,6 +1219,7 @@ impl PathLink {
                 point_writes,
             }
         });
+        session_nodes::register(&node);
         super::record_memory_occurrence(&node.memory, &node);
         Self(Some(node), IndexedView::Recorded)
     }
@@ -1999,6 +2047,12 @@ impl ProgramPoint {
         )
     }
 
+    /// The key of the read this point names, or none for a point that
+    /// selects no version.
+    pub(in crate::kernel) fn selected_read_key(&self) -> Option<ReadKey> {
+        self.read_version_id().map(|id| self.read_key_at(id))
+    }
+
     /// A retained read can be raised back into a proof with its producer's
     /// view, place and selection. Two such reads can still name the same value.
     pub(in crate::kernel) fn written_read_key(&self) -> impl Eq + std::hash::Hash + '_ {
@@ -2186,26 +2240,35 @@ impl ProgramPoint {
     /// Skip the recorded suffix that is already known to leave the entire
     /// parameter storage alone. An unverified view cannot use the suffix.
     pub(in crate::kernel) fn parameter_read_start(&self, block: &AddressBase) -> Self {
+        self.parameter_read_anchor(block)
+            .and_then(|anchor| anchor.read(ReadSelection::Unselected))
+            .unwrap_or_else(|| self.clone())
+    }
+
+    /// The recorded start of the suffix that left `block` alone, with the
+    /// view it was recorded in. An unverified view cannot use the suffix.
+    fn parameter_read_anchor(&self, block: &AddressBase) -> Option<ReadVersionPoint> {
         if !external_storage(block) {
-            return self.clone();
+            return None;
         }
         let anchor = self
             .path
             .0
             .as_ref()
-            .filter(|_| self.path.matches_indexed_view(self.shared_memory()))
-            .and_then(|point| point.external_read_start.as_ref());
-        if let Some(anchor) = anchor
-            && let Some(point) = anchor.point.upgrade()
-        {
-            return Self {
-                memory: PointMemory::Snapshot(anchor.memory.clone()),
-                path: PathLink(Some(point), anchor.view.clone()),
-                read: ReadSelection::Unselected,
-            }
-            .settled();
-        }
-        self.clone()
+            .filter(|_| self.path.matches_indexed_view(self.shared_memory()))?
+            .external_read_start
+            .as_ref()?;
+        anchor.point.upgrade()?;
+        Some(anchor.clone())
+    }
+
+    /// This point as an anchor: its node, with the view it holds.
+    fn as_read_anchor(&self) -> Option<ReadVersionPoint> {
+        Some(ReadVersionPoint {
+            point: Arc::downgrade(self.path.0.as_ref()?),
+            view: self.path.1.clone(),
+            memory: self.shared_memory().clone(),
+        })
     }
 
     /// A recorded version for an array in automatic, static, heap, or caller storage.
@@ -2221,14 +2284,11 @@ impl ProgramPoint {
         if !origin.function_entry && *block != AddressBase::ExternalArgument {
             return None;
         }
-        Some(
-            Self {
-                memory: PointMemory::Snapshot(anchor.memory),
-                path: PathLink(Some(origin), anchor.view),
-                read: ReadSelection::Exact,
-            }
-            .settled(),
-        )
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(origin), IndexedView::Recorded),
+            read: ReadSelection::Exact,
+        })
     }
 
     fn indexed_block_array_version(&self, block: &AddressBase) -> Option<Self> {
@@ -2242,14 +2302,11 @@ impl ProgramPoint {
         let versions = current.array_block_versions.as_ref()?;
         if let Some(write) = versions.writes.get(block) {
             let version = write.point.upgrade()?;
-            return Some(
-                Self {
-                    memory: PointMemory::Snapshot(version.memory.clone()),
-                    path: PathLink(Some(version), IndexedView::Recorded),
-                    read: ReadSelection::Exact,
-                }
-                .settled(),
-            );
+            return Some(Self {
+                memory: PointMemory::OfPoint,
+                path: PathLink(Some(version), IndexedView::Recorded),
+                read: ReadSelection::Exact,
+            });
         }
         if !block.is_static_storage_block() {
             return None;
@@ -2321,22 +2378,30 @@ impl ProgramPoint {
         pointer: &Address,
         allow_materialized_entry: bool,
     ) -> Option<Self> {
-        let mut entry = self.parameter_read_start(&pointer.base);
-        let node = entry.path.0.as_ref()?;
+        let anchor = self
+            .parameter_read_anchor(&pointer.base)
+            .or_else(|| self.as_read_anchor())?;
+        let node = anchor.point.upgrade()?;
         // Entry setup can attach a proof view to the root without executing
         // a write. Its selected reads name the original entry bytes, including
         // when a symbolic index does not pick one of its materialized cells.
+        let view_matches = match &anchor.view {
+            IndexedView::Recorded => node.memory.arena_id() == anchor.memory.arena_id(),
+            IndexedView::Materialized(view) => *view == anchor.memory.arena_id(),
+            IndexedView::Unverified => false,
+        };
         if !node.function_entry
-            || !entry.path.matches_indexed_view(entry.shared_memory())
+            || !view_matches
             || node.memory.memory() != &SymbolicMemory::default()
-            || (!allow_materialized_entry && entry.memory() != &SymbolicMemory::default())
+            || (!allow_materialized_entry && anchor.memory.memory() != &SymbolicMemory::default())
         {
             return None;
         }
-        entry.memory = PointMemory::Snapshot(node.memory.clone());
-        entry.path.1 = IndexedView::Recorded;
-        entry.read = ReadSelection::Entry;
-        Some(entry.settled())
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(node), IndexedView::Recorded),
+            read: ReadSelection::Entry,
+        })
     }
 
     pub(crate) fn is_entry_read(&self) -> bool {
@@ -2664,24 +2729,21 @@ impl ProgramPoint {
             return None;
         }
         let version = write.version.upgrade()?;
-        Some(
-            Self {
-                memory: PointMemory::Snapshot(version.memory.clone()),
-                path: PathLink(Some(version), IndexedView::Recorded),
-                read: if matches!(
-                    write.source.as_ref(),
-                    MemoryDerivation::ObjectInitializationRecorded {
-                        call_output: Some(_),
-                        ..
-                    }
-                ) {
-                    ReadSelection::CallOutput
-                } else {
-                    ReadSelection::IndexedWrite(write.source.clone())
-                },
-            }
-            .settled(),
-        )
+        Some(Self {
+            memory: PointMemory::OfPoint,
+            path: PathLink(Some(version), IndexedView::Recorded),
+            read: if matches!(
+                write.source.as_ref(),
+                MemoryDerivation::ObjectInitializationRecorded {
+                    call_output: Some(_),
+                    ..
+                }
+            ) {
+                ReadSelection::CallOutput
+            } else {
+                ReadSelection::IndexedWrite(write.source.clone())
+            },
+        })
     }
 
     /// A whole-object scalar can use the block's recorded version directly.

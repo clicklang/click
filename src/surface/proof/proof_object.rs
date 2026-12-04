@@ -1533,14 +1533,13 @@ impl Proof<'_> {
         BTreeMap<Variable, SurfaceBinder>,
     ) {
         fn variable(value: &crate::kernel::StoredProgramValue) -> Option<Variable> {
+            if matches!(value.program_type(), ProgramType::Parameter(_)) {
+                return diagnostic_result_variable(value.value());
+            }
             if let Some((_, word)) = value.value().written_machine() {
                 return word.written_input_view().variable().copied();
             }
             match value.old_form().numeric_value() {
-                ProgramValue::Parameter(term) => match term.node {
-                    crate::kernel::AlgebraicTermNode::Variable(variable) => Some(variable),
-                    _ => None,
-                },
                 crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(variable)) => {
                     Some(*variable.variable())
                 }
@@ -1635,7 +1634,27 @@ fn diagnostic_value_variable(value: &ProgramValue) -> Option<Variable> {
 }
 
 fn diagnostic_result_variable(value: &crate::kernel::ExecutionValue) -> Option<Variable> {
+    if let Some(root) = value.shared() {
+        use crate::kernel::{KernelTermNode, KernelType};
+        let root = match root.node() {
+            KernelTermNode::ProgramParameter { operand } => operand,
+            _ => root,
+        };
+        match (root.ty(), root.node()) {
+            (
+                KernelType::Bool
+                | KernelType::Program(ProgramType::Bool)
+                | KernelType::Algebraic(_),
+                KernelTermNode::Variable(variable),
+            ) => return Some(*variable),
+            (KernelType::Bool | KernelType::Algebraic(_), _) => return None,
+            _ => {}
+        }
+    }
     if let Some((_, word)) = value.written_machine() {
+        return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);
+    }
+    if let Some(word) = crate::surface::written_program_bool(value) {
         return crate::surface::proof_diagnostics::render::diagnostic_machine_binder(word);
     }
     if let Some(float) = value.float() {
@@ -1690,9 +1709,18 @@ enum DiagnosticSourceValue {
 
 impl DiagnosticSourceValue {
     fn of(value: &crate::kernel::ExecutionValue) -> Option<Self> {
+        if matches!(value.program_type(), ProgramType::Parameter(_)) {
+            return None;
+        }
         if let Some((format, word)) = value.written_machine() {
             if let Some(variable) = word.variable() {
                 return Some(Self::Variable(*variable, format.program_type()));
+            }
+            return word.written_cell().map(Self::Read);
+        }
+        if let Some(word) = crate::surface::written_program_bool(value) {
+            if let Some(variable) = word.variable() {
+                return Some(Self::Variable(*variable, ProgramType::Bool));
             }
             return word.written_cell().map(Self::Read);
         }
@@ -1708,6 +1736,16 @@ impl DiagnosticSourceValue {
             return crate::kernel::MachineOperandView::Old(float.written_input()?)
                 .written_cell()
                 .map(Self::Read);
+        }
+        if let Some(root) = value.shared() {
+            match (root.ty(), root.node()) {
+                (
+                    crate::kernel::KernelType::Program(ProgramType::Bool),
+                    crate::kernel::KernelTermNode::Variable(variable),
+                ) => return Some(Self::Variable(*variable, ProgramType::Bool)),
+                (crate::kernel::KernelType::Bool, _) => return None,
+                _ => {}
+            }
         }
         match value.native().numeric_value() {
             crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(v)) => {
