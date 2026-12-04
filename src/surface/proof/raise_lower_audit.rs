@@ -849,6 +849,34 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A raised form that does not lower records the lowering error as its
+    /// reason.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn an_unlowered_fact_records_the_lowering_error_as_its_reason() {
+        let lines = round_trip_reasons(
+            "byte_representation_partial_memset_fresh_cell_uninitialized.md",
+            include_str!(
+                "../../../mdtests/byte_representation_partial_memset_fresh_cell_uninitialized.md"
+            ),
+        );
+        let unlowered = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unlowered")
+            .collect::<Vec<_>>();
+        assert!(!unlowered.is_empty(), "{lines:#?}");
+        assert!(
+            unlowered
+                .iter()
+                .all(|(_, _, reasons)| reasons
+                    .split("; ")
+                    .any(|reason| reason.starts_with("lowering: ")
+                        && reason.len() > "lowering: ".len())),
+            "{unlowered:#?}"
+        );
+    }
+
     #[test]
     fn an_unspelled_memory_range_base_is_named_as_the_reason() {
         let lines = round_trip_reasons(
