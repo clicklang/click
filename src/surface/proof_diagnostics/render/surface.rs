@@ -609,7 +609,7 @@ impl Printer<'_> {
                                 return None;
                             };
                             value.pointer()?;
-                            self.place_read_in(memory.memory(), |printer| {
+                            self.place_read_in(memory.seen_memory().memory(), |printer| {
                                 printer.term(pointer, depth)
                             })?
                         }
@@ -1488,7 +1488,9 @@ impl Printer<'_> {
                 self.condition_operand(condition.producer_view(), true, depth + 1)
             }
             Term::PointerOffset(offset) => Some(atom(self.offset(offset.root(), depth + 1))),
-            Term::ArrayReadPoint(point) => Some(atom(self.state_phrase(point.memory()))),
+            Term::ArrayReadPoint(point) => {
+                Some(atom(self.state_phrase(point.seen_memory().memory())))
+            }
             Term::ExecutionState(state) => Some(atom(self.state_phrase(state.memory()))),
         }
     }
@@ -1992,7 +1994,7 @@ impl Printer<'_> {
         // A detached memory can remember where it first occurred. Only a
         // read on a path selected a point of its own.
         let Some(id) = point.read_version_id() else {
-            return self.load(point.memory(), address, kind, depth);
+            return self.load(point.seen_memory().memory(), address, kind, depth);
         };
         if self.mode == Mode::ExactIdentity {
             return None;
@@ -2002,7 +2004,7 @@ impl Printer<'_> {
         // A current view can also still select the same untouched cell version.
         let memory_name = self
             .labels
-            .source_memory_context(point.memory())
+            .source_memory_context(point.seen_memory().memory())
             .map(|(name, _)| name);
         let selected_name = self
             .labels
@@ -2021,7 +2023,7 @@ impl Printer<'_> {
                             .is_some_and(|version| version.names_read_view(point))
                 })
         {
-            return self.load(point.memory(), address, kind, depth);
+            return self.load(point.seen_memory().memory(), address, kind, depth);
         }
         // Detached and projected memories can carry a legacy origin that no
         // recorded view names. They use the established memory spelling.
@@ -2034,7 +2036,7 @@ impl Printer<'_> {
                 .and_then(|states| states.point_naming_read(point))
                 .is_none()
         {
-            return self.load(point.memory(), address, kind, depth);
+            return self.load(point.seen_memory().memory(), address, kind, depth);
         }
         let (point, naming) = self.labels.definedness_point_context(id);
         let outer = self.before_return;
@@ -2320,8 +2322,11 @@ impl Printer<'_> {
         }
         // A pointer read from memory is the place it was read from.
         if let Some(read) = pointer.as_loaded_value() {
-            let place =
-                self.pointer_cell(read.defining_memory.memory(), &read.defining_address, depth);
+            let place = self.pointer_cell(
+                read.point.seen_memory().memory(),
+                &read.defining_address,
+                depth,
+            );
             return Some(
                 if matches!(read.displacement.view(), OffsetView::Constant(0)) {
                     place
@@ -2383,7 +2388,7 @@ impl Printer<'_> {
         if let Some(OldMachineTerm::MemoryLoad(memory, address, _)) =
             crate::kernel::logical_pointer_read_term(pointer)
         {
-            return Some(self.pointer_cell(memory.memory(), &address, depth));
+            return Some(self.pointer_cell(memory.seen_memory().memory(), &address, depth));
         }
         let tables = self.labels.naming.clone();
         if let Some((parameters, arguments)) = tables.as_deref() {
@@ -3256,7 +3261,9 @@ impl Printer<'_> {
                         let naming = self.labels.current_naming()?.clone();
                         return Some(atom(self.exact_pointer_value(pointer, &naming)?));
                     };
-                    let (point, naming) = self.labels.source_memory_context(memory.memory())?;
+                    let (point, naming) = self
+                        .labels
+                        .source_memory_context(memory.seen_memory().memory())?;
                     let (point, naming) = (point.to_owned(), naming.clone());
                     let name = self.exact_pointer_value(pointer, &naming)?;
                     return Some(atom(if point == "current" {
@@ -3266,7 +3273,7 @@ impl Printer<'_> {
                     }));
                 }
                 match memory {
-                    Some(memory) => self.place_read_in(memory.memory(), |printer| {
+                    Some(memory) => self.place_read_in(memory.seen_memory().memory(), |printer| {
                         printer.pointer(pointer.address(), depth + 1)
                     }),
                     None => self.pointer(pointer.address(), depth + 1),
@@ -4624,7 +4631,7 @@ mod resource_tests {
                 .unwrap()
         });
         assert_ne!(points[0].read_version_id(), points[1].read_version_id());
-        assert_eq!(points[0].shared_memory(), points[1].shared_memory());
+        assert_eq!(points[0].seen_memory(), points[1].seen_memory());
         let reads = points.each_ref().map(|point| {
             ProgramValue::UInt64(OldMachineTerm::read_named(
                 point.clone(),

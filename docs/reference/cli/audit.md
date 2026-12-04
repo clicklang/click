@@ -86,7 +86,6 @@ eleventh field, empty when it noted none):
 | `point read: its named point has no recorded state` | a selector names the version point, but no state is recorded under it |
 | `point read: the recorded state at its point selects another version` | the point is named, but a read there names the cell at another version |
 | `point read: no place spells its cell at its point` | no declaration or address expression spells the cell |
-| `snapshot pointer load: ...` | the same, for a memory-named pointer load in a pointer comparison |
 | `pointer load at a point: ...`, `pointer load at a snapshot: ...` | a loaded pointer inside an address that no route spelled, with whether its point is named or its memory matches a recorded point |
 
 Count them over a run with, for example,

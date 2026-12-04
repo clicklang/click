@@ -269,7 +269,7 @@ impl Stop {
     /// none — so a refusal explains the answer the term actually got rather
     /// than a second opinion about it.
     fn at_point(point: &ProgramPoint, resource: TrackedResource<'_>) -> Self {
-        let Some(derivation) = point.shared_memory().derivation() else {
+        let Some(derivation) = point.seen_memory().derivation() else {
             return Self {
                 change: Change::BeginningOfHistory,
                 reason: StopReason::HistoryEnds,
@@ -279,7 +279,7 @@ impl Stop {
         let reason =
             match step_effect::affects(
                 derivation.as_ref(),
-                point.shared_memory(),
+                point.seen_memory(),
                 resource,
                 &step_effect::Evidence {
                     assumptions: &naming_context(),
@@ -957,9 +957,9 @@ fn explanation_for(
 /// an ancestor of `from`, which is what the two answers that report no step
 /// already say.
 fn recorded_steps_between(from: &ProgramPoint, to: &ProgramPoint) -> usize {
-    let mut current = from.shared_memory().clone();
+    let mut current = from.seen_memory().clone();
     for crossed in 0..MAX_REPORTED_STEPS {
-        if &current == to.shared_memory() {
+        if &current == to.seen_memory() {
             return crossed;
         }
         let Some(derivation) = current.derivation() else {

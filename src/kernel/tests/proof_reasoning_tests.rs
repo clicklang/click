@@ -1002,7 +1002,7 @@ fn pure_rewrite_scenario() -> PureRewriteScenario {
 /// A kernel-issued completion for `conclusion` under exactly `requirements`.
 ///
 /// Nothing here manufactures authority: the record comes from a real proof
-/// object that closed its root judgment with an exact `known` step.
+/// object that closed its root judgment with an exact `close()` step.
 fn checked_pure_completion(
     requirements: &[Proposition],
     conclusion: &Proposition,
@@ -1021,7 +1021,7 @@ fn checked_pure_completion(
     );
     let proof: ProofObject<(), ProofObligation<(), std::sync::Arc<OutcomeProofState<()>>>, ()> =
         ProofObject::root((), branch);
-    let Ok(closed) = proof.apply_known(PropositionKnownContext::Exact) else {
+    let Ok(closed) = proof.apply_close_by_fact(PropositionKnownContext::Exact) else {
         panic!("the scenario's conclusion is an exactly available requirement");
     };
     closed
@@ -8613,11 +8613,14 @@ fn complete_pointer_read_source_retains_the_domain_version() {
         "an address alone does not identify a complete pointer"
     );
     assert!(old_value.complete_read_source().is_none());
-    let (source, source_cell) = value
+    let source = value
         .complete_read_source()
         .expect("the domain's introducing read");
-    assert_eq!(source, after.unchanged_bytes_source());
-    assert_eq!(source_cell, cell);
+    assert_eq!(
+        source.point.seen_memory().unchanged_bytes_source(),
+        after.unchanged_bytes_source()
+    );
+    assert_eq!(source.defining_address, cell);
 }
 
 #[test]

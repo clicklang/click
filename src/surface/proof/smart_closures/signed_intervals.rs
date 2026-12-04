@@ -81,7 +81,7 @@ fn have_applied(
 ) -> ProofStep {
     super::super::wide_arithmetic::have(
         proposition,
-        vec![apply(name, arguments, premises), ProofStep::Known],
+        vec![apply(name, arguments, premises), ProofStep::CloseByFact],
     )
 }
 
@@ -251,7 +251,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 && lo.value_read() == goal_lo.value_read()
                 && hi.value_read() == goal_hi.value_read()
             {
-                return attempt::candidate_outcome(input.driver().apply_step(ProofStep::Known));
+                return attempt::candidate_outcome(
+                    input.driver().apply_step(ProofStep::CloseByFact),
+                );
             }
             if !strict
                 && goal_strict
@@ -275,14 +277,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 let proof = (|| {
                     let proof = input
                         .driver()
-                        .apply_step(have(bound.clone(), vec![ProofStep::Known]))?;
+                        .apply_step(have(bound.clone(), vec![ProofStep::CloseByFact]))?;
                     let proof = proof.driver().apply_step(have_applied(
                         strict_bound,
                         "step_le_lt",
                         vec![lower, upper],
                         vec![bound],
                     ))?;
-                    proof.driver().apply_step(ProofStep::Known)
+                    proof.driver().apply_step(ProofStep::CloseByFact)
                 })();
                 return attempt::candidate_outcome(proof);
             }
@@ -332,7 +334,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let proof = (|| {
                 let scope = input.driver().open_have(granted.clone())?;
-                let closed = scope.driver().apply_step(ProofStep::Known)?;
+                let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
                 let observed = closed.join()?;
                 // The instantiated law retains its arithmetic endpoint.
                 // Rewrite the printed literal to that exact expression.
@@ -363,7 +365,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("prepare_integer_read_domain");
         let scope = proof.driver().open_have(domain)?;
-        if let Ok(closed) = scope.driver().apply_step(ProofStep::Known) {
+        if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
             return Ok(Some(closed.join()?));
         }
         Ok(None)
@@ -491,12 +493,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if intrinsic == &endpoint {
                     proof = proof
                         .driver()
-                        .apply_step(have(target, vec![ProofStep::Known]))?;
+                        .apply_step(have(target, vec![ProofStep::CloseByFact]))?;
                 } else {
                     let source_bound = bound(intrinsic);
                     proof = proof
                         .driver()
-                        .apply_step(have(source_bound.clone(), vec![ProofStep::Known]))?;
+                        .apply_step(have(source_bound.clone(), vec![ProofStep::CloseByFact]))?;
                     let scope = proof.driver().open_have(target)?;
                     let Some(closed) = scope
                         .driver()
@@ -517,7 +519,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if let Some((comparison, _)) = &observed {
             proof = proof
                 .driver()
-                .apply_step(have(comparison.clone(), vec![ProofStep::Known]))?;
+                .apply_step(have(comparison.clone(), vec![ProofStep::CloseByFact]))?;
             // C promotes a signed narrow result to uint32 when comparing it
             // with its unsigned source. That promotion preserves the value
             // only once the equality above supplies the unsigned range.
@@ -546,19 +548,19 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 ] {
                     proof = proof
                         .driver()
-                        .apply_step(have(source_bound, vec![ProofStep::Known]))?;
+                        .apply_step(have(source_bound, vec![ProofStep::CloseByFact]))?;
                     proof = proof.driver().apply_step(have(
                         result_bound,
-                        vec![ProofStep::Rewrite(identity.clone()), ProofStep::Known],
+                        vec![ProofStep::Rewrite(identity.clone()), ProofStep::CloseByFact],
                     ))?;
                 }
                 let promoted = to_integer(&native_uint32_split_operand(native));
                 proof = proof
                     .driver()
-                    .apply_step(have(eq(promoted, result), vec![ProofStep::Known]))?;
+                    .apply_step(have(eq(promoted, result), vec![ProofStep::CloseByFact]))?;
             }
         }
-        proof.driver().apply_step(ProofStep::Known).map(Some)
+        proof.driver().apply_step(ProofStep::CloseByFact).map(Some)
     }
 
     /// Use one endpoint per operand, then weaken the resulting endpoint.
@@ -579,7 +581,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         if *operator == Op::Equal {
             return if Self::known_bridge_using(input, premises)? {
-                input.driver().apply_step(ProofStep::Known).map(Some)
+                input.driver().apply_step(ProofStep::CloseByFact).map(Some)
             } else {
                 Ok(None)
             };
@@ -729,7 +731,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .apply_step(have_applied(combined, law, vec![a, b, c, d], sources))?;
         let proof = proof
             .driver()
-            .apply_step(have(weakened, vec![ProofStep::Known]))?;
+            .apply_step(have(weakened, vec![ProofStep::CloseByFact]))?;
         let proof = proof.driver().apply_step(apply(
             "le_transitive",
             vec![first, middle, last],
@@ -739,7 +741,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             Ok(Some(proof))
         } else {
             // The law publishes <= even when the written goal uses >=.
-            proof.driver().apply_step(ProofStep::Known).map(Some)
+            proof.driver().apply_step(ProofStep::CloseByFact).map(Some)
         }
     }
 
@@ -767,7 +769,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             || facts.pure_known_available(goal)
             || Self::known_bridge_using(input, premises)?
         {
-            return input.driver().apply_step(ProofStep::Known).map(Some);
+            return input.driver().apply_step(ProofStep::CloseByFact).map(Some);
         }
         if let Some(closed) = Self::try_bounded_observation_identity_using(input, premises)? {
             return Ok(Some(closed));
@@ -837,7 +839,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 for identity in casts {
                     proof = proof.driver().apply_step(ProofStep::Rewrite(identity))?;
                 }
-                return proof.driver().apply_step(ProofStep::Known).map(Some);
+                return proof.driver().apply_step(ProofStep::CloseByFact).map(Some);
             }
         }
         if let Some(closed) = Self::try_machine_bridge_using(input, premises)? {
@@ -975,7 +977,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let identity = eq(observed.clone(), difference);
             let proof = input
                 .driver()
-                .apply_step(have(positive.clone(), vec![ProofStep::Known]))?;
+                .apply_step(have(positive.clone(), vec![ProofStep::CloseByFact]))?;
             let proof = proof.driver().apply_step(have_applied(
                 step,
                 "lt_step_le",
@@ -984,10 +986,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             ))?;
             let proof = proof
                 .driver()
-                .apply_step(have(lower.clone(), vec![ProofStep::Known]))?;
+                .apply_step(have(lower.clone(), vec![ProofStep::CloseByFact]))?;
             let proof = proof
                 .driver()
-                .apply_step(have(unit.clone(), vec![ProofStep::Known]))?;
+                .apply_step(have(unit.clone(), vec![ProofStep::CloseByFact]))?;
             let proof = proof.driver().apply_step(have_applied(
                 exact_bound,
                 "subtract_le",
@@ -996,12 +998,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             ))?;
             let proof = proof
                 .driver()
-                .apply_step(have(identity.clone(), vec![ProofStep::Known]))?;
+                .apply_step(have(identity.clone(), vec![ProofStep::CloseByFact]))?;
             let proof = proof.driver().apply_step(have(
                 le(zero, observed),
-                vec![ProofStep::Rewrite(identity), ProofStep::Known],
+                vec![ProofStep::Rewrite(identity), ProofStep::CloseByFact],
             ))?;
-            proof.driver().apply_step(ProofStep::Known)
+            proof.driver().apply_step(ProofStep::CloseByFact)
         })();
         attempt::candidate_outcome(proof)
     }
@@ -1068,7 +1070,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     }
                 }
                 if all_available && known {
-                    attempt::candidate_outcome(driver.apply_step(ProofStep::Known))?
+                    attempt::candidate_outcome(driver.apply_step(ProofStep::CloseByFact))?
                 } else {
                     None
                 }
@@ -1181,7 +1183,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         expression: term.clone(),
                     };
                     let scope = proof.driver().open_have(proposition.clone())?;
-                    let closed = scope.driver().apply_step(ProofStep::Known)?;
+                    let closed = scope.driver().apply_step(ProofStep::CloseByFact)?;
                     proof = closed.join()?;
                     values.push(Value::Defined(proposition));
                     continue;
@@ -1507,7 +1509,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             .driver()
                             .apply_step(super::super::wide_arithmetic::have(
                                 guard,
-                                vec![ProofStep::Known],
+                                vec![ProofStep::CloseByFact],
                             ))?;
                     }
                     let math_old =
@@ -1532,7 +1534,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                     .driver()
                                     .apply_step(super::super::wide_arithmetic::have(
                                         guard,
-                                        vec![ProofStep::Known],
+                                        vec![ProofStep::CloseByFact],
                                     ))?;
                         }
                         let identity = eq(observed(&native), mathematical);
@@ -1601,7 +1603,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .driver()
                         .apply_step(super::super::wide_arithmetic::have(
                             residue_algebra.clone(),
-                            vec![ProofStep::Known],
+                            vec![ProofStep::CloseByFact],
                         ))?;
                     let reconstruction = eq(
                         n.clone(),
@@ -1615,7 +1617,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                                 ProofStep::Rewrite(expanded_product),
                                 ProofStep::Rewrite(observations[0].clone()),
                                 ProofStep::Rewrite(residue_algebra),
-                                ProofStep::Known,
+                                ProofStep::CloseByFact,
                             ],
                         ))?;
                     let guards = vec![
@@ -1655,7 +1657,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             vec![
                                 ProofStep::Rewrite(observations[1].clone()),
                                 ProofStep::Rewrite(sum_identity),
-                                ProofStep::Known,
+                                ProofStep::CloseByFact,
                             ],
                         ))?;
                     inputs.push(translated.clone());
@@ -1786,12 +1788,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 surface_comparison_with_anchored_operands(goal),
                 SyntaxProposition::Comparison { .. }
             )
-        }) && let Ok(closed) = proof.driver().apply_step(ProofStep::Known)
+        }) && let Ok(closed) = proof.driver().apply_step(ProofStep::CloseByFact)
         {
             return Ok(Some(closed));
         }
         let Some(target) = proof.surface_goal().cloned() else {
-            return Ok(Some(proof.driver().apply_step(ProofStep::Known)?));
+            return Ok(Some(proof.driver().apply_step(ProofStep::CloseByFact)?));
         };
         let mut premises = values[certificate.conclusion].facts();
         premises.extend(identities);
@@ -1799,7 +1801,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(scope) = scope else {
             return Ok(None);
         };
-        Ok(Some(scope.driver().apply_step(ProofStep::Known)?))
+        Ok(Some(scope.driver().apply_step(ProofStep::CloseByFact)?))
     }
 }
 

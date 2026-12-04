@@ -456,14 +456,14 @@ pub(in crate::surface::proof) fn execute_frontier_local_loop(
             .initialize
             .as_ref()
             .map(|certificate| certificate.to_proof_tactics().to_vec())
-            .unwrap_or_else(|| vec![ProofTactic::Known]),
+            .unwrap_or_else(|| vec![ProofTactic::CloseByFact]),
     ));
     expanded_loop.preserve_proof = Some(SourceProof::Script(
         certificates
             .preserve
             .as_ref()
             .map(|certificate| certificate.to_proof_tactics().to_vec())
-            .unwrap_or_else(|| vec![ProofTactic::Known]),
+            .unwrap_or_else(|| vec![ProofTactic::CloseByFact]),
     ));
     if loop_template.otherwise_proof().is_some() {
         expanded_loop.otherwise_proof = Some(SourceProof::Script(

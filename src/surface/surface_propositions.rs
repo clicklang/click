@@ -1454,8 +1454,8 @@ mod store_source_tests {
         let first = write();
         let second = write();
         assert_eq!(
-            first.shared_memory().arena_id(),
-            second.shared_memory().arena_id()
+            first.seen_memory().arena_id(),
+            second.seen_memory().arena_id()
         );
         assert_ne!(first.read_version_id(), second.read_version_id());
 

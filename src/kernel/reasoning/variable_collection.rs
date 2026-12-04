@@ -220,10 +220,14 @@ fn collect_operand_bitvector_variables(
         );
         return;
     }
-    if let Some((memory, pointer, _)) = operand.read() {
-        collect_shared_memory_bitvector_variables(memory, variables);
+    if let Some((point, pointer, _)) = operand.read_point() {
+        // A read is a leaf: its point names a place, not a term, so only
+        // its address is free in it (`design/point-named-reads.md`, 4g).
+        let memory = point.seen_memory();
+        collect_read_point(point.seen_memory(), variables);
         collect_pointer_bitvector_variables(pointer, variables);
         collect_stored_load_connection_variables(memory, pointer, variables);
+        collect_state_havoc_ranges(memory, variables);
     } else if let MachineOperandView::Old(term) = operand {
         collect_bitvector_variables(term, variables);
     } else {
@@ -1102,9 +1106,9 @@ pub(in crate::kernel) fn collect_term_bitvector_variables(
         Term::Algebraic(term) => {
             collect_algebraic_term_bitvector_variables(term.old_form(), variables)
         }
-        Term::ArrayReadPoint(point) => {
-            collect_memory_bitvector_variables(point.memory(), variables)
-        }
+        // A point names a place, not a term: it contributes no variables
+        // beyond its mark to a freshness ceiling.
+        Term::ArrayReadPoint(point) => collect_read_point(point.seen_memory(), variables),
         Term::ExecutionState(state) => {
             collect_execution_state_bitvector_variables(state, variables)
         }
@@ -1194,8 +1198,11 @@ fn collect_algebraic_term_bitvector_variables(
                         pointer,
                         ..
                     } => {
-                        if let Some(memory) = memory {
-                            collect_memory_bitvector_variables(memory.memory(), variables);
+                        // The array's point names where it is read; it is
+                        // no term, so it contributes only its mark to a
+                        // freshness ceiling.
+                        if let Some(point) = memory {
+                            collect_read_point(point.seen_memory(), variables);
                         }
                         collect_program_value_bitvector_variables(pointer, variables);
                     }
@@ -3603,8 +3610,11 @@ fn collect_integer_variables_seen(
                         pointer,
                         ..
                     } => {
-                        if let Some(memory) = memory {
-                            collect_memory_bitvector_variables(memory.memory(), variables);
+                        // The array's point names where it is read; it is
+                        // no term, so it contributes only its mark to a
+                        // freshness ceiling.
+                        if let Some(point) = memory {
+                            collect_read_point(point.seen_memory(), variables);
                         }
                         collect_program_value_bitvector_variables(pointer, variables);
                     }
@@ -3712,23 +3722,67 @@ fn collect_stored_load_connection_variables(
     }
 }
 
+/// What a read's point contributes: no variables. A connection walk and a
+/// condition that defers states stop at it as they stop at a state.
+/// Two counts still need what the state at the point holds, and take one
+/// bound for it rather than its variables (`design/point-named-reads.md`,
+/// 4g):
+///
+/// - an execution-variable ceiling ([`execution_variable_ceiling`]), which
+///   must exceed every identity reachable through the read;
+/// - the counts of a state that holds the read
+///   ([`shared_memory_variable_counts`]), which carry that bound so a
+///   ceiling of the outer state covers the inner one.
+///
+/// The bound is the point's state's own remembered ceiling, read from the
+/// per-state index: it depends on the state's content alone, never on what
+/// the session ran before. A read at a state whose counting is under way
+/// (a state holding a read at itself) adds nothing: its variables are the
+/// counts being built.
+fn collect_read_point(memory: &SharedMemory, variables: &mut BTreeSet<Variable>) {
+    if collecting_connection_variables() || defer_condition_state() {
+        return;
+    }
+    if !EXECUTION_CEILING_ONLY.with(std::cell::Cell::get)
+        && COUNTING_STATES.with(|states| states.borrow().is_empty())
+    {
+        return;
+    }
+    if COUNTING_STATES.with(|states| states.borrow().contains(&memory.arena_id())) {
+        return;
+    }
+    crate::instrumentation::record_deterministic_work(1);
+    variables.extend(memory_execution_variable_bound(memory, WholeCount::Charged));
+}
+
+thread_local! {
+    /// The states whose counts are being built, innermost last
+    /// ([`shared_memory_variable_counts`]).
+    static COUNTING_STATES: std::cell::RefCell<Vec<(u32, u32)>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
 fn collect_machine_read_variables(
     point: &crate::kernel::ProgramPoint,
     pointer: &Address,
     kind: LoadKind,
     variables: &mut BTreeSet<Variable>,
 ) {
-    let memory = point.shared_memory();
-    collect_shared_memory_bitvector_variables(memory, variables);
+    // A read is a leaf: its point contributes no variables of the state it
+    // stands at, only its address does (`design/point-named-reads.md`, 4g).
+    // The connection and framing heuristics below still look at that state.
+    let memory = point.seen_memory();
+    collect_read_point(point.seen_memory(), variables);
     collect_pointer_bitvector_variables(pointer, variables);
     collect_stored_load_connection_variables(memory, pointer, variables);
+    collect_state_havoc_ranges(memory, variables);
     if COLLECTING_HAVOC_RANGES.with(std::cell::Cell::get)
         && let Some(origin) = crate::kernel::eval::scalar_read_origin_for_cell(point, pointer, kind)
         && origin != *memory
     {
         // A structural version can precede the live DAG whose changed
         // ranges the framing query needs.
-        collect_shared_memory_bitvector_variables(&origin, variables);
+        collect_state_havoc_ranges(&origin, variables);
     }
 }
 
@@ -3740,20 +3794,22 @@ fn collect_machine_variable(variable: &Variable, variables: &mut BTreeSet<Variab
     // A load variable denotes its load, so the variables
     // of that load's address (a bound index, a loop counter) are
     // free in the term: a case split or substitution keyed on the
-    // term's variables must see them.
+    // term's variables must see them. The load's point is a place, not a
+    // term, and contributes none (`design/point-named-reads.md`, 4g).
     if crate::kernel::is_load_variable(variable)
         && let Some((memory, pointer)) = crate::kernel::eval::registered_load_for_variable(variable)
     {
-        collect_shared_memory_bitvector_variables(&memory, variables);
+        collect_read_point(&memory, variables);
         collect_pointer_bitvector_variables(&pointer, variables);
         collect_stored_load_connection_variables(&memory, &pointer, variables);
+        collect_state_havoc_ranges(&memory, variables);
         if COLLECTING_HAVOC_RANGES.with(std::cell::Cell::get)
             && let Some((origin, _)) =
                 crate::kernel::eval::registered_load_origin_point_for_variable(variable)
         {
             // The canonical state may be a jumped placeholder.
             // Frame dependencies belong to the live origin DAG.
-            collect_shared_memory_bitvector_variables(origin.shared_memory(), variables);
+            collect_state_havoc_ranges(origin.seen_memory(), variables);
         }
     }
 }
@@ -6674,9 +6730,8 @@ fn symbolic_storage_run_shared_variables(
     crate::instrumentation::record_deterministic_work(1);
     let mut shared = BTreeSet::new();
     collect_pointer_bitvector_variables(run.base(), &mut shared);
-    if let Some(source) = run.source() {
-        collect_shared_memory_bitvector_variables(source, &mut shared);
-    }
+    // A copied run reads its source state at its own slots: like any
+    // read, the source contributes no variables of its own.
     shared
 }
 
@@ -6776,10 +6831,32 @@ pub(in crate::kernel) fn advance_memory_variable_index(base: &SharedMemory, resu
 /// once per verification session from its derivation base's counts. Counting
 /// charges one unit per entry and per derivation step it visits; a state
 /// already counted is an indexed lookup plus the variables it hands back.
+/// Since reads became leaves (`design/point-named-reads.md`, 4g) no term
+/// walk reaches a state this way; tests read a state's counts through it.
+#[cfg(test)]
 pub(in crate::kernel) fn collect_shared_memory_bitvector_variables(
     memory: &SharedMemory,
     variables: &mut BTreeSet<Variable>,
 ) {
+    collect_state_havoc_ranges(memory, variables);
+    if collecting_connection_variables() || defer_condition_state() {
+        return;
+    }
+
+    if EXECUTION_CEILING_ONLY.with(std::cell::Cell::get) {
+        variables.extend(memory_execution_variable_bound(memory, WholeCount::Charged));
+    } else {
+        extend_with_state_variables(memory, WholeCount::Charged, variables);
+    }
+}
+
+/// While a framing query collects (`collect_proposition_frame_variables`),
+/// the variables of the ranges calls, loops and stores wrote to reach
+/// `memory`, up to [`HAVOC_RANGE_HOPS`] steps back: a fact about one of
+/// their bounds is what frames a load across the edge. A read contributes
+/// these for its point's state and nothing else of it; the walk is bounded
+/// and visits each state once per query.
+fn collect_state_havoc_ranges(memory: &SharedMemory, variables: &mut BTreeSet<Variable>) {
     if COLLECTING_HAVOC_RANGES.with(std::cell::Cell::get)
         && FRAME_STATES.with(|seen| seen.borrow_mut().insert(memory.arena_id()))
     {
@@ -6812,15 +6889,6 @@ pub(in crate::kernel) fn collect_shared_memory_bitvector_variables(
             }
             current = derivation.base().clone();
         }
-    }
-    if collecting_connection_variables() || defer_condition_state() {
-        return;
-    }
-
-    if EXECUTION_CEILING_ONLY.with(std::cell::Cell::get) {
-        variables.extend(memory_execution_variable_bound(memory, WholeCount::Charged));
-    } else {
-        extend_with_state_variables(memory, WholeCount::Charged, variables);
     }
 }
 
@@ -7144,6 +7212,16 @@ fn shared_memory_variable_counts(memory: &SharedMemory, whole: WholeCount) -> Va
     // Oldest first: each state is counted from the one before it.
     let mut previous = counted_base;
     for retained_state in chain.into_iter().rev() {
+        // A read in the state adds its own state's bound while this one is
+        // counted ([`collect_read_point`]).
+        struct Counting;
+        impl Drop for Counting {
+            fn drop(&mut self) {
+                COUNTING_STATES.with(|states| states.borrow_mut().pop());
+            }
+        }
+        COUNTING_STATES.with(|states| states.borrow_mut().push(retained_state.arena_id()));
+        let _counting = Counting;
         let counts = match &previous {
             Some((base, counts)) => {
                 counts_from_base(counts.clone(), base.memory(), retained_state.memory())

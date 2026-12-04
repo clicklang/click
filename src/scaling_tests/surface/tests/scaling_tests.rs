@@ -241,7 +241,7 @@ fn writing_the_entry_cell_changes_its_ordinary_read_version() {
     assert!(
         error
             .message()
-            .contains("`known` requires the current goal as an available semantic fact"),
+            .contains("`close()` requires the current goal as an available semantic fact"),
         "{}",
         error.message()
     );
@@ -7770,7 +7770,7 @@ fn failing_solve_work_is_flat_along_a_variable_chain() {
 /// The `step_until(function.exit); close();` proof of [`early_return_fan_out`] written with
 /// simple tactics only, as `click expand` writes it: the steps and C
 /// branches the execution takes, then one closer per path under the same nested conditions. A returned constant
-/// closes by `known`; the two `-1` returns transport the postcondition
+/// closes by `close()`; the two `-1` returns transport the postcondition
 /// from `function.exit`, since `result` cannot be named in an earlier
 /// state.
 fn early_return_fan_out_explicit_proof(returns: usize) -> String {
@@ -8576,7 +8576,7 @@ fn explicit_frame_refusal_scales_with_unrelated_facts() {
     }
 }
 
-/// Expanding a closer into one `known` per returned field used to retry
+/// Expanding a closer into one `close()` per returned field used to retry
 /// an unchanged failed whole-contract transition for every field. Count that
 /// operation across increasing output frontiers, independently of its cost.
 #[test]

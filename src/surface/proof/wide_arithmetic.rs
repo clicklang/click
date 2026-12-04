@@ -4,11 +4,11 @@
 //!
 //! A 64-bit goal is proved through its exact Integer observations, by the
 //! steps a proof would write by hand: each listed 64-bit order premise is
-//! restated over its observations by `known`, each sum or difference in
+//! restated over its observations by `close()`, each sum or difference in
 //! the premises and the goal is shown to stay in range (an unsigned one does
 //! not wrap, a signed one is defined) and then observed term by term by its
 //! in-range identity, the Integer claim is composed with ordinary library
-//! laws, and `known` concludes the goal. Known checks intrinsic type ranges
+//! laws, and `close()` concludes the goal. It checks intrinsic type ranges
 //! and the exact operation identities from their two stated bounds. The
 //! checked steps are retained directly for expansion.
 use super::*;
@@ -417,7 +417,7 @@ pub(super) fn have(proposition: SyntaxProposition, proof: Vec<ProofStep>) -> Pro
 
 /// Check the observed machine value's intrinsic type range.
 pub(super) fn type_range(_bound: SyntaxProposition) -> ProofStep {
-    ProofStep::Known
+    ProofStep::CloseByFact
 }
 
 /// Check the machine identity after its two exact-result bounds were proved.
@@ -426,7 +426,7 @@ pub(super) fn operation_identity(
     _upper: SyntaxProposition,
     _identity: SyntaxProposition,
 ) -> ProofStep {
-    ProofStep::Known
+    ProofStep::CloseByFact
 }
 
 thread_local! {

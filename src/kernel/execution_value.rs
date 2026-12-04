@@ -163,7 +163,8 @@ impl ExecutionValue {
     }
 
     pub(in crate::kernel) fn slice_length(&self) -> Option<Self> {
-        Some(match self.shared_pointer()?.element_count_operand()? {
+        let count = self.shared_pointer()?.selected_element_count_operand()?;
+        Some(match count {
             MachineOperandView::Shared(root) => Self::Shared(root.clone()),
             MachineOperandView::Old(word) => Self::Native(ProgramValue::UInt64(word.clone())),
         })

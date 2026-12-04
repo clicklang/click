@@ -1415,7 +1415,7 @@ fn write_tactic(output: &mut String, tactic: &ProofTactic, indent: usize, follow
             &format!("apply({});", source_click_proposition(fact)),
         ),
         ProofTactic::Finish => line(output, &prefix, "finish();"),
-        ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::Known => {
+        ProofTactic::Close | ProofTactic::CloseUnreachable | ProofTactic::CloseByFact => {
             line(output, &prefix, CLOSE_CALL)
         }
         ProofTactic::ArithmeticUsing(premises) => write_deduce(output, premises, indent),
