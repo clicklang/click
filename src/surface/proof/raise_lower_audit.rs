@@ -1038,6 +1038,30 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
+    fn a_narrow_library_call_result_round_trips() {
+        // A `uint8` result of a Click function raised to nothing, with no
+        // reason noted: a narrow machine observation was refused before its
+        // captured call was looked at.
+        let lines = round_trips(
+            "narrow_arithmetic_at_a_narrow_result_or_parameter_is_native.md",
+            include_str!(
+                "../../../mdtests/narrow_arithmetic_at_a_narrow_result_or_parameter_is_native.md"
+            ),
+        );
+        let calls = lines
+            .iter()
+            .filter(|(_, original)| {
+                original.starts_with("add8(200u8, 100u8)") || original.starts_with("id8(")
+            })
+            .collect::<Vec<_>>();
+        assert!(calls.len() >= 2, "{lines:#?}");
+        assert!(
+            calls.iter().all(|(outcome, _)| outcome == "same"),
+            "{calls:#?}"
+        );
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn copied_parameter_pointer_definedness_round_trips() {

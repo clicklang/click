@@ -5438,9 +5438,8 @@ fn raise_kernel_term_dispatch(
             observation,
             ..
         } => {
-            if format.format().bits() < 32 {
-                return None;
-            }
+            // A captured library call raises as that call at any width: its
+            // result type is the observation's format.
             if let Some(application) = observation.captured_machine_application() {
                 synthesize_surface_call_with_inputs(
                     application.name(),
@@ -5455,6 +5454,8 @@ fn raise_kernel_term_dispatch(
                     state,
                     bound_variables,
                 )?
+            } else if format.format().bits() < 32 {
+                return None;
             } else if observation.written_call_parts().is_some() {
                 raise_machine_word_call(
                     MachineOperandView::Shared(term),
