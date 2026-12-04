@@ -39,6 +39,7 @@ pub(super) fn lower(
     Ok(paths(scope, expression, assumptions, budget)?
         .into_iter()
         .map(|path| SpecPropositionPath {
+            conjuncts: None,
             introductions: Vec::new(),
             proposition: path.claim,
             facts: path.facts,

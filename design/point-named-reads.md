@@ -218,6 +218,143 @@ split further.
    the accessor's callers are the work list. The accessor is where the end
    state lands: given a read's point, it returns that point's memory from the
    path-graph context.
+
+   Done: the accessor is `ProgramPoint::seen_memory`, the memory this point
+   sees, returned by value (an `Arc` clone) so the memory need not live in the
+   point; no caller borrows memory from a point beyond the accessor call.
+   `shared_memory`, `memory` and `into_shared_memory` are gone, and
+   `ReadPoint` reaches it through `Deref`. `PathLink::memory` is test-only.
+   Production callers, by why they need the memory (function names; files
+   under `src/`):
+
+   - **Values the memory holds for a cell** (read-over-write, stored and
+     indexed values, typed cells). Step 3 replaces these with the cell store
+     at the point or with an explicit fact.
+     `kernel/eval/memory_loads.rs`: `evaluate_retained_memory_load_paths`,
+     `evaluate_logical_memory_load_paths_at`, `symbolic_index_run_load`,
+     `with_read_over_write_operand`, `memory_shown_cell_value`,
+     `read_over_write_execution_value`, `stored_pointer_for_load`,
+     `comparison_form_uncached`; `kernel/eval/byte_view.rs`:
+     `declared_uint32_read_representation`, `indexed_uint32_byte_read`;
+     `kernel/eval/memory_loads/scalar_reads.rs`: `holds_integer_arithmetic`,
+     `comparison_source`; `kernel/primitives/term_operations.rs`:
+     `canonical_loaded_value`; `kernel/primitives/memory_state.rs`:
+     `symbolic_pointer_version_load`; `kernel/primitives/resource_algebra.rs`:
+     `collect_memory_load_work_with`; `kernel/assumptions.rs`:
+     `exact_materialized_load_fixed_point`,
+     `register_cached_pointer_read_value`, `file_typed_pointer_read`;
+     `kernel/assumptions/condition_reasoning/memory_conditions.rs`:
+     `resolve_memory_load_value`; `kernel/proof/fact_reasoning/computation.rs`:
+     `stored_int32_union_member`, `stored_int32_literal`,
+     `stored_uint8_literal`; `kernel/proof/execution.rs`:
+     `checked_interface_wide_read_equality`; `kernel/proof/term_rewrite.rs`:
+     `rewrite_scalar_read`, `rewrite_registered_load`,
+     `bits_with_match_reduction`; `kernel/reasoning/memory_resolution.rs`:
+     `bitvector_terms_equal_for_memory_resolution_unmemoized`;
+     `kernel/memory_history.rs`: `version_read_value`,
+     `wide_read_observations_have_value`, `push_unary`;
+     `surface/proof/surface_synthesis.rs`: `synthesize_boolean_cell_read`;
+     `surface/diagnostics.rs`: `recorded_store_byte_width`.
+   - **Facts about the state, not a cell** (which blocks exist, ended locals,
+     loadable ranges, a state's memory installed or continued).
+     `kernel/eval/memory_loads.rs`: `loaded_pointer_predates_block`;
+     `kernel/functions.rs`: `consume`; `kernel/functions/composite_expansion.rs`:
+     `evaluate_composite_resource_loadable_propositions`; `kernel/spec.rs`:
+     `lower_spec_proposition_at_state_with_algebraic_bindings_one_in`,
+     `lower_spec_memory_loadable_at_state_in`, `root`,
+     `array_ref_argument_point`; `kernel/equality_graph.rs`: `register_blocks`;
+     `kernel/primitives/memory_state.rs`: `at_point`,
+     `record_memory_continuation`; `surface/proof/pure_theorems.rs`:
+     `verify_kernel_standard_theorem_axiom`.
+   - **The memory as an identity** (a key, a hash, or an equality between two
+     reads' memories). These become the point's id, or go when the point
+     names the read. `kernel/proof/fact_keys.rs`: `alpha_read_state_key`,
+     `alpha_pointer_load_with_bindings`,
+     `alpha_pure_function_argument_key_with_bindings`,
+     `alpha_bitvector_key_with_bindings`, `alpha_proposition_key_with_bindings`;
+     `kernel/proof/facts.rs`: `bitvector_equality_atom_key`;
+     `kernel/proof/arithmetic_special.rs`: `bounded_term_hashes`;
+     `kernel/proof/term_rewrite.rs`: `record_read`,
+     `comparison_read_batch_with_algebraic`, `same_payload`;
+     `kernel/proof/term_rewrite/shared_comparison.rs`: `shared_machine_operand`;
+     `kernel/execution_value/storage_keys/scalar.rs`: `of`;
+     `kernel/eval/memory_loads.rs`: `is_store_fact`,
+     `load_variable_for_term_uncached`,
+     `record_load_variable_defining_fact_with_source_and_pointer`;
+     `kernel/api/contract_certification.rs`:
+     `resource_contexts_definitionally_equal_with_definitions`;
+     `kernel/api/contract_certification/contract_claims.rs`:
+     `store_is_self_materialization`;
+     `kernel/api/contract_certification/retained_syntax.rs` and
+     `surface/diagnostics.rs`: `same_read_version`; `kernel/assumptions.rs`:
+     `collect_memory_read_descriptor`, `loads_equal_by_bounded_state_match`,
+     `generated_load_binding_matches_proposition`;
+     `kernel/primitives/resource_algebra.rs`: `collect_memory_load_work_with`;
+     `kernel/functions.rs`: `source_load_state_for_proposition`;
+     `surface/proof/execution_planning/context.rs`:
+     `registered_static_load_matches_state`,
+     `registered_static_memory_load_matches_state`; `kernel/memory_history.rs`:
+     `version_is_state`, `pointer_reads_one_version`, `wide_reads_share_a_version`,
+     `read_is_of_a_recorded_store`; `kernel/primitives/program_point.rs`: `eq`,
+     `hash`, `cmp`, `written_read_key`, `read_key_at`, `names_read_view`,
+     `is_later_than`.
+   - **The memory history** (derivation edges, projection sources, matching
+     two states, walking recorded steps). `kernel/memory_history.rs`:
+     `call_havoc_version`, `checks`, `pointer_reads_share_recorded_cell`,
+     `touch_load_equality`, `touch_version_reason`,
+     `memory_materializes_atomic_load`, `canonicalize_atomic_loads_deep`,
+     `transport_framed_atomic_bitvector`; `kernel/reasoning/memory_resolution.rs`:
+     `memory_load_terms_equal_for_fact_transport`, `loads_lack_recorded_equality`,
+     `memory_has_materialized_load_from`, `copied_source_has_observable_slots`,
+     `materialized_cell_source`; `kernel/assumptions.rs`:
+     `load_state_and_pointer`, `pointer_read_source`, `certified_store`;
+     `kernel/spec/pointer_word_cast.rs`: `checked_value`;
+     `kernel/resource_tracker/mod.rs`: `at_point`, `recorded_steps_between`;
+     `surface/proof_diagnostics.rs`: `capture`;
+     `surface/proof/smart_execution/history_equalities.rs`:
+     `try_loaded_array_frame`. In `kernel/primitives/program_point.rs` the
+     indexes ask whether the point's memory is still its node's recorded view
+     (`matches_indexed_view`): `joining`, `joining_points`, `index`,
+     `joined_external_entry`, `recorded_touch_index`, `parameter_read_start`,
+     `indexed_array_version`, `indexed_block_array_version`,
+     `external_entry_read`, `external_entry_read_from_suffix`, `is_entry_read`,
+     `whole_static_call_output`, `indexed_version`,
+     `indexed_whole_static_store`, `names_detached_store_read`,
+     `indexed_write`.
+   - **Variables and substitution inside the memory** (collecting the
+     variables a read's memory mentions, renaming them).
+     `kernel/reasoning/substitution.rs`: `term`, `walk_pure_function_argument`,
+     `collect_term_bound_variables`, `collect_call_argument_bound_variables`,
+     `collect_bitvector_bound_variables`, `collect_algebraic_bound_variables`,
+     `substitute_read`, `substitute_pointer_variable_in_term`,
+     `substitute_pointer_variable_in_spec_point`;
+     `kernel/reasoning/variable_collection.rs`:
+     `collect_term_bitvector_variables`,
+     `collect_algebraic_term_bitvector_variables`,
+     `collect_integer_variables_seen`, `collect_machine_read_variables`,
+     `collect_machine_variable`;
+     `kernel/reasoning/variable_collection/retained_folds.rs`:
+     `collect_argument`.
+   - **Handing the memory on** (returning or storing it; the need is at their
+     callers). `kernel/memory_history.rs`: `memory`;
+     `kernel/primitives/cell_store.rs`: `source`;
+     `kernel/primitives/integer/machine_view.rs`: `read`;
+     `kernel/primitives/term_operations.rs`: `as_loaded_value`
+     (`LoadedPointerView::defining_memory`); `kernel/eval/memory_loads.rs`:
+     `registered_load_for_variable`, `pointer_load_origin`;
+     `kernel/eval/memory_loads/read_observations.rs`: `origin_for_cell`.
+   - **Diagnostics and raising** (state labels, placing a read in a recorded
+     state). `surface/proof_diagnostics/render.rs`: `read_label`,
+     `render_memory_history_check`, `term`, `pure_argument`;
+     `surface/proof_diagnostics/render/surface.rs`: `proposition`, `term`,
+     `load_at`, `pointer`, `pure_argument`;
+     `surface/proof_diagnostics/render/legend.rs`: `legend_pointer`;
+     `surface/proof_trace.rs`: `value`; `surface/proof/proof_object.rs`:
+     `register_state_names`; `surface/proof/proof_object/trace_surface.rs`:
+     `trace_pointer_pair`; `surface/proof/surface_synthesis.rs`:
+     `raise_algebraic_read`, `synthesize_at_read_origin`, `raise_float_read`;
+     `surface.rs`: `point_reading_load`; `kernel/primitives/program_point.rs`:
+     `fmt`.
 3. **Move callers off the read's memory, one at a time.** Where the read's
    memory is its point's own state, take it from the point. Where it is a view
    of that state (a substitution, a projection for one read) or a state the
@@ -352,13 +489,20 @@ between copies of a path. After step 3 it has nothing left to say:
   step 3 decides what a renamed memory (`with_renamed_memory`) and an
   unverified materialization become.
 
-A link then is its id, and step 4e can replace it. If any `Unverified` case
-survives step 3, step 4e waits. On the gate mdtests (2026-12-03, before
+A link then is its id. Step 4e does not wait for that: it replaces the link's
+`Arc` with the id and keeps the view tag on the link as an interim field,
+since some `Materialized` views remain until step 3 can finish. Step 3's
+remaining entry and unfold views in turn wait for 4e: an entry node's
+recorded state holding reads named at that node makes a cycle (node, state,
+read, link, node) while a link holds its node by `Arc`, and an id breaks it.
+4f deletes the tag, so 4f needs every view gone. The one producer of
+`Unverified` is `with_materialized_view` with `verified` false. On the gate mdtests (2026-12-03, before
 clicklang/click#5374), no `Unverified` link reached `of_state`, `of_fact`,
 `with_renamed_memory` or `starting_at`. That count did not cover unverified
 materializations made elsewhere, or the selected-version constructors, so
 the question stays open until step 3 removes the variant. A term that carries a view tag beside its id
-has the same problem as a snapshot: the tag has no Surface form.
+has the same problem as a snapshot: the tag has no Surface form, so it lasts
+only until 4f.
 
 `ReadSelection::IndexedWrite` held the selecting write's step
 (`indexed_version`, `indexed_whole_static_store`). Step 4d made it a tag
@@ -392,7 +536,7 @@ memory field. Their link becomes an id with everything else in 4e. Step 5,
 after step 4, makes them point-only.
 
 **Pull requests.** Each one is behaviour-neutral on proofs and leaves the gate
-green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
+green. 4a–4e do not depend on step 3; 4f needs it finished.
 
 | PR | Change | Evidence |
 | --- | --- | --- |
@@ -400,15 +544,171 @@ green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
 | 4b | Replace each `Weak<PointNode>` (index entries, arena occurrences) with an id resolved through the table, and drop the upgrade-failure paths | Gate; legacy-walk and touch scaling tests unchanged |
 | 4c | Make `ProgramPointId` a dense session index with a token, and resolve ids by indexing | `point_lookup_ignores_unrelated_points` |
 | 4d | Make `ReadSelection::IndexedWrite` a tag that reads its store from the node | Gate |
-| 4e | `PathLink` becomes `Option<ProgramPointId>`, and nodes hold predecessor and split ids. Needs `IndexedView` reduced to `Recorded` (step 3). | Gate; walk scaling tests |
-| 4f | Delete `PointMemory` once only `OfPoint` is left, so `ProgramPoint` is an id and a tag and is `Copy`. Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
+| 4e | `PathLink` becomes `(Option<ProgramPointId>, IndexedView)`, and nodes hold predecessor and split ids. The view tag stays until 4f. | Gate; walk scaling tests |
+| 4f | Delete `PointMemory` and the link's view tag once only `OfPoint` and `Recorded` are left, so `ProgramPoint` is an id and a tag and is `Copy`. Unselected points compare by id (below). Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
+| 4g | Reads become leaves for term walkers: a read's free variables are its address's; its point contributes none. Freshness ceilings take the read's state's remembered bound (below). | Gate; `read_variable_collection_does_not_walk_the_read_state` |
+| F1 | Steps that only name cells of the state a point already views reach no new point; the state keeps its point and views the extended memory (below). | Census below; `observations_fold_into_the_point_they_observe`; `observing_call_arguments_reach_the_call_from_the_point_before_them` |
 
-**Open questions.**
+**Follow-ups.**
 
-- Follow-up: unselected points compare by memory (`PartialEq for
-  ProgramPoint`), and step 4 keeps that. After 4f the comparison looks up
-  both nodes, O(1) each. Comparing them by id instead would change which
-  facts match; whether that is viable is being measured.
+- Unselected points compare by memory (`PartialEq for ProgramPoint`) until
+  4f, which makes them compare by id. A census on the full gate after
+  clicklang/click#5374 found this viable:
+  - `eq` ran 2,995 times, almost all from `CertifiedMemoryStore.after_point`.
+  - `hash` ran 15,196 times; `cmp` never ran.
+  - Only 8 comparisons had equal memory and different node ids.
+  - Comparing by id broke 4 tests. Three assert the memory rule and change
+    with it. The fourth, `mixed_call_assembly_preserves_typed_roots_without_exports`,
+    compares facts from two independent evaluations of one call, and moves
+    to comparing up to point renaming.
+  - Every mdtest, example and Rust import test passed.
+
+#### 4g: reads are leaves
+
+A program point names a place on the path, not a memory: the state a read
+sees is fixed by the point, and no term walker descends into it. A read's
+free variables are its address's variables; the point contributes none.
+This removes the recursion that a state holding a read at its own node
+would cause (P's option A, and folding an observe-only `CellObserved` step
+into its predecessor).
+
+- **Variable collection** (`variable_collection.rs`). Machine reads, load
+  variables, `Term::ArrayReadPoint` and `PureFunctionArgument::ArrayRef`
+  collect their address only. The connection and havoc-range modes keep
+  their own walks, which stop at states and are bounded by
+  `HAVOC_RANGE_HOPS`; they are unchanged. A condition that defers states
+  (`DEFER_CONDITION_STATES`) still records that it met one at a read: that
+  is a flag, not a variable, and the state-condition index keys on it.
+- **Freshness** (`collect_read_point`). A ceiling must still exceed every
+  execution variable reachable through a read, or a later allocation could
+  capture one. A read contributes its point's state's remembered bound
+  (`memory_execution_variable_bound`, from the per-state index
+  `SHARED_MEMORY_VARIABLES`). Counting a state lets each read in it add its
+  own state's bound as one entry, so the bound covers nested states; each
+  state is counted once, from its derivation base by the delta. A read at a
+  state whose counting is under way (`COUNTING_STATES`, a state holding a
+  read at itself) adds nothing: its variables are the counts being built.
+  The bound depends only on the state's content, so a fresh identity's
+  number never depends on what the session verified before. That matters:
+  diagnostics render an unnamed variable by its number
+  (`lowering_only_variable`), and hashed variable sets iterate by it. A
+  session-wide allocation mark was tried and dropped for that reason.
+- **Substitution.** A read keeps its point and rewrites only its address;
+  `ArrayReadPoint` and `ArrayRef` keep their point. The per-substitution
+  state memo that rewrote a read's state is removed. `SpecPoint::At` and a
+  thread's `success_point` still rename their memory (step 5).
+- **Alpha keys.** A read's state is keyed by its point (`alpha_point_key`),
+  with no binder check in its memory. Whole-state facts keep
+  `alpha_retained_state_key`.
+
+**Census** (release build, probe never pushed: every full-mode collection
+run twice, with and without the read's state; 1,000 mdtests and the 57
+examples that verify standalone):
+
+| Measure | Calls | Differ |
+| --- | --- | --- |
+| Ceilings, stopping at states | 545,363 | 0 |
+| Ceilings, full | 18,284 | 2,866 lower without the read's state |
+| `fresh_binder` (api.rs) | 4 | 0 |
+| `universally_close_exact` (api.rs) | 75 | 0 |
+| `disjunction_split_skip` (search relevance, heuristic) | 774 | 11 |
+
+The 2,866 lowered ceilings are why a read still reaches its state's bound
+for freshness. The disjunction-split relevance test is a search heuristic;
+its 11 differences change which disjunctions search splits first, not what
+is proved. No exact decision in the census changed.
+
+Decisions that change:
+
+- **Premise selection** (`connected_condition_premises`) connects a read
+  through its address only. A premise that shares a variable only with a
+  cell of the read's state is no longer selected
+  (`condition_component_keeps_load_address_variables`).
+- **Full-mode free variables** of a read no longer include the value stored
+  at its own address; connection mode still adds it.
+- **Alpha keys** decide a quantified read fact without the state's variable
+  index (`loaded_quantifier_without_prepared_state_matches_retained_order`
+  now gets `Some(true)` where it declined).
+
+**Step-5 debt.** Points that still carry a memory beside their link:
+`SpecPoint::At` and a thread's `success_point`, which rename through
+`with_renamed_memory` and keep lazy counting of the renamed snapshot; and
+whole-state facts such as `MemoryLoads`, whose free variables still come
+from the state's counts. Step 5 makes these point-only. A state that holds
+a read at itself is not counted through that read; when P's option A
+creates one, check that a state derived from it counts the read's bound.
+
+Design check
+- Part: fast (variable collection, substitution and alpha keys run in checking).
+- Why this part: every step collects variables; 4g removes a walk and adds none.
+- Fast: in full mode a read reads nothing beyond its address. A ceiling
+  reads the point's state's entry in `SHARED_MEMORY_VARIABLES`, keyed by its
+  arena id, filled once per state from its derivation base by the delta.
+  Scaling tests: `read_variable_collection_does_not_walk_the_read_state` (a
+  read at a state of 16/64/256/1024 stores collects the same set with the
+  same work, and its ceiling covers the stores);
+  `variable_collection_stops_at_a_shared_state_dag` (depth 8/16/32/64:
+  collection constant, ceiling linear); and
+  `variable_collection_after_a_store_costs_the_store` (16 to 1024 unrelated
+  cells).
+- Fact-stable: no lowering change; no facts read.
+- Failure: none new.
+
+#### F1: observations reach no point
+
+An observation (`CellObserved`, or a `CellsSeeded` run whose source is
+the state it extends, so each slot is the load of its own cell there)
+changes no byte, so it is not a place on the path. A run seeded from
+another state is a write and stays a point. A state
+whose staged steps only name cells of the state its link views stays at
+that node, and the link records the extended memory as a verified
+materialized view (`IndexedView::Materialized`), as proof-only cell naming
+(`with_materialized_memory_at_current_point`) already did.
+
+- **Where.** `ProgramPoint::after` (`observed_view`): the log's newest
+  entry carries a `NamedCellsOrigin` with no earlier non-naming step, whose
+  memory is the log's first base, which the link views. One look at the
+  log; nothing is walked. A call's effect point and exit
+  (`after_call_effect`, `at_new_point`) and a loop head stay points of their
+  own.
+- **Completing with nothing staged.** `complete_staged_memory` stays put
+  when the link views the state's memory, not only when the node recorded
+  it. Before, a state that proof-only naming had viewed got an empty node
+  (no steps, the view as its memory) at its next completion.
+- **Readers of a predecessor's memory** that compared the node's recorded
+  memory now also accept the link's view: the interface-join check and
+  `pointer_read_source`'s one-store separation.
+- **Reads at such a state** use the node's point-read index;
+  `CellObserved` was already a no-op there. The state's memory is a
+  `Snapshot` of the view, so a read sees the observed cell; nothing
+  re-observes through the node's memory.
+
+**Census** (release build, counters never pushed; base is master after 4g):
+
+| Measure | Base | F1 |
+| --- | --- | --- |
+| Examples: exit status, stdout and stderr | | identical on all 58 |
+| Examples: memory steps / `CellObserved` | 92,852 / 517 | 92,852 / 517 |
+| Examples: nodes | 173,886 | 173,801 (4 folds; 81 empty nodes after proof-only views) |
+| Examples: wall time | 202 s | 199 s |
+| 1,000 mdtests, raise-lower audit: failures | 770 | 770, the same set and categories |
+| 1,000 mdtests: steps / `CellObserved` / nodes | 10,426 / 82 / 44,238 | 10,426 / 82 / 44,117 |
+
+Equal `CellObserved` counts mean no path observes a cell again through
+the point. No node anywhere ends its log in a naming step other than the
+five that fold, so a naming step otherwise shares its node with a write.
+
+Design check
+- Part: fast (state transitions run in checking).
+- Why this part: every completed step decides whether it makes a node; F1
+  makes fewer and adds no walk.
+- Fast: `observed_view` reads the new log's newest entry and compares
+  arena ids; `matches_indexed_view` is one comparison. Scaling test:
+  `observations_fold_into_the_point_they_observe` (16/64/256 observed
+  cells: the point stays the store's, and one more observation costs the
+  same work).
+- Fact-stable: no lowering change; no facts read.
+- Failure: none new.
 
 A read's cell is an address, and an address can hold reads (a loaded pointer
 base); those inner reads move by the same steps.
@@ -442,10 +742,12 @@ The migration has three stages, in this order:
    `Unselected`, the point a state stands at before a read selects its
    version, and a read the index names no version for is named at that
    point itself (`for_exact_read`). `ReadKey::Memory` and the branches that
-   related memory-named reads to their projection sources are gone. What
-   remains keyed by memory is the load access-width table
-   (`record_load_access_width`), which moves to the read's own observation
-   next.
+   related memory-named reads to their projection sources are gone. The
+   address-keyed load access-width table is gone too: each read's producer
+   records its width keyed by the read (`record_read_access_width`), a
+   reader takes the read (`load_term_access_width_at`), and a read no
+   producer recorded, or a question that names no read, takes the
+   conservative width.
 
 #### Why points come first
 

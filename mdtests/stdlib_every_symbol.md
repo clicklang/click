@@ -2058,6 +2058,13 @@ theorem restricted_view(A: Resource, B: Resource) {
         apply(separation::viewable_restrict(A, B));
     }
 }
+theorem viewable_star_use(A: Resource, B: Resource) {
+    requires viewable(A);
+    requires viewable(B);
+    ensures viewable(A * B) by {
+        apply(separation::viewable_star(A, B));
+    }
+}
 theorem viewed_address_is_not_null(p: uint8*, n: uint64, k: uint64) {
     requires viewable(memory(p[0u64..n]));
     requires 0u64 < n;
@@ -2151,6 +2158,9 @@ theorem check_integer_congruence(a: Integer, b: Integer, c: Integer, d: Integer,
     ensures a <= b by {
         apply(integer::equal_le(a, b));
     }
+    ensures b <= a by {
+        apply(integer::equal_ge(a, b));
+    }
 }
 
 theorem check_integer_strict_step(a: Integer, b: Integer) {
@@ -2183,6 +2193,9 @@ theorem composition_differences(a: Integer, b: Integer) {
             apply(integer::le_difference(a, b, a - b));
         }
         apply(integer::difference_le(a, b, a - b));
+    }
+    ensures a + 1 <= b + 1 by {
+        apply(integer::le_rearrange(a, b, a + 1, b + 1));
     }
 }
 

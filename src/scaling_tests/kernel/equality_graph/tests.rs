@@ -401,7 +401,7 @@ fn offset_queries_retain_typed_read_definitions_and_keep_blocks_distinct() {
     for (value, address) in [(&x, &p), (&y, &q)] {
         let read = value.as_loaded_value().expect("a typed pointer read");
         assert_eq!(&read.defining_address, address);
-        assert_eq!(read.defining_memory.arena_id(), memory.arena_id());
+        assert_eq!(read.point.seen_memory().arena_id(), memory.arena_id());
         assert_eq!(read.displacement, AddressOffset::constant(0));
     }
     let mut graph = EqualityGraph::default();

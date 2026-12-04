@@ -16,7 +16,7 @@ fn speculative_solve_premise_spelling_declines_large_components_without_renderin
     let functions = ClickFunctionEnvironment::new(&[]);
     let theorems = TheoremEnvironment::new(&[]);
     let proof = Proof::for_fixed_state_goal(
-        "speculative premise rendering",
+        crate::surface::ClaimId::test("speculative premise rendering"),
         0,
         &[],
         Proposition::condition_is(
@@ -97,7 +97,7 @@ fn reflexive_pointer_metadata_does_not_search_state_history() {
             kind: ProgramPointKind::Entry,
         };
         let root = Proof::for_fixed_state_goal_with_requirements(
-            "reflexive pointer metadata",
+            crate::surface::ClaimId::test("reflexive pointer metadata"),
             0,
             &facts,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),

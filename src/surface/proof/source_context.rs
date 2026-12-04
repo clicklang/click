@@ -47,7 +47,7 @@ impl SourceContext {
                     | ProofTactic::CheckTerminationLocal(_)
                     | ProofTactic::CheckTerminationComponent { .. }
                     | ProofTactic::CheckTerminationCallbacks
-                    | ProofTactic::Known
+                    | ProofTactic::CloseByFact
                     | ProofTactic::ArithmeticUsing(_)
                     | ProofTactic::Preserve(_)
                     | ProofTactic::Intro
@@ -98,7 +98,7 @@ impl SourceContext {
                     | ProofTactic::Intro
                     | ProofTactic::IntroAs(_)
                     | ProofTactic::IntroBinder(_)
-                    | ProofTactic::Known
+                    | ProofTactic::CloseByFact
                     | ProofTactic::Enumerate
                     | ProofTactic::ArithmeticUsing(_)
                     | ProofTactic::Preserve(_)

@@ -14,6 +14,112 @@
 //! clause gives several kernel claims the one label of the clause the author
 //! wrote.
 
+/// The identity of one proof obligation: what diagnostics print for it and
+/// what `click expand --claim` and `click audit --claim` select. It also
+/// records the declaration (function, theorem, or tactic) that owns the
+/// claim, so a reader asks for the owner instead of taking the printed
+/// identity apart. Equality, order, and hashing use the identity alone.
+#[derive(Clone, Debug)]
+pub struct ClaimId {
+    owner: std::sync::Arc<str>,
+    text: std::sync::Arc<str>,
+}
+
+impl ClaimId {
+    pub(crate) fn new(owner: &str, text: String) -> Self {
+        Self {
+            owner: owner.into(),
+            text: text.into(),
+        }
+    }
+
+    /// The whole-program termination claim, which no declaration owns.
+    pub fn program_termination() -> &'static Self {
+        static CLAIM: std::sync::OnceLock<ClaimId> = std::sync::OnceLock::new();
+        CLAIM.get_or_init(|| Self::new("program", "program.termination".to_string()))
+    }
+
+    /// A claim for a unit test that builds a proof without a declaration:
+    /// `name` is its printed identity and the part before its first `.` its
+    /// owner. Leaked, so a test proof can borrow it for any lifetime.
+    #[cfg(test)]
+    pub(crate) fn test(name: &str) -> &'static Self {
+        let owner = name.split_once('.').map_or(name, |(owner, _)| owner);
+        Box::leak(Box::new(Self::new(owner, name.to_string())))
+    }
+
+    /// Whether this is [`Self::program_termination`].
+    pub fn is_program_termination(&self) -> bool {
+        &*self.text == "program.termination"
+    }
+
+    /// The declaration that owns this claim.
+    pub fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    /// The printed identity.
+    pub fn as_str(&self) -> &str {
+        &self.text
+    }
+}
+
+impl PartialEq for ClaimId {
+    fn eq(&self, other: &Self) -> bool {
+        self.text == other.text
+    }
+}
+
+impl Eq for ClaimId {}
+
+impl PartialEq<&str> for ClaimId {
+    fn eq(&self, other: &&str) -> bool {
+        &*self.text == *other
+    }
+}
+
+/// Builds a test claim as [`ClaimId::test`] does.
+#[cfg(test)]
+impl From<&str> for ClaimId {
+    fn from(name: &str) -> Self {
+        Self::test(name).clone()
+    }
+}
+
+impl std::hash::Hash for ClaimId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.text.hash(state);
+    }
+}
+
+impl PartialOrd for ClaimId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ClaimId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.text.cmp(&other.text)
+    }
+}
+
+/// A claim reads as its printed identity wherever text is wanted: in
+/// messages, timings, and other output.
+impl std::ops::Deref for ClaimId {
+    type Target = str;
+
+    fn deref(&self) -> &str {
+        &self.text
+    }
+}
+
+impl std::fmt::Display for ClaimId {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
 /// The kind of written clause a claim comes from; its word names the claim.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(crate) enum ClaimClauseKind {
@@ -86,28 +192,31 @@ impl ClaimClauseCounter {
 
 /// The label of a claim of `owner`: its written name, or its clause kind
 /// and per-kind index.
-pub(crate) fn claim_label(owner: &str, name: Option<&str>, id: ClaimClauseId) -> String {
-    match name {
-        Some(name) => format!("{owner}.{name}"),
-        None => format!("{owner}.{}_{}", id.kind.word(), id.index),
-    }
+pub(crate) fn claim_label(owner: &str, name: Option<&str>, id: ClaimClauseId) -> ClaimId {
+    ClaimId::new(
+        owner,
+        match name {
+            Some(name) => format!("{owner}.{name}"),
+            None => format!("{owner}.{}_{}", id.kind.word(), id.index),
+        },
+    )
 }
 
 /// The label of `owner`'s grouped proof, or of a tactic's whole contract.
-pub(crate) fn contract_claim_label(owner: &str) -> String {
-    format!("{owner}.contract")
+pub(crate) fn contract_claim_label(owner: &str) -> ClaimId {
+    ClaimId::new(owner, format!("{owner}.contract"))
 }
 
 /// The label of a function's body-safety obligation, proved when the
 /// contract states no claim.
-pub(crate) fn body_safety_label(owner: &str) -> String {
-    format!("{owner}.body_safety")
+pub(crate) fn body_safety_label(owner: &str) -> ClaimId {
+    ClaimId::new(owner, format!("{owner}.body_safety"))
 }
 
 /// The label of a loop phase proof: `f.loop(0).initialize` or
 /// `f.loop(0).maintain`.
-pub(crate) fn loop_phase_claim_label(owner: &str, loop_index: usize, phase: &str) -> String {
-    format!("{owner}.loop({loop_index}).{phase}")
+pub(crate) fn loop_phase_claim_label(owner: &str, loop_index: usize, phase: &str) -> ClaimId {
+    ClaimId::new(owner, format!("{owner}.loop({loop_index}).{phase}"))
 }
 
 /// The loop index and phase a loop phase label of `owner` names, by
@@ -155,7 +264,7 @@ mod tests {
         );
         let labels = ids
             .iter()
-            .map(|id| claim_label("f", None, *id))
+            .map(|id| claim_label("f", None, *id).to_string())
             .collect::<Vec<_>>();
         assert_eq!(
             labels,
@@ -176,7 +285,8 @@ mod tests {
                     kind: Ensures,
                     index: 3
                 }
-            ),
+            )
+            .as_str(),
             "f.sorted"
         );
         assert_eq!(
@@ -187,12 +297,13 @@ mod tests {
                     kind: ExceptionalEnsures,
                     index: 1
                 }
-            ),
+            )
+            .as_str(),
             "f.exceptional_ensures_1"
         );
-        assert_eq!(contract_claim_label("f"), "f.contract");
+        assert_eq!(contract_claim_label("f").as_str(), "f.contract");
         assert_eq!(
-            loop_phase_claim_label("f", 2, "maintain"),
+            loop_phase_claim_label("f", 2, "maintain").as_str(),
             "f.loop(2).maintain"
         );
         assert_eq!(

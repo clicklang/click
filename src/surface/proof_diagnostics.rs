@@ -76,7 +76,7 @@ impl MemoryHistoryDiagnostic {
             .outcome
             .blocking_step()
             .and_then(|(at, _)| at)
-            .and_then(|at| at.shared_memory().derivation())
+            .and_then(|at| at.seen_memory().derivation())
             .and_then(|derivation| match derivation.as_ref() {
                 crate::kernel::MemoryDerivation::Store { value, .. } => {
                     Some(value.program_type().byte_width())
@@ -141,7 +141,7 @@ pub(crate) trait ProofDiagnosticState: Send + Sync {
     fn premise_count(&self) -> usize;
     fn proof_trace(
         &self,
-        _claim: &str,
+        _claim: &crate::surface::ClaimId,
         _labels: &mut render::MemoryStateLabels,
         _tactic_location: &dyn Fn(&[usize]) -> Option<(String, crate::source::SourcePosition)>,
         _branch_arm: &dyn Fn(&[usize], &crate::source::SourcePosition) -> Option<usize>,
@@ -179,7 +179,7 @@ pub(crate) struct ProofDiagnosticOrigin {
 #[derive(Clone)]
 pub(crate) struct ProofFailureDiagnostic {
     pub origin: ProofDiagnosticOrigin,
-    pub claim_label: String,
+    pub claim_label: crate::surface::ClaimId,
     pub reason: String,
     pub checks: Option<Arc<CheckObservations>>,
     pub state: Option<Arc<dyn ProofDiagnosticState>>,
@@ -991,7 +991,7 @@ mod tests {
             }
             fn proof_trace(
                 &self,
-                claim: &str,
+                claim: &crate::surface::ClaimId,
                 labels: &mut render::MemoryStateLabels,
                 tactic_location: &dyn Fn(
                     &[usize],

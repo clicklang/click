@@ -86,15 +86,59 @@ int32 guarded2(int32& first_cell, int32& second_cell, bool should_throw) {
     step();
     outcomes {
         returned => {
+            have separate(memory(first), memory(second));
+            have first.pointer == &first_cell;
+            have first.saved == old(first_cell);
+            mark before_second_destructor;
             step();
             have second_cell == old(second_cell);
+            have separate(memory(first), memory(second_cell)) by { close(); }
+            have separate(memory(first), memory(second) * memory(second_cell)) by { close(); }
+            have contains(
+                memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell),
+                call(5).footprint
+            ) by { close(); }
+            have separate(memory(first),
+                memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell)
+            ) by { close(); }
+            have separate(memory(first.pointer), call(5).footprint) by { close(); }
+            have first.pointer == at(before_second_destructor, first.pointer) by {
+                preserve(memory(first.pointer), call(5));
+            }
+            have separate(memory((first as (int32 *))[2..3]), call(5).footprint) by { close(); }
+            have first.saved == at(before_second_destructor, first.saved) by {
+                preserve(memory((first as (int32 *))[2..3]), call(5));
+            }
             step_until(function.exit);
+            have first_cell == old(first_cell);
             close();
         }
         threw => {
+            have separate(memory(first), memory(second));
+            have first.pointer == &first_cell;
+            have first.saved == old(first_cell);
+            mark before_second_unwind;
             step();
             have second_cell == old(second_cell);
+            have separate(memory(first), memory(second_cell)) by { close(); }
+            have separate(memory(first), memory(second) * memory(second_cell)) by { close(); }
+            have contains(
+                memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell),
+                region(7).footprint
+            ) by { close(); }
+            have separate(memory(first),
+                memory((second as (int32 *))[0..2]) * memory((second as (int32 *))[2..4]) * memory(second_cell)
+            ) by { close(); }
+            have separate(memory(first.pointer), region(7).footprint) by { close(); }
+            have first.pointer == at(before_second_unwind, first.pointer) by {
+                preserve(memory(first.pointer), region(7));
+            }
+            have separate(memory((first as (int32 *))[2..3]), region(7).footprint) by { close(); }
+            have first.saved == at(before_second_unwind, first.saved) by {
+                preserve(memory((first as (int32 *))[2..3]), region(7));
+            }
             step_until(function.exit);
+            have first_cell == old(first_cell);
             close();
         }
     }

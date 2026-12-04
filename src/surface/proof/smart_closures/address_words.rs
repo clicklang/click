@@ -193,7 +193,7 @@ impl Words<'_, '_> {
         Ok(())
     }
     fn known(&mut self, a: E, b: E) -> Result<(), ClickError> {
-        self.record(a, b, vec![ProofStep::Known])
+        self.record(a, b, vec![ProofStep::CloseByFact])
     }
     fn law(
         &mut self,
@@ -214,7 +214,7 @@ impl Words<'_, '_> {
                     },
                     premises,
                 },
-                ProofStep::Known,
+                ProofStep::CloseByFact,
             ],
         )
     }
@@ -698,7 +698,7 @@ impl Words<'_, '_> {
         if let Some(fact) = self.aligned(&inner, mask)? {
             self.steps.push(super::super::wide_arithmetic::have(
                 fact,
-                vec![ProofStep::Known],
+                vec![ProofStep::CloseByFact],
             ));
             return Ok(number(0));
         }
@@ -857,12 +857,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        attempt::candidate_outcome(rewritten.driver().apply_step(ProofStep::Known))
+        attempt::candidate_outcome(rewritten.driver().apply_step(ProofStep::CloseByFact))
     }
 
     pub(in crate::surface::proof) fn try_address_words_using(
         input: &Proof<'a>,
-        premises: &[SyntaxProposition],
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_address_words_using");
@@ -872,8 +872,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         {
             let mut selected = Vec::new();
             for premise in premises {
-                let premise =
-                    input.lower_cited_surface_proposition(premise, "alignment premise")?;
+                let premise = premise.kernel.clone();
                 if !input.facts().listed_premise_available(&premise, &[], false) {
                     return Ok(None);
                 }
@@ -884,7 +883,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 goal,
                 facts.assumptions(),
             ) {
-                return input.driver().apply_step(ProofStep::Known).map(Some);
+                return input.driver().apply_step(ProofStep::CloseByFact).map(Some);
             }
         }
         let is_wide_word = |field: &crate::kernel::StoredConditionTerm| {
@@ -935,7 +934,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             active_aliases: std::collections::HashSet::new(),
         };
         for premise in premises {
-            let k = input.lower_cited_surface_proposition(premise, "address-word premise")?;
+            let k = premise.kernel.clone();
             if !input.facts().listed_premise_available(&k, &[], false) {
                 return Ok(None);
             }
@@ -943,19 +942,21 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left,
                 operator: ComparisonOperator::Equal,
                 right,
-            } = surface_comparison_with_anchored_operands(premise)
+            } = surface_comparison_with_anchored_operands(&premise.spelling)
                 && words.constant(&right)? == Some(0)
                 && let Some((base, mask)) = alignment_mask(&left)
                 && let Some(mask) = words.constant(mask)?
             {
-                words.alignments.push((base, mask, premise.clone()));
+                words
+                    .alignments
+                    .push((base, mask, premise.spelling.clone()));
             }
         }
         if words.alignments.is_empty() {
             return Ok(None);
         }
         for premise in premises {
-            let kernel = input.lower_cited_surface_proposition(premise, "address-word relation")?;
+            let kernel = premise.kernel.clone();
             if !matches!(&kernel, Proposition::ConditionIs(field, true) if is_wide_word(field)) {
                 continue;
             }
@@ -963,7 +964,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left,
                 operator: ComparisonOperator::Equal,
                 right,
-            } = premise
+            } = &premise.spelling
             {
                 if named_word(left) {
                     words.aliases.push((left.clone(), right.clone()));
@@ -1018,7 +1019,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             words.steps.push(super::super::wide_arithmetic::have(
                 distinct,
-                vec![ProofStep::Known],
+                vec![ProofStep::CloseByFact],
             ));
             words.steps.push(ProofStep::ApplyPlannedTheorem {
                 application: TheoremApplication {
@@ -1050,7 +1051,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         scope = scope.driver().apply_step(step.clone())?;
                     }
                     if !scope.is_complete() {
-                        scope = scope.driver().apply_step(ProofStep::Known)?;
+                        scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
                     }
                     scope.join()
                 }
@@ -1062,7 +1063,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         }
         // Transport the identities above through the goal, then calculate the
         // remaining modular affine equality (including distinct constant tags).
-        Ok(proof.driver().apply_step(ProofStep::Known).ok())
+        Ok(proof.driver().apply_step(ProofStep::CloseByFact).ok())
     }
 }
 

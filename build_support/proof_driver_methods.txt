@@ -13,6 +13,7 @@ apply_selected_theorem_application
 apply_step
 apply_step_at
 apply_step_then_close
+apply_cited_arithmetic
 apply_step_with_obligation_proofs
 apply_step_with_origin
 apply_step_with_origin_inner
@@ -35,6 +36,7 @@ open_contract_claim
 open_contract_claim_without_lowering_facts
 open_have
 open_have_as_written
+open_have_kernel
 open_have_with_presentation
 open_source_have
 plan_invariant_bundle_member_closure

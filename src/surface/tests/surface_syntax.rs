@@ -1097,7 +1097,11 @@ fn parses_and_prints_pure_induction_tactics() {
     let error = parse(&legacy).unwrap_err();
     assert!(error.message().contains("takes no `using` list"), "{error}");
 
-    let printable = vec![tactics[0].clone(), tactics[1].clone(), ProofTactic::Known];
+    let printable = vec![
+        tactics[0].clone(),
+        tactics[1].clone(),
+        ProofTactic::CloseByFact,
+    ];
     let printed = super::printing::format_partial_tactic_sequence(&printable);
     let reparsed = parse(&format!(
         "theorem induction_shape(n: int32) {{ requires n >= 0; ensures n == n by {{ {printed} }} }}"
@@ -1711,7 +1715,7 @@ fn pure_solve_after_unfold_exposes_an_explicit_certificate() {
     assert!(
         tactics
             .iter()
-            .any(|tactic| matches!(tactic, ProofTactic::Known))
+            .any(|tactic| matches!(tactic, ProofTactic::CloseByFact))
     );
 }
 
@@ -2153,7 +2157,7 @@ fn proof_source_printing_preserves_proposition_precedence() {
     );
     let source = super::printing::format_partial_tactic_sequence(&[ProofTactic::Have(ProofHave {
         proposition,
-        proof: SourceProof::Script(vec![ProofTactic::Known]),
+        proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
     })]);
 
     assert!(
@@ -2175,7 +2179,7 @@ fn proof_source_printing_preserves_proposition_precedence() {
     };
     let source = super::printing::format_partial_tactic_sequence(&[ProofTactic::Have(ProofHave {
         proposition: quantified,
-        proof: SourceProof::Script(vec![ProofTactic::Known]),
+        proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
     })]);
 
     assert!(
@@ -2309,7 +2313,7 @@ theorem choose_right() {
                 .proof_tactics()
                 .expect("expected a checked certificate")
                 .as_slice(),
-            [ProofTactic::Known]
+            [ProofTactic::CloseByFact]
         ));
     }
 }
@@ -2363,7 +2367,7 @@ theorem false_guard(x: int32) {
                 .expect("expected scoped implication certificate"),
             [ProofTactic::IntroBlock {
                 binder: None,
-                body: vec![ProofTactic::Known],
+                body: vec![ProofTactic::CloseByFact],
             }]
         );
     }
@@ -2373,7 +2377,7 @@ theorem false_guard(x: int32) {
         verified[1]
             .proof_tactics()
             .expect("expected true-consequent certificate"),
-        [ProofTactic::Known]
+        [ProofTactic::CloseByFact]
     );
     assert!(matches!(
         verified[4]
@@ -2381,7 +2385,7 @@ theorem false_guard(x: int32) {
             .expect("expected false-guard certificate")
             .as_slice(),
         [ProofTactic::IntroBlock { binder: None, body }]
-            if matches!(body.as_slice(), [ProofTactic::Known])
+            if matches!(body.as_slice(), [ProofTactic::CloseByFact])
     ));
     verify_click_theorems(
         r#"
@@ -4005,7 +4009,7 @@ fn a_reference_parameter_does_not_match_a_c_pointer() {
     assert!(
         error
             .message
-            .contains(".click has Int32& p, C has Int32Pointer p"),
+            .contains(".click has `int& p`, C has `int *p`"),
         "{error:?}"
     );
 }
@@ -5599,18 +5603,8 @@ fn synthesized_signed_difference_preserves_its_type_without_literals() {
         SpecDefinitions::new(&predicates, &functions),
     )
     .unwrap();
-    let Proposition::ConditionIs(condition, truth) = &original else {
-        unreachable!()
-    };
-    let (format, relation, operands) = condition.producer_view().comparison().unwrap();
-    let retained = Proposition::condition_is(
-        crate::kernel::machine_integer::comparison::retained_operand_comparison(
-            format, relation, operands,
-        )
-        .unwrap(),
-        *truth,
-    );
-    assert_eq!(lowered, retained, "{printed}");
+    // The raised observations lower back to the machine comparison itself.
+    assert_eq!(lowered, original, "{printed}");
 }
 
 #[cfg(feature = "fast-gate")]

@@ -38,7 +38,7 @@ impl<'a> Proof<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_contract_refinement_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         goal: Proposition,
         surface_goal: SyntaxProposition,
         parameter_binding: ParameterBinding<'a>,
@@ -180,7 +180,7 @@ impl<'a> Proof<'a> {
 
     #[cfg(test)]
     pub(in crate::surface::proof) fn for_pure_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
         theorem_context: &'a PureTheoremContext,
@@ -199,7 +199,7 @@ impl<'a> Proof<'a> {
     }
 
     pub(in crate::surface::proof) fn for_pure_surface_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
         surface_goal: SyntaxProposition,
@@ -220,7 +220,7 @@ impl<'a> Proof<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_pure_surface_goal_with_induction(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
         surface_goal: SyntaxProposition,
@@ -243,7 +243,7 @@ impl<'a> Proof<'a> {
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn for_pure_goal_with_surface(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
         surface_goal: Option<SyntaxProposition>,
@@ -265,7 +265,7 @@ impl<'a> Proof<'a> {
 
     #[allow(clippy::too_many_arguments)]
     fn for_pure_goal_with_surface_and_induction(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         requires: &[Proposition],
         goal: Proposition,
         surface_goal: Option<SyntaxProposition>,
@@ -330,7 +330,7 @@ impl<'a> Proof<'a> {
     #[allow(clippy::too_many_arguments)]
     #[cfg(test)]
     pub(in crate::surface::proof) fn for_fixed_state_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         goal: Proposition,
@@ -363,7 +363,7 @@ impl<'a> Proof<'a> {
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_fixed_state_surface_goal(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         goal: Proposition,
@@ -397,7 +397,7 @@ impl<'a> Proof<'a> {
     #[allow(clippy::too_many_arguments)]
     #[cfg(test)]
     pub(in crate::surface::proof) fn for_fixed_state_goal_with_requirements(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         goal: Proposition,
@@ -428,7 +428,7 @@ impl<'a> Proof<'a> {
 
     #[cfg(test)]
     pub(super) fn for_fixed_state_goal_with_requirements_inner(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         goal: impl FnOnce(BranchState) -> OpenBranch,
@@ -461,7 +461,7 @@ impl<'a> Proof<'a> {
     #[cfg(test)]
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_fixed_state_frontier(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a [Proposition],
         parameter_binding: ParameterBinding<'a>,
@@ -493,7 +493,7 @@ impl<'a> Proof<'a> {
     /// rather than every fact being indexed again.
     #[allow(clippy::too_many_arguments)]
     pub(in crate::surface::proof) fn for_fixed_state_frontier_of_list(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: &'a PureFactList,
         parameter_binding: ParameterBinding<'a>,
@@ -521,7 +521,7 @@ impl<'a> Proof<'a> {
     }
 
     pub(super) fn for_fixed_state(
-        claim_label: &'a str,
+        claim_label: &'a crate::surface::ClaimId,
         tactic_index: usize,
         available: FixedStateFacts<'a>,
         goal: impl FnOnce(BranchState) -> OpenBranch,

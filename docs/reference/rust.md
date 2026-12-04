@@ -1838,6 +1838,7 @@ fn count(n: u32) -> u32 {
             } else {
                 have iter.n == 0u32;
                 step(); step(); step();
+                have passes == n by { close(); }
             }
         }
     }
@@ -1846,6 +1847,9 @@ fn count(n: u32) -> u32 {
 }
 ```
 
+The `else` arm ends the loop when `next` returns `None`. A loop exit keeps
+only the facts each exit proves, so that arm states `passes == n` before
+it leaves; the invariant alone does not reach the code after the loop.
 [`design/charon-trial/user-iterator`](https://github.com/clicklang/click/blob/master/design/charon-trial/user-iterator/countdown.click)
 proves the count of a countdown's passes and the last value it yields.
 Generic iterators, iterator adapters over a crate iterator and a `next`

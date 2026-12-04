@@ -65,6 +65,7 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
 
 mod checking;
 mod claim_labels;
+pub use claim_labels::ClaimId;
 mod diagnostics;
 mod expansion;
 mod generics;
@@ -4018,6 +4019,12 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
+    /// Names for reads only: a point no recording names, by the recorded
+    /// point the path reached from it keeping the same program bytes
+    /// ([`Self::name_same_bytes_predecessors`]). A read made there is read at
+    /// that recorded point; nothing else about the two points is the same.
+    read_point_names:
+        imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4135,6 +4142,7 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
+            read_point_names: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
@@ -5370,6 +5378,47 @@ impl RecordedStates {
         .then_some(exit)
     }
 
+    /// Name, with `selector`, the unnamed points the path stood at just
+    /// before `point` with the same program bytes: a read made there is read
+    /// at `point` too (`ProgramPoint::same_bytes_predecessor`). A point
+    /// another recording names keeps its name, and the walk stops there.
+    fn name_same_bytes_predecessors(
+        &mut self,
+        point: &crate::kernel::ProgramPoint,
+        selector: &ProgramPointSelector,
+    ) {
+        let mut point = point.clone();
+        while let Some(before) = point.same_bytes_predecessor() {
+            let Some(id) = before.id() else {
+                return;
+            };
+            if self.point_names.contains_key(&id) || self.read_point_names.contains_key(&id) {
+                return;
+            }
+            self.read_point_names.insert(id, selector.clone());
+            point = before;
+        }
+    }
+
+    /// Undo [`Self::name_same_bytes_predecessors`] for a removed recording.
+    fn unname_same_bytes_predecessors(
+        &mut self,
+        point: &crate::kernel::ProgramPoint,
+        selector: &ProgramPointSelector,
+    ) {
+        let mut point = point.clone();
+        while let Some(before) = point.same_bytes_predecessor() {
+            let Some(id) = before.id() else {
+                return;
+            };
+            if self.read_point_names.get(&id) != Some(selector) {
+                return;
+            }
+            self.read_point_names.remove(&id);
+            point = before;
+        }
+    }
+
     /// The name of the recorded point a path reached, by that point's
     /// identity.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -5378,6 +5427,18 @@ impl RecordedStates {
         id: crate::kernel::program_point::ProgramPointId,
     ) -> Option<&ProgramPointSelector> {
         self.point_names.get(&id)
+    }
+
+    /// The name a read made at a point is spelled at: the point's own
+    /// recorded name, or the recorded point reached from it with the same
+    /// program bytes.
+    fn read_point_name(
+        &self,
+        id: crate::kernel::program_point::ProgramPointId,
+    ) -> Option<&ProgramPointSelector> {
+        self.point_names
+            .get(&id)
+            .or_else(|| self.read_point_names.get(&id))
     }
 
     fn get_exact<K: RecordedStateKey + ?Sized>(&self, key: &K) -> Option<&ExecutionState> {
@@ -5416,7 +5477,7 @@ impl RecordedStates {
         point: &crate::kernel::ProgramPoint,
     ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
         crate::instrumentation::record_deterministic_work(1);
-        let selector = self.point_name(point.id()?)?;
+        let selector = self.read_point_name(point.id()?)?;
         let state = self.get_exact(selector)?;
         state
             .program_point()
@@ -5739,6 +5800,7 @@ impl RecordedStates {
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
+            self.name_same_bytes_predecessors(&state.program_point(), &selector);
         }
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
@@ -5840,6 +5902,9 @@ impl RecordedStates {
             && self.point_names.get(&id) == Some(&selector)
         {
             self.point_names.remove(&id);
+        }
+        if let Some(prior) = &prior {
+            self.unname_same_bytes_predecessors(&prior.program_point(), &selector);
         }
         if let Some(memory) = prior
             .as_ref()
@@ -6764,7 +6829,7 @@ pub enum ProofTactic {
     /// A checked execution-path refutation carried through certificate rendering.
     /// The parser reads its written `close()` as `Close`.
     CloseUnreachable,
-    Known,
+    CloseByFact,
     ArithmeticUsing(Vec<SyntaxProposition>),
     /// An internal introduction step used while building a checked scope.
     Intro,
@@ -6865,7 +6930,7 @@ pub enum SimpleTactic {
     LetSatisfy,
     Choose,
     Termination,
-    Known,
+    CloseByFact,
     Intro,
     Enumerate,
     Rewrite,
@@ -7320,7 +7385,9 @@ impl ProofTactic {
             Self::CheckTerminationLocal(_)
             | Self::CheckTerminationComponent { .. }
             | Self::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
-            Self::Known | Self::CloseUnreachable => TacticClass::Simple(SimpleTactic::Known),
+            Self::CloseByFact | Self::CloseUnreachable => {
+                TacticClass::Simple(SimpleTactic::CloseByFact)
+            }
             Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
             Self::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),
@@ -9560,10 +9627,18 @@ pub enum ProofKind {
     LoopVerification,
 }
 
+/// The captured names a report is rendered with, entered until it drops.
+struct ReportScope {
+    _model_accessors: Option<diagnostics::ModelAccessorScope>,
+    _c_library_pointers: Option<proof_diagnostics::render::CLibraryPointerNames>,
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 struct ReportDetail {
     /// The prepared program's accessor spellings, retained for lazy reports.
     model_accessors: Option<diagnostics::CapturedModelAccessors>,
+    /// The library values' names, such as `stdout`, retained for lazy reports.
+    c_library_pointers: Option<proof_diagnostics::render::CapturedCLibraryPointers>,
     implicit_step: Option<&'static str>,
     missing_tactic_requirement: Option<String>,
     /// Instantiated declared theorem prerequisite, for discovery diagnostics only.
@@ -9596,14 +9671,18 @@ struct ReportDetail {
 impl ReportDetail {
     fn capture() -> Option<std::sync::Arc<Self>> {
         let model_accessors = diagnostics::CapturedModelAccessors::capture();
+        let c_library_pointers = proof_diagnostics::render::CapturedCLibraryPointers::capture();
         let implicit_step = proof_trace::implicit_step();
-        (model_accessors.is_some() || implicit_step.is_some()).then(|| {
-            std::sync::Arc::new(Self {
-                model_accessors,
-                implicit_step,
-                ..Self::default()
-            })
-        })
+        (model_accessors.is_some() || c_library_pointers.is_some() || implicit_step.is_some()).then(
+            || {
+                std::sync::Arc::new(Self {
+                    model_accessors,
+                    c_library_pointers,
+                    implicit_step,
+                    ..Self::default()
+                })
+            },
+        )
     }
 }
 
@@ -10231,7 +10310,7 @@ impl TheoremDefinition {
     /// The label of ensure `index`: `T.name` when the author named it,
     /// otherwise its clause kind and position among the theorem's clauses
     /// of that kind, `T.ensures_0` or `T.owns_0`.
-    pub fn ensure_claim_label(&self, index: usize) -> String {
+    pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
         let id = self
             .ensure_claim_ids
             .get(index)
@@ -10249,11 +10328,13 @@ impl TheoremDefinition {
     /// first of them. An execution theorem's whole-contract label names
     /// its single postcondition too.
     pub fn ensure_index_by_label(&self, label: &str) -> Option<usize> {
-        if self.executes.is_some() && label == claim_labels::contract_claim_label(&self.name) {
+        if self.executes.is_some()
+            && label == claim_labels::contract_claim_label(&self.name).as_str()
+        {
             return (!self.ensures.is_empty()).then_some(0);
         }
         label.strip_prefix(self.name.as_str())?.strip_prefix('.')?;
-        (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index) == label)
+        (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index).as_str() == label)
     }
 }
 
@@ -10586,7 +10667,7 @@ impl FunctionBlock {
     /// among the block's clauses of that kind (`f.ensures_0`, `f.owns_0`,
     /// `f.produces_0`). An index past the ensures (the implicit body-safety
     /// claim of a contract without any) is `f.ensures_<index>`.
-    pub fn ensure_claim_label(&self, index: usize) -> String {
+    pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
         if self
             .ensures
             .get(index)
@@ -10612,7 +10693,7 @@ impl FunctionBlock {
 
     /// The label of exceptional ensure `index`: `f.name` or
     /// `f.exceptional_ensures_<index>`.
-    pub fn exceptional_ensure_claim_label(&self, index: usize) -> String {
+    pub fn exceptional_ensure_claim_label(&self, index: usize) -> ClaimId {
         claim_labels::claim_label(
             self.signature.name(),
             self.exceptional_ensures
@@ -10626,12 +10707,12 @@ impl FunctionBlock {
     }
 
     /// The label of the block's grouped proof, `f.contract`.
-    pub fn contract_claim_label(&self) -> String {
+    pub fn contract_claim_label(&self) -> ClaimId {
         claim_labels::contract_claim_label(self.signature.name())
     }
 
     /// The label of `claim`.
-    pub(in crate::surface) fn claim_label(&self, claim: expansion::ContractProofClaim) -> String {
+    pub(in crate::surface) fn claim_label(&self, claim: expansion::ContractProofClaim) -> ClaimId {
         match claim {
             expansion::ContractProofClaim::Ensure(index) => self.ensure_claim_label(index),
             expansion::ContractProofClaim::ExceptionalEnsure(index) => {
@@ -10653,15 +10734,15 @@ impl FunctionBlock {
         label
             .strip_prefix(self.signature.name())?
             .strip_prefix('.')?;
-        if label == self.contract_claim_label() && self.covering_proof().is_some() {
+        if label == self.contract_claim_label().as_str() && self.covering_proof().is_some() {
             return Some(expansion::ContractProofClaim::Grouped);
         }
         (0..self.ensures.len())
-            .find(|index| self.ensure_claim_label(*index) == label)
+            .find(|index| self.ensure_claim_label(*index).as_str() == label)
             .map(expansion::ContractProofClaim::Ensure)
             .or_else(|| {
                 (0..self.exceptional_ensures.len())
-                    .find(|index| self.exceptional_ensure_claim_label(*index) == label)
+                    .find(|index| self.exceptional_ensure_claim_label(*index).as_str() == label)
                     .map(expansion::ContractProofClaim::ExceptionalEnsure)
             })
     }
@@ -11691,7 +11772,7 @@ impl ClickError {
     pub fn message(&self) -> &str {
         if let Some(diagnostic) = &self.diagnostic {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_terminal_message(
                     &self.message,
                     diagnostic,
@@ -11703,7 +11784,7 @@ impl ClickError {
             })
         } else if let Some(failures) = &self.search_failures {
             self.rendered.get_or_init(|| {
-                let _accessors = self.report_model_accessor_scope();
+                let _scope = self.report_scope();
                 bound_diagnostic_message(proof_diagnostics::render_search_failures(
                     &self.message,
                     failures,
@@ -11719,7 +11800,7 @@ impl ClickError {
     /// was attempted. `message()` stays the stable cause text used by tools
     /// that compare or aggregate diagnostics.
     pub fn report(&self) -> String {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         // A requested proof trace keeps its typed notation throughout.
         let typed_trace = self
             .diagnostic
@@ -11800,7 +11881,7 @@ impl ClickError {
         outcome: VerificationOutcome,
         missing_classification: bool,
     ) -> (String, Vec<String>) {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let reason = if self.verification_stopped() {
             self.message.as_str()
         } else {
@@ -11843,10 +11924,7 @@ impl ClickError {
             )
         } else if (reason.starts_with("could not prove ")
             || reason.starts_with("Click cannot yet verify "))
-            && let Some(function) = self
-                .proof_claim_label()
-                .and_then(|claim| claim.split_once('.'))
-                .map(|(function, _)| function)
+            && let Some(function) = self.proof_claim().map(ClaimId::owner)
         {
             (
                 format!("{} in `{function}`:", outcome.label()),
@@ -12068,7 +12146,7 @@ impl ClickError {
         have_body_contains: &dyn Fn(&[usize], &crate::source::SourcePosition) -> bool,
         target: Option<&crate::source::SourcePosition>,
     ) -> Option<String> {
-        let _accessors = self.report_model_accessor_scope();
+        let _scope = self.report_scope();
         let diagnostic = self.diagnostic.as_ref()?;
         if !matches!(
             self.kind,
@@ -12303,9 +12381,14 @@ impl ClickError {
     }
 
     pub fn proof_claim_label(&self) -> Option<&str> {
+        self.proof_claim().map(ClaimId::as_str)
+    }
+
+    /// The claim this error belongs to, when it came from a proof.
+    pub fn proof_claim(&self) -> Option<&ClaimId> {
         self.diagnostic
             .as_ref()
-            .map(|diagnostic| diagnostic.claim_label.as_str())
+            .map(|diagnostic| &diagnostic.claim_label)
     }
 
     /// The step a proof search planned that the checker refused, if this
@@ -12470,14 +12553,17 @@ impl ClickError {
         }
     }
 
-    fn report_model_accessor_scope(&self) -> Option<diagnostics::ModelAccessorScope> {
-        Some(
-            self.report_detail
-                .as_ref()?
-                .model_accessors
-                .as_ref()?
-                .enter(),
-        )
+    /// Enters the names the failure captured, for rendering its report.
+    fn report_scope(&self) -> ReportScope {
+        let detail = self.report_detail.as_deref();
+        ReportScope {
+            _model_accessors: detail
+                .and_then(|detail| detail.model_accessors.as_ref())
+                .map(diagnostics::CapturedModelAccessors::enter),
+            _c_library_pointers: detail
+                .and_then(|detail| detail.c_library_pointers.as_ref())
+                .map(proof_diagnostics::render::CapturedCLibraryPointers::enter),
+        }
     }
 
     /// Records `goal`, the proposition a refused C operation needed, for the

@@ -74,7 +74,7 @@ impl WrittenMixedCall {
     pub(crate) fn argument(&self, index: usize, import: &mut KernelTermImport) -> KernelTerm {
         crate::instrumentation::record_deterministic_work(1);
         let slot = &self.slots[index];
-        slot.retained_match_argument()
+        slot.retained_compound_machine_argument()
             .cloned()
             .unwrap_or_else(|| import.argument(slot.written()))
     }

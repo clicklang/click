@@ -389,8 +389,21 @@ pub(crate) fn rewrite_proposition_by_exact_equality(
 /// uses it to skip a rewrite that cannot apply; it has no proof authority,
 /// and the checked `rewrite` step decides.
 pub(crate) fn equality_rewrite_applies(goal: &Proposition, equality: &Proposition) -> bool {
-    !equality_is_vacuous(equality)
-        && rewrite_with_admitted_equality(goal, equality).is_ok_and(|rewritten| rewritten != *goal)
+    equality_rewrite_result(goal, equality).is_some()
+}
+
+/// The goal that `equality` rewrites `goal` to, when it replaces some
+/// occurrence. Like `equality_rewrite_applies`, it has no proof authority.
+pub(crate) fn equality_rewrite_result(
+    goal: &Proposition,
+    equality: &Proposition,
+) -> Option<Proposition> {
+    if equality_is_vacuous(equality) {
+        return None;
+    }
+    rewrite_with_admitted_equality(goal, equality)
+        .ok()
+        .filter(|rewritten| rewritten != goal)
 }
 
 /// Rewrite `goal` by an admitted equality. A native comparison goal is the
@@ -845,18 +858,15 @@ fn rewrite_through_load_variable(
     if rewritten == pointer {
         return None;
     }
-    // Address substitution preserves this observation's byte dependency.
-    // Without recording it at the new address, naming an otherwise unseen
-    // int32 read defaults to the eight-byte legacy pointer footprint. That
-    // makes rewrite/replay depend on which reads smart search tried first.
+    // Address substitution preserves this observation's byte dependency:
+    // the read at the new address accesses what the original read did.
     let bytes = crate::kernel::registered_load_bytes_for_variable(variable)?;
-    crate::kernel::eval::record_load_access_width(&rewritten, bytes);
     // The read at the rewritten address is named as lowering names it: by
     // its version, never by a value its cell holds, so the rewritten goal
     // is the one writing the new address gives (`a[j]` to `a[i]`, not to
     // what `a[i]` stores).
-    Some(crate::kernel::canonical_form_of_load_at(
-        &point, rewritten, kind,
+    Some(crate::kernel::eval::canonical_form_of_load_at_width(
+        &point, rewritten, kind, bytes,
     ))
 }
 
@@ -1030,6 +1040,14 @@ fn same_address_observation(left: MachineOperandView<'_>, right: MachineOperandV
     fn pointer(term: MachineOperandView<'_>) -> Option<&Address> {
         match term {
             MachineOperandView::Old(term) => term.address_pointer(),
+            MachineOperandView::Shared(term)
+                if matches!(
+                    term.node(),
+                    KernelTermNode::BoolCast { .. } | KernelTermNode::IntegerToMachine { .. }
+                ) =>
+            {
+                None
+            }
             MachineOperandView::Shared(term) => term.machine_conversion_leaf()?.address_pointer(),
         }
     }
@@ -2933,8 +2951,13 @@ mod tests {
                 AddressOffset::scale_int32(OldMachineTerm::var(Variable(73_002)), 4),
             );
             let address = base.offset_by_int32_elements(index.clone());
-            crate::kernel::eval::record_load_access_width(&address, bytes);
-            let read = canonical_form_of_load(memory.clone(), address, LoadKind::Int32);
+            // The read's producer records that it accesses `bytes` bytes.
+            let read = crate::kernel::eval::canonical_form_of_load_at_width(
+                &ProgramPoint::at(&memory),
+                address,
+                LoadKind::Int32,
+                bytes,
+            );
             let goal = Proposition::condition_is(
                 StoredConditionTerm::signed_less_equal(read, 7u32.into()),
                 true,
@@ -4500,7 +4523,6 @@ mod tests {
             } else {
                 LoadKind::Int32
             };
-            crate::kernel::eval::declare_load_access_width(&pointer, if wide { 8 } else { 4 });
             let load = |memory: &SymbolicMemory, pointer: Address, kind| {
                 OldMachineTerm::read_named(
                     ProgramPoint::at(&(crate::kernel::intern_memory_ref(memory))),
@@ -4593,7 +4615,6 @@ mod tests {
     fn compound_read_rewrite_work_is_local_to_selected_expressions() {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::new("compound-rewrite-work".into(), AddressOffset::constant(0));
-        crate::kernel::eval::declare_load_access_width(&pointer, 8);
         let before = SymbolicMemory::new().with_block("compound-rewrite-work", 8);
         let after = before.clone().store(
             pointer.clone(),
@@ -4718,7 +4739,6 @@ mod tests {
         // The load is an `int32` one. A stored value answers only for a read
         // of its own width, and a load whose width nobody recorded is taken
         // as the widest scalar access, which no `int32` store supplies.
-        crate::kernel::eval::declare_load_access_width(&pointer, 4);
         let memory = SymbolicMemory::new()
             .with_block("rewrite-presentation", 4)
             .store(

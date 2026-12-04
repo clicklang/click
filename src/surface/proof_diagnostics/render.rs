@@ -59,13 +59,10 @@ pub(crate) struct MemoryStateLabels {
     range_collisions: Option<range_collisions::RangeCollisions>,
     pointer_values: HashMap<Address, usize>,
     pointer_sources: HashMap<Address, String>,
-    source_memories: Vec<(SymbolicMemory, String, std::sync::Arc<NamingTables>)>,
+    source_memories: Vec<(SymbolicMemory, String, StateNaming)>,
     current_point: Option<crate::kernel::program_point::ProgramPointId>,
     current_state: Option<ExecutionState>,
-    source_points: HashMap<
-        crate::kernel::program_point::ProgramPointId,
-        (String, std::sync::Arc<NamingTables>),
-    >,
+    source_points: HashMap<crate::kernel::program_point::ProgramPointId, (String, StateNaming)>,
     unnamed_points: HashMap<crate::kernel::program_point::ProgramPointId, usize>,
     /// Persistent source-point index, consulted only while printing. Older
     /// loop heads must not lose their name when the recent display fills up.
@@ -363,6 +360,7 @@ impl MemoryStateLabels {
                 .iter()
                 .any(|(_, point, _)| point == ENTRY_POINT)
         {
+            let tables = StateNaming::ready(tables);
             if let Some(id) = id {
                 self.source_points
                     .insert(id, (ENTRY_POINT.into(), tables.clone()));
@@ -537,8 +535,11 @@ impl MemoryStateLabels {
         let merged = std::sync::Arc::new(merged);
         self.naming = Some(merged.clone());
         if self.source_memories.len() < MAX_MEMORY_STATE_LABELS {
-            self.source_memories
-                .push((state.memory().clone(), "current".into(), merged));
+            self.source_memories.push((
+                state.memory().clone(),
+                "current".into(),
+                StateNaming::ready(merged),
+            ));
         }
     }
 
@@ -569,10 +570,11 @@ impl MemoryStateLabels {
         crate::surface::diagnostics::local_naming_tables_with_declarations(state, declarations)
     }
 
+    /// Names `state`'s memory as `point`. Its locals' naming tables are
+    /// built only when a rendered term reads that memory or point.
     pub(crate) fn source_state(&mut self, state: &ExecutionState, point: String) {
         if self.source_memories.len() < MAX_MEMORY_STATE_LABELS {
-            let tables = self.declared_local_naming_tables(state);
-            let tables = std::sync::Arc::new(tables);
+            let tables = StateNaming::of_state(state, self.naming.clone());
             if let Some(id) = state.observation_point_id() {
                 self.source_points
                     .entry(id)
@@ -593,7 +595,7 @@ impl MemoryStateLabels {
             return (None, self.naming.clone());
         }
         if let Some((name, tables)) = self.source_points.get(&id) {
-            return (Some(name.clone()), Some(tables.clone()));
+            return (Some(name.clone()), Some(tables.get().clone()));
         }
         if let Some(points) = &self.recorded_states
             && let Some(selector) = points.point_name(id)
@@ -620,7 +622,7 @@ impl MemoryStateLabels {
         self.source_memories
             .iter()
             .find(|(_, point, _)| point == "current")
-            .map(|(_, _, naming)| naming.as_ref())
+            .map(|(_, _, naming)| naming.get().as_ref())
             .or(self.naming.as_deref())
     }
 
@@ -632,9 +634,9 @@ impl MemoryStateLabels {
         for (known, point, naming) in &self.source_memories {
             if known.same_storage_roots(memory) {
                 if point == "current" {
-                    return Some((point.as_str(), naming.as_ref()));
+                    return Some((point.as_str(), naming.get().as_ref()));
                 }
-                found.get_or_insert((point.as_str(), naming.as_ref()));
+                found.get_or_insert((point.as_str(), naming.get().as_ref()));
             }
         }
         if found.is_none() && is_entry_memory(memory) {
@@ -644,7 +646,7 @@ impl MemoryStateLabels {
                 .source_memories
                 .iter()
                 .find(|(_, point, _)| point == ENTRY_POINT)
-                .map(|(_, _, naming)| naming.as_ref())
+                .map(|(_, _, naming)| naming.get().as_ref())
                 .or(self.naming.as_deref())?;
             return Some((ENTRY_POINT, naming));
         }
@@ -1018,7 +1020,7 @@ impl MemoryStateLabels {
     /// The label of a read's memory: the memory's own label for the first
     /// read name it is read under, and a fresh label for each other one.
     fn read_label(&mut self, point: &crate::kernel::ProgramPoint) -> Option<usize> {
-        let memory = self.label(point.memory())?;
+        let memory = self.label(point.seen_memory().memory())?;
         let key = (memory, point.read_version_id());
         if let Some(label) = self.read_labels.get(&key) {
             return Some(*label);
@@ -1042,7 +1044,7 @@ impl MemoryStateLabels {
             // The memory is the same; only the read name differs. Pushing it
             // again gives the read its own ordinal, while lookups by memory
             // still find the first one.
-            self.memories.push(point.memory().clone());
+            self.memories.push(point.seen_memory().memory().clone());
             self.memories.len()
         };
         self.read_labels.insert(key, label);
@@ -1267,7 +1269,8 @@ pub(crate) fn render_memory_history_check(
     let written_bytes = history.written_bytes?;
     let written = render_cell_address(written, labels);
     let read = render_cell_address(read, labels);
-    let memory = at.shared_memory().memory();
+    let seen_memory = at.seen_memory();
+    let memory = seen_memory.memory();
     let retained_state = if typed_notation() {
         labels.memory_state_name(memory)
     } else {
@@ -1306,6 +1309,73 @@ type NamingTables = (
     Vec<crate::languages::interface::ImportedParameter>,
     Vec<crate::kernel::ProgramExpression>,
 );
+
+/// The naming tables of a state a report names, built on first use. A
+/// report registers every recorded state it can cite, but a rendered term
+/// reads only the few whose memory or point it mentions; building each
+/// state's tables walks all of that state's locals.
+#[derive(Clone)]
+struct StateNaming(std::sync::Arc<StateNamingCell>);
+
+struct StateNamingCell {
+    tables: std::sync::OnceLock<std::sync::Arc<NamingTables>>,
+    /// The state and the declarations its locals are named by, until the
+    /// tables are built.
+    source: Option<(ExecutionState, Option<std::sync::Arc<NamingTables>>)>,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many states' naming tables this thread has built.
+    static NAMING_TABLES_BUILT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+#[cfg(test)]
+fn naming_tables_built() -> usize {
+    NAMING_TABLES_BUILT.with(std::cell::Cell::get)
+}
+
+impl StateNaming {
+    fn ready(tables: std::sync::Arc<NamingTables>) -> Self {
+        Self(std::sync::Arc::new(StateNamingCell {
+            tables: std::sync::OnceLock::from(tables),
+            source: None,
+        }))
+    }
+
+    /// `state`'s locals, each named by its declaration in `declarations`
+    /// when one declares it.
+    fn of_state(
+        state: &ExecutionState,
+        declarations: Option<std::sync::Arc<NamingTables>>,
+    ) -> Self {
+        Self(std::sync::Arc::new(StateNamingCell {
+            tables: std::sync::OnceLock::new(),
+            source: Some((state.clone(), declarations)),
+        }))
+    }
+
+    fn get(&self) -> &std::sync::Arc<NamingTables> {
+        self.0.tables.get_or_init(|| {
+            #[cfg(test)]
+            NAMING_TABLES_BUILT.with(|built| built.set(built.get() + 1));
+            let (state, declarations) = self
+                .0
+                .source
+                .as_ref()
+                .expect("unbuilt naming tables keep their state");
+            let declarations = declarations
+                .as_deref()
+                .map_or(&[][..], |(parameters, _)| parameters.as_slice());
+            std::sync::Arc::new(
+                crate::surface::diagnostics::local_naming_tables_with_declarations(
+                    state,
+                    declarations,
+                ),
+            )
+        })
+    }
+}
 
 /// Shared entry naming captured without walking parameters or memory. The
 /// terminal proof state takes precedence; this preserves ambient names when
@@ -1359,6 +1429,7 @@ impl CapturedNaming {
                 .iter()
                 .any(|(_, point, _)| point == ENTRY_POINT)
         {
+            let tables = StateNaming::ready(tables.clone());
             if let Some(id) = id {
                 labels
                     .source_points
@@ -1366,7 +1437,7 @@ impl CapturedNaming {
             }
             labels
                 .source_memories
-                .push((memory.clone(), ENTRY_POINT.into(), tables.clone()));
+                .push((memory.clone(), ENTRY_POINT.into(), tables));
         }
     }
 }
@@ -1424,6 +1495,27 @@ thread_local! {
 pub(in crate::surface) struct CLibraryPointerNames(
     BTreeMap<Variable, (String, crate::kernel::ProgramType)>,
 );
+
+/// The library values' names in scope where a failure arose, kept with the
+/// failure: its report is rendered after verification returns, when the
+/// names are no longer entered, and must still spell `stdout` as `stdout`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) struct CapturedCLibraryPointers(
+    BTreeMap<Variable, (String, crate::kernel::ProgramType)>,
+);
+
+impl CapturedCLibraryPointers {
+    /// The names entered now, when there are any.
+    pub(in crate::surface) fn capture() -> Option<Self> {
+        let pointers = C_LIBRARY_POINTERS.with(|names| names.borrow().clone());
+        (!pointers.is_empty()).then_some(Self(pointers))
+    }
+
+    /// Enters the captured names until the returned guard drops.
+    pub(in crate::surface) fn enter(&self) -> CLibraryPointerNames {
+        CLibraryPointerNames(C_LIBRARY_POINTERS.replace(self.0.clone()))
+    }
+}
 
 impl CLibraryPointerNames {
     pub(in crate::surface) fn enter(file: &crate::surface::ClickFile) -> Self {
@@ -2184,7 +2276,7 @@ impl Renderer<'_> {
             }
             Term::PointerOffset(o) => self.offset(o.root()),
             Term::ProgramValue(v) => self.stored_cvalue(v.retained()),
-            Term::ArrayReadPoint(point) => self.memory(point.memory()),
+            Term::ArrayReadPoint(point) => self.memory(point.seen_memory().memory()),
             Term::ExecutionState(s) => self.state(s),
             Term::Sequence(_) => self.push("sequence(<bounded opaque value>)"),
             Term::Algebraic(value) => self.algebraic(value.old_form()),
@@ -2341,7 +2433,7 @@ impl Renderer<'_> {
                 }
                 // An array read at no state shows its pointer alone.
                 if let Some(memory) = memory {
-                    self.memory(memory.memory());
+                    self.memory(memory.seen_memory().memory());
                     self.push(", ");
                 }
                 self.cvalue(pointer);
@@ -3424,8 +3516,8 @@ mod tests {
                 .unwrap()
         });
         assert_eq!(
-            points[0].shared_memory().arena_id(),
-            points[1].shared_memory().arena_id()
+            points[0].seen_memory().arena_id(),
+            points[1].seen_memory().arena_id()
         );
         assert_ne!(points[0].read_version_id(), points[1].read_version_id());
         for (format, interface, wrong_kind) in [
@@ -3607,6 +3699,11 @@ mod tests {
 
     fn render_proposition(proposition: &Proposition) -> String {
         render_proposition_labeled(proposition, &mut MemoryStateLabels::ambient())
+    }
+
+    mod scaling_tests {
+        use super::*;
+        include!("../../scaling_tests/surface/proof_diagnostics/render.rs");
     }
 
     #[test]

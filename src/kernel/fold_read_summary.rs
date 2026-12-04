@@ -354,7 +354,7 @@ impl CheckedFoldReadSummary {
         };
         Some(FoldReadInterval {
             // An array read at no state has no interval.
-            memory: point.as_ref()?.memory().clone(),
+            memory: point.as_ref()?.seen_memory().memory().clone(),
             base: pointer.address().clone(),
             start: endpoint(self.start)?,
             end: endpoint(self.end)?,

@@ -327,6 +327,21 @@ theorem difference_le(a:Integer,b:Integer,value:Integer) {
  }
 }
 
+// One rearrangement of an order: a bound whose difference is the same
+// Integer as another bound's difference states the same order.
+theorem le_rearrange(a: Integer, b: Integer, c: Integer, d: Integer) {
+ requires a <= b;
+ requires a - b == c - d;
+ ensures c <= d by {
+  have a - b <= 0 by {
+   apply(click::integer::le_difference(a, b, a - b));
+   close();
+  }
+  apply(click::integer::difference_le(c, d, a - b));
+  close();
+ }
+}
+
 theorem equal_difference(a: Integer, b: Integer) {
     requires a == b;
     ensures a - b == 0 by { rewrite(a, b); close(); }
@@ -354,6 +369,11 @@ theorem equal_negate(a: Integer, b: Integer) {
 theorem equal_le(a: Integer, b: Integer) {
     requires a == b;
     ensures a <= b by { rewrite(a, b); close(); }
+}
+
+theorem equal_ge(a: Integer, b: Integer) {
+    requires a == b;
+    ensures b <= a by { rewrite(a, b); close(); }
 }
 
 // No nonnegativity assumption on the remainder is needed for this upper

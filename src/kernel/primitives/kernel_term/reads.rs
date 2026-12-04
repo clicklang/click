@@ -354,7 +354,7 @@ mod tests {
             else {
                 panic!("pointer read root");
             };
-            let retained_state = retained_point.shared_memory();
+            let retained_state = retained_point.seen_memory();
             assert_eq!(root.ty(), &KernelType::Program(ty));
             assert_eq!(
                 retained_state.arena_id(),
@@ -394,7 +394,7 @@ mod tests {
         else {
             panic!("read root");
         };
-        let retained_state = retained_point.shared_memory();
+        let retained_state = retained_point.seen_memory();
         assert_eq!(retained_state.arena_id(), intern_memory(memory).arena_id());
         assert_eq!(cell, address.shared());
         assert!(matches!(
@@ -429,12 +429,12 @@ mod tests {
             );
             let term = KernelTermImport::default().machine(format, &native);
             assert!(
-                matches!(term.node(), KernelTermNode::MemoryLoad { point: m, address: p, kind: k, .. } if m.shared_memory() == &memory && p == address.shared() && *k == kind)
+                matches!(term.node(), KernelTermNode::MemoryLoad { point: m, address: p, kind: k, .. } if m.seen_memory() == memory && p == address.shared() && *k == kind)
             );
             assert!(term.is_shared_machine_operand());
             let view = MachineOperandView::Shared(&term);
             let (point, selected, selected_kind) = view.written_read_parts().unwrap();
-            assert_eq!(point.shared_memory(), &memory);
+            assert_eq!(&point.seen_memory(), &memory);
             assert_eq!(selected, &address);
             assert_eq!(selected_kind, kind);
             assert!(!term.has_cached_machine_leaf());

@@ -466,28 +466,127 @@ impl CallbackInterface {
 }
 
 impl InterfaceType {
-    /// The type's name in diagnostics: Click's kernel-style name, without the
-    /// `long`/`long long` rank, which Click specification types do not spell.
-    pub fn diagnostic_name(self) -> String {
-        format!("{self:?}")
-            .replace("(LongLong, ", "(")
-            .replace("(Long, ", "(")
-            .replace("(LongLong)", "")
-            .replace("(Long)", "")
-    }
-
-    /// The type's name where its `long`/`long long` rank can be what differs:
-    /// a 64-bit integer type is spelled in C, any other by
-    /// [`Self::diagnostic_name`].
-    pub fn ranked_diagnostic_name(self) -> String {
+    /// The type as C spells it, `unsigned long *` or `char [8]`, for a
+    /// diagnostic about a C or C++ declaration. `long` and `long long` keep
+    /// their rank, which can be what differs. A type C has no spelling for,
+    /// a Click `Pointer` or a Rust slice or type parameter, is spelled as
+    /// Click spells it.
+    pub fn c_spelling(self) -> String {
+        use crate::kernel::PointerArrayElement as Element;
+        let scalar = |interface_type: Self| -> Option<String> {
+            Some(match interface_type {
+                Self::Char(_) => "char".into(),
+                Self::Void => "void".into(),
+                Self::Bool => "_Bool".into(),
+                Self::Int8 => "signed char".into(),
+                Self::UInt8 => "unsigned char".into(),
+                Self::Int16 => "short".into(),
+                Self::UInt16 => "unsigned short".into(),
+                Self::Int32 => "int".into(),
+                Self::UInt32 => "unsigned int".into(),
+                Self::Int64(rank) => rank.signed_spelling().into(),
+                Self::UInt64(rank) => rank.unsigned_spelling().into(),
+                Self::Int128 => "__int128".into(),
+                Self::UInt128 => "unsigned __int128".into(),
+                Self::Float32 => "float".into(),
+                Self::Float64 => "double".into(),
+                _ => return None,
+            })
+        };
+        let pointer_element = |element: Element, rank: LongRank| -> &'static str {
+            match element {
+                Element::Void => "void *",
+                Element::UnsignedPlainChar | Element::SignedPlainChar => "char *",
+                Element::UnsignedPlainCharPointer | Element::SignedPlainCharPointer => "char **",
+                Element::Int8 => "signed char *",
+                Element::Int16 => "short *",
+                Element::Int32 => "int *",
+                Element::UInt8 => "unsigned char *",
+                Element::UInt16 => "unsigned short *",
+                Element::UInt32 => "unsigned int *",
+                Element::Int64 => match rank {
+                    LongRank::Long => "long *",
+                    LongRank::LongLong => "long long *",
+                },
+                Element::UInt64 => match rank {
+                    LongRank::Long => "unsigned long *",
+                    LongRank::LongLong => "unsigned long long *",
+                },
+                Element::Int128 => "__int128 *",
+                Element::UInt128 => "unsigned __int128 *",
+                Element::Float32 => "float *",
+                Element::Float64 => "double *",
+            }
+        };
+        if let Some(spelling) = scalar(self) {
+            return spelling;
+        }
         match self {
-            Self::Int64(rank) => rank.signed_spelling().to_string(),
-            Self::UInt64(rank) => rank.unsigned_spelling().to_string(),
+            Self::CharPointer(_) => "char *".into(),
+            Self::CharPointerPointer(_) => "char **".into(),
+            Self::CharArray(_, length) => format!("char [{length}]"),
+            Self::VoidPointer => "void *".into(),
+            Self::VoidPointerPointer => "void **".into(),
+            Self::Int8Pointer => "signed char *".into(),
+            Self::Int16Pointer => "short *".into(),
+            Self::UInt16Pointer => "unsigned short *".into(),
+            Self::Int32Pointer => "int *".into(),
+            Self::UInt8Pointer => "unsigned char *".into(),
+            Self::UInt32Pointer => "unsigned int *".into(),
             Self::Int64Pointer(rank) => format!("{} *", rank.signed_spelling()),
             Self::UInt64Pointer(rank) => format!("{} *", rank.unsigned_spelling()),
+            Self::Int128Pointer => "__int128 *".into(),
+            Self::UInt128Pointer => "unsigned __int128 *".into(),
+            Self::Float32Pointer => "float *".into(),
+            Self::Float64Pointer => "double *".into(),
+            Self::Int8PointerPointer => "signed char **".into(),
+            Self::Int16PointerPointer => "short **".into(),
+            Self::UInt16PointerPointer => "unsigned short **".into(),
+            Self::Int32PointerPointer => "int **".into(),
+            Self::UInt8PointerPointer => "unsigned char **".into(),
+            Self::UInt32PointerPointer => "unsigned int **".into(),
             Self::Int64PointerPointer(rank) => format!("{} **", rank.signed_spelling()),
             Self::UInt64PointerPointer(rank) => format!("{} **", rank.unsigned_spelling()),
-            other => other.diagnostic_name(),
+            Self::Int128PointerPointer => "__int128 **".into(),
+            Self::UInt128PointerPointer => "unsigned __int128 **".into(),
+            Self::Float32PointerPointer => "float **".into(),
+            Self::Float64PointerPointer => "double **".into(),
+            Self::FunctionPointer(_) => "function pointer".into(),
+            Self::Int32Array(length) => format!("int [{length}]"),
+            Self::UInt8Array(length) => format!("unsigned char [{length}]"),
+            Self::Int8Array(length) => format!("signed char [{length}]"),
+            Self::Int16Array(length) => format!("short [{length}]"),
+            Self::UInt16Array(length) => format!("unsigned short [{length}]"),
+            Self::UInt32Array(length) => format!("unsigned int [{length}]"),
+            Self::Int64Array(rank, length) => format!("{} [{length}]", rank.signed_spelling()),
+            Self::Int128Array(length) => format!("__int128 [{length}]"),
+            Self::UInt64Array(rank, length) => {
+                format!("{} [{length}]", rank.unsigned_spelling())
+            }
+            Self::UInt128Array(length) => format!("unsigned __int128 [{length}]"),
+            Self::Float32Array(length) => format!("float [{length}]"),
+            Self::Float64Array(length) => format!("double [{length}]"),
+            Self::PointerArray(element, rank, length) => {
+                format!("{}[{length}]", pointer_element(element, rank))
+            }
+            Self::Parameter(_) | Self::ParameterPointer(_) | Self::Pointer | Self::Slice(_) => {
+                crate::kernel::program_type_spelling(self.to_kernel_type()).into()
+            }
+            Self::Char(_)
+            | Self::Void
+            | Self::Bool
+            | Self::Int8
+            | Self::UInt8
+            | Self::Int16
+            | Self::UInt16
+            | Self::Int32
+            | Self::UInt32
+            | Self::Int64(_)
+            | Self::UInt64(_)
+            | Self::Int128
+            | Self::UInt128
+            | Self::Float32
+            | Self::Float64 => unreachable!("spelled as a scalar above"),
         }
     }
 

@@ -473,9 +473,9 @@ fn implicit_loop_closure_is_smart() {
     assert!(
         !events.iter().any(|event| matches!(event,
             VerificationEvent::TacticStarted(tactic)
-                if tactic.tactic_name == "known" && tactic.class == "simple"
+                if tactic.tactic_name == "close" && tactic.class == "simple"
         )),
-        "smart planning must not inherit a simple known budget"
+        "smart planning must not inherit a simple close budget"
     );
 }
 
@@ -670,6 +670,23 @@ theorem planned(bytes: uint8[], n: int32, x: Integer) {
     assert!(report.starts_with("internal error:"), "{report}");
     assert!(report.contains("this is a Click defect"), "{report}");
     assert!(report.contains("planned step: apply("), "{report}");
+}
+
+/// `defined(f(c) - 1)` bounds the `to_integer(f(c))` a goal spells, in
+/// either orientation, as it does for a variable operand. The bound's call
+/// operand once observed a different identity from the call written alone,
+/// so the mirrored lower bound and the operation identity missed, and in a
+/// large context the identity's search ran to its budget.
+#[test]
+fn a_definedness_bound_over_a_call_operand_names_the_written_call() {
+    let source = r#"
+function idc(c: int32) -> int32 { c }
+theorem identity(c: int32) {
+ requires defined(idc(c) - 1);
+ ensures to_integer(idc(c) - 1) == to_integer(idc(c)) - to_integer(1) by { close(); }
+}
+"#;
+    verify_click_theorems(source).expect("the identity closes from the definedness bounds");
 }
 
 /// A tiny budget stops `deduce` on a wide arithmetic goal before it
@@ -2632,7 +2649,7 @@ fn induction_failure_trace_retains_the_constructor_equation() {
     "#;
     with_proof_trace("induction_trace", || {
         let error = verify_click_theorems(source).expect_err("the false claim must be refused");
-        assert!(error.message().contains("`known` requires"), "{error}");
+        assert!(error.message().contains("`close()` requires"), "{error}");
         let trace = error.trace_context_report().expect("failure trace");
         assert!(trace.contains("adds: xs == Chain::End"), "{trace}");
     });
@@ -4757,4 +4774,69 @@ fn a_return_place_is_not_a_naming_entry() {
         !names.iter().any(|name| name.contains("return")),
         "{names:?}"
     );
+}
+
+/// A report is rendered after verification returns, when the library values'
+/// names are no longer entered; it must still spell `stdout`'s value as
+/// `stdout`, not as a report-local `<pointer A>`.
+#[test]
+fn a_lazily_rendered_report_names_the_stdout_library_value() {
+    const C: &[(&str, &str)] = &[(
+        "say.c",
+        "#include <stdio.h>\nint say(const char *message) { return printf(message); }\n",
+    )];
+    let source = r#"verifying "say.c";
+        import click::c::string::{cstr_at};
+        int32 say(const char* message) {
+            let m: uint64;
+            views cstr_at(message, m);
+            requires m <= 100u64;
+            requires click::c::stdio::literal_format(message as (uint8*), 0u64, m as int32);
+            owns out: click::c::stdio::stream(stdout);
+            ensures true;
+        }
+    "#;
+    let report = verify_c_sources(source, C).unwrap_err().report();
+    assert!(report.contains("stream(stdout)"), "{report}");
+    assert!(!report.contains("<pointer"), "{report}");
+}
+
+#[test]
+fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
+    // Selecting a function for verification walks the calls it requires. A
+    // contract for a prototype-only function, and a call to one with no
+    // contract, are refusals that name the `extern` spelling, not
+    // unclassified internal errors.
+    for (fixture, function, expected) in [
+        (
+            "mdtests/a_contract_for_a_prototype_only_function_is_written_extern.md",
+            "change",
+            "`change` is not defined by any `verifying` source, so its contract has no body to verify",
+        ),
+        (
+            "mdtests/a_call_to_a_prototype_only_function_needs_an_extern_contract.md",
+            "f",
+            "unknown function `change`: no verified source defines it",
+        ),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture);
+        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let program = inputs.program_inputs();
+        let project = crate::surface::ClickProject::new(
+            "proof.click",
+            [crate::surface::ClickModuleSource::new(
+                "proof.click",
+                fixture.click_source.as_deref().unwrap(),
+                [],
+            )],
+        );
+        let error =
+            crate::surface::verify_project_functions(&project, &program, [function.to_owned()])
+                .expect_err("a function without a C definition is refused");
+        let report = error.report();
+        assert_eq!(error.kind(), ClickErrorKind::Type, "{report}");
+        assert!(report.contains(expected), "{report}");
+        assert!(!report.contains("did not classify"), "{report}");
+    }
 }

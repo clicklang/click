@@ -250,7 +250,8 @@ pub(in crate::surface) fn prove(
     let definitions = definitions.with_termination_scope(&scope, tactic_names, source_names);
     let root =
         Proof::for_program_termination(&scope, &surface_goal, &context, definitions, theorems);
-    let _claim = implicit_solve_scope::ClaimScope::enter("program.termination");
+    let _claim =
+        implicit_solve_scope::ClaimScope::enter(crate::surface::ClaimId::program_termination());
     let mut search = attempt::search_scope("program termination proof");
     let proof = if let Some(tactics) = tactics {
         let sites = pure_theorems::claim_script_sites(&root, tactics, 0);
@@ -269,7 +270,7 @@ pub(in crate::surface) fn prove(
         solve_omitted(&root, false)?
     };
     search.succeed();
-    proof.record_accepted_trace("program.termination", 0);
+    proof.record_accepted_trace(crate::surface::ClaimId::program_termination(), 0);
     let certificate = proof.completed_certificate()?;
     let completed = proof.finish_program_termination()?;
     Ok((completed, certificate))
@@ -312,7 +313,7 @@ pub(super) fn try_closure<'a>(root: &Proof<'a>) -> Result<Option<Proof<'a>>, Cli
         };
         proof = proof.driver().apply_step(step)?;
     }
-    match proof.driver().apply_step(ProofStep::Known) {
+    match proof.driver().apply_step(ProofStep::CloseByFact) {
         Ok(closed) => Ok(Some(closed)),
         Err(_) => {
             if let Some(error) = failure_error(&proof) {

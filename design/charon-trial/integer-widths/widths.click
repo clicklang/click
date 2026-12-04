@@ -38,6 +38,12 @@ fn bump(x: &mut i16) {
     owns *x;
     requires *x < 100i16;
     ensures *x == old(*x) + 1i16;
+} by {
+    step_until(function.exit);
+    have *x == ((old(*x) + 1i16) as i16) by { close(); }
+    have to_integer((old(*x) as i32) + 1) == to_integer(old(*x)) + 1 by { close(); }
+    have to_integer((old(*x) as i32) + 1) <= 32767 by { close(); }
+    have to_integer((old(*x) as i32) + 1) >= -32768 by { close(); }
 }
 
 fn lossless(x: u32) -> u64 {

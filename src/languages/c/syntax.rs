@@ -5824,7 +5824,7 @@ fn validate_global_initializer(
     } else {
         Err(parser.error_here(format!(
             "integer literal is out of range for global type {}",
-            interface_type.diagnostic_name()
+            interface_type.c_spelling()
         )))
     }
 }
@@ -6471,7 +6471,7 @@ fn normalize_static_initializer(
             StaticIntegerEvaluationError::OutOfRange => {
                 format!(
                     "integer constant expression is out of range for {storage} type {}",
-                    interface_type.diagnostic_name()
+                    interface_type.c_spelling()
                 )
             }
         };
@@ -6482,7 +6482,7 @@ fn normalize_static_initializer(
             StaticIntegerEvaluationError::OutOfRange => {
                 format!(
                     "integer constant expression is out of range for {storage} type {}",
-                    interface_type.diagnostic_name()
+                    interface_type.c_spelling()
                 )
             }
             _ => format!("{storage} initializer is not a supported integer constant expression"),
@@ -6545,7 +6545,7 @@ fn validate_static_initializer(
     } else {
         Err(parser.error_here(format!(
             "integer literal is out of range for static local type {}",
-            interface_type.diagnostic_name()
+            interface_type.c_spelling()
         )))
     }
 }
@@ -11594,7 +11594,7 @@ impl Parser {
             }
             (
                 parsed_type.interface_type.abi_size_bytes(),
-                parsed_type.interface_type.diagnostic_name(),
+                parsed_type.interface_type.c_spelling(),
                 false,
             )
         };
@@ -17675,7 +17675,7 @@ impl Parser {
                         || "is an unmodeled value".to_string(),
                         |interface_type| format!(
                             "has type `{}`",
-                            interface_type.ranked_diagnostic_name()
+                            interface_type.c_spelling()
                         )
                     )
                 )));
@@ -17950,7 +17950,7 @@ impl Parser {
                     position + 4,
                     source_type.map_or_else(
                         || "an unmodeled value".to_string(),
-                        |interface_type| interface_type.diagnostic_name().to_string()
+                        |interface_type| interface_type.c_spelling().to_string()
                     )
                 )));
             }
@@ -18821,7 +18821,7 @@ impl Parser {
                 position,
                 format!(
                     "`{primitive}` supports only modeled scalar and object-pointer cells, got `{}`",
-                    interface_type.diagnostic_name()
+                    interface_type.c_spelling()
                 ),
             ));
         }
@@ -18876,7 +18876,7 @@ impl Parser {
                 position,
                 format!(
                     "`{primitive}` requires a scalar condition, got `{}`",
-                    interface_type.diagnostic_name()
+                    interface_type.c_spelling()
                 ),
             ));
         }
@@ -21291,7 +21291,7 @@ fn describe_function_pointer_signature(signature: &CallbackInterface) -> String 
         .map(|parameter| {
             let ty = match &parameter.struct_name {
                 Some(name) => format!("struct {name}*"),
-                None => parameter.interface_type.ranked_diagnostic_name(),
+                None => parameter.interface_type.c_spelling(),
             };
             if parameter.pointee_constant {
                 format!("const {ty}")
@@ -21303,7 +21303,7 @@ fn describe_function_pointer_signature(signature: &CallbackInterface) -> String 
         .join(", ");
     let return_type = match &signature.return_struct_name {
         Some(name) => format!("struct {name}*"),
-        None => signature.return_type.ranked_diagnostic_name(),
+        None => signature.return_type.c_spelling(),
     };
     let qualifier = if signature.return_pointee_constant {
         "const "

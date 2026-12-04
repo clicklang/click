@@ -238,7 +238,7 @@ fn initialize_script_layout<'a>(
         && rest[invariant_items.len()..].iter().all(|tactic| {
             matches!(
                 tactic,
-                ProofTactic::Known | ProofTactic::Close | ProofTactic::Solve
+                ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
             )
         });
     let mut grouped: Vec<Vec<(usize, &SourceProof)>> = Vec::new();
@@ -261,7 +261,7 @@ fn initialize_script_layout<'a>(
         && rest[consumed..].iter().all(|tactic| {
             matches!(
                 tactic,
-                ProofTactic::Known | ProofTactic::Close | ProofTactic::Solve
+                ProofTactic::CloseByFact | ProofTactic::Close | ProofTactic::Solve
             )
         });
     let invariant_bodies = names_every_invariant.then_some(grouped);
@@ -1743,7 +1743,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
                     crate::instrumentation::VerificationEvent::TacticStarted(
                         crate::instrumentation::TacticEvent {
                             source_tactic_path: None,
-                            claim: claim_label.clone(),
+                            claim: claim_label.to_string(),
                             tactic_index: closer_index,
                             tactic_name: closer_name.to_string(),
                             class: closer_class.to_string(),
@@ -1755,7 +1755,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             }
             let timing_context = TimingTacticContext {
                 source_tactic_path: None,
-                claim_label: claim_label.clone(),
+                claim_label: claim_label.to_string(),
                 tactic_index: closer_index,
                 source_index: closer_source,
                 tactic_name: closer_name.to_string(),
@@ -1765,7 +1765,7 @@ pub(in crate::surface::proof) fn verify_one_loop_preservation_proof(
             push_timing_tactic(timing_context.clone());
             TacticTiming {
                 source_tactic_path: None,
-                claim_label: claim_label.clone(),
+                claim_label: claim_label.to_string(),
                 tactic_index: closer_index,
                 source_index: closer_source,
                 tactic_name: closer_name.to_string(),

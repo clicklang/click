@@ -136,6 +136,28 @@ fn common_call_observations_retain_roots_and_casts_match_native() {
     }
 }
 
+/// A call observed as an operand and the same call observed on its own are
+/// one Integer term: `defined(f(x) - 1)`'s bounds then name the
+/// `to_integer(f(x))` that a goal spells.
+#[test]
+fn a_call_operand_observation_is_the_call_observed_alone() {
+    let _session = VerificationSession::enter();
+    for format in FORMATS {
+        let root = call(format, "observed_operand_call");
+        let IntegerTerm::Machine(operand) =
+            MachineOperandView::Shared(&root).observe(format).unwrap()
+        else {
+            panic!("a call operand is a machine observation")
+        };
+        let alone = SharedMachineIntegerTerm::intern(
+            format,
+            KernelTermExport::machine(&root).unwrap(),
+        );
+        assert_eq!(operand.id(), alone.id(), "{format:?}");
+        assert_eq!(operand.shared_operand(), Some(&root), "{format:?}");
+    }
+}
+
 #[test]
 fn common_call_arithmetic_preserves_native_values_and_domains() {
     let _session = VerificationSession::enter();

@@ -1334,7 +1334,7 @@ pub(super) fn describe_unverified_contract_claims(
 ) -> String {
     use crate::kernel::FunctionContractClaimKey;
     let function_name = function_block.signature().name();
-    let describe_clause = |label: String, clause: &EnsureClause| {
+    let describe_clause = |label: crate::surface::ClaimId, clause: &EnsureClause| {
         format!("{label} `{}`", describe_ensure_clause(clause))
     };
     let item_limit = diagnostic_item_limit();
@@ -1350,14 +1350,14 @@ pub(super) fn describe_unverified_contract_claims(
                 let label = function_block.ensure_claim_label(*index);
                 match function_block.ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
             FunctionContractClaimKey::ExceptionalEnsure(index) => {
                 let label = function_block.exceptional_ensure_claim_label(*index);
                 match function_block.exceptional_ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
         })
@@ -1745,6 +1745,14 @@ pub(super) fn describe_function_outcome(
     }
 }
 
+/// A call to a function that no verified source defines and no contract
+/// describes, wherever verification first meets it.
+pub(super) fn unknown_function_message(name: &str) -> String {
+    format!(
+        "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
+    )
+}
+
 pub(super) fn describe_runtime_error(
     error: &crate::kernel::RuntimeError,
     parameter_binding: ParameterBinding<'_>,
@@ -1760,11 +1768,7 @@ pub(super) fn describe_runtime_error(
                 "`{name}` is declared by Click's `<stdatomic.h>` projection, but only the modeled-pthread thread runtime models C11 atomic operations"
             )
         }
-        crate::kernel::RuntimeError::UnknownFunction(name) => {
-            format!(
-                "unknown function `{name}`: no verified source defines it and the sidecar declares no contract for it; describe an implementation outside the verified sources with an `extern` contract in the sidecar (docs/reference/language/c.md#external-function-contracts)"
-            )
-        }
+        crate::kernel::RuntimeError::UnknownFunction(name) => unknown_function_message(name),
         crate::kernel::RuntimeError::TypeMismatch => "type mismatch".to_string(),
         crate::kernel::RuntimeError::HeapAllocationSize => {
             crate::kernel::RuntimeError::HEAP_ALLOCATION_SIZE_MESSAGE.to_string()
@@ -3535,13 +3539,13 @@ fn same_read_version(
         left.origin
             .as_ref()
             .unwrap_or(&left.point)
-            .shared_memory()
+            .seen_memory()
             .read_identity()
             == right
                 .origin
                 .as_ref()
                 .unwrap_or(&right.point)
-                .shared_memory()
+                .seen_memory()
                 .read_identity()
     }
 }
@@ -3637,9 +3641,7 @@ pub(super) fn describe_unseparated_write(
     let explanation = resource_tracker::explain_last_same(
         resource_tracker::TrackedResource::Cell {
             pointer: &read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(read.bytes),
         },
         origin,
     );
@@ -3989,9 +3991,7 @@ pub(super) fn describe_two_sided_version_mismatch(
     let explanation = resource_tracker::explain(
         resource_tracker::TrackedResource::Cell {
             pointer: &left_read.pointer,
-            bytes: crate::kernel::AccessExtent::from(crate::kernel::load_access_width_or_widest(
-                &left_read.pointer,
-            )),
+            bytes: crate::kernel::AccessExtent::from(left_read.bytes),
         },
         left_origin,
         right_origin,
@@ -4323,7 +4323,7 @@ struct AccessWidths {
 /// stopped below — the same edge the tracker classified. `None` for every
 /// other step, and for a point that records no edge at all.
 fn recorded_store_byte_width(at: Option<&resource_tracker::ProgramPoint>) -> Option<u32> {
-    match at?.shared_memory().derivation()?.as_ref() {
+    match at?.seen_memory().derivation()?.as_ref() {
         crate::kernel::MemoryDerivation::Store { value, .. } => {
             Some(value.program_type().byte_width())
         }

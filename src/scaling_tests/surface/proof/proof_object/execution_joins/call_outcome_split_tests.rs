@@ -111,7 +111,7 @@ fn call_outcome_split_does_not_copy_the_proofs_facts() {
             })
             .collect::<Vec<_>>();
         let root = Proof::for_execution_frontier(
-            "call outcome split",
+            crate::surface::ClaimId::test("call outcome split"),
             0,
             ExecutionProofState::at_entry(
                 ExecutionState::new().with_population_creation_tracking(),

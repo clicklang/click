@@ -1461,7 +1461,8 @@ application identity.
 A pointer's length projection returns the stored UInt64 root. Address-only
 rewrites and frame transport keep a counted application in place. Scalar
 substitution maps its written arguments even when the slice data has a
-different producer. Pointer ordering and hashing read a counted application's
+different producer. That rewrite reads both direct application counts and
+counts in written operand slots. Pointer ordering and hashing read a counted application's
 logical identity while retaining its arguments for written diagnostics.
 A fold obligation whose accumulator occurs through a
 slice count retains the Integer binder.
@@ -1470,7 +1471,11 @@ Comparison read-over-write can resolve a slice's data without rebuilding
 its count. It carries the selected metadata through unchanged when the
 count is already known. If the count is a separate read, it borrows the
 stored operand at that read's point. A read of just the data projects the
-thin pointer before requesting its written form.
+thin pointer before requesting its written form. Proof read-over-write and
+retained length projection continue to borrow the selected count after a
+written pointer view has filled its compatibility cache. The pointer
+comparison rewrite's final offset canonicalization carries the already
+rewritten count through directly.
 
 Explicit native outputs still need the old count constructor.
 `LoadKind::SliceCount.read_cell` returns a native `ProgramValue::UInt64` and
@@ -1507,6 +1512,14 @@ Surface normalization of a stored machine fold visits its bounds, initial
 value and body as typed operands, preserving both callback identities.
 Conditional and nested fold operands share the normalizer's DAG cache.
 The native `normalize_bitvector` result still requires a written word.
+
+Substitution in a retained pointer index rewrites a scalar read by its
+descriptor. It keeps an exact read's point, and selects a version for a
+rewritten address from the original read site when needed. The index and
+shared call argument walkers carry the resulting read without constructing
+a written word. Address substitution passes call-based and loaded addresses
+directly to the address rewriter. The defining address of a loaded pointer
+can change while the exact read point and subsequent displacement stay fixed.
 
 The Step 19 comparison probe disables only the machine exporter's fold arm.
 On `215aaa92ab`, the short fold fixture reaches it through

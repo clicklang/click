@@ -1243,9 +1243,7 @@ impl KernelTermImport {
     ) -> KernelTerm {
         let arguments = (0..application.arity())
             .map(|index| {
-                if let Some(root) = application.retained_match_argument(index) {
-                    // A stored match already owns its written scrutinee, arm
-                    // declarations, and scalar bodies at the argument's type.
+                if let Some(root) = application.retained_compound_machine_argument(index) {
                     return root.clone();
                 }
                 if self.exact_field_inputs {

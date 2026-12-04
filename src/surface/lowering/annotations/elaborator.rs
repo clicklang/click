@@ -559,6 +559,11 @@ impl Elaborator<'_> {
                 .contract_pointer_element_type(left, typing)
                 .or_else(|| self.contract_pointer_element_type(right, typing)),
             SyntaxTerm::Subtract(left, _) => self.contract_pointer_element_type(left, typing),
+            // `base[i]` read as a pointer, as `at(P, out[0])` is: the
+            // pointee of the pointer element `base` steps by.
+            SyntaxTerm::Index(base, _) => self
+                .contract_pointer_element_type(base, typing)?
+                .pointee_type(),
             _ => None,
         }
     }
@@ -1230,7 +1235,7 @@ impl Elaborator<'_> {
                 .or_else(|| typing.program_binding_click_type(name))
                 .or_else(|| self.contract_expression_click_type(argument, typing))),
             SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => Ok(Some(
-                generics::click_type_from_retained_value(value.value()),
+                generics::click_type_from_stored_value(value.retained()),
             )),
             // A Rust slice named as the program resolves it, `program::s`,
             // has its declared slice type.

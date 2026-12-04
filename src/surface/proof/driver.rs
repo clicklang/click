@@ -22,10 +22,14 @@ impl DriveProof for ProofScope<'_> {}
 
 /// A source obligation is a terminal refusal, even when a structural
 /// partition miss would let the caller try a different execution route.
+/// A written condition that does not lower at the function exit is one too
+/// once no join route takes the split: no other driver lowers it either. It
+/// keeps only the reason, which the split's own tactic reports.
 #[derive(Debug)]
 pub(in crate::surface::proof) enum OutcomeSplitFailure {
     Partition(super::ClickError),
     Obligation(super::ClickError),
+    Condition(String),
 }
 
 impl From<super::ClickError> for OutcomeSplitFailure {

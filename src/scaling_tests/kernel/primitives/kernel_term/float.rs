@@ -66,7 +66,7 @@ fn float_read_construction_keeps_growing_shared_addresses_and_states() {
                 let KernelTermNode::FloatRead(read) = root.node() else {
                     panic!("read")
                 };
-                assert_eq!(read.parts().0.shared_memory().arena_id(), memory.arena_id());
+                assert_eq!(read.parts().0.seen_memory().arena_id(), memory.arena_id());
                 assert_eq!(read.parts().1, &address);
                 assert_eq!(
                     root,

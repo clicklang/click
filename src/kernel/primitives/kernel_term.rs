@@ -655,13 +655,21 @@ struct NodeKeyData {
     machine_folds: bool,
     machine_matches: bool,
     machine_constant: OnceLock<Option<KernelMachineLiteral>>,
+    /// The memory arena an address observation belongs to. A machine
+    /// observation of an address is interned per arena
+    /// (`MachineIntegerKey::address`), and the observation nodes above an
+    /// `IntegerAddress` cache it; sharing the address node with another
+    /// live session would hand that session the first arena's observation
+    /// identity instead of its own.
+    arena: Option<u32>,
 }
 #[derive(Clone)]
 struct NodeKey(Arc<NodeKeyData>);
 impl PartialEq for NodeKey {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.0, &other.0)
-            || (self.0.ty == other.0.ty
+            || (self.0.arena == other.0.arena
+                && self.0.ty == other.0.ty
                 // Logical type identity omits the schemas used for constructor checks
                 // and declared field classes. A stored root must reproduce both.
                 && match (&self.0.ty, &other.0.ty) {
@@ -710,6 +718,20 @@ impl PartialEq for NodeKey {
                         KernelTermNode::ArrayReference { point: b, pointer: q, element_type: y },
                     ) => a.as_ref().map(ProgramPoint::written_read_key)
                         == b.as_ref().map(ProgramPoint::written_read_key) && p == q && x == y,
+                    (
+                        KernelTermNode::MachineObservationInput {
+                            format: a_format, observation: a, exact: true,
+                        },
+                        KernelTermNode::MachineObservationInput {
+                            format: b_format, observation: b, exact: true,
+                        },
+                    ) => {
+                        // A mixed call's numeric key can share an array argument
+                        // across different written read selections.
+                        a_format == b_format && a == b
+                            && a.captured_machine_application().map(SharedPureApplication::payload_id)
+                                == b.captured_machine_application().map(SharedPureApplication::payload_id)
+                    }
                     (KernelTermNode::Match(a), KernelTermNode::Match(b)) => {
                         a == b && a.arms.iter().zip(&b.arms).all(|(a, b)| {
                             a.binding_names.spellings().eq(b.binding_names.spellings())
@@ -729,6 +751,9 @@ impl NodeKey {
     fn new(ty: KernelType, node: KernelTermNode) -> Self {
         let mut hash = crate::id_hash::FingerprintHasher::default();
         ty.hash(&mut hash);
+        let arena =
+            matches!(node, KernelTermNode::IntegerAddress { .. }).then(super::memory_arena_token);
+        arena.hash(&mut hash);
         if let KernelTermNode::MemoryLoad { point, .. }
         | KernelTermNode::PointerRead { point, .. } = &node
         {
@@ -756,6 +781,15 @@ impl NodeKey {
         } = &node
         {
             point.written_read_key().hash(&mut hash);
+        }
+        if let KernelTermNode::MachineObservationInput {
+            observation,
+            exact: true,
+            ..
+        } = &node
+            && let Some(application) = observation.captured_machine_application()
+        {
+            application.payload_id().hash(&mut hash);
         }
         node.hash(&mut hash);
         // A fresh legacy identity belongs to its producer. Read observations
@@ -1077,6 +1111,7 @@ impl NodeKey {
         };
         Self(Arc::new(NodeKeyData {
             machine_constant,
+            arena,
             mathematical_integer,
             integer_observation_arithmetic,
             literal_integer_arithmetic,

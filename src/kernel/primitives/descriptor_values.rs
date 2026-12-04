@@ -121,12 +121,12 @@ impl StoredMachineTerm {
 
     /// Recover an exact retained producer, including an input read whose
     /// native compatibility result has not been requested.
-    pub(in crate::kernel) fn producer_root(&self) -> Option<KernelTerm> {
+    pub(crate) fn producer_root(&self) -> Option<KernelTerm> {
         self.0.producer_root()
     }
 
     #[cfg(test)]
-    pub(in crate::kernel) fn has_written_output(&self) -> bool {
+    pub(crate) fn has_written_output(&self) -> bool {
         self.0.has_written_machine_output()
     }
     pub(in crate::kernel) fn storage_key(
@@ -595,6 +595,15 @@ impl StoredAlgebraicTerm {
             StoredAlgebraic::Shared(root) => KernelTermExport::default()
                 .algebraic(&root)
                 .expect("algebraic field output"),
+        }
+    }
+    pub(crate) fn algebraic_type(&self) -> &AlgebraicType {
+        match &self.0 {
+            StoredAlgebraic::Input(value) => &value.algebraic_type,
+            StoredAlgebraic::Shared(root) => match root.ty() {
+                KernelType::Algebraic(ty) => ty,
+                _ => unreachable!("stored algebraic type"),
+            },
         }
     }
     pub(crate) fn old_form(&self) -> &AlgebraicTerm {

@@ -1,6 +1,99 @@
 use super::*;
 
 #[test]
+fn cast_of_equal_mixed_calls_keeps_each_written_array_read() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let destination = MachineIntegerType::Int64;
+    let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+    let address = Address::symbolic(Variable(995_804));
+    let make = |at| {
+        SharedMachineIntegerTerm::intern(
+            format,
+            OldMachineTerm::ClickFunctionApplication {
+                name: "cast_observed_array_element".into(),
+                arguments: vec![
+                    PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                    PureFunctionArgument::ArrayRef {
+                        point: Some(at),
+                        pointer: ProgramValue::Pointer(Pointer::new(
+                            address.clone(),
+                            ProgramType::Int32Pointer,
+                        )),
+                        element_type: ProgramType::Int32,
+                    },
+                ],
+            },
+        )
+    };
+    let points = [
+        point.clone().for_exact_read(),
+        point.for_indexed_cell_read(),
+    ];
+    let calls = points.each_ref().map(|point| make(point.clone()));
+    assert_eq!(calls[0], calls[1]);
+    let exports = KernelTermExport::machine_export_count();
+    let casts = calls.each_ref().map(|call| call.cast_operand(destination));
+    let numeric = casts.each_ref().map(|cast| {
+        let root = cast.shared_operand().expect("retained cast root");
+        SharedMachineIntegerTerm::observe_shared(destination, root.clone()).unwrap()
+    });
+    assert_eq!(numeric[0], numeric[1]);
+    for ((call, cast), point) in calls.iter().zip(&casts).zip(&points) {
+        let (_, from, to, MachineOperandView::Shared(operand)) =
+            cast.operand_view().cast().unwrap()
+        else {
+            panic!("retained cast");
+        };
+        assert_eq!((from, to), (format, destination));
+        let KernelTermNode::MachineObservationInput {
+            observation,
+            exact: true,
+            ..
+        } = operand.node()
+        else {
+            panic!("exact mixed call observation");
+        };
+        let producer = observation.captured_machine_application().unwrap();
+        assert!(std::ptr::eq(
+            producer,
+            call.captured_machine_application().unwrap()
+        ));
+        assert_eq!(producer.name(), "cast_observed_array_element");
+        let PureFunctionArgument::ArrayRef {
+            point: Some(selected),
+            pointer: ProgramValue::Pointer(pointer),
+            element_type,
+        } = producer.argument(1)
+        else {
+            panic!("selected array descriptor");
+        };
+        assert!(selected.written_read_key() == point.written_read_key());
+        assert_eq!(pointer.address(), &address);
+        assert_eq!(*element_type, ProgramType::Int32);
+        assert!(!producer.has_native_call_output());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    for (cast, point) in casts.iter().zip(&points) {
+        let OldMachineTerm::Cast { value, .. } = cast.value() else {
+            panic!("written widening cast");
+        };
+        let OldMachineTerm::ClickFunctionApplication { name, arguments } = value.as_ref()
+        else {
+            panic!("written mixed call");
+        };
+        assert_eq!(name, "cast_observed_array_element");
+        let PureFunctionArgument::ArrayRef {
+            point: Some(selected), ..
+        } = &arguments[1]
+        else {
+            panic!("written array descriptor");
+        };
+        assert!(selected.written_read_key() == point.written_read_key());
+    }
+}
+
+#[test]
 fn machine_call_roots_preserve_types_arguments_and_native_roundtrips() {
     let _session = crate::kernel::VerificationSession::enter();
     let input = KernelTerm::variable(KernelType::Program(ProgramType::UInt32), Variable(995800));
@@ -111,6 +204,88 @@ fn mixed_call_construction_reuses_retained_match_arguments() {
                 KernelTermExport::machine(&call).unwrap(),
                 OldMachineTerm::ClickFunctionApplication {
                     name: "use_match".into(),
+                    arguments: arguments.clone(),
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn mixed_call_construction_borrows_boxed_word_call_producers() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let result = MachineIntegerType::UInt64;
+    let snapshot = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+    let cell = Address::symbolic(Variable(996_109));
+    let source = OldMachineTerm::read_named(snapshot.clone(), cell.clone(), LoadKind::UInt16);
+    let bare = Variable(996_110);
+    let nested = OldMachineTerm::PureFunctionApplication {
+        name: "unsized_child".into(),
+        arguments: vec![OldMachineTerm::var(bare), source.clone()],
+    };
+    let literal = OldMachineTerm::narrow_constant(MachineIntegerType::UInt16, 6);
+    for (words, has_unsized_child) in [(vec![literal], false), (vec![nested, source], true)] {
+        let word = OldMachineTerm::PureFunctionApplication {
+            name: "boxed_word_call".into(),
+            arguments: words,
+        };
+        let arguments = vec![
+            PureFunctionArgument::Value(ProgramValue::Int32(word)),
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
+        ];
+        let application = SharedPureApplication::intern("mixed_caller".into(), arguments.clone());
+        let producer = application
+            .written_machine_argument(0)
+            .unwrap()
+            .root()
+            .unwrap();
+        let exports = KernelTermExport::machine_export_count();
+        let normal = KernelTermImport::default().machine_call(result, &application);
+        let exact = KernelTermImport::for_exact_field_inputs().machine_call(result, &application);
+        for call in [&normal, &exact] {
+            let arg = &call.children()[0];
+            assert_eq!(arg, producer);
+            assert_eq!(arg.ty(), &KernelType::Program(ProgramType::Int32));
+            let (name, slots) = MachineOperandView::Shared(arg).word_call().unwrap();
+            assert_eq!(name, "boxed_word_call");
+            if has_unsized_child {
+                let (carrier, selected) = slots.argument(1).unwrap();
+                assert_eq!(carrier, None);
+                let (point, address, kind) = selected.written_read_point().unwrap();
+                assert!(point.written_read_key() == snapshot.written_read_key());
+                assert_eq!((address, kind), (cell.clone(), LoadKind::UInt16));
+                let (format, nested_name, children) = slots.nested_call(0).unwrap();
+                assert_eq!((format, nested_name), (None, "unsized_child"));
+                let (format, variable) = children.argument(0).unwrap();
+                assert_eq!((format, variable.variable()), (None, Some(&bare)));
+                let MachineCallWords::Written(written) = &slots else {
+                    panic!("written slots of the unsized child");
+                };
+                let WrittenWordSlot::Call(nested) = &written[0] else {
+                    panic!("unsized child call");
+                };
+                let (_, [_, WrittenWordSlot::Read(_, read_output)]) = nested.parts() else {
+                    panic!("bare argument and a read sibling");
+                };
+                assert!(!nested.has_native_output());
+                assert!(read_output.get().is_none());
+            } else {
+                let (format, argument) = slots.argument(0).unwrap();
+                assert_eq!(format, Some(MachineIntegerType::UInt16));
+                assert_eq!(
+                    argument.written_literal_bits(),
+                    Some((MachineIntegerType::UInt16, 6))
+                );
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!application.has_native_call_output());
+        assert!(!application.has_written_scalar_argument_output(0));
+        for call in [normal, exact] {
+            assert_eq!(
+                KernelTermExport::machine(&call).unwrap(),
+                OldMachineTerm::ClickFunctionApplication {
+                    name: application.name().into(),
                     arguments: arguments.clone(),
                 }
             );

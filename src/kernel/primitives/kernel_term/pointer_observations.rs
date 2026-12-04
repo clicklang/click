@@ -122,6 +122,43 @@ impl KernelTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A machine observation of an address is interned per memory arena,
+    /// and the observation nodes above an address term cache it. An address
+    /// term is therefore shared within its arena and never handed to a later
+    /// session while an earlier one still holds it; other terms are shared.
+    #[test]
+    fn address_terms_belong_to_their_memory_arena() {
+        let address = Address::symbolic(Variable(1024011)).into_shared();
+        let format = MachineIntegerType::UInt64;
+        let terms = || {
+            let numeric = KernelTerm::shared_pointer_address_observation(
+                format,
+                address.clone(),
+                AddressObjectClass::NONE,
+            );
+            let observed = KernelTerm::intern(
+                KernelType::Integer,
+                KernelTermNode::MachineObservation {
+                    format,
+                    operand: numeric.clone(),
+                },
+            );
+            let identity = observed.retained_integer_exact_id().unwrap();
+            let variable = KernelTerm::variable(KernelType::Integer, Variable(1024012));
+            (numeric, observed, identity, variable)
+        };
+        let session = crate::kernel::VerificationSession::enter();
+        let first = terms();
+        assert_eq!(terms(), first, "one arena shares its address terms");
+        drop(session);
+        let _session = crate::kernel::VerificationSession::enter();
+        let (numeric, observed, identity, variable) = terms();
+        assert_ne!(numeric, first.0, "a later arena interns its own address");
+        assert_ne!(observed, first.1, "and its own observation of it");
+        assert_ne!(identity, first.2, "with its own Integer identity");
+        assert_eq!(variable, first.3, "terms without an arena stay shared");
+    }
     #[test]
     fn pointer_argument_observations_keep_retained_sources() {
         use crate::kernel::effective_type::{CAccessClass, CScalarClass};

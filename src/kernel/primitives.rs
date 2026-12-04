@@ -316,6 +316,7 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::held_term_fingerprint;
+pub(crate) use memory_state::placing_kept_range;
 mod statement_sequence;
 pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
@@ -2328,7 +2329,6 @@ pub(crate) struct LoadedPointerView {
     /// The load itself. It has no category or pointee type: both belong
     /// to the `Pointer` term that decodes it (`design/loads.md`).
     pub(crate) identity: Load,
-    pub(crate) defining_memory: SharedMemory,
     pub(crate) point: ProgramPoint,
     pub(crate) defining_address: Address,
     pub(crate) displacement: AddressOffset,
@@ -2362,6 +2362,17 @@ pub(in crate::kernel) struct RetainedPointerMetadata<'a> {
     bounds_known: bool,
     declared_class: Option<&'a crate::kernel::effective_type::CAccessClass>,
     evidence: Option<&'a ObjectTypeEvidence>,
+}
+
+impl<'a> RetainedPointerMetadata<'a> {
+    pub(in crate::kernel) fn object_class(
+        &self,
+    ) -> Option<&'a crate::kernel::effective_type::CAccessClass> {
+        self.evidence
+            .filter(|evidence| evidence.checked)
+            .map(|evidence| &evidence.class)
+            .or(self.declared_class)
+    }
 }
 
 impl SubobjectBounds {
@@ -2618,7 +2629,7 @@ impl Pointer {
     /// The read that introduced this complete pointer's opaque domain when
     /// its numeric address alone names a different read version. This is
     /// the producing read, not an address-alias or preservation query.
-    pub(crate) fn complete_read_source(&self) -> Option<(SharedMemory, Address)> {
+    pub(crate) fn complete_read_source(&self) -> Option<LoadedPointerView> {
         if self.bounds_owner() != Some(self.provenance())
             || self.address().object_identity() == *self.provenance()
         {
@@ -2632,7 +2643,7 @@ impl Pointer {
         {
             return None;
         }
-        Some((origin.defining_memory, origin.defining_address))
+        Some(origin)
     }
 
     pub(in crate::kernel) fn bounds_owner(&self) -> Option<&Address> {
@@ -2687,9 +2698,7 @@ impl Pointer {
     }
 
     pub(crate) fn object_class(&self) -> Option<crate::kernel::effective_type::CAccessClass> {
-        self.object_type_evidence()
-            .map(|evidence| evidence.class.clone())
-            .or_else(|| self.qualifiers()?.object_class.clone())
+        self.retained_nonaddress_metadata().object_class().cloned()
     }
 
     pub(crate) fn object_origin_evidence(&self) -> Option<&ObjectTypeEvidence> {
@@ -2844,7 +2853,15 @@ impl Pointer {
         map: impl FnMut(&Address) -> Address,
         count: impl FnOnce(&OldMachineTerm) -> OldMachineTerm,
     ) -> Self {
-        let mapped = self.map_pointers(map, count);
+        self.map_addresses_only(map).map_element_count(count)
+    }
+
+    /// Re-spell physical addresses while keeping the selected count intact.
+    pub(in crate::kernel) fn map_addresses_only(
+        &self,
+        map: impl FnMut(&Address) -> Address,
+    ) -> Self {
+        let mapped = self.map_address_fields(map);
         let array = mapped
             .array_object()
             .with_owner(self.array_object().owner().cloned());
@@ -9685,24 +9702,22 @@ impl AllocationSize {
         (self.kind == AllocationSizeKind::Int32).then(|| self.bytes.old_form())
     }
 
-    /// A constant byte count in this size's format.
-    pub(crate) fn constant(&self, bytes: u32) -> OldMachineTerm {
-        match self.kind {
-            AllocationSizeKind::Int32 => OldMachineTerm::constant(bytes),
-            AllocationSizeKind::UInt64 => OldMachineTerm::uint64_constant(u64::from(bytes)),
-        }
-    }
-
-    /// `left <= right` over unsigned values of this size's format.
-    pub(crate) fn unsigned_less_equal(
-        &self,
-        left: OldMachineTerm,
-        right: OldMachineTerm,
-    ) -> crate::kernel::StoredConditionTerm {
-        match self.kind {
-            AllocationSizeKind::Int32 => StoredConditionTerm::unsigned_less_equal(left, right),
-            AllocationSizeKind::UInt64 => StoredConditionTerm::uint64_less_equal(left, right),
-        }
+    /// Compare an object's minimum byte count with this stored allocation size.
+    pub(crate) fn contains_at_least(&self, bytes: u32) -> StoredConditionTerm {
+        let (format, minimum) = match self.kind {
+            AllocationSizeKind::Int32 => {
+                (MachineIntegerType::UInt32, OldMachineTerm::constant(bytes))
+            }
+            AllocationSizeKind::UInt64 => (
+                MachineIntegerType::UInt64,
+                OldMachineTerm::uint64_constant(u64::from(bytes)),
+            ),
+        };
+        StoredConditionTerm::machine_compare_views(
+            format,
+            CompareRelation::LessEqual,
+            [MachineOperandView::Old(&minimum), self.byte_operand()],
+        )
     }
 
     /// The range `base[0..count]` of `element_width`-byte elements in this
@@ -9985,7 +10000,8 @@ pub struct SharedMemory {
 }
 
 /// Record that `memory` is the state at `node`'s point, unless an earlier
-/// point already holds it. O(1); identity is unchanged.
+/// point of this session already holds it. O(1); identity is unchanged. The
+/// session's node table owns every node, so the earlier point still exists.
 pub(in crate::kernel::primitives) fn record_memory_occurrence(
     memory: &SharedMemory,
     node: &std::sync::Arc<program_point::PointNode>,
@@ -9997,9 +10013,9 @@ pub(in crate::kernel::primitives) fn record_memory_occurrence(
             return;
         }
         if let Some(slot) = arena.occurrences.get_mut(memory.id as usize)
-            && slot.as_ref().is_none_or(|weak| weak.strong_count() == 0)
+            && slot.is_none()
         {
-            *slot = Some(std::sync::Arc::downgrade(node));
+            *slot = Some(node.id());
         }
     });
 }
@@ -10022,12 +10038,11 @@ impl SharedMemory {
                     .1
                     .occurrences
                     .get(memory.id as usize)
-                    .cloned()
+                    .copied()
                     .flatten()
-                    .and_then(|weak| weak.upgrade())
             });
-            if found.is_some() {
-                return found;
+            if let Some(id) = found {
+                return program_point::session_nodes::node(id);
             }
             let Some(MemoryConstructionKind::Transform {
                 operation: "project memory for pointer read" | "canonicalize embedded reads",
@@ -10709,7 +10724,7 @@ struct MemoryArena {
     /// Indexed by arena id: the first program point whose state this memory
     /// was, set when the point is made. Weak, because a point holds its
     /// memory. Only metadata: it changes no identity.
-    occurrences: Vec<Option<std::sync::Weak<program_point::PointNode>>>,
+    occurrences: Vec<Option<program_point::ProgramPointId>>,
     /// Immutable load-congruence keys. Producers reuse the base's key only
     /// for an unconditional byte-preserving transition. No history is queried.
     read_identities: Vec<u32>,
@@ -16718,6 +16733,11 @@ pub struct ExecutionPureFact {
     /// A checked pointer read: its value, the point it was read at, and the
     /// cell it read.
     pub(super) checked_pointer_read: Option<Box<(Address, ProgramPoint, Address)>>,
+    /// The two addresses an address case compared, when the fact is a load's
+    /// alias case `AddressOffsetEqual(left.offset, right.offset)` over one
+    /// block. The condition keeps only the offsets; a raiser spells the case
+    /// as the written address comparison from these.
+    pub(super) compared_addresses: Option<Box<[Address; 2]>>,
     pub(super) generated_load_source_events: GeneratedLoadSourceEvents,
     pub(super) reference_observation: super::source_access::ReferenceObservationSource,
 }

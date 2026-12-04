@@ -1,3 +1,4 @@
+use crate::surface::ClaimId;
 mod parsed_blocks;
 mod source_index;
 pub use source_index::ProofSourceIndex;
@@ -451,7 +452,7 @@ fn function_expansion_claim_by_label(
                 function.contract_claim_label(),
             ]
             .iter()
-            .any(|label| label == claim_label))
+            .any(|label| label.as_str() == claim_label))
         .then_some(ContractProofClaim::Grouped)
     })
 }
@@ -917,7 +918,7 @@ fn expand_loop_phase_claim(
     // A phase with nothing to prove is checked by `close();`, as its
     // expansion by location writes it: a `by` block holds at least one tactic.
     let tactics = if tactics.is_empty() && phase != "otherwise" {
-        vec![ProofTactic::Known]
+        vec![ProofTactic::CloseByFact]
     } else {
         tactics
     };
@@ -1997,7 +1998,7 @@ fn claim_expansion_source(
         ));
     }
     // A tactic's proof is checked with a fixed ending on every live path: one
-    // step over the empty procedure's `return`, then an `known` per
+    // step over the empty procedure's `return`, then a `close()` per
     // claim, followed by the ordinary contract-closing proofs. The ending is
     // supplied by the checker and cannot be written in
     // a tactic's proof, which runs no code, so the expansion leaves it out.
@@ -2345,7 +2346,7 @@ fn remove_tactic_procedure_ending(tactics: &mut Vec<ProofTactic>, ending: usize)
     let supplied = matches!(tactics[kept], ProofTactic::Step)
         && tactics[kept + 1..]
             .iter()
-            .all(|tactic| matches!(tactic, ProofTactic::Known));
+            .all(|tactic| matches!(tactic, ProofTactic::CloseByFact));
     if !supplied {
         return Err(());
     }
@@ -4172,7 +4173,7 @@ fn select_smart_tactic_file(
 /// clause or proof starts.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SourceClaim {
-    pub label: String,
+    pub label: ClaimId,
     pub owner: String,
     /// Where the claim's clause, or its proof when that is all the claim
     /// writes, starts, in the Click source's own coordinates.
@@ -4290,7 +4291,7 @@ struct ClaimRegion {
     anchor: usize,
     /// The claim's label; for a written phase of a `loop` tactic, which
     /// checked execution binds, a description of it until it is bound.
-    label: String,
+    label: ClaimId,
     owner: String,
     /// The `loop` tactic and phase a written loop phase proof in a proof
     /// script belongs to.
@@ -4324,7 +4325,7 @@ fn claim_source_regions(
         regions.push(ClaimRegion {
             anchor: span.start,
             span,
-            label: "program.termination".into(),
+            label: ClaimId::program_termination().clone(),
             owner: "program.termination".into(),
             written_phase: None,
         });
@@ -4426,9 +4427,14 @@ fn claim_source_regions(
                 regions.push(ClaimRegion {
                     anchor: keyword,
                     span: keyword..edit.span().end,
-                    label: format!(
-                        "the `{phase}` proof of the `loop` tactic in `{}`",
-                        tactic.claim_label
+                    // Which C loop the tactic proves is bound later; until
+                    // then the phase is described by where it is written.
+                    label: ClaimId::new(
+                        &tactic.function_name,
+                        format!(
+                            "the `{phase}` proof of the `loop` tactic in `{}`",
+                            tactic.claim_label
+                        ),
                     ),
                     owner: tactic.function_name.clone(),
                     written_phase: Some((tactic.clone(), phase)),
@@ -4828,7 +4834,7 @@ fn proof_tactic_entries(
     edit: &ProofSourceEdit,
     proof: &SourceProof,
     site: &ProofSite,
-    claim_label: &str,
+    claim_label: &ClaimId,
     entries: &mut Vec<SourceTacticEntry>,
 ) -> Result<(), ClickError> {
     let whole_proof = |span: Range<usize>, anchor: usize, name: &str| SourceTacticEntry {
@@ -5546,8 +5552,9 @@ fn tactic_source_offsets(
         for (ensure_index, ensure) in theorem.ensures().iter().enumerate() {
             let execution_claim = theorem.executes.is_some()
                 && ensure_index == 0
-                && claim_label == claim_labels::contract_claim_label(theorem.name());
-            if theorem.ensure_claim_label(ensure_index) != claim_label && !execution_claim {
+                && claim_label == claim_labels::contract_claim_label(theorem.name()).as_str();
+            if theorem.ensure_claim_label(ensure_index).as_str() != claim_label && !execution_claim
+            {
                 continue;
             }
             let source = declarations.theorem(theorem)?;
@@ -5569,7 +5576,7 @@ fn tactic_source_offsets(
         if !file.function_is_selected(tactic.name()) {
             continue;
         }
-        if claim_label != tactic.function_block().contract_claim_label() {
+        if claim_label != tactic.function_block().contract_claim_label().as_str() {
             continue;
         }
         let function = declarations.function(tactic.function_block())?;

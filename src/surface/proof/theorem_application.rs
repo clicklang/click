@@ -28,6 +28,76 @@ fn with_application_preparation_mode<T>(active: bool, operation: impl FnOnce() -
     operation()
 }
 
+thread_local! {
+    static BARE_REPLAY_REQUIREMENTS: std::cell::RefCell<Option<BareReplayRequirements>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What a bare replay of a checked `using` application would owe: each
+/// requirement its preparation records, noted as the checked application
+/// meets it. `None` when that preparation would fail.
+#[derive(Default)]
+struct BareReplayRequirements {
+    requirements: Option<Vec<Proposition>>,
+}
+
+/// Run a checked `using` application and also return the requirements a
+/// bare replay of it would record, so the caller can decide its
+/// presentation without preparing the application a second time.
+pub(in crate::surface::proof) fn with_bare_replay_requirements<T>(
+    check: impl FnOnce() -> T,
+) -> (T, Option<Vec<Proposition>>) {
+    struct Restore(Option<BareReplayRequirements>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            BARE_REPLAY_REQUIREMENTS.with(|collected| *collected.borrow_mut() = self.0.take());
+        }
+    }
+    let previous = BARE_REPLAY_REQUIREMENTS.with(|collected| {
+        collected.borrow_mut().replace(BareReplayRequirements {
+            requirements: Some(Vec::new()),
+        })
+    });
+    let restore = Restore(previous);
+    let result = with_application_preparation_mode(false, check);
+    let collected = BARE_REPLAY_REQUIREMENTS
+        .with(|collected| collected.borrow_mut().take())
+        .and_then(|collected| collected.requirements);
+    drop(restore);
+    (result, collected)
+}
+
+fn collecting_bare_replay_requirements() -> bool {
+    !preparing_application()
+        && BARE_REPLAY_REQUIREMENTS.with(|collected| collected.borrow().is_some())
+}
+
+/// Note a requirement a bare replay's preparation would record here.
+fn note_bare_replay_requirement(requirement: Proposition) {
+    if preparing_application() {
+        return;
+    }
+    BARE_REPLAY_REQUIREMENTS.with(|collected| {
+        if let Some(BareReplayRequirements {
+            requirements: Some(requirements),
+        }) = collected.borrow_mut().as_mut()
+        {
+            requirements.push(requirement);
+        }
+    });
+}
+
+/// A bare replay's preparation would fail here.
+fn note_bare_replay_failure() {
+    if preparing_application() {
+        return;
+    }
+    BARE_REPLAY_REQUIREMENTS.with(|collected| {
+        if let Some(collected) = collected.borrow_mut().as_mut() {
+            collected.requirements = None;
+        }
+    });
+}
+
 /// The checker resolves proof bindings to values. Retain just this tactic's
 /// written arguments for diagnostics; never consult them to decide a proof.
 pub(super) fn with_application_source<T>(
@@ -269,6 +339,14 @@ pub(super) fn instantiate_theorem_application_with_assumptions(
                 ),
             )
         })?;
+        note_bare_replay_requirement(lowered.clone());
+        for guard in crate::kernel::stated_loadable_span_guards(&lowered) {
+            note_bare_replay_requirement(
+                ProofObligation::verification_condition(guard)
+                    .proposition()
+                    .clone(),
+            );
+        }
         if let (Some(bindings), Some(substitutions)) = (&prepared_bindings, &prepared_substitutions)
         {
             let written =
@@ -609,6 +687,11 @@ fn instantiate_integer_range_fold_theorem_application(
     let mut required = Vec::new();
     collect_conjunctive_guard_facts(guard, &mut required);
     for premise in required {
+        note_bare_replay_requirement(
+            ProofObligation::verification_condition(premise.clone())
+                .proposition()
+                .clone(),
+        );
         if preparing_application() {
             crate::surface::proof::execution_planning::refuse_or_record_open_obligation(
                 ClickError::new("Integer fold theorem has a premise obligation")
@@ -747,6 +830,7 @@ fn instantiate_population_member_count_zero(
             "the population law did not produce a guarded theorem".to_string(),
         ));
     };
+    note_bare_replay_requirement(guard.as_ref().clone());
     if preparing_application() {
         let mut population = resource.as_ref().clone();
         if let ResourceClause::Declared { arguments, .. } = &mut population {
@@ -948,16 +1032,16 @@ fn theorem_application_argument_type(
             return Ok(Some(ClickType::Algebraic(algebraic_type.clone())));
         }
         SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) => {
-            return Ok(Some(generics::click_type_from_retained_value(
-                value.value(),
+            return Ok(Some(generics::click_type_from_stored_value(
+                value.retained(),
             )));
         }
         SyntaxTerm::Binding(name)
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
         )) => {
-            if let Some(value) = context.values.get(name) {
-                return Ok(Some(generics::click_type_from_program_value(value)));
+            if let Some(value) = context.values.get_retained(name) {
+                return Ok(Some(generics::click_type_from_stored_value(value)));
             }
         }
         _ => {}
@@ -1207,6 +1291,25 @@ pub(super) fn theorem_application_bindings(
                     expected_type.name,
                     value.algebraic_type.name
                 ));
+            }
+            if collecting_bare_replay_requirements() {
+                match crate::kernel::algebraic_argument_evaluation_guards(
+                    context.post_state,
+                    &value,
+                    Some(context.pre_state),
+                    assumptions,
+                ) {
+                    Ok(guards) => {
+                        for guard in guards {
+                            note_bare_replay_requirement(
+                                ProofObligation::verification_condition(guard)
+                                    .proposition()
+                                    .clone(),
+                            );
+                        }
+                    }
+                    Err(_) => note_bare_replay_failure(),
+                }
             }
             if preparing_application() {
                 for guard in crate::kernel::algebraic_argument_evaluation_guards(
@@ -1531,6 +1634,77 @@ fn theorem_application_error(
 #[cfg(test)]
 mod observed_integer_argument_tests {
     use super::*;
+
+    #[test]
+    fn proof_type_inference_keeps_bound_words_and_object_pointers_retained() {
+        use crate::kernel::effective_type::{CAccessClass, CStructClass};
+        use crate::kernel::{ExecutionValue, KernelTerm, KernelTermExport, KernelType, Pointer};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let word = KernelTerm::checked_call(
+            KernelType::Program(ProgramType::UInt64),
+            "selected_word".into(),
+            Vec::new(),
+        );
+        let pointer = Pointer::new(crate::kernel::Address::null(), ProgramType::Int32Pointer)
+            .with_object_class(Some(CAccessClass::Struct(CStructClass::opaque("Record"))));
+        let pointer = KernelTerm::shared_pointer_value(pointer.shared().clone());
+        let mut values = ProgramValueBindings::new();
+        values.insert_retained("word".into(), ExecutionValue::Shared(word.clone()));
+        values.insert_retained("object".into(), ExecutionValue::Shared(pointer.clone()));
+        let state = ExecutionState::new();
+        let arrays = BTreeMap::new();
+        let algebraic = BTreeMap::new();
+        let integers = PersistentBinderMap::default();
+        let recorded = RecordedStates::new();
+        let context = TheoremApplicationContext {
+            parameters: ParameterBinding::default(),
+            values: &values,
+            array_refs: &arrays,
+            algebraic_values: &algebraic,
+            pre_state: &state,
+            post_state: &state,
+            result: None,
+            recorded_states: &recorded,
+            integer_values: &integers,
+            pointer_element_widths: BTreeMap::new(),
+        };
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let definitions = SpecDefinitions::new(&predicates, &functions);
+        let expected = BTreeMap::from([
+            (
+                "word".into(),
+                ClickType::Program(InterfaceType::UInt64(LongRank::Long)),
+            ),
+            (
+                "object".into(),
+                ClickType::CObjectPointer {
+                    interface_type: InterfaceType::Int32Pointer,
+                    struct_name: "Record".into(),
+                },
+            ),
+        ]);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            generics::concrete_variable_types(&values, &algebraic),
+            expected
+        );
+        for (name, ty) in expected {
+            assert_eq!(
+                theorem_application_argument_type(
+                    &SyntaxTerm::Binding(name),
+                    &PureFactContext::new(),
+                    &context,
+                    definitions,
+                ),
+                Ok(Some(ty)),
+            );
+        }
+        assert!(!word.has_cached_native_argument());
+        assert!(!pointer.has_cached_native_argument());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     #[cfg(not(feature = "fast-gate"))]
