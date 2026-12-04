@@ -4144,14 +4144,24 @@ int32 arena_pipeline(
     let { live: w2_live, capacity: w2_capacity } = unfold(s0);
     let { start: w2_start, end: w2_end } = unfold(r1);
     mark w2_open;
+    have first->arena->data == at(w2_open, arena->data) by {
+        rewrite(first->arena, arena);
+        close();
+    }
     let s0 = fold(arena_state(arena), { live: w2_live, capacity: w2_capacity });
     have separate(r2, memory(*first)) by { close(); }
     have separate(s0, memory(*first)) by { close(); }
     have separate(r2 * s0, memory(*first)) by {
         apply(separation::separate_star(r2, s0, memory(*first)));
     }
-    have separate(r2, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])) by { close(); }
-    have separate(s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])) by { close(); }
+    have separate(r2, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
+        rewrite(at(w2_open, arena->data), first->arena->data);
+        close();
+    }
+    have separate(s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
+        rewrite(at(w2_open, arena->data), first->arena->data);
+        close();
+    }
     have separate(r2 * s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])) by {
         apply(separation::separate_star(r2, s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)])));
     }
@@ -4166,10 +4176,6 @@ int32 arena_pipeline(
         apply(separation::separate_restrict(r2 * s0, memory(at(w2_open, arena->data)[(w2_start as int32)..(w2_end as int32)]), r2 * s0, memory(at(w2_open, arena->data)[first->start + 0])));
     }
     let r1 = fold(arena_region(first), { start: w2_start, end: w2_end });
-    have first->arena->data == at(w2_open, arena->data) by {
-        rewrite(first->arena, arena);
-        close();
-    }
     mark w2;
     step(arena_write, { r: r2, st: s0 }) {
         requires 0 <= 0 by { close(); }
