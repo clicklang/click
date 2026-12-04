@@ -335,6 +335,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 | IntegerCastMode::Standard
                 | IntegerCastMode::CConversion
                 | IntegerCastMode::ResultConversion
+                | IntegerCastMode::UInt64BitsToInt64
         )
     {
         budget.consume_expression_step()?;
