@@ -547,6 +547,8 @@ impl Drop for VerificationSession {
 mod execution_facts;
 #[cfg(test)]
 pub(crate) use execution_facts::indexed_execution_facts;
+#[cfg(test)]
+pub(crate) use execution_facts::merged_index_facts;
 pub use execution_facts::{ExecutionFactSource, ExecutionFacts, ExecutionFactsIter};
 
 // Search has no authority to construct proof successors.
