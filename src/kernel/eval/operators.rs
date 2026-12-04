@@ -1714,7 +1714,10 @@ fn low_bits_clear_condition(word: &OldMachineTerm, mask: u64) -> StoredCondition
 /// Whether `word & mask` is zero by construction, without any fact. Evaluation
 /// uses this to decide a representation; facts never may.
 fn word_low_bits_clear_by_construction(word: &OldMachineTerm, mask: u64) -> bool {
-    low_bits_clear_condition(word, mask).producer_view().constant() == Some(true)
+    low_bits_clear_condition(word, mask)
+        .producer_view()
+        .constant()
+        == Some(true)
 }
 
 /// Whether `word & mask` is zero by construction or by a fact. Only side facts
