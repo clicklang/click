@@ -122,7 +122,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
         refusal: impl FnOnce(&Proof<'a>) -> ClickError,
     ) -> Result<Proof<'a>, ClickError> {
         let scope = self.open_have(surface)?;
-        if let Ok(closed) = scope.driver().apply_step(ProofStep::Known) {
+        if let Ok(closed) = scope.driver().apply_step(ProofStep::CloseByFact) {
             return closed.join();
         }
         if !allow_solve {

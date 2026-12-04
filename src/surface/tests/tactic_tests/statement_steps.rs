@@ -489,7 +489,7 @@ fn execute_step_records_a_state_checked_surface_expansion() {
         .expect("the linear smart step should have a surface expansion");
 
     assert_eq!(expanded[0], ProofTactic::Step);
-    assert_eq!(expanded[1], ProofTactic::Known);
+    assert_eq!(expanded[1], ProofTactic::CloseByFact);
     assert_eq!(verified[0].expansion_blocker(), None);
     ProofCertificate::from_proof_tactics(&expanded)
         .expect("the recorded expansion should be a surface certificate");
@@ -552,7 +552,7 @@ fn no_premise_smart_step_searches_directly_on_proof() {
         .expanded_proof_tactics()
         .expect("the checked smart step should retain its expansion");
     assert_eq!(expanded[0], ProofTactic::Step);
-    assert_eq!(expanded[1], ProofTactic::Known);
+    assert_eq!(expanded[1], ProofTactic::CloseByFact);
 
     let expanded_source = expand_c_claim_source(
         click_source,
@@ -597,7 +597,7 @@ fn scalar_root_facts_do_not_force_smart_step_planning() {
         .expanded_proof_tactics()
         .expect("the checked smart step should retain its expansion");
     assert_eq!(expanded[0], ProofTactic::Step);
-    assert_eq!(expanded[1], ProofTactic::Known);
+    assert_eq!(expanded[1], ProofTactic::CloseByFact);
 
     let expanded_source = expand_c_claim_source(
         click_source,
@@ -644,7 +644,11 @@ fn fact_free_linear_smart_steps_search_directly_on_proof() {
         .expect("the checked linear path should retain its expansion");
     assert!(matches!(
         expanded.as_slice(),
-        [ProofTactic::Step, ProofTactic::Step, ProofTactic::Known]
+        [
+            ProofTactic::Step,
+            ProofTactic::Step,
+            ProofTactic::CloseByFact
+        ]
     ));
 
     let expanded_source = expand_c_claim_source(
@@ -696,7 +700,11 @@ fn local_assignment_smart_step_selects_only_local_surface_dependencies() {
     assert!(
         matches!(
             expanded.as_slice(),
-            [ProofTactic::Step, ProofTactic::Step, ProofTactic::Known]
+            [
+                ProofTactic::Step,
+                ProofTactic::Step,
+                ProofTactic::CloseByFact
+            ]
         ),
         "{expanded:#?}"
     );
@@ -738,10 +746,14 @@ fn execute_rest_return_certificate_omits_unused_ambient_facts() {
     let expanded = verified[0]
         .expanded_proof_tactics()
         .expect("the return proof should have a surface expansion");
-    let [ProofTactic::Step, ProofTactic::Known, remaining @ ..] = expanded.as_slice() else {
+    let [ProofTactic::Step, ProofTactic::CloseByFact, remaining @ ..] = expanded.as_slice() else {
         panic!("expected a return step and direct closures: {expanded:?}");
     };
-    assert!(remaining.iter().all(|tactic| *tactic == ProofTactic::Known));
+    assert!(
+        remaining
+            .iter()
+            .all(|tactic| *tactic == ProofTactic::CloseByFact)
+    );
 
     let execute_offset = click_source
         .find("step_until(function.exit)")
@@ -790,7 +802,7 @@ fn linear_execute_retains_its_checked_execution_proof() {
         .expanded_proof_tactics()
         .expect("linear execute should retain an expansion");
     assert_eq!(expanded[0], ProofTactic::Step);
-    assert_eq!(expanded[1], ProofTactic::Known);
+    assert_eq!(expanded[1], ProofTactic::CloseByFact);
 }
 
 #[test]
@@ -830,7 +842,7 @@ fn linear_execute_until_retains_its_checked_execution_proof() {
             .iter()
             .all(|tactic| matches!(tactic, ProofTactic::Step))
     );
-    assert_eq!(expanded.last(), Some(&ProofTactic::Known));
+    assert_eq!(expanded.last(), Some(&ProofTactic::CloseByFact));
 }
 
 #[test]

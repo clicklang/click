@@ -438,7 +438,7 @@ fn lexicographic_ranking_bundle_prints_its_pivot_arm() {
     );
     assert!(
         expanded.contains("close();"),
-        "each pivot is proved in a `have` and closed by `known`: {expanded}"
+        "each pivot is proved in a `have` and closed by `close()`: {expanded}"
     );
     verify_c_sources(&expanded, &sources).unwrap_or_else(|error| {
         panic!(
@@ -2500,7 +2500,7 @@ fn changed_break_exit_does_not_label_head_invariants_as_exit_facts() {
         assert_ne!(source, false_have);
         let error = verify_c_sources(&false_have, &sources).unwrap_err();
         assert!(
-            error.message().contains("`known` requires"),
+            error.message().contains("`close()` requires"),
             "{}",
             error.message()
         );

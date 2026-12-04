@@ -540,7 +540,7 @@ uint64 spell(const uint8* b, uint64 n) {
             (
                 "termination_ordinary_proof_refuses_unproved_promise.md",
                 "tactic error:",
-                "`known` requires the current goal",
+                "`close()` requires the current goal",
             ),
             (
                 "diverges_rejects_unjustified_marker.md",

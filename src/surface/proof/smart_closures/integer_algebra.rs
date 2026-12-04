@@ -173,7 +173,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
         Ok(p)
     }
     fn known(&mut self, a: Expr, b: Expr) -> Result<SyntaxProposition, ClickError> {
-        self.record(a, b, vec![ProofStep::Known])
+        self.record(a, b, vec![ProofStep::CloseByFact])
     }
     fn law(
         &mut self,
@@ -270,7 +270,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                     },
                     premises,
                 },
-                ProofStep::Known,
+                ProofStep::CloseByFact,
             ],
         )
     }
@@ -402,7 +402,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
             }
         }
         let sorted = product(&fs.iter().map(|(_, e)| e.clone()).collect::<Vec<_>>());
-        rewrites.push(ProofStep::Known);
+        rewrites.push(ProofStep::CloseByFact);
         self.record(flattened, sorted.clone(), rewrites)?;
         let coefficient = &a.coefficient * &b.coefficient;
         let mut keys = a.keys.clone();
@@ -451,7 +451,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 mul(num(-1), m),
             )?;
         }
-        finish.push(ProofStep::Known);
+        finish.push(ProofStep::CloseByFact);
         self.record(sorted, self.term(&t), finish)?;
         self.known(raw, self.term(&t))?;
         Ok(t)
@@ -531,7 +531,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
             }
         }
         let expression = self.expression(&poly);
-        substitutions.push(ProofStep::Known);
+        substitutions.push(ProofStep::CloseByFact);
         self.record(raw, expression.clone(), substitutions)?;
         self.known(input, expression.clone())?;
         Ok(Normal { poly, expression })
@@ -701,7 +701,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 self.record(
                     e.clone(),
                     result.expression.clone(),
-                    vec![ProofStep::Rewrite(opening), ProofStep::Known],
+                    vec![ProofStep::Rewrite(opening), ProofStep::CloseByFact],
                 )?;
                 result
             }
@@ -802,7 +802,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                             ProofStep::Rewrite(eq(expanded, pairs.clone())),
                             ProofStep::Rewrite(eq(pairs, normalized.clone())),
                             ProofStep::Rewrite(eq(normalized, result.expression.clone())),
-                            ProofStep::Known,
+                            ProofStep::CloseByFact,
                         ],
                     )?;
                     result
@@ -882,7 +882,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             .goal()
             .is_some_and(crate::kernel::proof::fact_reasoning::computes_leaf)
         {
-            return input.driver().apply_step(ProofStep::Known).map(Some);
+            return input.driver().apply_step(ProofStep::CloseByFact).map(Some);
         }
         // Only inspect the written mathematical arithmetic spine; opaque values
         // keep their meaning and domain. Exact additive leaves need no planner;
@@ -1038,7 +1038,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             })?;
         }
         if !proof.focused_discharged() {
-            proof = proof.driver().apply_step(ProofStep::Known)?;
+            proof = proof.driver().apply_step(ProofStep::CloseByFact)?;
         }
         Ok(Some(proof))
     }

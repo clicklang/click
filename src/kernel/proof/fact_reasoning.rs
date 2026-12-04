@@ -1016,7 +1016,7 @@ pub(crate) fn condition_polarity_forms(proposition: &Proposition) -> Vec<Proposi
 
 /// The fixed set of condition forms accepted by [`order_claim_equivalent`]:
 /// [`condition_polarity_forms`] extended to every order family. The explicit
-/// closers (`known`, and the written step that adds the goal under its
+/// closers (`close()`, and the written step that adds the goal under its
 /// other spelling) probe an exact index for these; the planners and
 /// availability paths keep [`condition_polarity_forms`].
 pub(crate) fn order_claim_forms(proposition: &Proposition) -> Vec<Proposition> {
@@ -3121,7 +3121,7 @@ mod tests {
 
     /// `have result == 1 implies forall (k) { ... }` and the claim it
     /// discharges lower the same guarded quantifier with independent fresh
-    /// binders. An explicit `known` must find the alpha-equivalent fact
+    /// binders. An explicit `close()` must find the alpha-equivalent fact
     /// through the quantified index, and must still refuse a different guard
     /// or a different quantified body.
     #[test]

@@ -354,7 +354,7 @@ mod certificate_tests {
 
     #[test]
     fn generated_certificate_steps_retain_one_owning_source_occurrence() {
-        let tactics = [ProofTactic::Step, ProofTactic::Known];
+        let tactics = [ProofTactic::Step, ProofTactic::CloseByFact];
         let source = build_internal_proof(&tactics, "source").expect("source proof should build");
         let generated = build_generated_certificate_proof(&tactics, "generated", 7)
             .expect("generated certificate should build");
@@ -436,7 +436,7 @@ mod certificate_tests {
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             },
-            proof: SourceProof::Script(vec![ProofTactic::Known]),
+            proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
         });
 
         assert_eq!(source_site_kind(&have), SourceSiteKind::SimpleOperation);
@@ -476,7 +476,7 @@ mod certificate_tests {
                 operator: ComparisonOperator::Equal,
                 right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(1))),
             },
-            proof: SourceProof::Script(vec![ProofTactic::Known]),
+            proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
         });
 
         assert_eq!(post_execution_tactic_timing(&have), ("have", "control"));
@@ -531,7 +531,7 @@ mod certificate_tests {
         assert!(root.certificate().steps().is_empty());
         let completed = root
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("failed validation must not mutate the retained root");
         assert_eq!(
             completed.completed_proposition().unwrap().proposition(),
@@ -613,39 +613,39 @@ mod certificate_tests {
         .expect("direct checked pure proofs should verify");
         assert_eq!(
             verified[0].proof_tactics().as_deref(),
-            Some([ProofTactic::Known].as_slice())
+            Some([ProofTactic::CloseByFact].as_slice())
         );
         assert_eq!(
             verified[1].proof_tactics().as_deref(),
-            Some([ProofTactic::Known].as_slice())
+            Some([ProofTactic::CloseByFact].as_slice())
         );
         assert!(matches!(
             verified[2].proof_tactics().as_deref(),
-            Some([ProofTactic::ApplyTheorem(_), ProofTactic::Known])
+            Some([ProofTactic::ApplyTheorem(_), ProofTactic::CloseByFact])
         ));
         assert!(matches!(
             verified[3].proof_tactics().as_deref(),
             Some([
                 ProofTactic::ApplyTheorem(application),
-                ProofTactic::Known,
+                ProofTactic::CloseByFact,
             ]) if application.name == "required"
         ));
         assert!(matches!(
             verified[4].proof_tactics().as_deref(),
             Some([ProofTactic::IntroBlock { binder: None, body }])
-                if matches!(body.as_slice(), [ProofTactic::Known])
+                if matches!(body.as_slice(), [ProofTactic::CloseByFact])
         ));
         assert_eq!(
             verified[5].proof_tactics().as_deref(),
-            Some([ProofTactic::Known].as_slice())
+            Some([ProofTactic::CloseByFact].as_slice())
         );
         assert_eq!(
             verified[6].proof_tactics().as_deref(),
-            Some([ProofTactic::Known].as_slice())
+            Some([ProofTactic::CloseByFact].as_slice())
         );
         assert!(matches!(
             verified[7].proof_tactics().as_deref(),
-            Some([ProofTactic::Known])
+            Some([ProofTactic::CloseByFact])
         ));
     }
 
@@ -658,7 +658,7 @@ mod certificate_tests {
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
-        let known = ProofCertificate::from_proof_tactics(&[ProofTactic::Known])
+        let known = ProofCertificate::from_proof_tactics(&[ProofTactic::CloseByFact])
             .expect("known is a certificate");
         let enumerate = ProofCertificate::from_proof_tactics(&[ProofTactic::Enumerate])
             .expect("enumerate is a certificate");
@@ -704,7 +704,10 @@ mod certificate_tests {
             panic!("different path certificates should produce one proof branch");
         };
         assert_eq!(merged_condition, &condition);
-        assert_eq!(then_proof.to_proof_tactics(), vec![ProofTactic::Known]);
+        assert_eq!(
+            then_proof.to_proof_tactics(),
+            vec![ProofTactic::CloseByFact]
+        );
         assert_eq!(else_proof.to_proof_tactics(), vec![ProofTactic::Enumerate]);
     }
 
@@ -724,7 +727,7 @@ mod certificate_tests {
             operator: ComparisonOperator::Equal,
             right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(0))),
         };
-        let known = ProofCertificate::from_proof_tactics(&[ProofTactic::Known])
+        let known = ProofCertificate::from_proof_tactics(&[ProofTactic::CloseByFact])
             .expect("known is a certificate");
         let enumerate = ProofCertificate::from_proof_tactics(&[ProofTactic::Enumerate])
             .expect("enumerate is a certificate");

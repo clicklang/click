@@ -1002,7 +1002,7 @@ fn pure_rewrite_scenario() -> PureRewriteScenario {
 /// A kernel-issued completion for `conclusion` under exactly `requirements`.
 ///
 /// Nothing here manufactures authority: the record comes from a real proof
-/// object that closed its root judgment with an exact `known` step.
+/// object that closed its root judgment with an exact `close()` step.
 fn checked_pure_completion(
     requirements: &[Proposition],
     conclusion: &Proposition,
@@ -1021,7 +1021,7 @@ fn checked_pure_completion(
     );
     let proof: ProofObject<(), ProofObligation<(), std::sync::Arc<OutcomeProofState<()>>>, ()> =
         ProofObject::root((), branch);
-    let Ok(closed) = proof.apply_known(PropositionKnownContext::Exact) else {
+    let Ok(closed) = proof.apply_close_by_fact(PropositionKnownContext::Exact) else {
         panic!("the scenario's conclusion is an exactly available requirement");
     };
     closed

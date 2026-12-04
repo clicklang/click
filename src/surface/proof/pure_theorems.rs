@@ -2093,7 +2093,7 @@ fn contract_fact_values(fact: &Proposition) -> Option<Vec<crate::kernel::StoredP
 /// owns both the semantic successor and the exact simple certificate that
 /// produced it, so ordinary operation does not reconstruct and check that
 /// certificate through the legacy gateway.
-/// The ordered int32 equalities a rewrite certificate ending in `known` cites.
+/// The ordered int32 equalities a rewrite certificate ending in `close()` cites.
 ///
 /// Returns `None` for any other certificate shape, or when a cited surface
 /// proposition does not lower.
@@ -2105,7 +2105,7 @@ fn certificate_int32_rewrites(
 ) -> Option<Vec<Proposition>> {
     let steps = certificate.steps();
     let (rewrite_steps, closer) = steps.split_at(steps.len().saturating_sub(1));
-    if !matches!(closer, [ProofStep::Known]) || rewrite_steps.is_empty() {
+    if !matches!(closer, [ProofStep::CloseByFact]) || rewrite_steps.is_empty() {
         return None;
     }
     rewrite_steps
@@ -3887,7 +3887,7 @@ mod tests {
         assert!(verified.kernel_authority.is_some());
         assert!(matches!(
             verified.proof.as_ref().unwrap().steps(),
-            [ProofStep::Instantiate { .. }, ProofStep::Known]
+            [ProofStep::Instantiate { .. }, ProofStep::CloseByFact]
         ));
     }
 
@@ -3916,7 +3916,7 @@ mod tests {
         let error = verify_instantiation_theorem(&missing)
             .expect_err("the guarded conclusion needs its missing bound");
         assert!(
-            error.message().contains("`known` requires"),
+            error.message().contains("`close()` requires"),
             "{}",
             error.message()
         );
@@ -3944,7 +3944,7 @@ mod tests {
         let failed = INSTANTIATE_BOUND.replace("ensures x <= upper", "ensures x == upper");
         let error = verify_instantiation_theorem(&failed)
             .expect_err("the explicit closer must fail on the original goal");
-        assert!(error.message().contains("known"), "{}", error.message());
+        assert!(error.message().contains("close()"), "{}", error.message());
         assert!(
             !error.message().contains("round-trip"),
             "{}",
@@ -4082,7 +4082,7 @@ mod tests {
             assert!(!root.facts().contains(&goal));
             instantiated
                 .driver()
-                .apply_step(ProofStep::Known)
+                .apply_step(ProofStep::CloseByFact)
                 .unwrap()
                 .completed_proposition()
                 .unwrap();
@@ -4188,7 +4188,7 @@ mod tests {
             for arm in arms {
                 assert!(matches!(
                     arm.steps(),
-                    [ProofStep::Instantiate { .. }, ProofStep::Known]
+                    [ProofStep::Instantiate { .. }, ProofStep::CloseByFact]
                 ));
             }
             let prefix = source.split_once(" by {").unwrap().0;
@@ -4205,7 +4205,7 @@ mod tests {
             let wrong_sibling =
                 source.replacen("instantiate(forall (k: int32) { k <= 0 }, x);", "", 1);
             let error = verify_instantiation_theorem(&wrong_sibling).unwrap_err();
-            assert!(error.message().contains("known"), "{}", error.message());
+            assert!(error.message().contains("close()"), "{}", error.message());
         }
     }
 

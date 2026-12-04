@@ -97,7 +97,7 @@ fn have(p: SyntaxProposition, steps: Vec<ProofStep>) -> ProofStep {
     super::super::wide_arithmetic::have(p, steps)
 }
 fn known(steps: &mut Vec<ProofStep>, p: SyntaxProposition) {
-    steps.push(have(p, vec![ProofStep::Known]));
+    steps.push(have(p, vec![ProofStep::CloseByFact]));
 }
 fn proved(
     steps: &mut Vec<ProofStep>,
@@ -663,7 +663,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if proof.focused_discharged() {
             Ok(proof)
         } else {
-            proof.driver().apply_step(ProofStep::Known)
+            proof.driver().apply_step(ProofStep::CloseByFact)
         }
     }
 
@@ -689,7 +689,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
         }
         if !scope.body().focused_discharged() {
-            scope = scope.driver().apply_step(ProofStep::Known)?;
+            scope = scope.driver().apply_step(ProofStep::CloseByFact)?;
         }
         scope.join()
     }

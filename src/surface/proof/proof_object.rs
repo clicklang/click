@@ -4159,7 +4159,7 @@ fn proof_step_source_name(step: &ProofStep) -> &'static str {
         ProofStep::CheckTerminationLocal(_) => "check_termination_local",
         ProofStep::CheckTerminationComponent { .. } => "check_termination_component",
         ProofStep::CheckTerminationCallbacks => "check_termination_callbacks",
-        ProofStep::Known => "close()",
+        ProofStep::CloseByFact => "close()",
         ProofStep::ArithmeticUsing(_) => "deduce",
         ProofStep::Preserve(_) => "preserve",
 

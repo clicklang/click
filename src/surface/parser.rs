@@ -12674,7 +12674,7 @@ impl Parser {
                     return Err(self.error("write `deduce(P, Q)` to close from selected premises"));
                 }
                 if self.checked_expansion_closers.contains(&self.positions[start]) {
-                    ProofTactic::Known
+                    ProofTactic::CloseByFact
                 } else {
                     ProofTactic::Close
                 }

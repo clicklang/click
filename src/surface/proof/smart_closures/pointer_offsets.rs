@@ -148,7 +148,7 @@ impl<'a> Emitter<'a> {
     fn known(&mut self, proposition: SyntaxProposition) -> Result<(), ClickError> {
         self.apply(super::super::wide_arithmetic::have(
             proposition.clone(),
-            vec![ProofStep::Known],
+            vec![ProofStep::CloseByFact],
         ))?;
         self.sources.push(proposition);
         Ok(())
@@ -376,7 +376,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let scope = input.driver().open_have(bound)?;
             if let Some(closed) = scope.driver().try_integer_composition_using(sources)? {
-                let proof = closed.join()?.driver().apply_step(ProofStep::Known)?;
+                let proof = closed.join()?.driver().apply_step(ProofStep::CloseByFact)?;
                 return Ok(proof.focused_discharged().then_some(proof));
             }
         }
@@ -455,7 +455,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if emitter.proof.capture_program_argument(&normalized_left)?
                 == emitter.proof.capture_program_argument(&normalized_right)?
             {
-                emitter.apply(ProofStep::Known)?;
+                emitter.apply(ProofStep::CloseByFact)?;
                 return Ok(Some(emitter.proof.clone()));
             }
             if emitter.proof.capture_program_argument(&left.base)?
@@ -510,7 +510,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         premises,
                     ))?;
                     if !emitter.proof.focused_discharged() {
-                        emitter.apply(ProofStep::Known)?;
+                        emitter.apply(ProofStep::CloseByFact)?;
                     }
                     return Ok(Some(emitter.proof.clone()));
                 }

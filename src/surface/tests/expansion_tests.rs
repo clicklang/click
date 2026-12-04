@@ -1747,7 +1747,7 @@ fn entry_requirement_provenance_survives_repeated_span_guards() {
     verify_c_sources(source, &sources).unwrap_or_else(|error| panic!("{}", error.report()));
     let bad_sources = [("entry.c", "int32 entry(int32 a[], int32 n) { return 1; }")];
     let error = verify_c_sources(source, &bad_sources).unwrap_err();
-    assert!(error.message().contains("known"), "{}", error.report());
+    assert!(error.message().contains("close()"), "{}", error.report());
 }
 
 #[test]
@@ -1786,7 +1786,7 @@ fn unrelated_equality_is_refused_without_transport() {
     assert!(
         error
             .message()
-            .contains("`known` requires the current goal as an available semantic fact"),
+            .contains("`close()` requires the current goal as an available semantic fact"),
         "{report}"
     );
     assert!(report.contains("a == 1"), "{report}");
@@ -3936,7 +3936,7 @@ int32 caller(int32 x, int32 y) {
         planning_transitions, 0,
         "a simple call must not invoke planning"
     );
-    assert!(error.message().contains("known"), "{}", error.message());
+    assert!(error.message().contains("close()"), "{}", error.message());
 }
 
 #[test]
@@ -4189,7 +4189,7 @@ fn integer_constructor_arm_fields_expand_to_known() {
         assert_ne!(wrong, expanded);
         let error = verify_c_sources(&wrong, &[]).unwrap_err().report();
         assert!(
-            error.contains("`known` requires the current goal"),
+            error.contains("`close()` requires the current goal"),
             "{error}"
         );
     }
@@ -4277,7 +4277,7 @@ fn rewritten_constructor_payload_expands_to_known() {
         assert_ne!(wrong, expanded);
         let error = verify_c_sources(&wrong, &[]).unwrap_err().report();
         assert!(
-            error.contains("`known` requires the current goal"),
+            error.contains("`close()` requires the current goal"),
             "{error}"
         );
     }
@@ -4311,7 +4311,7 @@ fn assert_constructor_case_expansions(
         wrong.replace_range(start..end, &wrong_proof);
         let error = verify_c_sources(&wrong, &[]).unwrap_err().report();
         assert!(
-            error.contains("`known` requires the current goal"),
+            error.contains("`close()` requires the current goal"),
             "{error}"
         );
     }
@@ -4728,7 +4728,7 @@ fn proof_cases_after_c_branch_expand_and_reverify() {
 /// `close()` after execution expands to a `have` of the claim and
 /// `close()`. The `have` and the claim lower the guarded quantifier with
 /// independent fresh binders; the rewrite re-verifies only because
-/// `known` matches that guarded quantifier up to its binders.
+/// `close()` matches that guarded quantifier up to its binders.
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 1.6s in the parallel gate"]
@@ -5585,7 +5585,7 @@ fn symbolic_branch_direct_call_requirement_expands_and_checks_its_known_arm() {
     assert_ne!(stronger, expanded);
     let error = verify_c_sources(&stronger, &c_sources)
         .expect_err("a positive value alone does not establish the stronger call requirement");
-    assert!(error.message().contains("known"), "{}", error.message());
+    assert!(error.message().contains("close()"), "{}", error.message());
 }
 
 #[test]
@@ -6611,7 +6611,7 @@ theorem nested_sites(x: int32) {
 }
 
 /// A user tactic's proof is checked with an ending the checker supplies: one
-/// step over the empty procedure's `return` and a `known` per claim and per
+/// step over the empty procedure's `return` and a `close()` per claim and per
 /// contract-closing goal. That ending cannot be written in a tactic's proof,
 /// so whole-claim expansion must leave it out; with it, the expanded proof is
 /// refused for using `step`. The targeted recheck, which turns the implicit
@@ -12417,7 +12417,7 @@ fn literal_constructor_field_disequality_expands_to_known() {
         verify_c_sources(&symbolic, &program).map_err(|error| error.report())
     })
     .expect_err("a symbolic field does not establish disequality");
-    assert!(error.contains("known"), "{error}");
+    assert!(error.contains("close()"), "{error}");
 }
 
 #[test]
@@ -12458,7 +12458,7 @@ fn computed_sequence_negations_expand_to_known() {
         let error = without_implicit_solve(|| verify_click_theorems(&source))
             .unwrap_err()
             .report();
-        assert!(error.contains("`known` requires"), "{error}");
+        assert!(error.contains("`close()` requires"), "{error}");
     }
 }
 
@@ -12527,7 +12527,7 @@ fn strict_literal_remainder_bound_expands_to_known() {
         let error = without_implicit_solve(|| verify_click_theorems(rejected))
             .unwrap_err()
             .report();
-        assert!(error.contains("`known` requires"), "{error}");
+        assert!(error.contains("`close()` requires"), "{error}");
     }
 }
 
@@ -12590,7 +12590,7 @@ theorem exact_integer_sign(n: Integer, d: Integer) {
     let error = without_implicit_solve(|| verify_click_theorems(&wrong_sign))
         .unwrap_err()
         .report();
-    assert!(error.contains("`known` requires"), "{error}");
+    assert!(error.contains("`close()` requires"), "{error}");
 }
 
 #[test]
@@ -14470,7 +14470,7 @@ fn linear_open_have_retains_the_selected_theorem_application() {
                             SourceProof::Script(body)
                                 if matches!(
                                     body.as_slice(),
-                                    [ProofTactic::ApplyTheorem(application), ProofTactic::Known]
+                                    [ProofTactic::ApplyTheorem(application), ProofTactic::CloseByFact]
                                         if application.name == "int32_reflexive"
                                 )
                         )
@@ -14675,7 +14675,7 @@ fn linear_open_expands_preserved_read_to_known() {
                         ProofTactic::Step,
                         ProofTactic::Have(have),
                         ProofTactic::Step,
-                    ] if matches!(&have.proof, SourceProof::Script(steps) if matches!(steps.as_slice(), [ProofTactic::Known]))
+                    ] if matches!(&have.proof, SourceProof::Script(steps) if matches!(steps.as_slice(), [ProofTactic::CloseByFact]))
                 )
         ),
         "{tactics:#?}"
@@ -15555,10 +15555,10 @@ fn branch_join_retains_a_nested_have_in_its_continuation() {
                 && matches!(
                     body.as_slice(),
                     // The theorem concludes `0 <= selected`; the mirrored
-                    // `selected >= 0` closes by `known`.
+                    // `selected >= 0` closes by `close()`.
                     [
                         ProofTactic::ApplyTheorem(application),
-                        ProofTactic::Known,
+                        ProofTactic::CloseByFact,
                     ] if application.name == "positive_is_nonnegative"
                 )
         ),
@@ -15909,7 +15909,7 @@ fn branch_arms_retain_nested_have_proofs() {
                     SourceProof::Script(body)
                         if matches!(
                             body.as_slice(),
-                            [ProofTactic::ApplyTheorem(application), ProofTactic::Known]
+                            [ProofTactic::ApplyTheorem(application), ProofTactic::CloseByFact]
                                 if application.name == "int32_reflexive"
                         )
                 )
@@ -19092,7 +19092,7 @@ fn smart_have_uses_transport_planned_at_the_mutation_boundary() {
 
     let expanded =
         expand_c_tactic_source_at(click_source, &[("transport.c", c_source)], line, column)
-            .expect("the transported current-state fact should expand as a `known` step");
+            .expect("the transported current-state fact should expand as a `close()` step");
     let expanded_have = &expanded[expanded
         .find("have p[0] == 7")
         .expect("expanded proof should retain the selected have")
@@ -19278,7 +19278,7 @@ fn source_expander_derives_separation_from_call_postconditions() {
         .expect("bounded call ranges should verify before expansion");
     let expanded = expand_c_tactic_source_at(click_source, &c_sources, line, column)
         .expect("call postconditions should expand into an explicit separation derivation");
-    // The separation is closed from the call's postconditions: `known`
+    // The separation is closed from the call's postconditions: `close()`
     // equates `left->data` with `data` and `left->len` with `length`, so the
     // derivation needs no written rewrite. Removing either postcondition
     // below makes it fail.
@@ -19850,7 +19850,7 @@ fn grouped_residual_normalization_expansion_checks_original_claims() {
         let expansion =
             expand_checked_grouped_claim_with_spans(source, &verified, "current").unwrap();
         let expanded = &expansion.source;
-        // Residual equalities can close directly with `known`. Check that
+        // Residual equalities can close directly with `close()`. Check that
         // the selected proof is fully explicit, independent of its closer.
         assert!(
             !expansion
@@ -20682,7 +20682,7 @@ void object_retain_many(struct object* obj, int32 amount) {
 fn grouped_closer_with_a_produced_resource_claim_expands_and_reverifies() {
     // Reduced from `pool_transfer` in `examples/bounded-pool` and
     // `object_retain_many` in `examples/refcount`. The closer's certificate
-    // spells a produced resource claim's closure `known`, which reads
+    // spells a produced resource claim's closure `close()`, which reads
     // the outcome through the contract's checked resource transition exactly
     // as the `solve` it replaces does. Without that reading the expansion
     // failed because the available-fact closer did not match the current goal.
@@ -23834,7 +23834,7 @@ fn signed_bounded_subtraction_refuses_false_or_undefined_sums() {
     }
     let expanded = expand_function_proof_source(&source, &borrowed, "f").unwrap();
     verify_c_sources(&expanded, &borrowed).expect("expanded subtraction must verify");
-    // The comparison may close directly with `known`, without retaining a
+    // The comparison may close directly with `close()`, without retaining a
     // bound premise. Reject a false comparison and a false public claim.
     for (before, after) in [
         (
@@ -23987,7 +23987,7 @@ fn loop_maintain_expansion_preserves_pointer_arm_binding() {
         .expect("the maintain proof expands with its match-arm binding");
     // The expansion stays inside the arm that binds `id` and replays there.
     // Whether its steps name the binding depends on the route they take:
-    // `known` can close the invariant from the fact the step retains.
+    // `close()` can close the invariant from the fact the step retains.
     assert!(expanded.contains("Tree::Node(id) =>"), "{expanded}");
     assert!(expanded.contains("maintain by {"), "{expanded}");
     verify_c_sources(&expanded, &sources).expect("the expanded proof checks");

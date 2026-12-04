@@ -6765,7 +6765,7 @@ pub enum ProofTactic {
     /// A checked execution-path refutation carried through certificate rendering.
     /// The parser reads its written `close()` as `Close`.
     CloseUnreachable,
-    Known,
+    CloseByFact,
     ArithmeticUsing(Vec<SyntaxProposition>),
     /// An internal introduction step used while building a checked scope.
     Intro,
@@ -6866,7 +6866,7 @@ pub enum SimpleTactic {
     LetSatisfy,
     Choose,
     Termination,
-    Known,
+    CloseByFact,
     Intro,
     Enumerate,
     Rewrite,
@@ -7321,7 +7321,9 @@ impl ProofTactic {
             Self::CheckTerminationLocal(_)
             | Self::CheckTerminationComponent { .. }
             | Self::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
-            Self::Known | Self::CloseUnreachable => TacticClass::Simple(SimpleTactic::Known),
+            Self::CloseByFact | Self::CloseUnreachable => {
+                TacticClass::Simple(SimpleTactic::CloseByFact)
+            }
             Self::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
             Self::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),

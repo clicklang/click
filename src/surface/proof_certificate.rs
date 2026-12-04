@@ -122,7 +122,7 @@ pub enum ProofStep {
         strict: bool,
     },
     CheckTerminationCallbacks,
-    Known,
+    CloseByFact,
     ArithmeticUsing(Vec<SyntaxProposition>),
 
     Intro,
@@ -398,7 +398,7 @@ impl ProofCertificate {
                     let ProofStep::Have { proposition, proof } = step else {
                         unreachable!()
                     };
-                    if matches!(proof.steps(), [ProofStep::Known]) {
+                    if matches!(proof.steps(), [ProofStep::CloseByFact]) {
                         continue;
                     }
                     // A member the planner guarded by earlier members, `have
@@ -420,7 +420,7 @@ impl ProofCertificate {
                 continue;
             }
             match steps {
-                [ProofStep::Known] => {}
+                [ProofStep::CloseByFact] => {}
                 [ProofStep::IntroBlock { binder: None, body }] => pending.push(body.steps()),
                 [
                     ProofStep::Both {
@@ -832,7 +832,7 @@ impl ProofStep {
                 fact: fact.clone(),
                 premises: premises.clone(),
             },
-            ProofTactic::Known => Self::Known,
+            ProofTactic::CloseByFact => Self::CloseByFact,
             ProofTactic::CloseUnreachable => Self::CloseUnreachable,
             ProofTactic::ArithmeticUsing(premises) => Self::ArithmeticUsing(premises.clone()),
 
@@ -1012,7 +1012,7 @@ impl ProofStep {
                 fact: fact.clone(),
                 premises: premises.clone(),
             },
-            Self::Known => ProofTactic::Known,
+            Self::CloseByFact => ProofTactic::CloseByFact,
             Self::CloseUnreachable => ProofTactic::CloseUnreachable,
             Self::ArithmeticUsing(premises) => ProofTactic::ArithmeticUsing(premises.clone()),
 
@@ -1259,7 +1259,9 @@ pub(super) fn certificate_step_class(step: &ProofStep) -> TacticClass {
         ProofStep::CheckTerminationLocal(_)
         | ProofStep::CheckTerminationComponent { .. }
         | ProofStep::CheckTerminationCallbacks => TacticClass::Simple(SimpleTactic::Termination),
-        ProofStep::Known | ProofStep::CloseUnreachable => TacticClass::Simple(SimpleTactic::Known),
+        ProofStep::CloseByFact | ProofStep::CloseUnreachable => {
+            TacticClass::Simple(SimpleTactic::CloseByFact)
+        }
         ProofStep::ArithmeticUsing(_) => TacticClass::smart(SmartTacticKind::Arithmetic),
 
         ProofStep::Preserve(_) => TacticClass::Simple(SimpleTactic::FactTransport),
