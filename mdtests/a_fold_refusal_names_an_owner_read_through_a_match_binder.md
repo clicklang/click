@@ -1,13 +1,13 @@
 # A fold refusal names an owner read through a match binder
 
-This is `loop_node_link_frames_across_parent_link_store` as it was proved
-before its fold was repaired to `fold(tree(sid), ...)`: the earlier proof
-folds `tree(iid->right)`, and after the stores `iid->right` is a pointer read
-through the `match` binder `iid` whose node's fields the proof no longer owns.
-The refusal names the memory it misses through that binder. The C
-parameter tables cannot spell a base read through a proof binder, so the
-range is spelled as the report spells the address, rather than eliding the
-owner as `…[0..1]`. The mdtest harness compares the refusal's message;
+The first fold of `tree(iid->right)` is valid: the stored link equals `sid`,
+whose node fields and child trees are owned. That fold hides the node's tag.
+A second fold of `tag_only(iid->right)` must then refuse the missing tag field.
+The pointer read through the `match` binder `iid` remains in the missing
+ownership goal. The C parameter tables cannot spell a base read through a
+proof binder, so the range is spelled as the report spells the address,
+rather than eliding the owner as `…[0..1]`. The mdtest harness compares the
+refusal's message;
 `fold_refusal_names_an_owner_read_through_a_match_binder` in
 `src/surface/tests/diagnostic_tests.rs` checks the named owner in the report.
 
@@ -47,6 +47,10 @@ resource tree(p: struct node*) {
             fact right.model == rm;
         },
     }
+}
+resource tag_only(p: struct node*) {
+    field model: int32;
+    owns p->tag;
 }
 void rotate(struct node* parent) {
     consumes t: tree(parent);
@@ -216,6 +220,7 @@ void rotate(struct node* parent) {
                                     // this read of a different node's field.
                                     have sid->right == at(inner_inputs, sid->right) by close();
                                     let s = fold(tree(iid->right), { model: Tree::Node(sid, irm, srm), left: ir, right: sr });
+                                    let duplicate = fold(tag_only(iid->right), { model: 0 });
                                     have iid->left == at(inner_inputs, iid->left) by close();
                                     let i = fold(tree(parent->right), { model: Tree::Node(iid, ilm, Tree::Node(sid, irm, srm)), left: il, right: s });
                                     let t = fold(tree(parent), { model: Tree::Node(id, lm, Tree::Node(iid, ilm, Tree::Node(sid, irm, srm))), left: l, right: i });
