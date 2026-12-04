@@ -299,6 +299,30 @@ fn children(term: &KernelTerm) -> Vec<&KernelTerm> {
         _ => vec![],
     }
 }
+
+fn legacy_cast_literal(
+    encoding: MachineCastSpelling,
+    source: T,
+    destination: T,
+    literal: &crate::kernel::KernelMachineLiteral,
+) -> Option<KernelTerm> {
+    if encoding.legacy_formats() != Some((source, destination)) {
+        return None;
+    }
+    if encoding == MachineCastSpelling::UInt32From64 {
+        // The legacy low word is written as Word32.
+        return Some(
+            KernelTerm::int32_literal(literal.signed64()? as u32)
+                .with_machine_observation_type(destination),
+        );
+    }
+    let bits = literal
+        .constant_at(source)?
+        .convert_modulo(destination.format())
+        .bits();
+    Some(KernelTerm::machine_word(destination, bits))
+}
+
 fn cast(
     encoding: MachineCastSpelling,
     source: T,
@@ -307,10 +331,13 @@ fn cast(
 ) -> KernelTerm {
     if encoding == MachineCastSpelling::Generic {
         operand.checking_machine_cast_preserving_sign_pairs(source, destination)
-    } else if let Some(value) = literal(&operand) {
-        // Legacy exact-rewrite constructors preserve their literal spelling,
-        // notably Word32 (not UInt32) for the low-word conversion.
-        let cast = OldMachineTerm::legacy_cast(encoding, Box::new(value));
+    } else if let Some(literal) = MachineOperandView::Shared(&operand).written_literal() {
+        if let Some(result) = legacy_cast_literal(encoding, source, destination, &literal) {
+            return result;
+        }
+        // Rewriting can insert a literal with a different written width.
+        // Keep the compatibility constructor for those inputs.
+        let cast = OldMachineTerm::legacy_cast(encoding, Box::new(literal.old_term()));
         let (operator, value) = cast.as_unary().expect("legacy cast");
         imported(destination, &operator.build(value.clone()))
     } else {
@@ -514,7 +541,12 @@ pub(in crate::kernel) fn transport_node(
                 ..
             } => {
                 let operand = children.first()?;
-                if let Some(native) = leaf(operand) {
+                let literal = MachineOperandView::Shared(operand).written_literal();
+                if let Some(result) = literal.and_then(|literal| {
+                    legacy_cast_literal(*encoding, *source, *destination, &literal)
+                }) {
+                    result
+                } else if let Some(native) = leaf(operand) {
                     retained(
                         *destination,
                         &encoding.unary(*source, *destination).build(native),
@@ -776,18 +808,21 @@ pub(super) fn rewrite<'a>(
                 !crate::instrumentation::deadline_exceeded()
             })?
             .iter()
-            .any(|(_, node)| {
-                matches!(
-                    node.node(),
-                    KernelTermNode::Fold(_) | KernelTermNode::Match(_)
-                ) || if matches!(node.node(), KernelTermNode::FloatConvert { .. }) {
+            .any(|(_, node)| match node.node() {
+                KernelTermNode::Fold(_)
+                | KernelTermNode::Match(_)
+                | KernelTermNode::IntegerToMachine { .. } => true,
+                KernelTermNode::BoolCast { operand, .. } => {
+                    crate::kernel::eval::shared_condition_mentions_a_memory_load(operand)
+                }
+                KernelTermNode::FloatConvert { .. } => {
                     crate::kernel::eval::operand_mentions_a_memory_load(MachineOperandView::Shared(
                         node,
                     ))
-                } else {
-                    node.machine_conversion_leaf()
-                        .is_some_and(crate::kernel::eval::term_mentions_a_memory_load)
                 }
+                _ => node
+                    .machine_conversion_leaf()
+                    .is_some_and(crate::kernel::eval::term_mentions_a_memory_load),
             })
         } else {
             false
@@ -1433,6 +1468,64 @@ mod tests {
     }
 
     #[test]
+    fn replay_legacy_cast_literals_preserves_signedness_and_written_low_word() {
+        use MachineCastSpelling as S;
+
+        let _session = VerificationSession::enter();
+        for (encoding, written, bits, expected) in [
+            (
+                S::Int64From32,
+                T::UInt32,
+                u128::from(u32::MAX),
+                (T::Int64, u128::from(u64::MAX)),
+            ),
+            (
+                S::Int64FromUInt32,
+                T::Int32,
+                u128::from(u32::MAX),
+                (T::Int64, u128::from(u32::MAX)),
+            ),
+            (
+                S::UInt64From32,
+                T::UInt32,
+                u128::from(u32::MAX),
+                (T::UInt64, u128::from(u32::MAX)),
+            ),
+            (
+                S::UInt64FromInt32,
+                T::Int32,
+                u128::from(u32::MAX),
+                (T::UInt64, u128::from(u64::MAX)),
+            ),
+            (
+                S::UInt64FromInt64,
+                T::Int64,
+                u128::from(u64::MAX),
+                (T::UInt64, u128::from(u64::MAX)),
+            ),
+            (S::UInt32From64, T::UInt64, (1 << 63) | 7, (T::Int32, 7)),
+            (S::UInt32From64, T::Int64, (1 << 63) | 9, (T::Int32, 9)),
+        ] {
+            let (source, destination) = encoding.legacy_formats().unwrap();
+            let operand = KernelTerm::machine_word(written, bits);
+            let original =
+                KernelTerm::machine_cast_shared(encoding, source, destination, operand.clone());
+            let transported = transport_node(&original, std::slice::from_ref(&operand)).unwrap();
+            let result = cast(encoding, source, destination, operand);
+            assert_eq!(transported, result);
+            assert_eq!(
+                result.ty(),
+                &KernelType::Program(destination.program_type())
+            );
+            assert_eq!(
+                MachineOperandView::Shared(&result).written_literal_bits(),
+                Some(expected),
+                "{encoding:?}"
+            );
+        }
+    }
+
+    #[test]
     fn exact_rewrite_shared_casts_unaries_and_literal_recovery_match_native() {
         let _session = VerificationSession::enter();
         let x = OldMachineTerm::var(Variable(1006100));
@@ -1523,6 +1616,29 @@ mod tests {
             .unwrap();
             assert_eq!(KernelTermExport::machine(&found).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn conditional_rewrite_checks_guard_dependencies_without_caching_a_boolean_cast() {
+        let _session = VerificationSession::enter();
+        let guard = KernelTerm::variable(KernelType::Bool, Variable(1006220));
+        let cast = KernelTerm::bool_cast(T::UInt8, guard.clone()).unwrap();
+        let from = OldMachineTerm::var(Variable(1006221));
+        let to = OldMachineTerm::var(Variable(1006222));
+        let other = KernelTerm::int32_literal(7);
+        let choice = KernelTerm::machine_if_shared(
+            T::Int32,
+            [guard.clone(), imported(T::Int32, &from), other.clone()],
+        );
+        let result = rewrite(&choice, &from, &to, |leaf| {
+            super::super::rewrite_term(leaf, &from, &to)
+        })
+        .unwrap();
+        let KernelTermNode::MachineIf { arguments } = result.node() else {
+            panic!("expected the rewritten choice");
+        };
+        assert_eq!(arguments, &[guard, imported(T::Int32, &to), other]);
+        assert!(!cast.has_cached_machine_leaf());
     }
 
     #[test]

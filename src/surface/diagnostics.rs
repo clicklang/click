@@ -1334,7 +1334,7 @@ pub(super) fn describe_unverified_contract_claims(
 ) -> String {
     use crate::kernel::FunctionContractClaimKey;
     let function_name = function_block.signature().name();
-    let describe_clause = |label: String, clause: &EnsureClause| {
+    let describe_clause = |label: crate::surface::ClaimId, clause: &EnsureClause| {
         format!("{label} `{}`", describe_ensure_clause(clause))
     };
     let item_limit = diagnostic_item_limit();
@@ -1350,14 +1350,14 @@ pub(super) fn describe_unverified_contract_claims(
                 let label = function_block.ensure_claim_label(*index);
                 match function_block.ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
             FunctionContractClaimKey::ExceptionalEnsure(index) => {
                 let label = function_block.exceptional_ensure_claim_label(*index);
                 match function_block.exceptional_ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
         })
@@ -6414,6 +6414,28 @@ pub(super) fn describe_program_value(
     }
 }
 
+/// Whether `rendered` is wholly one parenthesized group, `(a as (T *))`.
+fn is_parenthesized(rendered: &str) -> bool {
+    let Some(inner) = rendered
+        .strip_prefix('(')
+        .and_then(|rest| rest.strip_suffix(')'))
+    else {
+        return false;
+    };
+    let mut depth = 0usize;
+    for character in inner.chars() {
+        match character {
+            '(' => depth += 1,
+            ')' => match depth.checked_sub(1) {
+                Some(next) => depth = next,
+                None => return false,
+            },
+            _ => {}
+        }
+    }
+    depth == 0
+}
+
 /// Whether a rendered pointer reads as one operand under a prefix `*`.
 fn is_place_spelling(rendered: &str) -> bool {
     let mut delimiters = Vec::new();
@@ -6519,10 +6541,12 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
                 describe_contract_expression(start),
                 describe_contract_expression(end),
             );
-            // The same place once its base is an address value.
-            match rendered_base.strip_prefix('&') {
-                Some(_) => format!("({rendered_base})[{start}..{end}]"),
-                _ => format!("{rendered_base}[{start}..{end}]"),
+            // A postfix range binds tighter than a prefix operator: a base
+            // that is not one operand, `&a` or `*slot`, is parenthesized.
+            if is_place_spelling(&rendered_base) || is_parenthesized(&rendered_base) {
+                format!("{rendered_base}[{start}..{end}]")
+            } else {
+                format!("({rendered_base})[{start}..{end}]")
             }
         }
         ContractSegmentSurface::Field {

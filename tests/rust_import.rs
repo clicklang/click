@@ -5171,7 +5171,8 @@ const OWNED_GENERICS_SIDECAR: &str =
     include_str!("../design/charon-trial/owned-generics/owned.click");
 
 // A value of an unbounded type parameter owns `T(x)`: `boxed` consumes it
-// from its caller and the box it returns holds it. At `u32` it is nothing.
+// from its caller and the box it returns holds it, and `unboxed` moves it
+// back out of a box it owns. At `u32` it is nothing.
 // A contract that also keeps `T(x)` for the caller is refused, and so is a
 // sidecar that bounds `T` by `Copy` in one function and not another.
 #[test]
@@ -5209,6 +5210,13 @@ fn charon_owned_generics_move_what_a_value_owns() {
     assert!(
         !verified && output.contains("owned_generics::boxed"),
         "a box and its caller cannot both own what `x` owns: {output}"
+    );
+    let consumed = "    consumes Box<T>(b);\n";
+    assert!(OWNED_GENERICS_SIDECAR.contains(consumed));
+    let (verified, output) = verify(&OWNED_GENERICS_SIDECAR.replacen(consumed, "", 1));
+    assert!(
+        !verified && output.contains("owned_generics::unboxed"),
+        "`unboxed` cannot move out of and free a box it does not own: {output}"
     );
     let (verified, output) = verify(&format!(
         "{OWNED_GENERICS_SIDECAR}\nfn owned_generics::other<T: Copy>(x: T) -> T {{\n    ensures result == x;\n}}\n"

@@ -92,7 +92,7 @@ fn prepared_pure_application_ignores_unrelated_facts() {
             native_parameter_types: Default::default(),
         };
         let root = Proof::for_pure_goal(
-            "argument guard scaling",
+            crate::surface::ClaimId::test("argument guard scaling"),
             &requires,
             Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(false), true),
             &context,

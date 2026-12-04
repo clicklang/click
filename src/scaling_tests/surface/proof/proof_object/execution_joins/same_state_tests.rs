@@ -48,7 +48,7 @@ fn branch_join_compares_equal_writes_beside_untouched_memory() {
         )
         .unwrap();
         let root = Proof::for_execution_frontier(
-            "same-state branch join",
+            crate::surface::ClaimId::test("same-state branch join"),
             0,
             ExecutionProofState::at_entry(
                 state,

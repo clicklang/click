@@ -1466,16 +1466,21 @@ logical identity while retaining its arguments for written diagnostics.
 A fold obligation whose accumulator occurs through a
 slice count retains the Integer binder.
 
+Comparison read-over-write can resolve a slice's data without rebuilding
+its count. It carries the selected metadata through unchanged when the
+count is already known. If the count is a separate read, it borrows the
+stored operand at that read's point. A read of just the data projects the
+thin pointer before requesting its written form.
+
 Explicit native outputs still need the old count constructor.
 `LoadKind::SliceCount.read_cell` returns a native `ProgramValue::UInt64` and
 uses `Pointer::written_element_count`. A native `read_over_write_value` also
 requests `KernelTermExport::machine` for a stored application's count.
 The arithmetic identity reader inspects the selected operand directly.
 Rewrite carrier collection reads the count's application arguments and a
-machine fold's four children and two binders. Comparing stored predicates
-in `rewriting_a_count_rewrites_its_application` can still reach
-`written_predicate_operand`, which requests the written machine operand
-through `KernelTermExport::condition_machine_operand`.
+machine fold's four children and two binders. Stored predicate ordering reads
+the count's application identity directly, preserving comparisons against
+written count words.
 
 ### Step 19 remaining machine export
 
@@ -1510,11 +1515,16 @@ On `215aaa92ab`, the short fold fixture reaches it through
 fold comparison from retained operands, preserving its format, polarity and
 constructor reductions.
 
-With that route migrated, the same probe reaches
-`StoredConditionTerm::cmp` during fact lookup. Its written predicate identity
-reads `written_predicate_operand`, which calls
-`KernelTermExport::condition_machine_operand` on the arithmetic containing
-the fold. This ordering fallback also handles stored count predicates.
+Stored predicate lookup compares a retained fold by its written scalar
+identity. Arithmetic containing the fold compares through its retained
+operand keys. Both paths preserve ordering and hashing against written words
+without requesting the fold from the machine exporter. The call payload
+index selects possible call operands before asking for their written form.
+Comparisons of a fold with a literal skip that index's written operand
+reader. Known-condition lookup passes fold operands into the existing
+observation and equality queries as retained views. Both the short and
+empty int32 range-fold fixtures pass with the machine exporter's fold arm
+disabled.
 
 ### Step 23 frontend and certificate boundaries
 

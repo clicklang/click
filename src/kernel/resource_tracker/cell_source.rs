@@ -338,11 +338,7 @@ impl AccessInRangeEvidence {
         let AccessExtent::Object(parameter) = extent else {
             return false;
         };
-        pointer == range.base()
-            && range.element_width() == 1
-            && range.wide_bounds().is_some_and(|(start, end)| {
-                start.uint64_as_const() == Some(0) && *end == parameter.size_term()
-            })
+        pointer == range.base() && range.parameter_object() == Some(parameter)
     }
 
     fn last_offset(bytes: u32, range: &MemoryRange) -> Option<u32> {

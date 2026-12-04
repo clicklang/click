@@ -2675,7 +2675,7 @@ fn verify_program_in_context(
                     )));
                 }
                 record_sorry_admission(
-                    function_block.contract_claim_label(),
+                    function_block.contract_claim_label().to_string(),
                     source_path.to_string(),
                 );
                 continue;
@@ -7657,7 +7657,7 @@ pub(in crate::surface) fn resource_access_to_kernel(
 pub(in crate::surface) fn function_claim_label(
     function_block: &FunctionBlock,
     claim: &FunctionClaimRef<'_>,
-) -> String {
+) -> crate::surface::ClaimId {
     match claim {
         FunctionClaimRef::Ensure(index, _) => function_block.ensure_claim_label(*index),
         FunctionClaimRef::ExceptionalEnsure(index, _) => {

@@ -36,6 +36,17 @@ impl ResourceCellLayout {
             }
             return memory;
         }
+        // A whole value of an abstract type, `[p, p + sizeof(T))`, is one
+        // cell of that type: its width is not a number, but it is read whole.
+        if let Some(parameter) = range.parameter_object()
+            && self.element_type == ProgramType::Parameter(parameter)
+        {
+            let pointer = range.base().clone();
+            if !memory.cells.contains_key(&pointer) {
+                memory = memory.materialize_cell_at(pointer, self.element_type, naming_point);
+            }
+            return memory;
+        }
         // Only signed constant spans have the bounded cell-materialization rule.
         let Some((start, end)) = range.int32_bounds() else {
             return memory;
@@ -193,4 +204,36 @@ pub(in crate::kernel) fn resource_body_cells<'a>(
         .iter()
         .zip(children)
         .filter_map(|(spec, fact)| Some((spec.cell_layout.as_deref()?, fact.memory_range()?)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A resource that owns one whole value of an abstract type,
+    /// `[p, p + sizeof(T))`, exposes it as one cell of that type, so a read
+    /// of `*p` in the same resource body, such as `T(*self)`, has a value.
+    #[test]
+    fn a_whole_abstract_value_is_named_as_one_cell() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = TypeParameterName::intern("T");
+        assert!(parameter.has_abstract_size());
+        // An object reached through a pointer, as a box's is.
+        let base = Address::new(
+            AddressBase::Symbolic(crate::kernel::Variable(7)),
+            AddressOffset::constant(0),
+        );
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::starting_at(&memory);
+        let range = MemoryRange::access(base.clone(), ProgramType::Parameter(parameter));
+        let layout = ResourceCellLayout {
+            element_type: ProgramType::Parameter(parameter),
+            field_count: Some(1),
+            fields: None,
+            plain_integer: false,
+        };
+        assert_eq!(range.parameter_object(), Some(parameter));
+        let named = layout.name_range(memory, &point, &range);
+        assert!(named.known_value(&base).is_some());
+    }
 }

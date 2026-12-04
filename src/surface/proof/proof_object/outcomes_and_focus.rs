@@ -920,8 +920,8 @@ impl<'a> Proof<'a> {
     ///
     /// Each outcome goal owns its path's result value, post-outcome C state,
     /// and fact context (the frontier's facts extended by only that path's
-    /// own facts), and borrows the frontier's state by identity for
-    /// lowering. A path proved non-returning contributes no goal. The
+    /// own facts), and lowers in a copy of the frontier's execution state
+    /// that shares its C state and opens the path's return rewrite producer. A path proved non-returning contributes no goal. The
     /// returned handle addresses the first outcome goal; `focus` reaches its
     /// siblings. Result and effect continuations consume these goals
     /// directly rather than converting through a mutable execution-context adapter.

@@ -33,6 +33,9 @@ pub(in crate::surface::proof) enum Decline {
     /// A terminal proposition split has a written continuation.
     TerminalIfContinuation(usize),
     TerminalCasesContinuation(usize),
+    /// Tactics follow a call's `outcomes` inside an arm of a C `branch`,
+    /// where the continuing outcome stops at the shared continuation.
+    OutcomesContinuationInBranchArm(usize),
 }
 
 /// A driver's result: the checked value, a typed decline, or a terminal
@@ -868,6 +871,13 @@ pub(in crate::surface::proof) fn terminal_if_continuation_error() -> ClickError 
         "a proof `if` without `ensuring` finishes its proof in each arm; put the remaining tactics inside the arms or write an `ensuring` interface",
     )
     .with_failed_tactic("if")
+    .with_proof_refusal(ProofRefusal::Tactic)
+}
+
+pub(in crate::surface::proof) fn outcomes_branch_arm_continuation_error() -> ClickError {
+    ClickError::new(
+        "this tactic after `outcomes` runs past the end of its `branch` arm: the C `if` arm ends where the call's continuing outcome reaches the `if`'s shared continuation, so the shared continuation goes after the proof `if`",
+    )
     .with_proof_refusal(ProofRefusal::Tactic)
 }
 
@@ -2045,7 +2055,7 @@ pub(in crate::surface::proof) fn try_check_flat_function_proof<'a>(
     expansion_capture: Option<&mut ExpansionCapture>,
     function_block: &'a FunctionBlock,
     parsed_function: &'a crate::languages::interface::ImportedFunction,
-    claim_label: &'a str,
+    claim_label: &'a crate::surface::ClaimId,
     function_environment: &'a ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'a>,
     resource_environment: &'a ResourceEnvironment,
@@ -2091,7 +2101,7 @@ fn try_check_flat_function_proof_inner<'a>(
     staged_expansion_capture: &mut Option<ExpansionCapture>,
     function_block: &'a FunctionBlock,
     parsed_function: &'a crate::languages::interface::ImportedFunction,
-    claim_label: &'a str,
+    claim_label: &'a crate::surface::ClaimId,
     function_environment: &'a ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'a>,
     resource_environment: &'a ResourceEnvironment,
@@ -2173,7 +2183,7 @@ pub(in crate::surface::proof) fn try_check_structural_function_proof<'a>(
     expansion_capture: Option<&mut ExpansionCapture>,
     function_block: &'a FunctionBlock,
     parsed_function: &'a crate::languages::interface::ImportedFunction,
-    claim_label: &'a str,
+    claim_label: &'a crate::surface::ClaimId,
     function_environment: &'a ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'a>,
     resource_environment: &'a ResourceEnvironment,
@@ -2622,7 +2632,7 @@ fn try_check_structural_function_proof_inner<'a>(
     staged_expansion_capture: &mut Option<ExpansionCapture>,
     function_block: &'a FunctionBlock,
     parsed_function: &'a crate::languages::interface::ImportedFunction,
-    claim_label: &'a str,
+    claim_label: &'a crate::surface::ClaimId,
     function_environment: &'a ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'a>,
     resource_environment: &'a ResourceEnvironment,
@@ -4141,6 +4151,9 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                                     Err(Decline::TerminalCasesContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_cases_continuation_error()),
+                                    Err(Decline::OutcomesContinuationInBranchArm(site)) => proof.clone()
+                                        .at_source_tactic(site)
+                                        .attach_step_diagnostic(outcomes_branch_arm_continuation_error()),
                                     Err(Decline::TerminalMatchContinuation(site)) => proof.clone()
                                         .at_source_tactic(site)
                                         .attach_step_diagnostic(terminal_match_continuation_error()),
@@ -5904,7 +5917,12 @@ fn advance_focused_execution_region_with_branch_continuation<'a>(
                         return decline();
                     };
                     if !matches!(continuation.as_ref(), InternalProofNode::Done) {
-                        return decline();
+                        return Ok(Err(execution_region_leading_tactic(continuation).map_or(
+                            Decline::Shape,
+                            |indexed| {
+                                Decline::OutcomesContinuationInBranchArm(indexed.source_index)
+                            },
+                        )));
                     }
                     let mut continuing = advanced
                         .focus_split_arm(&record, !returned_exit)?
