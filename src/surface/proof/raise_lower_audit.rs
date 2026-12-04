@@ -1685,6 +1685,8 @@ pass
     /// as a signed one does. A cast `(hi - 1u64) as uint64` or the bare
     /// arithmetic lowers to an Integer comparison instead.
     #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.1s in the parallel gate"]
     fn unsigned_arithmetic_comparison_round_trips_as_observations() {
         let text = r#"```click
 function tally(lo: uint64, hi: uint64) -> Integer {
