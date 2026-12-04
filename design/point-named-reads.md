@@ -1,7 +1,8 @@
 # Point-named reads: one name, and the relations it needs
 
 Status: approved (2026-11-23); plan revised 2026-11-30 ("Plan"): read terms
-lose their memory snapshot in four steps. P0 is implemented, and logical
+lose their memory snapshot in four steps. Step 4's design (the path-graph
+context) approved 2026-12-03. P0 is implemented, and logical
 integer reads ask `ProgramPoint::read_version`.
 
 ## Problem
@@ -364,6 +365,156 @@ split further.
    the nodes into the session's path-graph context, which the accessor reads.
    Code that got memory through the term reaches it through the context
    instead; a lookup by id is an index, so this keeps the scaling rules.
+   "Step 4: the path-graph context" below is the design and the PR split.
+
+### Step 4: the path-graph context
+
+Written 2026-12-03, while steps 2 and 3 are in progress (one accessor for a
+point's memory; `PointMemory::Snapshot` going away, a materialized view's
+extra cells becoming facts at the existing point, since an unfold makes no new
+point and changes no memory).
+
+```text
+Design check
+- Part: Memory, program points (fast). A representation change: no new
+  reasoning, search or fact. Every read stays named by the version it has.
+- Why this part: every read and every walk over a path reaches a node here.
+- Fast: one read, the node of a point, from the session's node table keyed
+  by the point's dense index: O(1), no scan. Walks (`visit_steps_since`,
+  `visit_region_steps_since`, the touch and version indexes) keep their
+  hop counts and per-hop charges; each hop is one table lookup instead of
+  one pointer dereference. Scaling test:
+  `point_lookup_ignores_unrelated_points`, deterministic work of a read's
+  memory lookup and of a one-hop walk at 4 / 64 / 1024 unrelated points in
+  the table, beside the existing walk scaling tests unchanged.
+- Fact-stable: reads no facts. Lowering builds the same term; only how
+  the term reaches its node changes.
+- Failure: none new. A lookup by an id from another session is a kernel
+  bug and panics, as a stale arena id would.
+```
+
+**Where nodes are held today.** A term's `ProgramPoint` holds a `PathLink`,
+an `Arc<PointNode>` and a per-link `IndexedView`. A node owns its memory, its
+step log, its predecessors and its join split by `Arc`. Index entries inside
+nodes (`ReadVersionPoint`, `touches::Touch`, `ArrayBlockWrite`,
+`PointReadWrite`, `ExternalEntryWrites`) and the memory arena's first-occurrence
+table hold `Weak<PointNode>`, and their lookups fail softly when an upgrade
+fails. A node lives as long as some state or term holds a descendant.
+`ProgramPointId` comes from a process-wide counter.
+
+**Where the context lives: the verification session.** The nodes move into
+one table per kernel session, a thread-local beside the memory arena
+(`C_MEMORY_ARENA`), cleared by an outermost `VerificationSession::enter`,
+and captured and restored with `VerificationSessionState`. The table is not
+part of the proof state:
+
+- A term outlives the proof state that built it. Facts, recorded states,
+  `RecordedStates::point_names`, and a reusable session's certified function
+  environment all keep terms across states and checks. They already keep
+  memory arena ids under the same session contract. A proof state cannot
+  own what other states and their facts keep.
+- Forks share every ancestor node. Per-state ownership would copy the graph,
+  or share it by `Arc` again, which is today's design.
+- `Eq`, `Hash`, `Ord`, raising and printing of a term have no proof state
+  at hand. The session table is reachable from all of them.
+
+A `ProgramPointId` becomes a dense index into that table with the session's
+token, like a `SharedMemory`'s `(arena, id)`. It names a node only in the
+session that made it. After `restore_state`, ids made after the capture name
+nothing, exactly as memory ids do; retained state holds only captured ids.
+Ids are never written out (see serialization below), so they need not be
+unique across sessions. They still carry no order that a decision may read.
+
+The table owns nodes until the session ends or restores. Today a node drops
+with the last state on its path, so a search branch's nodes drop when it is
+abandoned. Under the table they stay for the rest of the session, as interned
+memories already do. That is the main cost of this design. PR 4a measures it
+before anything depends on it.
+
+**Reaching the context without a new parameter.** No parameter is threaded.
+The kernel already reaches the memory arena from anywhere through its
+thread-local (`SharedMemory::derivation`, `occurrence`, `read_identity`),
+and the table is reached the same way. `PathLink` keeps its methods and its callers
+keep their signatures. Inside, each method looks
+the node up by id. A lookup returns a cloned `Arc<PointNode>`, one refcount
+bump and no borrow held, because walks call back into code that can mint
+points, which writes to the table. So the change stays inside
+`program_point.rs`, `touches.rs` and the arena's occurrence table. Worker
+O's accessor becomes one lookup: a read's point id to that node's memory.
+
+**Forks and copies.** A node is immutable once built (`Arc::new_cyclic`, no
+interior mutability). Forking a state copies its point id. Each arm appends
+its own nodes, and a join's node holds both arms' ids and its split's id. A
+fork copies nothing in the table. The one per-copy part of a link today is
+`IndexedView`. It is held on the link because proof-local views can differ
+between copies of a path. After step 3 it has nothing left to say:
+
+- `Materialized` goes with the materialized view. Its extra cells are facts at
+  the existing point, and facts fork with the proof state's persistent fact
+  context, so each copy keeps its own.
+- `Unverified` (a rewritten or unverified view; `ReadKey::View`) goes when
+  step 3 decides what a renamed memory (`with_renamed_memory`) and an
+  unverified materialization become.
+
+A link then is its id, and step 4e can replace it. If any `Unverified` case
+survives step 3, step 4e waits. On the gate mdtests (2026-12-03, before
+clicklang/click#5374), no `Unverified` link reached `of_state`, `of_fact`,
+`with_renamed_memory` or `starting_at`. That count did not cover unverified
+materializations made elsewhere, or the selected-version constructors, so
+the question stays open until step 3 removes the variant. A term that carries a view tag beside its id
+has the same problem as a snapshot: the tag has no Surface form.
+
+`ReadSelection::IndexedWrite(Arc<MemoryDerivation>)` holds the version node's
+own last step (`indexed_version`, `indexed_whole_static_store`). It becomes a
+payload-free tag, and `indexed_write` reads the step from the node. A read
+term is then a point id, a selection tag, an address and a kind. The tag is
+part of the comparison key it already is (`written_read_key`) and holds no
+memory.
+
+**Serialization and expansion replay.** No kernel term is serialized.
+`ProofCertificate` renders Surface tactics, and a point appears in them by
+its Surface name from `RecordedStates::point_names`, which is keyed by id and
+unchanged. Replay lowers those names again:
+
+- Cold replay runs in a fresh session and mints fresh ids.
+- Retained replay restores the certified environment's captured kernel
+  state on that environment's thread
+  (`docs/internals/testing.md`, "Retained replay"). The node table must be in
+  `VerificationSessionState`, or the environment's recorded states hold ids
+  that name nothing. PR 4a adds it there.
+- `VerificationSession::state_entry_count` counts the table, so the existing
+  test that a reusable session's checks leave nothing behind covers it.
+- `Debug` of a term outside its session prints the id alone, since it has no
+  node to show.
+
+**Not in step 4.** Propositions that quote a memory beside a link (loadable
+and viewable facts, `ProgramPoint::of_fact`, `SpecPoint::At`) keep their
+memory field. Their link becomes an id with everything else in 4e. Step 5,
+after step 4, makes them point-only.
+
+**Pull requests.** Each one is behaviour-neutral on proofs and leaves the gate
+green. 4a–4d do not depend on step 3. 4e and 4f need it finished.
+
+| PR | Change | Evidence |
+| --- | --- | --- |
+| 4a | Add the session node table. Each node is registered when built, and the table holds a strong handle (links still hold theirs). Clear it on a fresh session; capture and restore it; count it in `state_entry_count`. | Retained-node count and peak memory on `examples/` before and after; the reusable-session regression |
+| 4b | Replace each `Weak<PointNode>` (index entries, arena occurrences) with an id resolved through the table, and drop the upgrade-failure paths | Gate; legacy-walk and touch scaling tests unchanged |
+| 4c | Make `ProgramPointId` a dense session index with a token, and resolve ids by indexing | `point_lookup_ignores_unrelated_points` |
+| 4d | Make `ReadSelection::IndexedWrite` a tag that reads its store from the node | Gate |
+| 4e | `PathLink` becomes `Option<ProgramPointId>`, and nodes hold predecessor and split ids. Needs `IndexedView` reduced to `Recorded` (step 3). | Gate; walk scaling tests |
+| 4f | Delete `PointMemory` once only `OfPoint` is left, so `ProgramPoint` is an id and a tag and is `Copy`. Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
+
+**Open questions.**
+
+- Retention (PR 4a). 4a measures the cost of keeping every node for the
+  session. If it is costly, the choices are: release a failed search
+  branch's nodes at its scope boundary, as `restore_state` does for a check,
+  or accept the growth as the arena does. A weak table is not one of them,
+  because a term's id must always resolve.
+- Follow-up: unselected points compare by memory (`PartialEq for
+  ProgramPoint`), and step 4 keeps that. After 4f the comparison looks up
+  both nodes, O(1) each. Comparing them by id instead would change which
+  facts match; whether that is viable is being measured.
 
 A read's cell is an address, and an address can hold reads (a loaded pointer
 base); those inner reads move by the same steps.

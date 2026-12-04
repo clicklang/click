@@ -1118,8 +1118,12 @@ impl StoredConditionTerm {
     /// Construct an address comparison from written operands, preserving the
     /// producer's block payloads when the comparison stays symbolic.
     pub(crate) fn address_equal(left: &Address, right: &Address) -> Self {
+        Self::shared_address_equal([left.shared().clone(), right.shared().clone()])
+    }
+
+    pub(in crate::kernel) fn shared_address_equal(addresses: [SharedAddress; 2]) -> Self {
         Self(KernelTerm::address_equal_with(
-            [left.shared().clone(), right.shared().clone()],
+            addresses,
             SharedAddressOffset::written_constant,
         ))
     }
