@@ -837,7 +837,7 @@ fn charon_shared_reference_signature_mismatch_displays_constness() {
     assert!(
         error
             .message()
-            .contains(".click has struct Lanes* state, C has const struct Lanes* state"),
+            .contains(".click has `struct Lanes *state`, C has `const struct Lanes *state`"),
         "{}",
         error.message()
     );
