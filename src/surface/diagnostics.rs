@@ -1334,7 +1334,7 @@ pub(super) fn describe_unverified_contract_claims(
 ) -> String {
     use crate::kernel::FunctionContractClaimKey;
     let function_name = function_block.signature().name();
-    let describe_clause = |label: String, clause: &EnsureClause| {
+    let describe_clause = |label: crate::surface::ClaimId, clause: &EnsureClause| {
         format!("{label} `{}`", describe_ensure_clause(clause))
     };
     let item_limit = diagnostic_item_limit();
@@ -1350,14 +1350,14 @@ pub(super) fn describe_unverified_contract_claims(
                 let label = function_block.ensure_claim_label(*index);
                 match function_block.ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
             FunctionContractClaimKey::ExceptionalEnsure(index) => {
                 let label = function_block.exceptional_ensure_claim_label(*index);
                 match function_block.exceptional_ensures().get(*index) {
                     Some(clause) => describe_clause(label, clause),
-                    None => label,
+                    None => label.to_string(),
                 }
             }
         })

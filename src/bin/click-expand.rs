@@ -366,7 +366,7 @@ fn expand_selection(
             ) {
                 Some(selected) => {
                     let selected = selected?;
-                    (selected.label, Some(selected.position))
+                    (selected.label.to_string(), Some(selected.position))
                 }
                 None => (requested.clone(), None),
             };

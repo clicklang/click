@@ -33,7 +33,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
     for related in [false, true] {
         let samples = [4, 16, 64].map(|size| {
             let root = Proof::for_pure_goal(
-                "retained citation",
+                crate::surface::ClaimId::test("retained citation"),
                 &context.requires,
                 Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 &context,
@@ -64,7 +64,7 @@ fn retained_pure_citations_use_singletons_without_scanning_related_or_unrelated_
             assert_eq!(lowered.unwrap(), expected);
             // The index never gives authority to a missing premise.
             let missing = Proof::for_pure_goal(
-                "missing citation",
+                crate::surface::ClaimId::test("missing citation"),
                 &[],
                 Proposition::condition_is(crate::kernel::StoredConditionTerm::constant(true), true),
                 &context,

@@ -512,7 +512,7 @@ mod certificate_tests {
         )
         .expect("goal should lower");
         let root = Proof::for_pure_surface_goal(
-            "reflexive.ensures_0",
+            crate::surface::ClaimId::test("reflexive.ensures_0"),
             &context.requires,
             goal.clone(),
             surface_goal.clone(),
@@ -3134,7 +3134,7 @@ pub(super) fn prove_claim_by_implicit_tail(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
     claim: &FunctionClaimRef<'_>,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
@@ -3172,7 +3172,7 @@ pub(super) fn prove_claim_by_solve(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
     claim: &FunctionClaimRef<'_>,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,
@@ -3216,7 +3216,7 @@ pub(super) fn prove_claim_by_script(
     function_block: &FunctionBlock,
     parsed_function: &crate::languages::interface::ImportedFunction,
     claim: &FunctionClaimRef<'_>,
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     function_environment: &ExecutionEnvironment,
     spec_definitions: SpecDefinitions<'_>,
     resource_environment: &ResourceEnvironment,

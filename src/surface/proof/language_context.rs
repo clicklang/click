@@ -15,7 +15,7 @@ pub(in crate::surface::proof) enum ProofContext<'a> {
 }
 
 pub(in crate::surface::proof) struct PureProofContext<'a> {
-    pub(in crate::surface::proof) claim_label: &'a str,
+    pub(in crate::surface::proof) claim_label: &'a crate::surface::ClaimId,
     pub(in crate::surface::proof) theorem_context: &'a PureTheoremContext,
     /// Indexed parameter values for reconstructing a refined source goal.
     /// Built once at the root and shared by every proof successor.
@@ -84,7 +84,7 @@ impl PropositionSource for FixedStateFacts<'_> {
 
 #[derive(Clone)]
 pub(in crate::surface::proof) struct FixedStateProofContext<'a> {
-    pub(in crate::surface::proof) claim_label: &'a str,
+    pub(in crate::surface::proof) claim_label: &'a crate::surface::ClaimId,
     pub(in crate::surface::proof) tactic_index: usize,
     pub(in crate::surface::proof) parameter_binding: ParameterBinding<'a>,
     pub(in crate::surface::proof) fixed_state: FixedStateFrame<'a>,
@@ -299,7 +299,7 @@ impl Default for ExecutionProofConstants {
 }
 
 pub(in crate::surface::proof) struct ExecutionProofContext<'a> {
-    pub(in crate::surface::proof) claim_label: &'a str,
+    pub(in crate::surface::proof) claim_label: &'a crate::surface::ClaimId,
     pub(in crate::surface::proof) tactic_index: usize,
     pub(in crate::surface::proof) function_block: &'a FunctionBlock,
     pub(in crate::surface::proof) function: &'a ProgramFunction,
@@ -416,7 +416,7 @@ impl<'a> ExecutionProofContext<'a> {
 }
 
 impl ProofContext<'_> {
-    pub(in crate::surface::proof) fn claim_label(&self) -> &str {
+    pub(in crate::surface::proof) fn claim_label(&self) -> &crate::surface::ClaimId {
         match self {
             Self::Pure(context) => context.claim_label,
             Self::FixedState(context) => context.claim_label,
