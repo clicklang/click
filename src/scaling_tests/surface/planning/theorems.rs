@@ -121,3 +121,25 @@ fn symmetric_match_alternatives_stop_at_the_existing_work_budget() {
         });
     }
 }
+
+#[test]
+fn premise_matching_stops_at_the_search_budget() {
+    let file =
+        parser::parse("theorem law(x: Integer, k: Integer) { requires x == k; ensures x < 7; }")
+            .unwrap();
+    let theorem = &file.theorem_definitions()[0];
+    let Ensure::Proposition(goal) = theorem.ensures()[0].ensure() else {
+        panic!()
+    };
+    for count in [64, 256, 1024] {
+        let premises = vec![goal.clone(); count];
+        crate::instrumentation::with_run_work_limit(32, || {
+            let mut matches = theorem_conclusion_matches(theorem, 0, goal, &premises);
+            assert!(matches!(
+                matches.next(),
+                Some(TheoremConclusionMatch::Exhausted)
+            ));
+            assert!(matches.next().is_none());
+        });
+    }
+}

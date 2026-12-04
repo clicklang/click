@@ -1731,7 +1731,9 @@ fn audits_an_omitted_preservation_with_two_body_breaks() {
     // interleaved lineage chain, and a leaf's lineage walk followed the
     // sibling arm's nested split marker and adopted that arm's steps, so the
     // emitted script reached the second `if` at the wrong frontier and `step`
-    // reported "2 feasible condition paths".
+    // reported "2 feasible condition paths". Since #4935 the loop's exits
+    // join to the facts they share, so with both phases omitted the
+    // postcondition is the invariant's, not the disjunction of the exits.
     let directory =
         std::env::temp_dir().join(format!("click-audit-break-exit-{}", std::process::id()));
     if directory.exists() {
@@ -1756,7 +1758,7 @@ fn audits_an_omitted_preservation_with_two_body_breaks() {
 
 int32 stop_at(int32 n) {
     requires n >= 0;
-    ensures result == 3 or result == 0;
+    ensures result >= 0;
 } by {
     step();
     step();

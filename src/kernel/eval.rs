@@ -144,6 +144,7 @@ pub(crate) use memory_loads::load_access_width_or_widest;
 #[cfg(test)]
 pub(crate) use memory_loads::load_registry_entry_count;
 pub(crate) use memory_loads::load_term_access_width;
+pub(crate) use memory_loads::load_term_access_width_at;
 #[cfg(test)]
 pub(crate) use memory_loads::load_variable_fact_census;
 #[cfg(test)]
@@ -167,6 +168,7 @@ pub(in crate::kernel) use memory_loads::record_load_access_width;
 #[cfg(test)]
 #[cfg(test)]
 pub(crate) use memory_loads::record_load_variable_defining_fact;
+pub(in crate::kernel) use memory_loads::record_read_access_width;
 #[cfg(test)]
 pub(crate) use memory_loads::recorded_load_access_width;
 pub(crate) use memory_loads::registered_load_bytes_for_variable;

@@ -56,7 +56,7 @@ fn single_theorem_discovery_keeps_unlisted_facts_unavailable() {
 #[ignore = "nightly: 0.6s in the parallel gate"]
 fn single_theorem_discovery_does_not_invent_arguments_or_chain() {
     let hidden = format!(
-        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires 0 <= witness; requires x == witness; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
+        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires 0 <= x; requires x == witness; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
     );
     assert!(verify_click_theorems(&hidden).is_err());
     let chain = format!(
@@ -316,9 +316,25 @@ fn discovery_failures_explain_missing_listed_prerequisites() {
 }
 
 #[test]
+fn discovery_binds_a_missing_argument_from_a_listed_premise() {
+    let proof = "by { deduce(shifted(bad) == value, shifted(k) == value, 0 <= k, 0 <= value); }";
+    let source = format!(
+        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires x == shifted(witness); requires 0 <= witness; requires 0 <= x; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }}
+         theorem test(value: Integer, bad: Integer, k: Integer) {{ requires shifted(bad) == value; requires shifted(k) == value; requires 0 <= k; requires 0 <= value; ensures 7 <= shifted(value) {proof} }}"
+    );
+    let verified = verify_click_theorems(&source).unwrap_or_else(|e| panic!("{}", e.report()));
+    let expanded = verified.last().unwrap().expanded_proof_source().unwrap();
+    assert!(expanded.contains("apply(hidden(value, k));"), "{expanded}");
+    crate::surface::without_proof_search_for_claim("test.ensures_0", || {
+        verify_click_theorems(&source.replace(proof, &expanded)).map_err(|error| error.report())
+    })
+    .unwrap();
+}
+
+#[test]
 fn discovery_failures_identify_undetermined_arguments() {
     let source = format!(
-        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires 0 <= witness; requires x == witness; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }} theorem test(value: Integer) {{ requires 0 <= value; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
+        "{SHIFT} theorem hidden(x: Integer, witness: Integer) {{ requires 0 <= x; requires x == witness; ensures 7 <= shifted(x) by {{ unfold(shifted(x)); close(); }} }} theorem test(value: Integer, k: Integer) {{ requires 0 <= value; requires value == k; ensures 7 <= shifted(value) by {{ deduce(0 <= value); }} }}"
     );
     let report = verify_click_theorems(&source)
         .unwrap_err()
@@ -329,7 +345,7 @@ fn discovery_failures_identify_undetermined_arguments() {
         "{report}"
     );
     assert!(
-        report.contains("theorem `hidden`: argument `witness` cannot be inferred from the goal"),
+        report.contains("theorem `hidden`: argument `witness` cannot be inferred from the goal and listed premises"),
         "{report}"
     );
     assert!(report.contains("explicit apply(...)"), "{report}");
@@ -361,7 +377,7 @@ fn matcher_reports_exhaustion_once_instead_of_a_structural_miss() {
         panic!()
     };
     crate::instrumentation::with_run_work_limit(0, || {
-        let mut outcomes = theorem_conclusion_matches(theorem, 0, goal);
+        let mut outcomes = theorem_conclusion_matches(theorem, 0, goal, &[]);
         assert!(matches!(
             outcomes.next(),
             Some(TheoremConclusionMatch::Exhausted)

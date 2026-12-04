@@ -4360,8 +4360,15 @@ fn charon_slice_returns_are_one_slice() {
         ),
         (
             "slice_returns::first",
-            "    views *bytes;\n    ensures result == bytes[0];\n}\n",
-            "    views *bytes;\n    ensures result == bytes[0] + 1u8;\n}\n",
+            "fn slice_returns::first(bytes: &[u8]) -> u8 {\n    requires 0u64 < bytes.len();\n    views *bytes;\n    ensures result == bytes[0];\n} by {\n    step_until(function.exit);\n    have at(statement(0).exit, view[0]) == bytes[0];",
+            "fn slice_returns::first(bytes: &[u8]) -> u8 {\n    requires 0u64 < bytes.len();\n    views *bytes;\n    ensures result == bytes[0] + 1u8;\n} by {\n    step_until(function.exit);\n    have at(statement(0).exit, view[0]) == bytes[0];",
+        ),
+        // A proof's read through the returned slice where it was live is the
+        // argument's element, and no other value.
+        (
+            "slice_returns::first",
+            "fn slice_returns::first(bytes: &[u8]) -> u8 {\n    requires 0u64 < bytes.len();\n    views *bytes;\n    ensures result == bytes[0];\n} by {\n    step_until(function.exit);\n    have at(statement(0).exit, view[0]) == bytes[0];",
+            "fn slice_returns::first(bytes: &[u8]) -> u8 {\n    requires 0u64 < bytes.len();\n    views *bytes;\n    ensures result == bytes[0];\n} by {\n    step_until(function.exit);\n    have at(statement(0).exit, view[0]) == bytes[0] + 1u8;",
         ),
     ] {
         assert!(SLICE_RETURNS_SIDECAR.contains(before), "{before}");
@@ -4375,7 +4382,8 @@ fn charon_slice_returns_are_one_slice() {
         // The slice local a recorded state held spells its data pointer as
         // `view.as_ptr()` and its count as `view.len()`, each read at the
         // point, which lowers; `at(p, view).len()` does not.
-        if function == "slice_returns::first" {
+        if function == "slice_returns::first" && after.contains("ensures result == bytes[0] + 1u8")
+        {
             assert!(
                 rendered.contains("at(statement(0).exit, view.as_ptr()) == bytes.as_ptr()"),
                 "{rendered}"

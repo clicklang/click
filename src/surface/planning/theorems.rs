@@ -221,7 +221,7 @@ impl TheoremConclusionIndex {
     }
 }
 
-/// Outcomes from the existing structural walk; no additional candidate search.
+/// Results for one theorem candidate under the discovery budget.
 pub(in crate::surface) enum TheoremConclusionMatch<'a> {
     Application(TheoremApplication),
     UndeterminedArgument(&'a str),
@@ -234,7 +234,7 @@ pub(in crate::surface) fn match_theorem_conclusion<'a>(
     ensure: usize,
     goal: &'a SyntaxProposition,
 ) -> impl Iterator<Item = TheoremApplication> + 'a {
-    theorem_conclusion_matches(theorem, ensure, goal).filter_map(|outcome| match outcome {
+    theorem_conclusion_matches(theorem, ensure, goal, &[]).filter_map(|outcome| match outcome {
         TheoremConclusionMatch::Application(application) => Some(application),
         _ => None,
     })
@@ -247,6 +247,7 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
     theorem: &'a TheoremDefinition,
     ensure: usize,
     goal: &'a SyntaxProposition,
+    premises: &'a [SyntaxProposition],
 ) -> impl Iterator<Item = TheoremConclusionMatch<'a>> + 'a {
     use SyntaxProposition as P;
     use SyntaxTerm as E;
@@ -254,6 +255,14 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
     enum Pair<'a> {
         Expression(&'a E, &'a E),
         Proposition(&'a P, &'a P),
+        // Try one requirement and one cited premise at a time. The next pair
+        // remains an alternative if this assignment fails ordinary apply.
+        FindArgument {
+            name: &'a str,
+            requirements: &'a [Requirement],
+            facts: &'a [P],
+        },
+        RequireBinding(&'a str),
     }
     let conclusion = theorem
         .ensures()
@@ -276,6 +285,8 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
             )
         })
         .collect::<Vec<_>>();
+    let mut missing_argument = None;
+    let mut found_application = false;
     std::iter::from_fn(move || {
         'alternative: while let Some((mut arguments, mut pending)) = alternatives.pop() {
             while let Some(pair) = pending.pop() {
@@ -284,6 +295,43 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
                     return Some(TheoremConclusionMatch::Exhausted);
                 }
                 match pair {
+                    Pair::FindArgument {
+                        name,
+                        requirements,
+                        facts,
+                    } => {
+                        let Some((requirement, remaining)) = requirements.split_first() else {
+                            continue 'alternative;
+                        };
+                        let (Some(pattern), Some((fact, rest))) =
+                            (requirement.proposition(), facts.split_first())
+                        else {
+                            pending.push(Pair::FindArgument {
+                                name,
+                                requirements: remaining,
+                                facts: premises,
+                            });
+                            continue;
+                        };
+                        if crate::instrumentation::deadline_exceeded_with_work(arguments.len()) {
+                            alternatives.clear();
+                            return Some(TheoremConclusionMatch::Exhausted);
+                        }
+                        alternatives.push((
+                            arguments.clone(),
+                            vec![Pair::FindArgument {
+                                name,
+                                requirements,
+                                facts: rest,
+                            }],
+                        ));
+                        pending
+                            .extend([Pair::RequireBinding(name), Pair::Proposition(pattern, fact)]);
+                    }
+                    Pair::RequireBinding(name) if !arguments.contains_key(name) => {
+                        continue 'alternative;
+                    }
+                    Pair::RequireBinding(_) => {}
                     Pair::Proposition(pattern, actual) => match (pattern, actual) {
                         (
                             P::Comparison {
@@ -454,27 +502,42 @@ pub(in crate::surface) fn theorem_conclusion_matches<'a>(
                     }
                 }
             }
-            return Some(
-                match theorem
+            if let Some(name) = theorem
+                .parameters()
+                .iter()
+                .map(FunctionParameter::name)
+                .find(|name| !arguments.contains_key(name))
+            {
+                missing_argument = Some(name);
+                if !premises.is_empty() {
+                    alternatives.push((
+                        arguments,
+                        vec![Pair::FindArgument {
+                            name,
+                            requirements: theorem.requires(),
+                            facts: premises,
+                        }],
+                    ));
+                }
+                continue;
+            }
+            found_application = true;
+            return Some(TheoremConclusionMatch::Application(TheoremApplication {
+                name: theorem.name().into(),
+                arguments: theorem
                     .parameters()
                     .iter()
-                    .map(|parameter| {
-                        arguments
-                            .get(parameter.name())
-                            .map(|expression| (*expression).clone())
-                            .ok_or(parameter.name())
-                    })
-                    .collect::<Result<Vec<_>, _>>()
-                {
-                    Ok(arguments) => TheoremConclusionMatch::Application(TheoremApplication {
-                        name: theorem.name().into(),
-                        arguments,
-                    }),
-                    Err(name) => TheoremConclusionMatch::UndeterminedArgument(name),
-                },
-            );
+                    .map(|p| arguments[p.name()].clone())
+                    .collect(),
+            }));
         }
-        None
+        if found_application || crate::instrumentation::deadline_exceeded_with_work(0) {
+            None
+        } else {
+            missing_argument
+                .take()
+                .map(TheoremConclusionMatch::UndeterminedArgument)
+        }
     })
 }
 
