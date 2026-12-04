@@ -5176,6 +5176,18 @@ impl RecordedStates {
         })
     }
 
+    /// The declared type of the recorded call result that names `term`:
+    /// the value the call returned retains the type its callee declared.
+    pub(crate) fn call_result_type_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<ProgramType> {
+        let CodeRegionRef::Region(index) = self.call_result_naming_integer(term)? else {
+            return None;
+        };
+        Some(self.call_results.get(&index)?.value().program_type())
+    }
+
     fn call_result_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
