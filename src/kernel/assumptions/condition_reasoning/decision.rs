@@ -448,13 +448,7 @@ impl PureFactContext {
             );
         }
         if let Some((format, relation, operands)) = view.comparison() {
-            let written = operands.map(MachineOperandView::written_predicate_operand);
-            return self.decide_machine_as_written(
-                view,
-                format,
-                relation,
-                written.each_ref().map(|operand| operand.as_ref()),
-            );
+            return self.decide_machine_as_written(view, format, relation, operands);
         }
         if view.is_value_predicate() {
             return self.decide_value_predicate_as_written(field);
@@ -630,9 +624,9 @@ impl PureFactContext {
         view: BooleanOperandView<'_>,
         format: MachineIntegerType,
         relation: CompareRelation,
-        [left, right]: [&OldMachineTerm; 2],
+        operands: [MachineOperandView<'_>; 2],
     ) -> Option<bool> {
-        if left == right {
+        if operands[0].same_predicate_operand(operands[1]) {
             return Some(relation.holds(0, 0));
         }
         if let Some(value) = self.decide_masked_order(view) {
@@ -689,6 +683,10 @@ impl PureFactContext {
         if let Some(value) = self.decide_wide_constant_comparison(view) {
             return Some(value);
         }
+        // The remaining rules still need native operands. Read them only
+        // after the retained rules have had a chance to decide the predicate.
+        let written = operands.map(MachineOperandView::written_predicate_operand);
+        let [left, right] = written.each_ref().map(|operand| operand.as_ref());
         if let Some(value) =
             self.known_machine_comparison_value(view, format, relation, [left, right])
         {
@@ -1125,58 +1123,18 @@ impl PureFactContext {
             return Some(value);
         }
         let root = view.root();
-        if let KernelTermNode::BoolCompare {
-            format,
-            relation,
-            arguments,
-        } = root.node()
-        {
-            let field = view.stored_field();
-            // The graph and decision memo can both inspect a retained match.
-            // Other predicates still use the written reader's fuel boundary.
-            let narrow_match = format.format().bits() == 32
-                && arguments
-                    .iter()
-                    .any(|argument| matches!(argument.node(), KernelTermNode::Match(_)))
-                && (*relation == CompareRelation::Equal
-                    || literal_machine_match_operand(
-                        *format,
-                        CompareRelation::Equal,
-                        arguments.each_ref().map(MachineOperandView::Shared),
-                    )
-                    .is_some_and(has_symbolic_machine_match_scrutinee));
-            let wide_literal_match = format.format().bits() == 64
-                && literal_machine_match_operand(
-                    *format,
-                    *relation,
-                    arguments.each_ref().map(MachineOperandView::Shared),
-                )
-                .is_some_and(has_symbolic_machine_match_scrutinee);
-            let wide_match_bound = *format == MachineIntegerType::UInt64
-                && [true, false].into_iter().any(|value| {
-                    super::super::is_unsigned_match_lower_bound(
-                        *format,
-                        *relation,
-                        arguments.each_ref().map(MachineOperandView::Shared),
-                        value,
-                    )
-                });
-            let operands = if narrow_match || wide_literal_match || wide_match_bound {
-                view.comparison()?.2
-            } else {
-                field
-                    .written_machine_predicate_operands()?
-                    .1
-                    .map(MachineOperandView::Old)
-            };
+        if let Some((format, relation, operands)) = view.comparison() {
             let result = crate::instrumentation::with_decision_fuel(
                 crate::instrumentation::DECISION_FUEL_LIMIT,
-                || self.decide_machine_comparison(view, *format, *relation, operands),
+                || self.decide_machine_comparison(view, format, relation, operands),
             );
             if let Some(value) = result
                 && implicit_consulted_premises_capturing()
             {
-                record_implicit_consulted_premises(self, &Proposition::condition_is(field, value));
+                record_implicit_consulted_premises(
+                    self,
+                    &Proposition::condition_is(view.stored_field(), value),
+                );
             }
             return result;
         }
@@ -1254,32 +1212,20 @@ impl PureFactContext {
         let key = ConditionDecisionKey::from_comparison(format, relation, operands);
         self.memoized_condition_decision(key, Some(format), || {
             let field = view.stored_field();
-            let written = || {
-                let words = match operands {
-                    [
-                        MachineOperandView::Old(left),
-                        MachineOperandView::Old(right),
-                    ] => [left, right],
-                    [left, right] => {
-                        if left.same_predicate_operand(right) {
-                            return Some(relation.holds(0, 0));
-                        }
-                        if let Some(value) = self.condition_facts.stored_value(&field) {
-                            return Some(value);
-                        }
-                        if literal_machine_match_operand(format, CompareRelation::Equal, operands)
-                            .is_some_and(has_symbolic_machine_match_scrutinee)
-                        {
-                            return self.decide_symbolic_match_comparison(
-                                view, format, relation, operands,
-                            );
-                        }
-                        field.written_machine_predicate_operands()?.1
+            let decide_written = || {
+                if literal_machine_match_operand(format, CompareRelation::Equal, operands)
+                    .is_some_and(has_symbolic_machine_match_scrutinee)
+                {
+                    if operands[0].same_predicate_operand(operands[1]) {
+                        return Some(relation.holds(0, 0));
                     }
-                };
-                self.decide_machine_as_written(view, format, relation, words)
+                    return self.condition_facts.stored_value(&field).or_else(|| {
+                        self.decide_symbolic_match_comparison(view, format, relation, operands)
+                    });
+                }
+                self.decide_machine_as_written(view, format, relation, operands)
             };
-            written().or_else(|| {
+            decide_written().or_else(|| {
                 let resolved = condition_after_read(&field)?;
                 if resolved.matches_written_field(&field) {
                     return None;
