@@ -3595,30 +3595,9 @@ fn synthesize_surface_atomic_proposition(
         );
     }
     if format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal {
-        // A written comparison over a computed word lowers to the Integer
-        // comparison of its observation, so this machine comparison has no
-        // spelling: any spelling of it would lower to a different term.
-        if !crate::kernel::machine_integer::comparison::logical_comparison_keeps_machine_kind(
-            format, relation, operands,
-        ) {
-            crate::surface::proof::raise_lower_audit::note_reason(|| {
-                let variant = |term: &OldMachineTerm| {
-                    format!("{term:?}")
-                        .split(|c: char| !c.is_alphanumeric())
-                        .next()
-                        .unwrap_or("")
-                        .to_string()
-                };
-                format!(
-                    "uint32 comparison unspelled: lowering compares operands {}, {} as Integers",
-                    variant(operands[0]),
-                    variant(operands[1])
-                )
-            });
-            return None;
-        }
         let comparison = synthesize_unsigned_comparison(
             operator,
+            relation,
             operands,
             parameter_binding,
             state,
@@ -6028,17 +6007,23 @@ fn synthesize_observation_operand(
 /// its operands' machine comparison, which the caller establishes.
 fn synthesize_unsigned_comparison(
     operator: ComparisonOperator,
-    [left, right]: [&OldMachineTerm; 2],
+    relation: CompareRelation,
+    words @ [left, right]: [&OldMachineTerm; 2],
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
     // The `uint32` local holding the operand, named directly: a signed local
     // can hold the same bits, and its name would make the comparison signed.
+    // A named local lowers to the value it holds, which is returned beside
+    // its spelling.
     let operand = |term: &OldMachineTerm| match term.as_const() {
-        Some(_) => Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
-            ProgramValue::UInt32(term.clone()),
-        ))),
+        Some(_) => Some((
+            SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
+                term.clone(),
+            ))),
+            None,
+        )),
         None => state
             .locals()
             .names_holding_integer(term)
@@ -6053,11 +6038,14 @@ fn synthesize_unsigned_comparison(
                     })
             })
             .map(|name| {
-                synthesize_call_capture(state, name).unwrap_or_else(|| {
-                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(surface_local_name(
-                        name,
-                    )))
-                })
+                (
+                    synthesize_call_capture(state, name).unwrap_or_else(|| {
+                        SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                            surface_local_name(name),
+                        ))
+                    }),
+                    state.locals().get(name),
+                )
             })
             .or_else(|| {
                 let expression =
@@ -6065,15 +6053,33 @@ fn synthesize_unsigned_comparison(
                 // A state-relative operand is the uint32 word itself, spelled
                 // in its state; a conversion would wrap its selected read.
                 if matches!(expression, SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
-                    return Some(expression);
+                    return Some((expression, None));
                 }
-                synthesize_uint32_operand(expression)
+                Some((synthesize_uint32_operand(expression)?, None))
             }),
     };
+    let (left, left_held) = operand(left)?;
+    let (right, right_held) = operand(right)?;
+    // A written comparison of a local holding computed arithmetic lowers to
+    // the Integer comparison of that value's observation, so this machine
+    // comparison has no spelling through the local's name.
+    if !crate::kernel::machine_integer::comparison::logical_comparison_keeps_machine_kind(
+        MachineIntegerType::UInt32,
+        relation,
+        [left_held, right_held].map(|held| held.map(|value| &**value)),
+        words,
+    ) {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "uint32 comparison unspelled: a local holding computed arithmetic lowers to an \
+             Integer comparison"
+                .to_string()
+        });
+        return None;
+    }
     Some(SyntaxProposition::Comparison {
-        left: operand(left)?,
+        left,
         operator,
-        right: operand(right)?,
+        right,
     })
 }
 

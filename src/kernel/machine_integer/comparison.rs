@@ -360,28 +360,29 @@ pub(crate) fn logical_comparison_decision(
         .constant()
 }
 
-/// Whether specification lowering keeps a written `format` comparison whose
-/// operands lower to these words as the machine comparison itself, rather
-/// than the Integer comparison of their observations. This is the kind
-/// [`stored_logical_comparison`] gives them, as `SpecValue::comparison_in`
-/// reaches it outside a conditional guard: a computed operand such as
-/// `x - 1u32` lowers to an Integer comparison of `to_integer(x - 1u32)`, so a
-/// machine comparison over it has no written spelling.
+/// Whether specification lowering keeps a written `format` comparison as the
+/// machine comparison itself, rather than the Integer comparison of its
+/// operands' observations. This is the kind [`stored_logical_comparison`]
+/// gives the operands, as `SpecValue::comparison_in` reaches it outside a
+/// conditional guard. An operand spelled by a local lowers to the value the
+/// local holds (`held`): one holding computed arithmetic such as `x - 1u32`
+/// lowers to an Integer comparison of `to_integer(x - 1u32)`. Any other
+/// operand is the written word itself.
 pub(crate) fn logical_comparison_keeps_machine_kind(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,
+    held: [Option<&crate::kernel::ExecutionValue>; 2],
     words: [&OldMachineTerm; 2],
 ) -> bool {
-    let roots = words.map(|word| crate::kernel::KernelTermImport::default().machine(format, word));
-    stored_logical_comparison(
-        format,
-        relation,
-        roots.each_ref().map(MachineOperandView::Shared),
-        false,
-    )
-    .producer_view()
-    .comparison()
-    .is_some()
+    let operands: [MachineOperandView<'_>; 2] = std::array::from_fn(|index| {
+        held[index]
+            .and_then(|value| value.machine())
+            .map_or(MachineOperandView::Old(words[index]), |(_, view)| view)
+    });
+    stored_logical_comparison(format, relation, operands, false)
+        .producer_view()
+        .comparison()
+        .is_some()
 }
 
 fn logical_comparison(
