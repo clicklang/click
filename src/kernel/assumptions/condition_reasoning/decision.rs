@@ -1311,12 +1311,15 @@ impl PureFactContext {
             return known
                 .or_else(|| {
                     (relation == CompareRelation::Equal
-                        && self.equality_graph.are_uint64_equal(operands[0], operands[1]))
+                        && self
+                            .equality_graph
+                            .are_uint64_equal(operands[0], operands[1]))
                     .then_some(true)
                 })
                 .or_else(|| self.decide_uint64_constant_order_bounds(view));
         }
-        known.or_else(|| self.decide_exact_signed_constant_order(view))
+        known
+            .or_else(|| self.decide_exact_signed_constant_order(view))
             .or_else(|| self.decide_exact_unsigned32_constant_order(view))
             .or_else(|| self.decide_match_order_facts(view, format, relation, operands))
     }
