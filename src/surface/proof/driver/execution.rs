@@ -611,7 +611,9 @@ fn defer_post_execution_case_split<'a>(
     let needs_join = deferred.reads_deferred_binding
         || match &split {
             Some(Ok(split)) => outcome_path_count(split) > before,
-            Some(Err(OutcomeSplitFailure::Partition(_))) => !disjunction,
+            Some(Err(
+                OutcomeSplitFailure::Partition(_) | OutcomeSplitFailure::Condition(_),
+            )) => !disjunction,
             _ => false,
         };
     if needs_join
@@ -638,7 +640,10 @@ fn defer_post_execution_case_split<'a>(
             }
             Ok(split) => proof = split,
             Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
-            Err(OutcomeSplitFailure::Partition(error)) if disjunction => return Err(error),
+            Err(
+                OutcomeSplitFailure::Partition(error) | OutcomeSplitFailure::Condition(error),
+            ) if disjunction => return Err(error),
+            Err(OutcomeSplitFailure::Condition(error)) => return Err(error),
             Err(OutcomeSplitFailure::Partition(_)) => {
                 check_verification_deadline()?;
                 return decline();
@@ -842,7 +847,9 @@ fn defer_post_execution_match<'a>(
     } else {
         let split = match proof.driver().split_outcome_paths(&deferred) {
             Ok(split) => split,
-            Err(OutcomeSplitFailure::Obligation(error)) => return Err(error),
+            Err(OutcomeSplitFailure::Obligation(error) | OutcomeSplitFailure::Condition(error)) => {
+                return Err(error);
+            }
             Err(OutcomeSplitFailure::Partition(_)) => {
                 check_verification_deadline()?;
                 return decline();
