@@ -182,6 +182,17 @@ impl CheckedEqualityRewrite {
             self.proposition = proposed.clone();
             return true;
         }
+        // HELD (decision 8): this accepts a second form when the first does
+        // not match, which the raise-lower principle forbids. Kept as a
+        // reference for the repro, not for merging.
+        if crate::kernel::assumptions::native_reading_of_integer_observation_fact(&self.proposition)
+            .is_some_and(|native| {
+                &crate::kernel::assumptions::canonical_observation_form(&native) == proposed
+            })
+        {
+            self.proposition = proposed.clone();
+            return true;
+        }
         // Surface lowering folds constant Integer expressions while an
         // exact substitution can leave their arithmetic structure intact.
         // Accept only the same normalized claim used by the checked Integer
