@@ -539,9 +539,8 @@ impl<'a> Proof<'a> {
             query.assumptions(),
             ContractEnvironment::new(&values, &array_refs).with_parameters(parameters),
             BTreeMap::new(),
-            pre_state,
-            state,
-            retained_states,
+            &PersistentBinderMap::default(),
+            FixedStateFrame::new(pre_state, state, None, retained_states),
             definitions,
         )
         .map_err(|message| {
@@ -778,9 +777,13 @@ impl<'a> Proof<'a> {
                 ContractEnvironment::new(&values, &array_refs)
                     .with_parameters(context.parameter_binding()),
                 BTreeMap::new(),
-                context.old_reference_state(&execution.core.frontier, &execution.core.state),
-                &execution.core.state,
-                &execution.presentation.recorded_states,
+                &PersistentBinderMap::default(),
+                FixedStateFrame::new(
+                    context.old_reference_state(&execution.core.frontier, &execution.core.state),
+                    &execution.core.state,
+                    None,
+                    &execution.presentation.recorded_states,
+                ),
                 context.spec_definitions,
             )
             .map_err(|message| {
@@ -1351,7 +1354,7 @@ impl<'a> Proof<'a> {
             let ProofContext::Pure(context) = self.context.as_ref() else {
                 return Err(self.step_error("this match requires a pure proposition proof"));
             };
-            let value = self.capture_pure_algebraic_witness(&source.scrutinee)?;
+            let value = self.capture_pure_algebraic_value(&source.scrutinee)?;
             let variants = &value.algebraic_type.variants;
             let indices: BTreeMap<_, _> = variants
                 .iter()
