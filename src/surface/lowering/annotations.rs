@@ -634,6 +634,8 @@ pub(in crate::surface) fn register_entry_model_fields(function: &FunctionBlock) 
                     minted_by: crate::kernel::model_fields::ModelMint::ContractEntry {
                         owner: std::sync::Arc::clone(&owner),
                     },
+                    // The contract's entry, which `old(..)` names.
+                    minted_at: None,
                 },
             );
         }
@@ -7371,7 +7373,7 @@ impl AnnotationLowerer<'_> {
                                 ),
                             )),
                             byte_width: self
-                                .program_expression_array_element_width(lowered_base, environment)
+                                .program_expression_array_element_width(lowered_base, environment)?
                                 .unwrap_or(1),
                         })
                     }
@@ -7528,7 +7530,8 @@ impl AnnotationLowerer<'_> {
                         });
                     }
                 }
-                if let Some(element_width) = self.contract_pointer_element_width(left, environment)
+                if let Some(element_width) =
+                    self.contract_pointer_element_width(left, environment)?
                 {
                     return Ok(SpecExpression::PointerOffset {
                         pointer: Box::new(
@@ -7540,7 +7543,8 @@ impl AnnotationLowerer<'_> {
                         byte_width: element_width,
                     });
                 }
-                if let Some(element_width) = self.contract_pointer_element_width(right, environment)
+                if let Some(element_width) =
+                    self.contract_pointer_element_width(right, environment)?
                 {
                     return Ok(SpecExpression::PointerOffset {
                         pointer: Box::new(
@@ -7576,9 +7580,10 @@ impl AnnotationLowerer<'_> {
                 Ok(SpecExpression::Add(lowered_left, lowered_right))
             }
             SyntaxTerm::Subtract(left, right) => {
-                if let Some(element_width) = self.contract_pointer_element_width(left, environment)
+                if let Some(element_width) =
+                    self.contract_pointer_element_width(left, environment)?
                     && self
-                        .contract_pointer_element_width(right, environment)
+                        .contract_pointer_element_width(right, environment)?
                         .is_none()
                 {
                     return Ok(SpecExpression::PointerOffset {
@@ -8754,21 +8759,6 @@ impl AnnotationLowerer<'_> {
         })
     }
 
-    fn infer_call_argument_type(
-        &mut self,
-        expected: &ClickType,
-        argument: &SyntaxTerm,
-        environment: &SpecElaborationContext,
-    ) -> Result<Option<ClickType>, String> {
-        self.with_elaborator(|elaborator| {
-            elaborator.infer_call_argument_type(
-                expected,
-                argument,
-                &TypingEnvironment::of(environment),
-            )
-        })
-    }
-
     fn infer_unconstrained_call_argument_type(
         &mut self,
         argument: &SyntaxTerm,
@@ -8927,18 +8917,11 @@ impl AnnotationLowerer<'_> {
                 .unwrap_or(ProgramType::Int32)
                 .byte_width());
         }
-        if let ProgramExpression::Variable(name) = &segment.base
-            && let Some(width) = name.metadata_in(self.parameter_pointer_element_widths.as_ref())
-        {
-            return Ok(*width);
-        }
-        // A generic range retains the nominal pointer value at instantiation.
-        // Its scalar carrier is not the aggregate's physical stride.
-        if let Some(pointer) = self.direct_pointer_value(&segment.base, environment) {
-            return self.spec_definitions.pointer_element_width(pointer);
-        }
+        // A range steps by its base's element, as elaboration reads it: a
+        // parameter's declared width, or what the pointer the base names
+        // steps by (`PointerElement::of_name`).
         Ok(self
-            .program_expression_array_element_width(&segment.base, environment)
+            .program_expression_array_element_width(&segment.base, environment)?
             .unwrap_or_else(|| {
                 self.program_expression_array_element_type(
                     &segment.base,
@@ -8947,31 +8930,6 @@ impl AnnotationLowerer<'_> {
                 .unwrap_or(ProgramType::Int32)
                 .byte_width()
             }))
-    }
-
-    fn direct_pointer_value<'b>(
-        &'b self,
-        expression: &'b ProgramExpression,
-        environment: &'b SpecElaborationContext,
-    ) -> Option<&'b crate::kernel::Pointer> {
-        if let ProgramExpression::Variable(name) = expression
-            && name.local_id().is_some()
-            && let Some(state) = environment.reference_state.as_ref()
-        {
-            return state.locals().get(name)?.pointer();
-        }
-        match expression {
-            ProgramExpression::Value(literal_value)
-                if let Some(pointer) = literal_value.value().pointer() =>
-            {
-                Some(pointer)
-            }
-            ProgramExpression::Variable(name) => match name.named_in(&environment.values) {
-                Some(SpecExpression::Value(value)) => value.value().pointer(),
-                _ => None,
-            },
-            _ => None,
-        }
     }
 
     pub(super) fn lower_contract_segment_base_to_spec(
@@ -9034,7 +8992,7 @@ impl AnnotationLowerer<'_> {
             ResourceSubject::Captured { value, .. } => Ok(SpecResource::Value(value.clone())),
 
             ResourceSubject::SavedMemory { base, start, end } => {
-                let declared_width = self.contract_pointer_element_width(base, environment);
+                let declared_width = self.contract_pointer_element_width(base, environment)?;
                 let base = self.lower_contract_expression_to_spec(base, environment)?;
                 // Recorded aggregate parameter reads carry their declared field
                 // type in the lowered load, rather than in the parser's C
@@ -9392,6 +9350,12 @@ impl AnnotationLowerer<'_> {
             (CodeRegion::Function | CodeRegion::Loop(_), ProgramPointKind::Effect) => {
                 Err("`.effect` names a point of a call's region".to_string())
             }
+            (CodeRegion::Function | CodeRegion::Statement(_), ProgramPointKind::Head) => {
+                Err("`.head` names the head of a loop: `loop(i).head`".to_string())
+            }
+            (CodeRegion::Loop(index), ProgramPointKind::Head) => Err(format!(
+                "no symbolic state was recorded for `loop({index}).head`; it is recorded where the loop is proved by its rule, after the loop and in its `maintain` proof, and a loop whose passes are stepped has no one head"
+            )),
             (CodeRegion::Function, ProgramPointKind::Entry) => {
                 Ok(ResolvedProgramPoint::FunctionEntry)
             }
@@ -9759,7 +9723,8 @@ impl AnnotationLowerer<'_> {
             && let ProgramExpression::AddressOf(target)
             | ProgramExpression::CheckedObjectAddress(target) = expression
             && let ProgramExpression::Index(base, index) = target.as_ref()
-            && let Some(byte_width) = self.program_expression_array_element_width(base, environment)
+            && let Some(byte_width) =
+                self.program_expression_array_element_width(base, environment)?
         {
             // Taking an element's address retains its physical stride,
             // including the concrete layout of a generic struct pointee.
@@ -9853,7 +9818,7 @@ impl AnnotationLowerer<'_> {
                     });
                 }
                 if let Some(element_width) =
-                    self.program_expression_array_element_width(left, environment)
+                    self.program_expression_array_element_width(left, environment)?
                 {
                     return Ok(SpecExpression::PointerOffset {
                         pointer: Box::new(
@@ -9866,7 +9831,7 @@ impl AnnotationLowerer<'_> {
                     });
                 }
                 if let Some(element_width) =
-                    self.program_expression_array_element_width(right, environment)
+                    self.program_expression_array_element_width(right, environment)?
                 {
                     return Ok(SpecExpression::PointerOffset {
                         pointer: Box::new(
@@ -9889,9 +9854,11 @@ impl AnnotationLowerer<'_> {
                     && self
                         .pointee_less_program_operand(right, environment)
                         .is_none();
-                if let Some(element_width) = void_step
-                    .then_some(1)
-                    .or_else(|| self.program_expression_array_element_width(left, environment))
+                let element_width = match void_step {
+                    true => Some(1),
+                    false => self.program_expression_array_element_width(left, environment)?,
+                };
+                if let Some(element_width) = element_width
                     && self
                         .program_expression_array_element_type(
                             right,
@@ -9981,7 +9948,7 @@ impl AnnotationLowerer<'_> {
                         || matches!(expression.as_ref(), ProgramExpression::Variable(name)
                             if name.named_in(&environment.values).is_some())
                         || self
-                            .program_expression_array_element_width(expression, environment)
+                            .program_expression_array_element_width(expression, environment)?
                             .is_some())
                 || target_type.is_pointer() =>
             {
@@ -10687,7 +10654,7 @@ impl AnnotationLowerer<'_> {
         &self,
         expression: &SyntaxTerm,
         environment: &SpecElaborationContext,
-    ) -> Option<u32> {
+    ) -> Result<Option<u32>, String> {
         self.elaborator()
             .contract_pointer_element_width(expression, &TypingEnvironment::of(environment))
     }
@@ -10696,7 +10663,7 @@ impl AnnotationLowerer<'_> {
         &self,
         expression: &ProgramExpression,
         environment: &SpecElaborationContext,
-    ) -> Option<u32> {
+    ) -> Result<Option<u32>, String> {
         self.elaborator()
             .program_expression_array_element_width(expression, &TypingEnvironment::of(environment))
     }
@@ -12110,7 +12077,7 @@ pub(super) fn resolve_region_result_read(
         access_class: None,
         source: Default::default(),
     };
-    let exit = (!through_pointer).then(|| {
+    let exit = (!through_pointer).then_some({
         ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
             kind: ProgramPointKind::Exit,

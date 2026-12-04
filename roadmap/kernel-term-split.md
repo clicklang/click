@@ -1235,6 +1235,10 @@ Floating argument keys retain the program carrier and written payload.
 Quantified replay keeps the selected witness.
 [PR 5034](https://github.com/clicklang/click/pull/5034)
 
+Local-name and recorded-cell indexes fingerprint retained read, address,
+and fold shapes directly. Recorded slice counts keep their application
+payload, and a scaled count's havoc key reads the application's identity.
+
 Raw nested arguments use retained call slots. Selecting a child borrows its
 producer without opening another child’s output. Imported machine observations
 prepare their lookup keys from these slots.
@@ -1512,6 +1516,14 @@ Surface normalization of a stored machine fold visits its bounds, initial
 value and body as typed operands, preserving both callback identities.
 Conditional and nested fold operands share the normalizer's DAG cache.
 The native `normalize_bitvector` result still requires a written word.
+
+Substitution in a retained pointer index rewrites a scalar read by its
+descriptor. It keeps an exact read's point, and selects a version for a
+rewritten address from the original read site when needed. The index and
+shared call argument walkers carry the resulting read without constructing
+a written word. Address substitution passes call-based and loaded addresses
+directly to the address rewriter. The defining address of a loaded pointer
+can change while the exact read point and subsequent displacement stay fixed.
 
 The Step 19 comparison probe disables only the machine exporter's fold arm.
 On `215aaa92ab`, the short fold fixture reaches it through

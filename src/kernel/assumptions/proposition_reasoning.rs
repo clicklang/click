@@ -194,15 +194,26 @@ pub(super) fn normalized_contradiction_condition(
     }
 
     if let Some((format, relation, mut operands)) = condition.producer_view().comparison()
-        && super::literal_machine_match_operand(format, relation, operands).is_some()
+        && super::is_opaque_machine_match_comparison(format, relation, operands)
     {
-        if format.format().bits() == 64 {
-            return None;
-        }
-        // The written literal sorts before the match in the word order.
-        if operands[1].written_word32().is_some() {
-            operands.swap(0, 1);
-        }
+        let relation = match (format, relation) {
+            (MachineIntegerType::Int32 | MachineIntegerType::UInt32, CompareRelation::Equal) => {
+                // The written literal sorts before the match in the word order.
+                if operands[1].written_word32().is_some() {
+                    operands.swap(0, 1);
+                }
+                relation
+            }
+            (MachineIntegerType::Int32, CompareRelation::GreaterThan) => {
+                operands.swap(0, 1);
+                CompareRelation::LessThan
+            }
+            (MachineIntegerType::Int32, CompareRelation::GreaterEqual) => {
+                operands.swap(0, 1);
+                CompareRelation::LessEqual
+            }
+            _ => return None,
+        };
         return Some(StoredConditionTerm::machine_compare_views(
             format, relation, operands,
         ));
@@ -1152,7 +1163,7 @@ impl SelectedFacts<'_> {
                 if field.producer_view().pointer_offsets().is_some()
                     && let Some([left, right]) = field.operand_view().written_offset_operands() =>
             {
-                crate::kernel::api::address_offset_equality_evidence(left, right, self)
+                crate::kernel::api::address_offset_equality_evidence(left, right)
                     .map(Box::new)
                     .map(AtomicPropositionDerivationEvidence::PointerOffsetMemoryDag)
             }
@@ -1820,7 +1831,7 @@ impl SelectedFacts<'_> {
             let Some(([left, right], true)) = proposition.written_offset_equality() else {
                 return false;
             };
-            return evidence.checks(left, right, self);
+            return evidence.checks(left, right);
         }
         if let AtomicPropositionDerivationEvidence::BitvectorEqualityPath(path) = evidence {
             let Some((
@@ -5110,7 +5121,7 @@ mod guided_condition_instantiation_tests {
             )
             .is_empty()
         );
-        let Proposition::ConditionIs(pattern, _) = &body else {
+        let Proposition::ConditionIs(_pattern, _) = &body else {
             unreachable!()
         };
     }

@@ -12,6 +12,19 @@ fn retained_machine_input(node: &KernelTermNode) -> Option<&OldMachineTerm> {
 }
 
 impl KernelTerm {
+    /// Borrow the selected producer behind an observation without asking for
+    /// its written output. An observation that holds only a native input
+    /// remains the selected operand.
+    pub(in crate::kernel) fn retained_observation_producer(&self) -> &Self {
+        let mut term = self;
+        while let KernelTermNode::MachineObservationInput { observation, .. } = term.node()
+            && let Some(producer) = observation.written_root()
+        {
+            term = producer;
+        }
+        term
+    }
+
     /// Import one exact descriptor leaf without resolving a variable through
     /// the load registry or reinterpreting a literal at its enclosing carrier.
     pub(in crate::kernel) fn from_written_machine_leaf(
@@ -197,15 +210,14 @@ impl KernelTerm {
             Op::Add | Op::BitwiseOr | Op::BitwiseXor if x == Some(0) => {
                 return right.with_machine_observation_type(format);
             }
-            Op::BitwiseXor => {
+            Op::BitwiseXor
                 if crate::kernel::machine_operand_syntax_cmp(
                     MachineOperandView::Shared(&left),
                     MachineOperandView::Shared(&right),
                 )
-                .is_gt()
-                {
-                    std::mem::swap(&mut left, &mut right);
-                }
+                .is_gt() =>
+            {
+                std::mem::swap(&mut left, &mut right);
             }
             _ => {}
         }
@@ -293,10 +305,8 @@ impl KernelTerm {
         retained_machine_input(self.node())
     }
 
-    /// Inspect an operand whose shape cannot be a retained call. Call readers
-    /// borrow the application or its written slots separately.
-    pub(crate) fn retained_non_call_input(&self) -> Option<&OldMachineTerm> {
-        if self.node().written_word_slots().is_some()
+    pub(crate) fn has_retained_machine_call_input(&self) -> bool {
+        self.node().written_word_slots().is_some()
             || matches!(
                 self.node().written_word_slot(),
                 Some(WrittenWordSlot::MixedCall(_))
@@ -304,7 +314,12 @@ impl KernelTerm {
             || matches!(self.node(), KernelTermNode::MachineObservationInput { observation, .. }
                 if observation.captured_machine_application().is_some()
                     || observation.written_call_parts().is_some())
-        {
+    }
+
+    /// Inspect an operand whose shape cannot be a retained call. Call readers
+    /// borrow the application or its written slots separately.
+    pub(crate) fn retained_non_call_input(&self) -> Option<&OldMachineTerm> {
+        if self.has_retained_machine_call_input() {
             return None;
         }
         self.retained_machine_input()
@@ -920,6 +935,20 @@ pub(super) fn constant_reading(node: &KernelTermNode) -> Option<KernelMachineLit
             if observation.captured_machine_application().is_some()
                 || observation.written_call_parts().is_some() =>
         {
+            None
+        }
+        KernelTermNode::MachineObservationInput { observation, .. }
+            if observation.written_root().is_some_and(|producer| {
+                matches!(
+                    producer.retained_observation_producer().node(),
+                    KernelTermNode::Fold(_)
+                        | KernelTermNode::ApplicationCount(_)
+                        | KernelTermNode::MemoryLoad { .. }
+                )
+            }) =>
+        {
+            // These written forms never have a literal reading. A range fold
+            // may reduce explicitly, but its unreduced spelling stays symbolic.
             None
         }
         KernelTermNode::MachineObservationInput { .. } | KernelTermNode::WrittenMachine(_) => {

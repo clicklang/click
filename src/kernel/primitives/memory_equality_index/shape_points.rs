@@ -1,16 +1,29 @@
-//! Token/composite candidates attached to the graph's typed address classes.
+//! Token, composite and iterated-clause candidates attached to the graph's
+//! typed address classes.
 use super::*;
 
 /// A token's or composite's family, name and arity, and whether the entry
 /// is owned: an owned requirement is met only by an owner, so owners have
-/// their own bucket.
+/// their own bucket. An iterated clause's owner label takes no part in its
+/// equality, so its shape is the family alone.
 type Shape = (ResourceFamily, String, usize, bool);
 
 pub(super) fn payload_is_empty(storage: &ResourceContextStorage) -> bool {
-    storage.index.memory_by_block.is_empty() && storage.index.exact_shapes.is_empty()
+    storage.index.memory_by_block.is_empty()
+        && storage.index.exact_shapes.is_empty()
+        && storage.index.iterated_by_block.is_empty()
 }
 
 fn shape_pointer(fact: &ResourceFact) -> Option<(Shape, &Address)> {
+    // An iterated clause is filed under its element base's class, so a
+    // requirement whose base is a different term proven equal (an `old(...)`
+    // argument beside a loop-head read) finds it with one class lookup.
+    if let Resource::Iterated(iterated) = fact.resource() {
+        return Some((
+            (fact.family(), String::new(), 0, fact.is_own()),
+            &iterated.element_base,
+        ));
+    }
     let (Resource::Token { name, arguments } | Resource::Composite { name, arguments }) =
         fact.resource()
     else {
@@ -115,6 +128,7 @@ impl ShapePoints {
 impl ResourceContext {
     /// Published inputs use class payloads; a raw, unpublished composition
     /// retains its structural index and is never registered by a lookup.
+    /// An iterated requirement is looked up at its element base's class.
     pub(in crate::kernel::primitives) fn class_shape_candidates(
         &self,
         fact: &ResourceFact,
@@ -148,4 +162,9 @@ impl ResourceContext {
         }
         Some(found)
     }
+}
+
+#[cfg(test)]
+mod scaling_tests {
+    include!("../../../scaling_tests/kernel/primitives/memory_equality_index/shape_points.rs");
 }

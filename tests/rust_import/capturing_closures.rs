@@ -53,14 +53,14 @@ fn charon_capturing_closures_meet_parameterized_contracts() {
             "capturing_closures::shift",
             "requires Adds(f, { amount: k });",
             "requires Adds(f, { amount: x });",
-            "failed for `__rust_q_I18_capturing_closures_I5_shift.ensures_0`",
+            "(in __rust_q_I18_capturing_closures_I5_shift)`",
         ),
         // A false closure contract.
         (
             "capturing_closures::moved.statement(1).call(0).argument(0)",
             "    ensures result == y + m;\n",
             "    ensures result == y + m + 1;\n",
-            "moved.statement(1).call(0).argument(0).ensures_0`",
+            "moved.statement(1).call(0).argument(0))`",
         ),
         // A closure that captures nothing is its function.
         (
@@ -88,12 +88,12 @@ fn charon_capturing_closure_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "capturing_closures::caller.statement(0).call(0).argument(0).ensures_0",
-        "__rust_q_I18_capturing_closures_I6_caller.ensures_0",
-        "__rust_q_I18_capturing_closures_I5_moved.ensures_0",
-        "__rust_q_I18_capturing_closures_I5_plain.ensures_0",
+        "ensures result == y + k;",
+        "fn capturing_closures::caller(k: i32, x: i32) -> i32 {\n    requires 0 <= k and k <= 1000;\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + k;",
+        "ensures result == x + k + 1;",
+        "fn capturing_closures::plain(x: i32) -> i32 {\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + 1;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }
@@ -136,7 +136,12 @@ fn borrow::caller(k: i32, x: i32) -> i32 {
     p.refresh().unwrap();
     assert_cli(
         &p,
-        &["expand", "--claim", "borrow::caller.contract", "--in-place"],
+        &[
+            "expand",
+            "--claim",
+            &p.claim("ensures result == x;\n} ‸by {"),
+            "--in-place",
+        ],
     );
     let expanded = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     assert!(!expanded.contains("_instance"), "{expanded}");

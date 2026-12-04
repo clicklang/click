@@ -3212,15 +3212,15 @@ mod native_observation_guard_tests {
             ))
         };
         let left_named = named(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &left,
         );
         let right_named = named(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &right,
         );
         let later_named = named(
-            &crate::kernel::ProgramPoint::starting_at((&later).memory()),
+            &crate::kernel::ProgramPoint::starting_at(later.memory()),
             &right,
         );
         let alias =

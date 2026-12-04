@@ -3059,6 +3059,7 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
     /// introduce the kernel-issued constructor equations.
     pub(crate) fn split_frontier_match_group(
         &self,
+        presentations: [S; 2],
     ) -> Result<ProofSplit<L, ProofObligation<P, O>, ProofExecutionState<S>>, FrontierSplitError>
     {
         let branch = self
@@ -3069,10 +3070,28 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
         if !matches!(branch.obligation, ProofObligation::Frontier(_)) {
             return Err(FrontierSplitError::NotFrontier);
         }
-        let (split, branches, open_branches) = self
+        let execution = branch
             .state
-            .open_branches
-            .split_at(self.focused_branch, [branch.clone(), branch.clone()]);
+            .execution
+            .as_ref()
+            .ok_or(FrontierSplitError::MissingExecution)?;
+        let arm = |presentation: S| {
+            ProofBranch::new(
+                branch.obligation.clone(),
+                ProofBranchState {
+                    facts: branch.state.facts.clone(),
+                    execution: Some(Arc::new(ProofExecutionState::new(
+                        execution.core.clone(),
+                        presentation,
+                    ))),
+                },
+            )
+        };
+        let [then_presentation, else_presentation] = presentations;
+        let (split, branches, open_branches) = self.state.open_branches.split_at(
+            self.focused_branch,
+            [arm(then_presentation), arm(else_presentation)],
+        );
         Ok(ProofSplit {
             proof: Self::new(
                 ProofState {
@@ -3089,6 +3108,31 @@ impl<L: Clone, P: Clone, O: Clone, S: Clone>
             branches,
             introduced_facts: [vec![], vec![]],
         })
+    }
+
+    pub(crate) fn finish_refuted_frontier(
+        &self,
+        partition: Option<&CheckedProofCasePartition>,
+        function: &crate::kernel::ProgramFunction,
+        arguments: &[crate::kernel::ProgramExpression],
+    ) -> Result<Self, &'static str> {
+        let (branch, execution) = self
+            .focused_frontier_execution()
+            .map_err(|_| "refutation requires an execution frontier")?;
+        let mut execution = execution.clone();
+        execution.core.finish_refuted_frontier(
+            partition,
+            &branch.state.facts,
+            function,
+            arguments,
+        )?;
+        let mut state = (*self.state).clone();
+        state.open_branches = state.open_branches.replace_frontier_at(
+            self.focused_branch,
+            branch.state.facts.clone(),
+            execution,
+        );
+        Ok(Self::new(state, self.focused_branch))
     }
 
     pub(crate) fn introduce_frontier_match_case(

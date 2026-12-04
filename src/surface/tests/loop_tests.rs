@@ -213,21 +213,43 @@ fn loop_clauses_in(tactics: &[ProofTactic], clauses: &mut Vec<StructuralClause>)
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 7s in the parallel gate"]
 fn expanded_loop_phase_proofs_are_certificates() {
-    for (filename, function) in [
+    const PROBE_FILL: &str =
+        "ensures forall (k: int32) { lo <= k and k < hi implies p[k] == v };\n} ‸by";
+    for (filename, function, contract) in [
         // Automatically planned initialization and preservation.
-        ("count_to_n_loop_invariant", "count_to_n_loop_invariant"),
+        (
+            "count_to_n_loop_invariant",
+            "count_to_n_loop_invariant",
+            "} ‸by",
+        ),
         // A ranked loop whose explicit `maintain by` ends at the back edge.
-        ("c_decreases_count_up", "count_to_n"),
+        ("c_decreases_count_up", "count_to_n", "} ‸by"),
         // A `maintain by` that proves a member in a `have` first.
-        ("loop_invariant_body", "count"),
+        (
+            "loop_invariant_body",
+            "count",
+            "int32 count() { ensures result == 3; } ‸by",
+        ),
         // Guarded entry judgments survive more than two declarations.
-        ("loop_three_invariant_initialization", "probe_fill"),
+        (
+            "loop_three_invariant_initialization",
+            "probe_fill",
+            PROBE_FILL,
+        ),
         // Different source clauses can share one semantic fact at exit.
-        ("loop_semantically_duplicate_invariants", "probe_fill"),
+        (
+            "loop_semantically_duplicate_invariants",
+            "probe_fill",
+            PROBE_FILL,
+        ),
         // Readability certificates name a pointer field through void*.
-        ("fork_join_worker_direct_contract", "fill_range"),
+        (
+            "fork_join_worker_direct_contract",
+            "fill_range",
+            "ensures range_filled(argument as (struct range_job *));\n} ‸by",
+        ),
     ] {
-        assert_loop_phase_expansion_replays(filename, function);
+        assert_loop_phase_expansion_replays(filename, function, contract);
     }
 }
 
@@ -239,11 +261,11 @@ fn numeric_descent_exit_expansion_replays() {
         "loop_numeric_descent_on_exit",
         "loop_numeric_descent_on_generated_exit",
     ] {
-        assert_loop_phase_expansion_replays(fixture, "fill");
+        assert_loop_phase_expansion_replays(fixture, "fill", "} ‸by");
     }
 }
 
-fn assert_loop_phase_expansion_replays(filename: &str, function: &str) {
+fn assert_loop_phase_expansion_replays(filename: &str, function: &str, contract: &str) {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests")
         .join(format!("{filename}.md"));
@@ -296,7 +318,7 @@ fn assert_loop_phase_expansion_replays(filename: &str, function: &str) {
     expansion
         .with_checked_closers(|| {
             crate::surface::proof::without_implicit_solve_for_claim(
-                &format!("{function}.contract"),
+                &crate::surface::claim_labels::claim(expanded, &sources, contract),
                 || verify_c_sources(expanded, &sources).map_err(|e| e.report()),
             )
         })
@@ -847,9 +869,10 @@ fn explicit_straight_line_swap_preserves_an_entry_bound() {
             !expanded.contains("transport("),
             "index {index}: {expanded}"
         );
-        without_implicit_solve_for_claim("swap.contract", || {
-            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-        })
+        without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim(&expanded, &sources, "step(); step(); step();"),
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
         .unwrap_or_else(|e| panic!("index {index}: {e}"));
     }
 }
@@ -976,9 +999,10 @@ fn explicit_swap_loop_preserves_both_entry_bounds_and_expands() {
         .unwrap_or_else(|e| panic!("{}", e.message()));
     assert!(!expanded.contains("close_invariants"));
     assert!(!expanded.contains("transport("), "{expanded}");
-    without_implicit_solve_for_claim("swap.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 
@@ -1001,9 +1025,10 @@ fn explicit_swap_loop_rejects_missing_entry_bounds() {
             .find("step();")
             .expect("the entry-bound proof should precede the increment");
     expanded.replace_range(start..end, "");
-    let report = without_implicit_solve_for_claim("swap.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    let report = without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "} ‸by"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .expect_err("checked replay must reject the swap without the entry-bound proof");
     assert!(
         report.lines().any(|line| {
@@ -2026,7 +2051,11 @@ fn frontier_local_loop_expands_an_explicit_nested_tactic_at_its_own_location() {
             c_tactic_source_position(
                 click_source,
                 &[("count_to_three.c", c_source)],
-                &site.claim_label,
+                &crate::surface::claim_labels::claim(
+                    click_source,
+                    &[("count_to_three.c", c_source)],
+                    &site.claim_label,
+                ),
                 site.source_index,
             )
             .is_ok_and(|position| position.line == line && position.column == column)
@@ -2606,9 +2635,13 @@ fn loop_return_closers_expand_in_their_preservation_arms() {
         let sources = borrowed_sources(&sources);
         let verified = verify_c_sources(&click, &sources).unwrap();
         for site in c_smart_tactic_source_sites(&click, &sources).unwrap() {
-            let position =
-                c_tactic_source_position(&click, &sources, &site.claim_label, site.source_index)
-                    .unwrap();
+            let position = c_tactic_source_position(
+                &click,
+                &sources,
+                &crate::surface::claim_labels::claim(&click, &sources, &site.claim_label),
+                site.source_index,
+            )
+            .unwrap();
             let expanded =
                 expand_c_tactic_source_at(&click, &sources, position.line, position.column)
                     .unwrap_or_else(|error| {
@@ -2672,9 +2705,13 @@ int32 f(int32 n) {
             .contains("could not establish `result == 8`")
     );
     for site in c_smart_tactic_source_sites(click, &sources).unwrap() {
-        let position =
-            c_tactic_source_position(click, &sources, &site.claim_label, site.source_index)
-                .unwrap();
+        let position = c_tactic_source_position(
+            click,
+            &sources,
+            &crate::surface::claim_labels::claim(click, &sources, &site.claim_label),
+            site.source_index,
+        )
+        .unwrap();
         let expanded =
             expand_c_tactic_source_at(click, &sources, position.line, position.column).unwrap();
         verify_c_sources(&expanded, &sources).unwrap();
@@ -2902,9 +2939,14 @@ fn pointer_cursor_invariant_expands_and_replays() {
     assert!(expanded.contains("apply(click::integer::multiply_order_nonnegative("));
     expansion
         .with_checked_closers(|| {
-            without_implicit_solve_for_claim("f.contract", || {
-                verify_c_sources(expanded, &sources).map_err(|error| error.report())
-            })
+            without_implicit_solve_for_claim(
+                &crate::surface::claim_labels::claim(
+                    expanded,
+                    &sources,
+                    "step_until(loop(0).entry);",
+                ),
+                || verify_c_sources(expanded, &sources).map_err(|error| error.report()),
+            )
         })
         .unwrap()
         .unwrap();
@@ -2938,9 +2980,10 @@ fn nested_loop_cursor_views_refuse_forged_ranges_and_expand() {
     }
     let expanded = expand_function_proof_source(&click, &sources, "f").unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
-    without_implicit_solve_for_claim("f.contract", || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    without_implicit_solve_for_claim(
+        &crate::surface::claim_labels::claim(&expanded, &sources, "step_until(loop(0).entry);"),
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 
@@ -3062,6 +3105,51 @@ fn a_pointer_field_read_at_a_loop_head_raises_at_the_next_recorded_point() {
             "`{fact}` round-trips: {outcomes:?}"
         );
     }
+}
+
+/// A field of a struct-pointer parameter the loop reassigns is read at its
+/// declared offset. C pointer arithmetic on the parameter steps by its
+/// struct, so the read raises as the field, never as `node + k` counted in
+/// the pointer's four-byte carrier, and lowers back to the same read.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: verifies a whole loop mdtest"]
+fn a_field_of_a_reassigned_struct_pointer_raises_as_the_field() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/loop_ascending_walk_to_root.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let raised = |line: &String| line.split('\t').nth(7).unwrap_or("").to_string();
+    for field_fact in [
+        "node->parent == parent",
+        "is_a<struct tree_node>(node->left)",
+        "is_a<struct tree_node>(node->right)",
+    ] {
+        let outcomes = lines
+            .iter()
+            .filter(|line| raised(line) == field_fact)
+            .map(|line| line.split('\t').next().unwrap().to_string())
+            .collect::<Vec<_>>();
+        assert!(!outcomes.is_empty(), "a fact raises as `{field_fact}`");
+        assert!(
+            outcomes.iter().all(|outcome| outcome == "same"),
+            "`{field_fact}` round-trips: {outcomes:?}"
+        );
+    }
+    let carrier_steps = lines
+        .iter()
+        .map(raised)
+        .filter(|raised| raised.contains("node +"))
+        .collect::<Vec<_>>();
+    assert!(
+        carrier_steps.is_empty(),
+        "raised as carrier steps: {carrier_steps:?}"
+    );
 }
 
 /// The indexed clause list binds, orders and answers label, scope and
@@ -3250,4 +3338,39 @@ fn shared_post_test_scope_retires_storage_after_a_switch_continue() {
         "{}",
         error.message()
     );
+}
+
+/// `program::iterations` names the C local even inside a loop whose pass
+/// count binds `iterations`, and under `at(..)` of a point where the local
+/// is recorded but not in scope where the clause is written. Elaborating a
+/// clause from declarations left it untyped in both places, so in debug
+/// builds the declared elaboration did not refine the lowering context's
+/// and lowering stopped (`mdtests/a_c_local_named_iterations_is_written_program_iterations.md`).
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 2.2s alone"]
+fn program_iterations_is_typed_beside_the_pass_count() {
+    let c = "int32 count(int32 n) {
+    int32 iterations;
+    iterations = 0;
+    while (iterations < n) {
+        iterations = iterations + 1;
+    }
+    return iterations;
+}";
+    let click = r#"verifying "named.c";
+
+int32 count(int32 n) {
+    requires n >= 0 and n <= 1000;
+    ensures result == n;
+} by {
+    step();
+    step();
+    loop {
+        decreases n - program::iterations;
+        invariant 0 <= program::iterations and program::iterations <= n;
+        invariant program::iterations == iterations;
+    }
+}"#;
+    verify_c_sources(click, &[("named.c", c)]).unwrap();
 }

@@ -42,5 +42,5 @@ theorem adds_three_shifts_two(f: int32 (*)(int32)) executes f(int32 x) {
 ```
 
 ```expect
-fail: search did not retain a complete proof for `adds_three_shifts_two.ensures_0`
+fail: search did not retain a complete proof for `14:5 (in adds_three_shifts_two)`
 ```

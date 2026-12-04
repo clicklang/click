@@ -75,6 +75,10 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         ProgramExpression::TypedLoad {
             value_type:
                 ProgramType::Bool
+                | ProgramType::Int8
+                | ProgramType::UInt8
+                | ProgramType::Int16
+                | ProgramType::UInt16
                 | ProgramType::Int32
                 | ProgramType::UInt32
                 | ProgramType::Int64
@@ -90,6 +94,47 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 assumptions,
                 budget,
             );
+        }
+        ProgramExpression::Load(_) | ProgramExpression::Index(_, _) => {
+            budget.consume_expression_step()?;
+            let mut paths = super::expression::read_retained_lvalue_expression_paths(
+                state,
+                expression,
+                assumptions,
+                budget,
+            )?;
+            for path in &mut paths {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    continue;
+                };
+                let valid_carrier = match value {
+                    ExecutionValue::Native(value) => {
+                        super::expression::valid_expression_carrier(value)
+                    }
+                    ExecutionValue::Shared(_)
+                        if matches!(
+                            value.program_type(),
+                            ProgramType::Int128 | ProgramType::UInt128
+                        ) =>
+                    {
+                        value.written_machine().is_none_or(|(format, word)| {
+                            format.accepts_wide_operand(word.written_input_view())
+                        })
+                    }
+                    ExecutionValue::Shared(_) => true,
+                };
+                if !valid_carrier {
+                    path.outcome = ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
+                } else if let ExecutionValue::Native(value) = value {
+                    crate::kernel::debug_assert_widths(
+                        "an evaluated expression",
+                        || crate::kernel::value_mismatch(value),
+                        value,
+                    );
+                }
+            }
+            budget.check_path_width(paths.len())?;
+            return Ok(paths);
         }
         ProgramExpression::EnumConstruct {
             enum_type,
@@ -152,7 +197,19 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
         let mut paths = Vec::new();
         for mut path in evaluate_expression_value_paths(state, operand, assumptions, budget)? {
             if let ExpressionOutcome::Value(value) = &path.outcome {
-                if let Some(root) = crate::kernel::spec::bitwise_not(value, None) {
+                // C complements the promoted truth of a Bool match.
+                let promoted = value
+                    .shared()
+                    .and_then(KernelTerm::boolean_match_truth)
+                    .map(|truth| {
+                        ExecutionValue::Shared(KernelTerm::boolean_cast(
+                            MachineIntegerType::Int32,
+                            truth,
+                        ))
+                    });
+                if let Some(root) =
+                    crate::kernel::spec::bitwise_not(promoted.as_ref().unwrap_or(value), None)
+                {
                     path.outcome = ExpressionOutcome::Value(root.into());
                 } else {
                     let native = value.clone().into_native();
@@ -290,6 +347,7 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 | IntegerCastMode::Standard
                 | IntegerCastMode::CConversion
                 | IntegerCastMode::ResultConversion
+                | IntegerCastMode::UInt64BitsToInt64
         )
     {
         budget.consume_expression_step()?;
@@ -683,10 +741,38 @@ fn evaluate_binary_paths(
             let Binary::Machine(op) = operation else {
                 unreachable!()
             };
+            let operands = [&left_value, &right_value];
+            let boolean_casts = if matches!(op, Op::BitwiseAnd | Op::BitwiseOr | Op::BitwiseXor)
+                && operands.iter().any(|value| {
+                    value.program_type() == ProgramType::Bool
+                        && value
+                            .shared()
+                            .is_some_and(|root| matches!(root.node(), KernelTermNode::Match(_)))
+                })
+                && operands.iter().all(|value| {
+                    value.program_type() == ProgramType::Bool
+                        || value
+                            .machine()
+                            .is_some_and(|(format, _)| format.format().bits() <= 64)
+                }) {
+                operands.map(|value| {
+                    value.boolean().map(|truth| {
+                        ExecutionValue::Shared(KernelTerm::boolean_cast(
+                            MachineIntegerType::Int32,
+                            truth,
+                        ))
+                    })
+                })
+            } else {
+                [None, None]
+            };
+            let [left_word, right_word] = std::array::from_fn(|index| {
+                boolean_casts[index].as_ref().unwrap_or(operands[index])
+            });
             let promoted =
-                left_value
+                left_word
                     .machine()
-                    .zip(right_value.machine())
+                    .zip(right_word.machine())
                     .and_then(|(left, right)| {
                         if left.0 == right.0 && left.0.format().bits() >= 32 {
                             return None;
@@ -698,7 +784,7 @@ fn evaluate_binary_paths(
             let [a, b] = promoted
                 .as_ref()
                 .map(|pair| pair.each_ref())
-                .unwrap_or([&left_value, &right_value]);
+                .unwrap_or([left_word, right_word]);
             if let Some(value) = retained_binary(op, a, b) {
                 if matches!(op, Op::Divide | Op::Remainder)
                     && let Some((format, left)) = a.machine()
@@ -1050,7 +1136,7 @@ fn slice_from_raw_parts(
     .map_value(ExecutionValue::retain_formed_pointer)
 }
 
-fn refuse_freed_pointer(
+pub(super) fn refuse_freed_pointer(
     state: &ExecutionState,
     path: &mut ExecutionValuePath,
     assumptions: &PureFactContext,
@@ -1289,13 +1375,92 @@ mod tests {
     }
 
     #[test]
-    fn typed_load_returns_the_cells_retained_machine_match() {
+    fn indexed_and_dereferenced_reads_keep_their_selected_scalar_producer() {
+        use crate::kernel::KernelTermExport;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = SymbolicMemory::local_pointer("indexed_retained_read");
+        let memory = SymbolicMemory::new().with_block(address.base.clone(), 2u32);
+        let source = Address::symbolic(Variable(1_050_916));
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let format = MachineIntegerType::UInt16;
+        let root = KernelTerm::scalar_read_descriptor(format, &point, &source, LoadKind::UInt16)
+            .expect("retained read");
+        let memory = memory.store_retained(address.clone(), root.clone().into());
+        let state = ExecutionState::new().with_memory(memory);
+        let pointer = Box::new(ProgramExpression::value(ProgramValue::Pointer(
+            Pointer::new(address, ProgramType::UInt16Pointer).with_root_bounds(),
+        )));
+        let exports = KernelTermExport::machine_export_count();
+        for expression in [
+            ProgramExpression::Load(pointer.clone()),
+            ProgramExpression::Index(
+                pointer,
+                Box::new(ProgramExpression::value(crate::kernel::int32(0))),
+            ),
+        ] {
+            let mut budget = ExecutionBudget::new();
+            budget.install_program_byte_order(super::super::ByteOrder::Little);
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &expression,
+                &PureFactContext::new(),
+                &mut budget,
+            )
+            .unwrap();
+            let [
+                ExecutionValuePath {
+                    outcome: ExpressionOutcome::Value(value),
+                    ..
+                },
+            ] = paths.as_slice()
+            else {
+                panic!("expected one checked scalar read");
+            };
+            assert_eq!(value.shared(), Some(&root));
+            let (actual_format, operand) = value.machine().expect("machine read");
+            let (selected_point, selected_cell, kind) =
+                operand.written_read_point().expect("written cell read");
+            assert_eq!(actual_format, format);
+            assert_eq!(kind, LoadKind::UInt16);
+            assert_eq!(selected_cell, source);
+            assert!(selected_point.written_read_key() == point.written_read_key());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
+    }
+
+    #[test]
+    fn typed_load_reads_or_refuses_the_cells_retained_machine_match() {
         use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
 
         let _session = crate::kernel::VerificationSession::enter();
-        for format in [MachineIntegerType::Int32, MachineIntegerType::UInt64] {
-            let value_type = format.program_type();
-            let ty = KernelType::Program(value_type);
+        use MachineIntegerType::*;
+        let matching_formats = [
+            MachineIntegerType::Int128,
+            MachineIntegerType::UInt128,
+            MachineIntegerType::Int8,
+            MachineIntegerType::UInt8,
+            MachineIntegerType::Int16,
+            MachineIntegerType::UInt16,
+            MachineIntegerType::Int32,
+            MachineIntegerType::UInt64,
+        ];
+        let opposite_signedness = [
+            (Int8, UInt8),
+            (UInt8, Int8),
+            (Int16, UInt16),
+            (UInt16, Int16),
+            (Int32, UInt32),
+            (UInt32, Int32),
+        ];
+        for (format, destination) in matching_formats
+            .into_iter()
+            .map(|format| (format, format))
+            .chain(opposite_signedness)
+        {
+            let value_type = destination.program_type();
+            let ty = KernelType::Program(format.program_type());
             let scrutinee =
                 KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
             let root = KernelMatch::new(
@@ -1320,7 +1485,7 @@ mod tests {
                 .store_retained(address.clone(), root.clone().into());
             let state = ExecutionState::new().with_memory(memory);
             let operand = ProgramExpression::value(ProgramValue::typed_pointer(
-                address,
+                address.clone(),
                 ProgramType::pointer_to(value_type).unwrap(),
             ));
             let expression = ProgramExpression::TypedLoad {
@@ -1332,11 +1497,13 @@ mod tests {
                 source: Default::default(),
             };
             let read = || {
+                let mut budget = ExecutionBudget::new();
+                budget.install_program_byte_order(super::super::ByteOrder::Little);
                 evaluate_expression_value_paths(
                     &state,
                     &expression,
                     &PureFactContext::new(),
-                    &mut ExecutionBudget::new(),
+                    &mut budget,
                 )
                 .unwrap()
             };
@@ -1347,13 +1514,46 @@ mod tests {
             let [path] = paths.as_slice() else {
                 panic!("expected one cell read");
             };
-            let ExpressionOutcome::Value(value) = &path.outcome else {
-                panic!("expected a value from the owned cell");
-            };
-            assert_eq!(value.shared(), Some(&root));
+            if format.format().bits() == 128 {
+                assert!(matches!(
+                    &path.outcome,
+                    ExpressionOutcome::RuntimeError(RuntimeError::LoadTypeMismatch {
+                        pointer,
+                        value_type: refused_type,
+                        stored: None,
+                    }) if pointer == &address && *refused_type == value_type
+                ));
+            } else {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    panic!("expected a value from the owned cell");
+                };
+                if format == destination {
+                    assert_eq!(value.shared(), Some(&root));
+                } else {
+                    assert!(matches!(
+                        value.shared().map(KernelTerm::node),
+                        Some(KernelTermNode::MachineCast {
+                            encoding: crate::kernel::MachineCastSpelling::Generic,
+                            source,
+                            destination: result_type,
+                            operand,
+                        }) if *source == format && *result_type == destination && operand == &root
+                    ));
+                }
+            }
             assert!(!root.has_cached_native_argument());
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arms);
+            if format != destination {
+                let source = ExecutionValue::Shared(root.clone()).into_native();
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    unreachable!("checked converted cell");
+                };
+                assert_eq!(
+                    value.clone().into_native(),
+                    value_type.read_cell(&source).unwrap()
+                );
+            }
             if format == MachineIntegerType::UInt64 {
                 let _representation = super::super::WordRepresentationScope::enter(true);
                 let paths = read();
@@ -1363,7 +1563,7 @@ mod tests {
                         outcome: ExpressionOutcome::Value(ExecutionValue::Native(
                             ProgramValue::PointerInteger(record)
                         )), ..
-                    }] if matches!(record.kind, PointerIntegerKind::Word { changed_bits: 0 })
+                    }] if record.kind.is_unchanged_word()
                         && matches!(record.numeric.as_ref(), ProgramValue::UInt64(OldMachineTerm::AlgebraicMatch { .. }))
                 ));
             }
@@ -1941,6 +2141,71 @@ mod tests {
     }
 
     #[test]
+    fn symbolic_match_index_keeps_the_written_displacement() {
+        use crate::kernel::{
+            AlgebraicValueType, KernelMatch, KernelMatchArm, KernelTermExport, OffsetTree,
+            OffsetView,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let ty = KernelType::Program(ProgramType::Int32);
+        let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
+            AlgebraicValueType::Program(ProgramType::Int32),
+        ]));
+        let payload = KernelTerm::variable(ty.clone(), Variable(1_023_003));
+        let root = KernelMatch::new(
+            ty,
+            scrutinee,
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![payload.clone()],
+                    binding_names: Default::default(),
+                },
+                payload,
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let base = SymbolicMemory::local_pointer("retained_index_base");
+        let pointer = Pointer::new(base.clone(), ProgramType::Int32Pointer).with_root_bounds();
+        let expression = ProgramExpression::Index(
+            Box::new(ProgramExpression::value(ProgramValue::Pointer(pointer))),
+            Box::new(ProgramExpression::value(ExecutionValue::Shared(
+                root.clone(),
+            ))),
+        );
+        let state = ExecutionState::new()
+            .with_memory(SymbolicMemory::new().with_block(base.base.clone(), 16u32));
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let paths = super::super::expression::evaluate_program_lvalue_paths(
+            &state,
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::new(),
+        )
+        .unwrap();
+        let address = paths
+            .iter()
+            .find_map(|path| match &path.outcome {
+                LValueOutcome::LValue(value) => value.pointer(&state),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected a formed element address, got {paths:?}"));
+        assert_eq!(address.base, base.base);
+        let OffsetView::Int32Scaled { index, byte_width } = address.offset.view() else {
+            panic!("written scaled match index");
+        };
+        assert_eq!(byte_width, 4);
+        assert_eq!(index.ty(), format);
+        assert_eq!(index.shared_operand(), Some(&root));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    }
+
+    #[test]
     fn formed_pointer_roots_match_native_values_qualifiers_and_obligations() {
         let _session = crate::kernel::VerificationSession::enter();
         let mut state = ExecutionState::new();
@@ -2434,6 +2699,115 @@ mod tests {
                     .collect::<Vec<_>>(),
                 expected
             );
+        }
+    }
+
+    fn written_boolean_match() -> OldMachineTerm {
+        use crate::kernel::{AlgebraicBitvectorMatchArm, KernelMatch};
+
+        OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(KernelMatch::test_scrutinee(vec![])),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+                body: OldMachineTerm::literal_word(MachineIntegerType::UInt8, 2),
+            }],
+        }
+    }
+
+    #[test]
+    fn program_bitwise_not_promotes_bool_match_without_assembling_arms() {
+        use crate::kernel::{KernelMatch, KernelTermExport, MachineUnaryOp};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let written = written_boolean_match();
+        let matched = KernelTermImport::default().boolean_word_match(&written);
+        let truth = matched.boolean_match_truth().unwrap();
+        let expression = ProgramExpression::BitwiseNot(Box::new(ProgramExpression::value(
+            ExecutionValue::Shared(matched),
+        )));
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let paths = evaluate(&expression);
+        let [
+            ExecutionValuePath {
+                outcome: ExpressionOutcome::Value(value),
+                ..
+            },
+        ] = paths.as_slice()
+        else {
+            panic!("expected one retained bitwise result");
+        };
+        let (MachineIntegerType::Int32, MachineUnaryOp::BitwiseNot, operand) =
+            value.machine().unwrap().1.unary().unwrap()
+        else {
+            panic!("expected Int32 bitwise complement");
+        };
+        assert!(matches!(operand, MachineOperandView::Shared(root)
+            if matches!(root.node(), KernelTermNode::BoolCast { operand, .. } if operand == &truth)));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+        assert_eq!(
+            paths
+                .into_iter()
+                .map(ExecutionValuePath::into_native)
+                .collect::<Vec<_>>(),
+            apply_program_bitwise_not(ProgramValue::Bool(written), ExecutionFacts::new(), vec![]),
+        );
+    }
+
+    #[test]
+    fn program_binary_bitwise_promotes_bool_match_without_assembling_arms() {
+        use crate::kernel::{KernelMatch, KernelTermExport};
+
+        for operation in [
+            BitwiseOperation::And,
+            BitwiseOperation::Or,
+            BitwiseOperation::Xor,
+        ] {
+            for reversed in [false, true] {
+                let _session = crate::kernel::VerificationSession::enter();
+                let written = written_boolean_match();
+                let matched = KernelTermImport::default().boolean_word_match(&written);
+                let unsigned = ProgramValue::UInt32(OldMachineTerm::var(Variable(991_110)));
+                let mut retained = [ExecutionValue::Shared(matched), unsigned.clone().into()];
+                let mut native = [ProgramValue::Bool(written), unsigned];
+                if reversed {
+                    retained.reverse();
+                    native.reverse();
+                }
+                let [left, right] = retained.map(|value| Box::new(ProgramExpression::value(value)));
+                let expression = match operation {
+                    BitwiseOperation::And => ProgramExpression::BitwiseAnd(left, right),
+                    BitwiseOperation::Or => ProgramExpression::BitwiseOr(left, right),
+                    BitwiseOperation::Xor => ProgramExpression::BitwiseXor(left, right),
+                };
+                let exports = KernelTermExport::machine_export_count();
+                let arm_outputs = KernelMatch::scalar_output_count();
+                let paths = evaluate(&expression);
+                assert!(matches!(&paths[..], [path] if matches!(&path.outcome,
+                    ExpressionOutcome::Value(value)
+                        if value.program_type() == ProgramType::UInt32 && value.shared().is_some())));
+                assert_eq!(KernelTermExport::machine_export_count(), exports);
+                assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+                let [left, right] = native;
+                assert_eq!(
+                    paths
+                        .into_iter()
+                        .map(ExecutionValuePath::into_native)
+                        .collect::<Vec<_>>(),
+                    apply_program_bitwise_binary(
+                        left,
+                        right,
+                        ExecutionFacts::new(),
+                        vec![],
+                        &PureFactContext::new(),
+                        operation
+                    ),
+                    "reversed = {reversed}",
+                );
+            }
         }
     }
 
@@ -3746,6 +4120,62 @@ mod tests {
     }
 
     #[test]
+    fn cpp_signed_word_cast_retains_the_selected_read_and_written_reinterpretation() {
+        use crate::kernel::{KernelTermImport, MachineCastSpelling as S, intern_memory};
+        use MachineIntegerType as T;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(1_009_146));
+        let memory = SymbolicMemory::new();
+        let point = ProgramPoint::at(&intern_memory(memory));
+        let word = OldMachineTerm::read_named(point, cell, LoadKind::Bits64);
+        let read = KernelTermImport::for_exact_field_inputs().machine(T::UInt64, &word);
+        let signed_read = read.with_machine_observation_type(T::Int64);
+        let signed =
+            KernelTerm::machine_cast_shared(S::UInt64FromInt64, T::Int64, T::UInt64, signed_read);
+        let literal = KernelTerm::written_machine_literal(T::UInt64, u64::MAX as u128);
+        let choice = KernelTerm::machine_if_shared(
+            T::UInt64,
+            [
+                KernelTerm::variable(KernelType::Bool, Variable(1_009_147)),
+                read.clone(),
+                literal.clone(),
+            ],
+        );
+        for input in [read, signed, literal, choice] {
+            let written = KernelTermExport::machine(&input).unwrap();
+            let expected =
+                crate::kernel::machine_integer::conversion::reinterpret_uint64_as_signed(written);
+            let expression = crate::kernel::program_expression::uint64_bits_to_int64(
+                ProgramExpression::value(ExecutionValue::Shared(input)),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let mut paths = evaluate_expression_value_paths(
+                &ExecutionState::new(),
+                &expression,
+                &PureFactContext::new(),
+                &mut ExecutionBudget::new(),
+            )
+            .unwrap();
+            assert_eq!(paths.len(), 1);
+            let path = paths.pop().unwrap();
+            assert!(path.obligations.is_empty());
+            let ExpressionOutcome::Value(ExecutionValue::Shared(result)) = path.outcome else {
+                panic!("expected retained signed word");
+            };
+            assert_eq!(result.ty(), &KernelType::Program(ProgramType::Int64));
+            assert!(
+                crate::kernel::machine_operand_syntax_cmp(
+                    MachineOperandView::Shared(&result),
+                    MachineOperandView::Old(&expected),
+                )
+                .is_eq()
+            );
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+        }
+    }
+
+    #[test]
     fn retained_local_bool_cast_keeps_its_original_range_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         use crate::kernel::{CompareRelation as R, MachineIntegerConstant, StoredConditionTerm};
@@ -4094,7 +4524,7 @@ mod tests {
             panic!("state read")
         };
         assert_eq!(
-            point.seen_memory(),
+            &point.seen_memory(),
             &crate::kernel::intern_memory_ref(&source_memory)
         );
         let address = SymbolicMemory::local_pointer("pointer_step_cell");

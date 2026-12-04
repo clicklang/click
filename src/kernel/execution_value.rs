@@ -56,6 +56,22 @@ impl ExecutionValue {
             Self::Native(_) => None,
         }
     }
+    /// Test the selected complete word without assembling a retained scalar.
+    pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
+        match self {
+            Self::Native(value) => matches!(value, ProgramValue::PointerInteger(_)),
+            Self::Shared(root) => {
+                if let Some(slot) = root.written_scalar_slot() {
+                    return slot.is_pointer_integer();
+                }
+                matches!(
+                    root.written_argument(),
+                    Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+                )
+            }
+        }
+    }
+
     pub fn native_payload(&self) -> Option<&ProgramValue> {
         match self {
             Self::Native(value) => Some(value),
@@ -174,6 +190,12 @@ impl ExecutionValue {
     /// boundary. Imported arguments can retain their own carrier and spelling.
     pub(crate) fn written_machine(&self) -> Option<(MachineIntegerType, MachineOperandView<'_>)> {
         if let Self::Shared(root) = self {
+            if let Some(slot) = root.written_machine_slot()
+                && let Some(producer) = slot.root()
+            {
+                let format = MachineIntegerType::from_program_type(slot.program_type())?;
+                return Some((format, MachineOperandView::Shared(producer)));
+            }
             if let Some(PureFunctionArgument::Value(value)) = root.written_argument() {
                 let crate::kernel::integer_c_value!(word) = value else {
                     return None;
@@ -539,7 +561,7 @@ impl StoredMemoryValue {
             StoredProgramPayload::Machine { written, .. } => {
                 matches!(
                     written,
-                    WrittenMachineProducer::Read(_)
+                    WrittenMachineProducer::Read { .. }
                         | WrittenMachineProducer::Address(..)
                         | WrittenMachineProducer::MixedCall(_)
                         | WrittenMachineProducer::IntegerConversion(..)
@@ -612,11 +634,103 @@ impl StoredMemoryValue {
     pub(crate) fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
     }
+
+    /// Read the literal of a whole integer cell without exporting a symbolic
+    /// producer. A pointer's integer representation is a different payload.
+    pub(in crate::kernel) fn written_integer_constant(
+        &self,
+        expected: MachineIntegerType,
+    ) -> Option<MachineIntegerConstant> {
+        if self.program_type() != expected.program_type() {
+            return None;
+        }
+        let Some(WrittenMachineLeaf::Literal(format, bits)) = self.0.value.written_leaf() else {
+            // An explicit argument envelope can itself contain a literal.
+            // Its written descriptor still belongs to the argument bridge.
+            if self.0.value.root().is_some_and(|root| {
+                root.requires_native_argument_input()
+                    || matches!(root.node(), KernelTermNode::CallArgument(_))
+            }) {
+                return expected.constant_from_value(self.native());
+            }
+            return None;
+        };
+        if bits > format.format().mask() {
+            return None;
+        }
+        KernelMachineLiteral::from_term_bits(format, bits).constant_at(expected)
+    }
+
+    /// Read the width implied by a producer that fixes its complete carrier.
+    /// Compound terms and mismatches still go through the full width checker.
+    pub(in crate::kernel) fn store_width_mismatch(&self) -> Option<String> {
+        let width = match &self.0.value {
+            StoredProgramPayload::Machine {
+                written: WrittenMachineProducer::Read { read, .. },
+                ..
+            } => Some(CarrierWidth::of_load(read.written_read_parts().2)),
+            StoredProgramPayload::Value(ExecutionValue::Shared(root)) => {
+                match root.retained_observation_producer().node() {
+                    KernelTermNode::Match(_) => return None,
+                    KernelTermNode::MemoryLoad { kind, .. } => Some(CarrierWidth::of_load(*kind)),
+                    KernelTermNode::ApplicationCount(_) | KernelTermNode::ThreadHandle(_) => {
+                        Some(CarrierWidth::Bits64)
+                    }
+                    KernelTermNode::MachineLiteral(literal) => {
+                        Some(CarrierWidth::of_machine_type(literal.written_bits().0))
+                    }
+                    KernelTermNode::IntegerToMachine { destination, .. } => {
+                        Some(CarrierWidth::of_machine_type(*destination))
+                    }
+                    _ => None,
+                }
+            }
+            _ => None,
+        };
+        if let Some(width) = width
+            && MachineIntegerType::from_program_type(self.program_type())
+                .is_some_and(|format| CarrierWidth::of_machine_type(format) == width)
+        {
+            return None;
+        }
+        crate::kernel::value_mismatch(self.native())
+    }
+
     pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
         matches!(self.0.value, StoredProgramPayload::PointerInteger { .. })
     }
+
+    /// The complete payload may hold a pointer word through a shared slot.
+    pub(in crate::kernel) fn has_pointer_integer_payload(&self) -> bool {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { .. } => true,
+            StoredProgramPayload::Value(value) => value.is_pointer_integer(),
+            StoredProgramPayload::Machine { .. } => false,
+        }
+    }
+
+    pub(in crate::kernel) fn pointer_integer(&self) -> Option<&ProgramValue> {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { .. } => Some(self.native()),
+            StoredProgramPayload::Value(value) if value.is_pointer_integer() => Some(self.native()),
+            _ => None,
+        }
+    }
+
     pub(crate) fn byte_width(&self) -> u32 {
         self.program_type().byte_width()
+    }
+
+    /// Width of the cell's complete written representation, read from storage.
+    pub(in crate::kernel) fn physical_cell_width(&self) -> u32 {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { .. } => crate::kernel::C_POINTER_BYTE_WIDTH,
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => value.byte_width(),
+            StoredProgramPayload::Value(value) if value.is_pointer_integer() => {
+                crate::kernel::C_POINTER_BYTE_WIDTH
+            }
+            _ => self.byte_width(),
+        }
     }
 }
 impl From<ProgramValue> for StoredMemoryValue {
@@ -675,7 +789,7 @@ impl std::hash::Hash for StoredMemoryValue {
         }
         if let StoredProgramPayload::Machine {
             carrier,
-            written: WrittenMachineProducer::Read(read),
+            written: WrittenMachineProducer::Read { read, .. },
             ..
         } = &self.0.value
         {
@@ -1504,7 +1618,10 @@ impl WrittenPointerInteger {
 #[derive(Debug)]
 enum WrittenMachineProducer {
     Leaf(WrittenOperandLeaf),
-    Read(WrittenMachineRead),
+    Read {
+        read: WrittenMachineRead,
+        root: std::sync::OnceLock<Option<KernelTerm>>,
+    },
     Address(Box<Address>, AddressObjectClass),
     MixedCall(SharedPureApplication),
     Binary(WrittenLeafBinary),
@@ -1649,7 +1766,7 @@ impl WrittenMachineProducer {
                 value: value.clone(),
                 destination: *destination,
             },
-            Self::Read(read) => read.clone().into_word(),
+            Self::Read { read, .. } => read.clone().into_word(),
             Self::Address(address, class) => {
                 OldMachineTerm::IntegerAddress(address.clone(), class.clone())
             }
@@ -1661,7 +1778,7 @@ impl WrittenMachineProducer {
         use storage_keys::{ScalarAtom, ScalarStorageKey};
         match self {
             Self::Leaf(leaf) => ScalarStorageKey::from_atom(ScalarAtom::written(leaf.leaf())),
-            Self::Read(read) => {
+            Self::Read { read, .. } => {
                 let (load, kind) = read.identity();
                 ScalarStorageKey::from_atom(ScalarAtom::Read(load, kind))
             }
@@ -1822,9 +1939,10 @@ impl StoredProgramPayload {
             OldMachineTerm::ClickFunctionApplication { name, arguments } => {
                 WrittenMachineProducer::MixedCall(SharedPureApplication::intern(name, arguments))
             }
-            read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read(
-                WrittenMachineRead::from_word(read).expect("matched read"),
-            ),
+            read @ OldMachineTerm::MemoryLoad(..) => WrittenMachineProducer::Read {
+                read: WrittenMachineRead::from_word(read).expect("matched read"),
+                root: Default::default(),
+            },
             OldMachineTerm::IntegerToMachine { value, destination } => {
                 WrittenMachineProducer::IntegerConversion(value, destination)
             }
@@ -1893,7 +2011,7 @@ impl StoredProgramPayload {
             } => slot.written_leaf(),
             Self::Machine { .. } | Self::PointerInteger { .. } => None,
             Self::Value(ExecutionValue::Shared(root)) => {
-                MachineOperandView::Shared(root).written_leaf()
+                MachineOperandView::Shared(root.retained_observation_producer()).written_leaf()
             }
             Self::Value(ExecutionValue::Native(_)) => None,
         }
@@ -1994,6 +2112,9 @@ impl RetainedProgramValue {
         };
         let written = match value {
             ExecutionValue::Native(value) => Some(value),
+            ExecutionValue::Shared(root) if root.written_machine_slot().is_some() => {
+                return self.clone();
+            }
             ExecutionValue::Shared(root) => match root.written_argument() {
                 Some(PureFunctionArgument::Value(value)) => Some(value),
                 _ => None,
@@ -2007,6 +2128,25 @@ impl RetainedProgramValue {
 
     pub(crate) fn program_type(&self) -> ProgramType {
         self.0.value.program_type()
+    }
+
+    pub(crate) fn pointer_address(&self) -> Option<Address> {
+        let StoredProgramPayload::Value(value) = &self.0.value else {
+            return None;
+        };
+        match value {
+            ExecutionValue::Native(ProgramValue::Pointer(pointer)) => {
+                Some(pointer.address().clone())
+            }
+            ExecutionValue::Shared(root) => Some(
+                root.pointer_payload()?
+                    .node()
+                    .address
+                    .export()
+                    .expect("retained pointer address"),
+            ),
+            _ => None,
+        }
     }
 
     pub(crate) fn pointer_object_class(
@@ -2024,14 +2164,37 @@ impl RetainedProgramValue {
         self.0.value.root()
     }
 
+    /// The thin pointer's written address and whether it is also its provenance.
+    pub(crate) fn written_thin_pointer_address(&self) -> Option<(Address, bool)> {
+        let StoredProgramPayload::Value(value) = &self.0.value else {
+            return None;
+        };
+        let pointer = value.shared_pointer()?.node();
+        if pointer.metadata.is_some() {
+            return None;
+        }
+        Some((
+            pointer.address.export().ok()?,
+            pointer.provenance == pointer.address,
+        ))
+    }
+
     pub(in crate::kernel) fn written_operand_root(&self) -> Option<&KernelTerm> {
         if let StoredProgramPayload::Machine {
-            written: WrittenMachineProducer::Word(slot),
-            ..
+            carrier, written, ..
         } = &self.0.value
-            && let WrittenWordSlot::Produced(operand) = slot.as_ref()
         {
-            return operand.root();
+            match written {
+                WrittenMachineProducer::Read { read, root } => {
+                    return root.get_or_init(|| read.producer(*carrier)).as_ref();
+                }
+                WrittenMachineProducer::Word(slot)
+                    if let WrittenWordSlot::Produced(operand) = slot.as_ref() =>
+                {
+                    return operand.root();
+                }
+                _ => {}
+            }
         }
         self.root()
     }
@@ -2045,7 +2208,7 @@ impl RetainedProgramValue {
             StoredProgramPayload::Machine {
                 carrier, written, ..
             } => match written {
-                WrittenMachineProducer::Read(read) => read.producer(*carrier),
+                WrittenMachineProducer::Read { .. } => self.written_operand_root().cloned(),
                 WrittenMachineProducer::Word(_) => self
                     .written_operand_root()
                     .map(|root| root.with_machine_observation_type(*carrier)),
@@ -2070,7 +2233,7 @@ impl RetainedProgramValue {
         use storage_keys::ScalarAtom;
         match &self.0.value {
             StoredProgramPayload::Machine {
-                written: WrittenMachineProducer::Read(read),
+                written: WrittenMachineProducer::Read { read, .. },
                 ..
             } => {
                 let (load, kind) = read.identity();

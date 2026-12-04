@@ -222,6 +222,8 @@ mod memory_construction_tests;
 #[cfg(test)]
 pub(crate) use load::allow_cross_arena_loads;
 #[cfg(test)]
+pub(crate) use load::interned_load_contents;
+#[cfg(any(test, debug_assertions))]
 pub(crate) use load::interned_load_count;
 pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
@@ -316,6 +318,7 @@ pub(crate) use observed_population_families::ObservedPopulationFamilies;
 mod persistent_map;
 pub(crate) use memory_state::BlockMembership;
 pub(crate) use memory_state::held_term_fingerprint;
+pub(crate) use memory_state::placing_kept_range;
 mod statement_sequence;
 pub(in crate::kernel) use memory_state::CallKeptOwnership;
 pub use memory_state::CallKeptRanges;
@@ -2625,26 +2628,6 @@ impl Pointer {
         self.provenance().as_loaded_value()
     }
 
-    /// The read that introduced this complete pointer's opaque domain when
-    /// its numeric address alone names a different read version. This is
-    /// the producing read, not an address-alias or preservation query.
-    pub(crate) fn complete_read_source(&self) -> Option<LoadedPointerView> {
-        if self.bounds_owner() != Some(self.provenance())
-            || self.address().object_identity() == *self.provenance()
-        {
-            return None;
-        }
-        let address_read = self.address().as_loaded_value()?;
-        let origin = self.provenance().as_loaded_value()?;
-        if address_read.displacement != AddressOffset::constant(0)
-            || origin.displacement != AddressOffset::constant(0)
-            || address_read.defining_address != origin.defining_address
-        {
-            return None;
-        }
-        Some(origin)
-    }
-
     pub(in crate::kernel) fn bounds_owner(&self) -> Option<&Address> {
         self.array_object().owner()
     }
@@ -3465,9 +3448,47 @@ pub(in crate::kernel) enum PointerIntegerKind {
     Tagged,
     /// An incoming or loaded complete word. Its identity is independent of
     /// its numeric value; only an explicit full-pointer contract gives bounds.
+    /// `changed_bits` are constant tag bits set since then; `unchecked` are the
+    /// conditions a later integer-to-pointer cast must discharge from facts.
+    /// Evaluation records both from the program operands alone, so facts never
+    /// change the term (`docs/internals/raise-lower-principle.md#lowering-is-fact-stable`).
     Word {
         changed_bits: u64,
+        unchecked: Vec<WordTagCheck>,
     },
+}
+
+/// A condition `(term & mask) == 0` that a cast of a tagged word must
+/// discharge. A variable tag's mask narrows as later masks clear its bits; a
+/// carry check on an addition's operand does not.
+#[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) struct WordTagCheck {
+    pub(in crate::kernel) term: OldMachineTerm,
+    pub(in crate::kernel) mask: u64,
+    pub(in crate::kernel) kind: WordTagCheckKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
+pub(in crate::kernel) enum WordTagCheckKind {
+    /// A variable tag OR-ed into the word: its remaining bits must be zero.
+    VariableTag,
+    /// An addition's word operand: its low bits must be clear so the
+    /// addition cannot carry beyond the tag.
+    CarryFree,
+}
+
+impl PointerIntegerKind {
+    pub(in crate::kernel) fn unchanged_word() -> Self {
+        Self::Word {
+            changed_bits: 0,
+            unchecked: Vec::new(),
+        }
+    }
+
+    #[cfg(test)]
+    pub(in crate::kernel) fn is_unchanged_word(&self) -> bool {
+        matches!(self, Self::Word { changed_bits: 0, unchecked } if unchecked.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Ord, PartialOrd)]
@@ -5251,17 +5272,6 @@ impl AlgebraicTerm {
                 },
             }
         }
-    }
-
-    /// `if condition { then_term } else { else_term }`: one branch when the
-    /// condition is a constant or both branches are the same term.
-    #[cfg(test)]
-    pub(crate) fn if_then_else(
-        condition: StoredConditionTerm,
-        then_term: AlgebraicTerm,
-        else_term: AlgebraicTerm,
-    ) -> AlgebraicTerm {
-        Self::if_then_else_stored(condition, then_term, else_term)
     }
 
     pub(crate) fn if_then_else_stored(
@@ -9005,6 +9015,13 @@ pub struct LocalEnvironment {
         AddressBase,
         crate::persistent::PersistentMap<BindingName, ()>,
     >,
+    /// Pointer-valued objects by their held pointer's exact address, then
+    /// name: naming a pointer selects the objects holding the address it
+    /// was derived from, never every object in its block.
+    pub(super) pointer_objects_by_address: crate::persistent::PersistentMap<
+        Address,
+        crate::persistent::PersistentMap<BindingName, ()>,
+    >,
     pub(super) visible_names: PersistentMap<String, PersistentMap<(u32, bool, u32), BindingName>>,
 }
 
@@ -10003,7 +10020,7 @@ pub struct SharedMemory {
 /// session's node table owns every node, so the earlier point still exists.
 pub(in crate::kernel::primitives) fn record_memory_occurrence(
     memory: &SharedMemory,
-    node: &std::sync::Arc<program_point::PointNode>,
+    node: program_point::ProgramPointId,
 ) {
     C_MEMORY_ARENA.with(|arena| {
         let mut arena = arena.borrow_mut();
@@ -10014,7 +10031,7 @@ pub(in crate::kernel::primitives) fn record_memory_occurrence(
         if let Some(slot) = arena.occurrences.get_mut(memory.id as usize)
             && slot.is_none()
         {
-            *slot = Some(node.id());
+            *slot = Some(node);
         }
     });
 }
@@ -10096,6 +10113,9 @@ impl SharedMemory {
         })
     }
 
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     /// Choose the old block walk's endpoint for static storage, or the
     /// first edge that the index leaves to that walk.
     pub(in crate::kernel) fn indexed_static_block_version(
@@ -10131,6 +10151,9 @@ impl SharedMemory {
         })
     }
 
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     /// Skip the recorded store and checked call suffix for a static cell.
     /// An intersecting call is selected for the ordinary edge check.
     pub(in crate::kernel) fn indexed_static_cell_version(
@@ -10193,6 +10216,9 @@ impl SharedMemory {
         })
     }
 
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     /// The producer-retained source of unchanged physical bytes. This is
     /// read congruence only: callers must retain the current state for
     /// initialization, lifetime and permission checks.
@@ -10733,9 +10759,16 @@ struct MemoryArena {
     static_block_versions: Vec<Option<StaticBlockVersions>>,
     /// Fixed-offset stores and checked call ranges on each read's byte sources.
     static_cell_versions: Vec<Option<StaticCellVersions>>,
+    /// The last program point sequence this arena handed out
+    /// ([`program_point::ProgramPointId`]). Shared by every capture of the
+    /// arena, so restoring a capture never hands out a sequence again.
+    point_sequence: std::sync::Arc<std::sync::atomic::AtomicU32>,
 }
 
 impl MemoryArena {
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     fn memory_handle(&self, arena: u32, id: u32) -> SharedMemory {
         let memory = self.memories[id as usize].clone();
         let (_, content_hash) = self.shallow_identities[&MemoryShallowIdentity::of(&memory)];
@@ -10794,6 +10827,9 @@ impl MemoryArena {
 
 #[derive(Clone)]
 struct StaticCellVersions {
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     boundary: u32,
     changed: PersistentMap<AddressBase, StaticCellWrites>,
 }
@@ -10823,6 +10859,9 @@ struct StaticCallWrites {
 }
 
 impl StaticCallWrites {
+    // Static-storage index query, unused since the memory-keyed walk went;
+    // the PointMemory step removes or reuses it with the index recording.
+    #[allow(dead_code)]
     fn latest_candidate(&self, span: &std::ops::Range<i64>) -> Option<u32> {
         if span.end > i64::from(i32::MAX) {
             return self.by_alignment.iter().copied().max().flatten();
@@ -10838,6 +10877,9 @@ impl StaticCallWrites {
     }
 }
 
+// Static-storage index query, unused since the memory-keyed walk went;
+// the PointMemory step removes or reuses it with the index recording.
+#[allow(dead_code)]
 pub(in crate::kernel) enum StaticCellVersion {
     Written(SharedMemory),
     Boundary(SharedMemory),
@@ -10895,6 +10937,9 @@ impl LocalDefinednessVersions {
     }
 }
 
+// Static-storage index query, unused since the memory-keyed walk went;
+// the PointMemory step removes or reuses it with the index recording.
+#[allow(dead_code)]
 #[derive(Clone)]
 enum StaticBlockVersionAnchor {
     Root(SharedMemory),
@@ -11040,6 +11085,37 @@ pub(super) fn restore_memory_arena(state: &MemoryArenaState) {
 /// contents of states owned by different verification sessions.
 fn memory_arena_token() -> u32 {
     C_MEMORY_ARENA.with(|arena| arena.borrow().0)
+}
+
+/// This thread's arena token and the next program point sequence in it,
+/// counting from one. A fresh arena starts its own count; a restored capture
+/// continues the count it shares.
+/// How many program points the current arena has numbered.
+#[cfg(any(test, debug_assertions))]
+pub(crate) fn program_point_sequence_count() -> u32 {
+    C_MEMORY_ARENA.with(|arena| {
+        arena
+            .borrow()
+            .1
+            .point_sequence
+            .load(std::sync::atomic::Ordering::Relaxed)
+    })
+}
+
+fn next_program_point_sequence() -> (u32, u32) {
+    C_MEMORY_ARENA.with(|arena| {
+        let arena = arena.borrow();
+        let previous = arena
+            .1
+            .point_sequence
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        (
+            arena.0,
+            previous
+                .checked_add(1)
+                .expect("program point sequence exhausted"),
+        )
+    })
 }
 
 pub(super) fn start_fresh_memory_arena() {
@@ -13257,6 +13333,68 @@ pub struct ResourceInstance {
     pub(super) schema: ResourceFieldSchema,
     pub(super) fields: ResourceFieldValues,
     pub(super) resource_arguments: Arc<[super::ResourceReference]>,
+    /// Where this instance's model was minted. Provenance, not value: it
+    /// takes no part in equality, hashing or order.
+    pub(super) introduction: InstanceIntroduction,
+}
+
+/// Where a resource instance's model was minted, and by which kind of mint,
+/// recorded where the mint allocates it. A fact can name an instance that its
+/// binder no longer holds; the surface names it as it was at this point.
+/// Provenance only: two instances compare, hash and order alike whatever
+/// their introductions.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct InstanceIntroduction(Option<Arc<IntroducedAt>>);
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct IntroducedAt {
+    /// The point the mint starts from: a call's entry for a call mint, the
+    /// loop head for a loop-head mint. Its meaning for the instance's
+    /// spelling depends on `minted_by`.
+    pub(crate) point: crate::kernel::program_point::ProgramPointId,
+    pub(crate) minted_by: crate::kernel::model_fields::ModelMint,
+}
+
+impl InstanceIntroduction {
+    pub(crate) fn at(
+        point: Option<crate::kernel::program_point::ProgramPointId>,
+        minted_by: &crate::kernel::model_fields::ModelMint,
+    ) -> Self {
+        Self(point.map(|point| {
+            Arc::new(IntroducedAt {
+                point,
+                minted_by: minted_by.clone(),
+            })
+        }))
+    }
+
+    pub(crate) fn get(&self) -> Option<&IntroducedAt> {
+        self.0.as_deref()
+    }
+}
+
+impl PartialEq for InstanceIntroduction {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl Eq for InstanceIntroduction {}
+
+impl Hash for InstanceIntroduction {
+    fn hash<H: Hasher>(&self, _: &mut H) {}
+}
+
+impl PartialOrd for InstanceIntroduction {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for InstanceIntroduction {
+    fn cmp(&self, _: &Self) -> std::cmp::Ordering {
+        std::cmp::Ordering::Equal
+    }
 }
 
 impl ResourceInstance {
@@ -13311,11 +13449,32 @@ impl ResourceInstance {
             schema,
             fields,
             resource_arguments: resource_arguments.into(),
+            introduction: InstanceIntroduction::default(),
         })
+    }
+
+    /// This instance, recorded as minted at `introduction`.
+    pub(crate) fn introduced(mut self, introduction: InstanceIntroduction) -> Self {
+        self.introduction = introduction;
+        self
+    }
+
+    pub(crate) fn introduction(&self) -> Option<&IntroducedAt> {
+        self.introduction.get()
     }
 
     pub fn identity(&self) -> InstanceId {
         self.identity
+    }
+    /// Whether `other` is this same instance value, held under the same
+    /// identity with the same argument, field and reference storage. Constant
+    /// time: a remade instance builds new storage even where its values
+    /// compare equal, and is not this one.
+    pub(crate) fn is_same_value(&self, other: &Self) -> bool {
+        self.identity == other.identity
+            && self.arguments.shares_storage_with(&other.arguments)
+            && self.fields.shares_storage_with(&other.fields)
+            && std::sync::Arc::ptr_eq(&self.resource_arguments, &other.resource_arguments)
     }
     /// Attach proof-only references. This constructs an opaque atom, not
     /// evidence that the resource or any referenced resource is owned.
@@ -14713,6 +14872,7 @@ pub enum Term {
 }
 
 impl Term {
+    #[cfg(test)]
     /// Consume an owned payload without cloning its native expression prefix.
     pub(crate) fn into_program_value_native(self) -> Option<ProgramValue> {
         match self {
@@ -17241,6 +17401,10 @@ pub(super) struct LoopInvariantCorrespondence {
     /// The loop head's pass count, `iterations`, which the path's facts
     /// state over: spelled `loop(i).iterations` past the loop.
     pub(super) iterations: Option<IntegerTerm>,
+    /// The loop's head: the state of an arbitrary pass before its test,
+    /// where the loop's rule introduced it. Spelled `loop(i).head` past the
+    /// loop, so a version the head introduced is named there.
+    pub(super) head: Option<std::sync::Arc<ExecutionState>>,
     pub(super) finishes_guard_proof: bool,
 }
 

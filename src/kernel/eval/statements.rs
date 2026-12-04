@@ -949,7 +949,7 @@ fn write_program_lvalue_paths_for_initialization(
             )
             .or_else(|| {
                 effective_type_refusal_of(
-                    &state.memory(),
+                    state.memory(),
                     &pointer,
                     lvalue_classes.0.clone(),
                     lvalue_classes.1.clone(),
@@ -1137,7 +1137,7 @@ fn write_program_lvalue_paths_for_initialization(
                 let initialized = &state.memory().heap.initialized;
                 let partial = initialized.partial_byte(&pointer);
                 let old_full = super::byte_view::known_integer_byte(
-                    &state.memory(),
+                    state.memory(),
                     &pointer,
                     budget.program_byte_order(),
                 );
@@ -1198,12 +1198,12 @@ fn write_program_lvalue_paths_for_initialization(
             // wider one, as before.
             let (written_pointer, written_value) = if value.byte_width() == 1
                 && let Some(cell) =
-                    containing_integer_cell(&state.memory(), &pointer, budget.program_byte_order())
+                    containing_integer_cell(state.memory(), &pointer, budget.program_byte_order())
                 && let Some(updated) = integer_cell_with_byte(&cell, &value)
             {
                 (cell.pointer, updated)
             } else if let Some(assembled) = assemble_declared_uint32_after_byte_store(
-                &state.memory(),
+                state.memory(),
                 &pointer,
                 &value,
                 budget.program_byte_order(),
@@ -1542,13 +1542,16 @@ fn execute_program_aggregate_copy_paths(
     budget: &mut ExecutionBudget,
 ) -> ExecutionResult<Vec<StatementExecutionPath>> {
     let mut paths = Vec::new();
-    for target_path in evaluate_program_expression_paths(state, target, assumptions, budget)? {
-        let ExpressionPath {
+    for target_path in evaluate_expression_value_paths(state, target, assumptions, budget)? {
+        let ExecutionValuePath {
             outcome: target_outcome,
             facts: target_facts,
             obligations: target_obligations,
         } = target_path;
-        let ExpressionOutcome::Value(ProgramValue::Pointer(target_pointer)) = target_outcome else {
+        let ExpressionOutcome::Value(target_value) = target_outcome else {
+            continue;
+        };
+        let Some(target_pointer) = target_value.pointer() else {
             continue;
         };
         if target_pointer.is_null() {
@@ -1557,9 +1560,9 @@ fn execute_program_aggregate_copy_paths(
         let value_assumptions =
             assumptions_with_path_context(assumptions, &target_facts, &target_obligations);
         for source_path in
-            evaluate_program_expression_paths(state, source, &value_assumptions, budget)?
+            evaluate_expression_value_paths(state, source, &value_assumptions, budget)?
         {
-            let ExpressionPath {
+            let ExecutionValuePath {
                 outcome: source_outcome,
                 facts: source_facts,
                 obligations: source_obligations,
@@ -1573,8 +1576,10 @@ fn execute_program_aggregate_copy_paths(
             ) else {
                 continue;
             };
-            let ExpressionOutcome::Value(ProgramValue::Pointer(source_pointer)) = source_outcome
-            else {
+            let ExpressionOutcome::Value(source_value) = source_outcome else {
+                continue;
+            };
+            let Some(source_pointer) = source_value.pointer() else {
                 continue;
             };
             if source_pointer.is_null() {
@@ -1583,7 +1588,7 @@ fn execute_program_aggregate_copy_paths(
             let copy_assumptions = assumptions_with_path_context(assumptions, &facts, &obligations);
             if let Some(refusal) = subobject_access_refusal(
                 source_pointer.address(),
-                &source_pointer,
+                source_pointer,
                 layout.size().extent(),
                 &facts,
                 &obligations,
@@ -1592,7 +1597,7 @@ fn execute_program_aggregate_copy_paths(
             .or_else(|| {
                 subobject_access_refusal(
                     target_pointer.address(),
-                    &target_pointer,
+                    target_pointer,
                     layout.size().extent(),
                     &facts,
                     &obligations,
@@ -1608,7 +1613,7 @@ fn execute_program_aggregate_copy_paths(
             }
             if let Some(resource) = missing_aggregate_copy_read_resource(
                 state,
-                &source_pointer,
+                source_pointer,
                 layout,
                 &copy_assumptions,
             ) {
@@ -1659,7 +1664,7 @@ fn execute_program_aggregate_copy_paths(
             }
             if let Some(resource) = missing_aggregate_copy_write_resource(
                 state,
-                &target_pointer,
+                target_pointer,
                 layout,
                 &copy_assumptions,
             ) {
@@ -4302,7 +4307,7 @@ fn assert_one_point_per_region(
             continue;
         }
         if is_call {
-            if let [effect] = link.predecessors()
+            if let [effect] = &*link.predecessors()
                 && effect.is_call_effect()
             {
                 assert!(
@@ -5897,6 +5902,15 @@ impl SwitchSelector {
         };
         let root = if let Some((source, operand)) = value.written_machine() {
             let root = KernelTerm::retained_machine_operand(source, operand);
+            let root = match root.node() {
+                KernelTermNode::Match(matched) => {
+                    crate::kernel::proof::term_rewrite::TermRewrite::reduce_constructor_match(
+                        matched,
+                    )
+                    .unwrap_or(root)
+                }
+                _ => root,
+            };
             if source == format {
                 root
             } else {

@@ -2636,7 +2636,7 @@ mod tests {
                 format == MachineIntegerType::Int32
             );
             for form in &order_forms {
-                let (stored, _) = condition_claim(form).unwrap();
+                let (_stored, _) = condition_claim(form).unwrap();
             }
         }
     }

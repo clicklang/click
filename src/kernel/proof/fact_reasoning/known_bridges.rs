@@ -77,18 +77,16 @@ fn written_guard(view: BooleanOperandView<'_>) -> Option<StoredConditionTerm> {
             ),
         );
     }
-    if let BooleanOperandView::Shared(root) = view {
-        return match root.node() {
-            KernelTermNode::BoolLiteral(_) => Some(view.stored_field()),
-            // These guards keep their exact scalar or pointer operands.
-            KernelTermNode::IntegerCompare { .. }
-            | KernelTermNode::PointerEqual(_)
-            | KernelTermNode::AddressEqual { .. } => Some(view.stored_field()),
-            // Other shared guards need their own explicit logical steps.
-            _ => None,
-        };
+    let BooleanOperandView::Shared(root) = view;
+    match root.node() {
+        KernelTermNode::BoolLiteral(_) => Some(view.stored_field()),
+        // These guards keep their exact scalar or pointer operands.
+        KernelTermNode::IntegerCompare { .. }
+        | KernelTermNode::PointerEqual(_)
+        | KernelTermNode::AddressEqual { .. } => Some(view.stored_field()),
+        // Other shared guards need their own explicit logical steps.
+        _ => None,
     }
-    None
 }
 
 fn guard_holds(

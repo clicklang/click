@@ -21,5 +21,5 @@ int32 inc(int32 x) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `inc.ensures_1`
+fail: did not retain a complete proof for `6:5 (in inc)`
 ```

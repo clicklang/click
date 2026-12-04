@@ -388,7 +388,14 @@ fn nonterminal_exceptional_call_rejects_a_false_caller_claim() {
     let error = verify_c_sources(click_source, &[("calls.c", c_source)])
         .expect_err("the normal continuation must not contaminate the throw claim");
     assert!(
-        error.message().contains("exceptional_ensures_0"),
+        error.message().contains(&format!(
+            "`{} (in caller)`",
+            crate::surface::claim_labels::claim(
+                click_source,
+                &[("calls.c", c_source)],
+                "exceptional ensures exception == 8;"
+            )
+        )),
         "unexpected error: {error:?}"
     );
 }
@@ -490,7 +497,14 @@ fn modular_exceptional_call_rejects_a_false_caller_claim() {
     let error = verify_c_sources(click_source, &[("calls.c", c_source)])
         .expect_err("the callee's exceptional fact cannot prove a false caller claim");
     assert!(
-        error.message().contains("exceptional_ensures_0"),
+        error.message().contains(&format!(
+            "`{} (in caller)`",
+            crate::surface::claim_labels::claim(
+                click_source,
+                &[("calls.c", c_source)],
+                "exceptional ensures exception == 8;"
+            )
+        )),
         "unexpected error: {error:?}"
     );
 }
@@ -524,7 +538,13 @@ fn targeted_exceptional_caller_assumes_but_does_not_certify_an_unselected_callee
         .expect_err("whole-file verification must still certify the callee body");
     // The callee's two omitted proofs share its implicit grouped proof.
     assert!(
-        error.message().contains("helper.contract"),
+        error
+            .message()
+            .contains(&crate::surface::claim_labels::claim(
+                &expanded,
+                &[("calls.c", c_source)],
+                "helper(int32 x) throws int32 {\n            ‸ensures"
+            )),
         "unexpected error: {error:?}"
     );
 }
@@ -725,8 +745,13 @@ fn closing_constructs_only_a_missing_authorized_output_token() {
             .replace("produces token(result);", individual_proof)
             .replace("} by { step_until(function.exit); }", "}");
         let verified = verify_c_sources(&individual, &inputs).unwrap();
-        let expanded =
-            expand_checked_function_claim(&individual, &verified, "identity.produces_0").unwrap();
+        let expanded = expand_checked_function_claim(
+            &individual,
+            &inputs,
+            &verified,
+            "produces token(result)",
+        )
+        .unwrap();
         assert_eq!(
             expanded.matches("fold(token(result));").count(),
             1,
@@ -2855,7 +2880,15 @@ fn sorry_admits_a_grouped_contract_under_the_flag_without_counting_it_verified()
     );
     let admissions = crate::surface::verification::take_sorry_admissions();
     assert_eq!(admissions.len(), 1);
-    assert_eq!(admissions[0].label, "f.contract");
+    assert_eq!(
+        admissions[0].label,
+        format!(
+            "{} (in f)",
+            crate::surface::verification::with_allow_sorry(|| {
+                crate::surface::claim_labels::claim(click_source, &[("t.c", c_source)], "by {")
+            })
+        )
+    );
 }
 
 #[test]
@@ -3459,4 +3492,41 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
         )),
         "an unproved footprint is refused before contract registration"
     );
+}
+
+/// A memory range whose carrier is its allocation raises through the
+/// allocation's byte view. The Linux `container_of` contract names
+/// `new->size` through `(uint8 *)` casts, so its ranges carry the whole
+/// allocation. Their base used to be spelled through `(void *)`, which keeps
+/// the parameter's own carrier, so the raised subject lowered to a range
+/// over a different carrier.
+#[test]
+fn an_allocation_carried_range_raises_through_its_byte_view() {
+    let (source, programs) =
+        super::expansion_tests::mdtest_sources("mdtests/contract_object_pointer_casts.md");
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let memory_records = lines
+        .iter()
+        .filter(|line| {
+            matches!(
+                line.split('\t').nth(2),
+                Some("ResourceContains" | "ResourceSeparate")
+            )
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        !memory_records.is_empty(),
+        "the contract's ranges are raised"
+    );
+    let differing = memory_records
+        .iter()
+        .filter(|line| !line.starts_with("same\t"))
+        .collect::<Vec<_>>();
+    assert!(differing.is_empty(), "ranges round-trip: {differing:#?}");
 }

@@ -52,7 +52,12 @@ fn per_clause_contract_closing_expands_after_its_source_proof() {
     let source = r#"verifying "closing.c";
         int32 value() { ensures result == 7 by { step_until(function.exit); }; }
     "#;
-    let expanded = expand_c_claim_source_by_label(source, C, "value.ensures_0").unwrap();
+    let expanded = expand_c_claim_source_by_label(
+        source,
+        C,
+        &crate::surface::claim_labels::claim(source, C, "ensures"),
+    )
+    .unwrap();
     without_implicit_solve(|| verify_c_sources(&expanded, C))
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
 }
@@ -63,15 +68,19 @@ fn omitted_finalization_steps_run_in_checked_only_replay() {
     for count in 0..=3 {
         let source = proof(&format!("close(); {}", "close(); ".repeat(count)))
             .replace("step_until(function.exit);", "step();");
-        crate::surface::check_audit_claim("value.contract", true, || {
-            verify_c_sources(&source, C).map_err(|error| error.report())
-        })
+        crate::surface::check_audit_claim(
+            &crate::surface::claim_labels::claim(&source, C, "step();"),
+            true,
+            || verify_c_sources(&source, C).map_err(|error| error.report()),
+        )
         .unwrap_or_else(|error| panic!("{error}\n{source}"));
     }
     let source = proof("").replace("step_until(function.exit);", "step();");
-    let error = crate::surface::check_audit_claim("value.contract", true, || {
-        verify_c_sources(&source, C).map_err(|error| error.report())
-    })
+    let error = crate::surface::check_audit_claim(
+        &crate::surface::claim_labels::claim(&source, C, "step();"),
+        true,
+        || verify_c_sources(&source, C).map_err(|error| error.report()),
+    )
     .unwrap_err();
     assert!(
         error.contains("checked-only verification forbids implicit tail"),
@@ -123,9 +132,10 @@ fn expansion_closes_each_rewritten_postcondition() {
             close();
         }
     "#;
-    let claim = "value.contract";
-    let expanded = expand_c_claim_source_by_label(source, &inputs, claim).unwrap();
-    crate::surface::check_audit_claim(claim, true, || {
+    let claim = "step_until(function.exit);";
+    let selected_claim = crate::surface::claim_labels::claim(source, &inputs, claim);
+    let expanded = expand_c_claim_source_by_label(source, &inputs, &selected_claim).unwrap();
+    crate::surface::check_audit_claim(&selected_claim, true, || {
         verify_c_sources(&expanded, &inputs).map_err(|error| error.report())
     })
     .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
@@ -181,9 +191,11 @@ fn footprint_refusal_names_the_goal_and_the_closing_operation() {
             error.message().contains("outside the mutable footprint"),
             "{error}"
         );
-        let replay = crate::surface::check_audit_claim("write.contract", true, || {
-            verify_c_sources(&source, &inputs).map_err(|error| error.report())
-        })
+        let replay = crate::surface::check_audit_claim(
+            &crate::surface::claim_labels::claim(&source, &inputs, "ensures result == 0"),
+            true,
+            || verify_c_sources(&source, &inputs).map_err(|error| error.report()),
+        )
         .unwrap_err();
         assert!(replay.contains(expected), "{replay}");
         assert!(replay.contains("outside the mutable footprint"), "{replay}");

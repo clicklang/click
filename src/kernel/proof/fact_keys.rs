@@ -6,10 +6,12 @@
 
 use crate::kernel::LoadKind;
 use crate::kernel::MachineUnaryOp;
+#[cfg(test)]
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{
     Address, AddressBase, AddressOffset, BitvectorBinaryOp, BitvectorComparisonOp,
     BitvectorUnaryOp, ComparisonOperator, FloatClassification, MemoryRange, OldMachineTerm,
-    Proposition, StoredConditionTerm, Variable,
+    Proposition, Variable,
 };
 use crate::kernel::{
     AlgebraicTerm, AlgebraicTermNode, AlgebraicValue, IntegerComparisonOperator, IntegerTerm,
@@ -1930,7 +1932,7 @@ fn alpha_point_key(
     bindings: &mut AlphaBindings,
 ) -> Option<AlphaStateKey> {
     alpha_work_checkpoint(bindings, 1)?;
-    let mut key = AlphaStateKey::new(point.seen_memory());
+    let mut key = AlphaStateKey::new(&point.seen_memory());
     if point.read_version_id().is_some() {
         key.key = AlphaStateIdentity::Read(point.read_key());
     }
@@ -2953,7 +2955,7 @@ fn alpha_bitvector_key_with_bindings<const ALLOW_LOADS: bool>(
         }
         OldMachineTerm::MemoryLoad(point, pointer, kind) if point.read_version_id().is_some() => {
             bindings.raw_state_load_seen = true;
-            let mut state = AlphaStateKey::new(point.seen_memory());
+            let mut state = AlphaStateKey::new(&point.seen_memory());
             state.key = AlphaStateIdentity::Read(point.read_key());
             AlphaBitvectorKey::IndexedLoad(
                 state,
@@ -3160,7 +3162,6 @@ fn alpha_condition_view_key<const ALLOW_LOADS: bool>(
     bindings: &mut AlphaBindings,
     next_binder: &mut usize,
 ) -> Option<AlphaConditionKey> {
-    use crate::kernel::BooleanOperandView;
     if let Some(value) = operand.constant() {
         alpha_work_checkpoint(bindings, 1)?;
         return Some(AlphaConditionKey::Constant(value));
@@ -5005,18 +5006,18 @@ mod memory_state_alpha_tests {
             ProgramValue::Int32(OldMachineTerm::constant(11)),
         ));
         let before_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&before).memory()),
+            &crate::kernel::ProgramPoint::starting_at(before.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&before).memory()),
+            &crate::kernel::ProgramPoint::starting_at(before.memory()),
         );
         let after_load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+            &crate::kernel::ProgramPoint::starting_at(after.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&after).memory()),
+            &crate::kernel::ProgramPoint::starting_at(after.memory()),
         );
 
         let make = |load: Variable, accumulator: Variable, item: Variable| {
@@ -5242,20 +5243,20 @@ mod memory_state_alpha_tests {
             crate::kernel::intern_memory(SymbolicMemory::new().with_block(block.clone(), 4096));
         let mut pointer = Address::new(block.into(), AddressOffset::constant(0));
         let mut load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         for _ in 0..depth {
             pointer = pointer.with_offset(AddressOffset::variable(load));
             load = crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             );
         }
         (memory, load)
@@ -5267,11 +5268,11 @@ mod memory_state_alpha_tests {
             crate::kernel::intern_memory(SymbolicMemory::new().with_block(block.clone(), 4096));
         let mut pointer = Address::new(block.into(), AddressOffset::constant(0));
         let mut load = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         for _ in 0..depth {
             pointer = pointer.with_offset(AddressOffset::raw_add(
@@ -5279,11 +5280,11 @@ mod memory_state_alpha_tests {
                 AddressOffset::variable(load),
             ));
             load = crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
                 4,
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             );
         }
         (memory, load)

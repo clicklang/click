@@ -61,8 +61,15 @@ fn charon_loop_phase_expands_by_label_over_the_prepared_program() {
     let prepared = p.prepared().unwrap();
     let sidecar = fs::read_to_string(p.root.join("borrow.click")).unwrap();
     let inputs = click::surface::ProgramInputs::program(&prepared);
-    for phase in ["initialize", "maintain"] {
-        let label = format!("count.loop(0).{phase}");
+    let count = "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {\n    step_until(loop(0).entry);\n    ";
+    // Both phases are omitted, so the `loop` keyword names the first of
+    // them, `initialize`.
+    for phase in ["initialize"] {
+        let label = claims::claim_prepared(
+            &sidecar,
+            &prepared,
+            &format!("{}‸loop {{", count.replace('‸', "")),
+        );
         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
             &sidecar, &prepared, &label,
         )
@@ -77,10 +84,14 @@ fn charon_loop_phase_expands_by_label_over_the_prepared_program() {
             body[insertion..].starts_with(&format!("    {phase} by {{\n")),
             "{expanded}"
         );
-        let generic = click::surface::expand_claim_by_label(None, &sidecar, &inputs, &label, None)
+        let generic = click::surface::expand_claim_by_label(None, &sidecar, &inputs, &label)
             .unwrap_or_else(|error| panic!("{label}: {}", error.message()));
         assert_eq!(generic.source, expanded, "{label}");
-        assert_eq!(generic.proof_unit, "count.contract", "{label}");
+        assert_eq!(
+            generic.proof_unit,
+            claims::claim_prepared(&sidecar, &prepared, count.trim_end()),
+            "{label}"
+        );
         ProgramVerificationSession::new_program_prepared(&expanded, &prepared)
             .unwrap_or_else(|error| panic!("{label}: {}\n{expanded}", error.message()));
     }
@@ -120,12 +131,22 @@ fn charon_loop_headers_tools_recheck_expanded_certificates() {
     for (name, claims) in [
         (
             "loops",
-            &["count.contract", "accumulate.contract", "walk.contract"][..],
+            &[
+                "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {",
+                "fn accumulate(n: i32, value: i32) -> i32 {\n    requires n >= 0;\n    requires value == 1;\n    ensures result == n;\n} ‸by {",
+                "ensures result == bytes.len();\n} ‸by {",
+            ][..],
         ),
-        ("sum", &["sum.contract"][..]),
+        (
+            "sum",
+            &["ensures result == old(prefix(bytes, bytes.len()));\n} ‸by {"][..],
+        ),
         (
             "headers",
-            &["final_header.contract", "negated.contract"][..],
+            &[
+                "fn final_header(bytes: &[u8]) -> usize {\n    requires bytes.len() <= 2147483647u64;\n    ensures result == bytes.len();\n} ‸by {",
+                "fn negated(bytes: &[u8]) -> usize {\n    requires bytes.len() <= 2147483647u64;\n    ensures result == bytes.len();\n} ‸by {",
+            ][..],
         ),
     ] {
         let p = project(name, true);
@@ -133,7 +154,7 @@ fn charon_loop_headers_tools_recheck_expanded_certificates() {
             assert_cli(&p, &[command]);
         }
         for claim in claims {
-            assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+            assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
         }
         assert_cli(&p, &["verify"]);
     }
@@ -242,8 +263,12 @@ fn charon_assignment_frontiers_select_source_locals_and_recheck_tools() {
     for command in ["profile", "audit"] {
         assert_cli(&p, &[command]);
     }
-    for claim in ["count.contract", "accumulate.contract", "walk.contract"] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+    for claim in [
+        "fn count(n: i32) -> i32 {\n    requires n >= 0;\n    ensures result == n;\n} ‸by {",
+        "fn accumulate(n: i32, value: i32) -> i32 {\n    requires n >= 0;\n    requires value == 1;\n    ensures result == n;\n} ‸by {",
+        "ensures result == bytes.len();\n} ‸by {",
+    ] {
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

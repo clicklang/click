@@ -642,6 +642,10 @@ impl AnnotationLowerer<'_> {
                 } => {
                     let segment_environment =
                         self.spec_segment_environment(segment, environment)?;
+                    // A base that does not lower where the segment is read
+                    // refuses it before its width is compared.
+                    let base = self
+                        .lower_contract_segment_base_to_spec(&segment.base, &segment_environment)?;
                     #[cfg(debug_assertions)]
                     if let Ok(width) =
                         self.contract_segment_element_width(segment, &segment_environment)
@@ -653,10 +657,7 @@ impl AnnotationLowerer<'_> {
                     }
                     lowered.push(SpecProposition::MemoryLoadable {
                         point: segment_environment.current_point.clone(),
-                        base: self.lower_contract_segment_base_to_spec(
-                            &segment.base,
-                            &segment_environment,
-                        )?,
+                        base,
                         start: self.lower_program_expression_to_spec(
                             &segment.start,
                             &segment_environment,
@@ -1657,7 +1658,6 @@ impl AnnotationLowerer<'_> {
             | SurfaceTerm::AlgebraicIf { .. }
             | SurfaceTerm::AlgebraicLet { .. }
             | SurfaceTerm::ToNat { .. }
-            | SurfaceTerm::NatToInteger { .. }
             | SurfaceTerm::AlgebraicResourceField { .. }
             | SurfaceTerm::EnumValue { .. }
             | SurfaceTerm::Cast { .. }
@@ -3065,10 +3065,15 @@ impl Elaborator<'_> {
         };
         match term {
             SyntaxTerm::Subtract(left, right) => {
-                match (
+                // A struct with no known layout steps by no width: the
+                // term stays untyped, as lowering refuses it.
+                let (Ok(left_width), Ok(right_width)) = (
                     self.contract_pointer_element_width(&left, typing),
                     self.contract_pointer_element_width(&right, typing),
-                ) {
+                ) else {
+                    return SurfaceTerm::Untyped(SyntaxTerm::Subtract(left, right));
+                };
+                match (left_width, right_width) {
                     (Some(element_width), None) => SurfaceTerm::PointerStep {
                         pointer: Box::new(self.native_surface_term(*left, typing)),
                         elements: Box::new(self.native_surface_term(*right, typing)),
@@ -4365,7 +4370,7 @@ impl Elaborator<'_> {
                 value: value.clone(),
             },
             ResourceSubject::SavedMemory { base, start, end } => R::SavedMemory {
-                element_width: self.contract_pointer_element_width(base, typing)?,
+                element_width: self.contract_pointer_element_width(base, typing).ok()??,
                 base: self.native_operand(base, typing)?,
                 start: self.native_operand(start, typing)?,
                 end: match end {
@@ -4435,27 +4440,16 @@ impl Elaborator<'_> {
                     .byte_width(),
             );
         }
-        if let ProgramExpression::Variable(name) = &segment.base
-            && let Some(width) =
-                name.metadata_in(self.declarations.parameter_pointer_element_widths.as_ref())
-        {
-            return Some(*width);
+        // A struct with no known layout gives no width, rather than its
+        // carrier's.
+        match self.program_expression_array_element_width(&segment.base, typing) {
+            Ok(Some(width)) => Some(width),
+            Ok(None) => Some(
+                self.program_expression_array_element_type(&segment.base, typing)?
+                    .byte_width(),
+            ),
+            Err(_) => None,
         }
-        let element = match &segment.base {
-            ProgramExpression::Value(value) => value.value().pointer().map(PointerElement::of),
-            ProgramExpression::Variable(name) => typing.bound_pointer_element(name),
-            _ => None,
-        };
-        if let Some(element) = element {
-            return self.definitions.element_width(&element).ok();
-        }
-        self.program_expression_array_element_width(&segment.base, typing)
-            .or_else(|| {
-                Some(
-                    self.program_expression_array_element_type(&segment.base, typing)?
-                        .byte_width(),
-                )
-            })
     }
 
     /// The Surface form of the slice operation `name(arguments)`, as
@@ -5183,13 +5177,14 @@ impl Elaborator<'_> {
             Ok(None) => match self.call_pointer_element_width(right, typing) {
                 Err(_) => return SurfaceTerm::Untyped(term),
                 Ok(Some(width)) => Some(step(right, left, width)),
-                Ok(None) => self
-                    .contract_pointer_element_width(left, typing)
-                    .map(|width| step(left, right, width))
-                    .or_else(|| {
-                        self.contract_pointer_element_width(right, typing)
-                            .map(|width| step(right, left, width))
-                    }),
+                Ok(None) => match self.contract_pointer_element_width(left, typing) {
+                    Err(_) => return SurfaceTerm::Untyped(term),
+                    Ok(Some(width)) => Some(step(left, right, width)),
+                    Ok(None) => match self.contract_pointer_element_width(right, typing) {
+                        Err(_) => return SurfaceTerm::Untyped(term),
+                        Ok(width) => width.map(|width| step(right, left, width)),
+                    },
+                },
             },
         };
         if let Some((pointer, elements, element_width)) = chosen {

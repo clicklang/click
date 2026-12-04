@@ -48,5 +48,5 @@ int32 caller(struct box* b) {
 ```
 
 ```expect
-fail: `ensures old(st.live) <= st.live` failed for `caller.ensures_0`
+fail: `ensures old(st.live) <= st.live` failed for `20:5 (in caller)`
 ```

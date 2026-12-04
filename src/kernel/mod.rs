@@ -161,7 +161,7 @@ pub(crate) use assumptions::{
 };
 pub(crate) use assumptions::{current_memory_loads_in_count, current_memory_loads_in_term};
 pub(crate) use equality_graph::{
-    ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_term,
+    ReadEqualityCheckpoint, ReadEqualityDelta, logical_pointer_read_cell,
 };
 pub(crate) use eval::canonical_condition_fact;
 #[cfg(test)]
@@ -183,6 +183,7 @@ pub(crate) use eval::load_term_access_width_at;
 pub(crate) use eval::load_variable_fact_census;
 #[cfg(test)]
 pub(crate) use eval::load_variable_for_cell_with_origin;
+#[cfg(test)]
 pub(crate) use eval::load_variable_for_term;
 #[cfg(test)]
 pub(crate) use eval::mixed_read_names;
@@ -208,9 +209,7 @@ pub(crate) use eval::{
 };
 pub(crate) use eval::{arithmetic_comparison_form, comparison_form};
 #[cfg(test)]
-pub(crate) use eval::{
-    load_variable_registry_len, with_load_variable_range, with_load_variable_registry_capacity,
-};
+pub(crate) use eval::{load_variable_registry_len, with_load_variable_registry_capacity};
 pub(crate) use eval::{registered_load_for_variable, registered_load_point_for_variable};
 pub(crate) use eval::{
     registered_load_kind_for_variable, registered_load_origin_term_for_variable,
@@ -273,7 +272,6 @@ pub(crate) use reasoning::{
     substitute_pointer_value_in_proposition, substitute_pointer_variable_in_proposition,
 };
 pub(crate) use spec::is_verified_load_variable_defining_fact;
-pub(crate) use spec::program_value_word32_term;
 pub(crate) use termination::{
     IndependentTerminationInputs, OrdinaryTerminationScope, ProgramContractBodies,
     ProgramContractFailure, ProgramContractGoal, ProgramContractProof, ProgramTerminationInputs,

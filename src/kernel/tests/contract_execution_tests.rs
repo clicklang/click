@@ -3459,7 +3459,7 @@ fn completion_key_folds_trivial_conditions_the_proof_lowering_folds() {
             StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
-                [&left, &right],
+                [left, right],
             ),
             value,
         )

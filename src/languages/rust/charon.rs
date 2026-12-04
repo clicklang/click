@@ -381,6 +381,7 @@ impl Adapter<'_> {
                     scalar if scalar.is_scalar() => Ok(Some(scalar)),
                     parameter @ Type::Parameter { .. } => Ok(Some(parameter)),
                     record @ Type::Record { .. } => Ok(Some(record)),
+                    boxed @ Type::Box { .. } => Ok(Some(boxed)),
                     _ => Err(unsupported(
                         "type parameter instantiated at a type other than a scalar",
                     )),
@@ -622,6 +623,8 @@ fn record_argument_spelling(ty: &Type) -> Option<String> {
         scalar if scalar.is_scalar() => scalar.scalar_name()?.into(),
         // A crate struct, by the importer's name for it.
         Type::Record { name } => name.clone(),
+        // A box, as its library functions are named: `Box<u32>`.
+        boxed @ Type::Box { .. } => boxed_type_name(boxed),
         _ => return None,
     })
 }
@@ -1343,11 +1346,14 @@ impl Adapter<'_> {
                 if b.builtin == Some(a::BuiltinAdt::Box)
                     && b.generics.types.first().is_some_and(|inner| self.boxable(inner)))
             // A scalar, or a type parameter, which a call's signature may
-            // give a scalar or a crate struct: `Box<T>` of `boxed::<u32>` or
-            // of `boxed::<Marker>`.
+            // give a scalar, a crate struct or a box: `Box<T>` of
+            // `boxed::<u32>`, of `boxed::<Marker>` or of `boxed::<Box<u32>>`.
             || matches!(self.ty(ty), Ok(resolved)
                 if resolved.is_scalar()
-                    || matches!(resolved, Type::Parameter { .. } | Type::Record { .. }))
+                    || matches!(
+                        resolved,
+                        Type::Parameter { .. } | Type::Record { .. } | Type::Box { .. }
+                    ))
     }
     /// The crate struct a `Box<R>` or an `Option<Box<R>>` holds.
     fn boxed_record<'t>(&self, ty: &'t a::Ty) -> Option<&'t a::Ty> {

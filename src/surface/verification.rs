@@ -70,7 +70,7 @@ thread_local! {
 /// the mdtest harness, and `scripts/check.sh` never enable the flag.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct SorryAdmission {
-    /// Human-readable proof label, e.g. `child_release.contract`.
+    /// The printed claim, e.g. `release.click:12:1 (in child_release)`.
     pub label: String,
     /// Source file that holds the `sorry`.
     pub source_path: String,
@@ -600,8 +600,11 @@ fn verify_click_file_theorems_with_environment(
     verify_theorem_definitions(
         TheoremEnvironment::with_standard_library(&[])?.with_discovery_library(file)?,
         file.theorem_definitions(),
-        SpecDefinitions::new(&predicate_environment, &click_function_environment)
-            .with_struct_sizes(&file.struct_sizes),
+        SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.struct_sizes,
+        ),
         function_environment,
         &ResourceEnvironment::new(&combined_resource_definitions(file)?),
         function_source_registry,
@@ -633,7 +636,7 @@ pub fn verify_standard_library() -> Result<Vec<VerifiedPureTheorem>, ClickError>
     verify_theorem_definitions(
         TheoremEnvironment::new(&[]),
         standard_library_theorem_definitions()?,
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
+        SpecDefinitions::without_structs(&predicate_environment, &click_function_environment),
         None,
         &ResourceEnvironment::new(&combined_resource_definitions(&empty)?),
         function_source_registry,
@@ -685,7 +688,7 @@ fn verify_click_file_theorem_context(
 ) -> Result<Vec<VerifiedPureTheorem>, ClickError> {
     modules::reject_theorem_justification_cycles(&file)?;
     let parsed_sources = parse_verified_sources_context(&file, sources)?;
-    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
+    let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources, struct_layouts)?;
     let _library_names = super::proof_diagnostics::render::CLibraryPointerNames::enter(&file);
     let theorem = file
         .theorem_definitions()
@@ -706,9 +709,11 @@ fn verify_click_file_theorem_context(
         &click_function_definitions,
         &combined_algebraic_type_definitions(&file)?,
     );
-    let spec_definitions =
-        SpecDefinitions::new(&predicate_environment, &click_function_environment)
-            .with_struct_sizes(&file.struct_sizes);
+    let spec_definitions = SpecDefinitions::of_file(
+        &predicate_environment,
+        &click_function_environment,
+        &file.struct_sizes,
+    );
     let resource_environment =
         ResourceEnvironment::with_struct_layouts(&resource_definitions, struct_layouts);
     let external_and_user_function_blocks = combined_external_function_blocks(&file)?;
@@ -840,6 +845,7 @@ fn parse_click_file_with_program_sources(
 fn with_tactic_procedures(
     mut file: ClickFile,
     mut parsed_sources: BTreeMap<String, (String, crate::languages::interface::ImportedFunction)>,
+    struct_layouts: &BTreeMap<String, RecordLayout>,
 ) -> Result<
     (
         ClickFile,
@@ -885,10 +891,9 @@ fn with_tactic_procedures(
         ));
         append_on_every_path(&mut script, &suffix);
         block.grouped_proof = Some(std::sync::Arc::new(SourceProof::Script(script)));
-        let procedure = external_c_function(&block).with_proof_body(syntax::CStatement::Return(
-            syntax::CExpression::Void,
-            syntax::CSite::NONE,
-        ));
+        let procedure = external_c_function_with_layouts(&block, struct_layouts).with_proof_body(
+            syntax::CStatement::Return(syntax::CExpression::Void, syntax::CSite::NONE),
+        );
         parsed_sources.insert(name, ("<tactic>".to_string(), procedure));
         file.function_blocks.push(block);
     }
@@ -1787,21 +1792,17 @@ impl ProgramVerificationSession {
     /// Whether a recorded claim belongs to a standard-library theorem
     /// certified as a dependency of this session, outside the selected source.
     pub fn is_library_dependency_claim(&self, claim: &str) -> bool {
-        let Some((name, _)) = claim.rsplit_once('.') else {
-            return false;
-        };
-        let Some(index) = standard_library_theorem_index(name) else {
-            return false;
-        };
         let Ok(theorems) = standard_library_theorem_definitions() else {
             return false;
         };
-        theorems[index].ensure_index_by_label(claim).is_some()
-            && !self
-                .baseline_file
-                .theorem_definitions()
-                .iter()
-                .any(|theorem| theorem.name() == name)
+        theorems.iter().any(|theorem| {
+            theorem.ensure_index_by_label(claim).is_some()
+                && !self
+                    .baseline_file
+                    .theorem_definitions()
+                    .iter()
+                    .any(|baseline| baseline.name() == theorem.name())
+        })
     }
 
     /// Reports whether the kernel produced separate termination evidence for
@@ -2124,7 +2125,8 @@ fn verify_program_in_context(
         };
         modules::reject_theorem_justification_cycles(&file)?;
         let parsed_sources = parse_verified_sources_context(&file, c_sources)?;
-        let (file, parsed_sources) = with_tactic_procedures(file, parsed_sources)?;
+        let (file, parsed_sources) =
+            with_tactic_procedures(file, parsed_sources, &resource_struct_layouts)?;
         record_never_address_taken_locals(&parsed_sources, session_is_fresh);
         if session_is_fresh {
             super::lowering::reset_input_identities();
@@ -2288,9 +2290,11 @@ fn verify_program_in_context(
             &click_function_definitions,
             &combined_algebraic_type_definitions(&file)?,
         );
-        let spec_definitions =
-            SpecDefinitions::new(&predicate_environment, &click_function_environment)
-                .with_struct_sizes(&file.struct_sizes);
+        let spec_definitions = SpecDefinitions::of_file(
+            &predicate_environment,
+            &click_function_environment,
+            &file.struct_sizes,
+        );
         let resource_environment = ResourceEnvironment::with_struct_layouts(
             &resource_definitions,
             &resource_struct_layouts,
@@ -2431,9 +2435,11 @@ fn verify_program_in_context(
             program_contracts,
         )
     };
-    let spec_definitions =
-        SpecDefinitions::new(&predicate_environment, &click_function_environment)
-            .with_struct_sizes(&file.struct_sizes);
+    let spec_definitions = SpecDefinitions::of_file(
+        &predicate_environment,
+        &click_function_environment,
+        &file.struct_sizes,
+    );
 
     // Frame evidence may look through composite definitions to decide that a
     // call's mutable ranges or a store's written cell cannot touch a loaded
@@ -2775,7 +2781,7 @@ fn verify_program_in_context(
                 let claim_label = if has_explicit_claims {
                     function_claim_label(&function_block, &claim)
                 } else {
-                    claim_labels::body_safety_label(function_block.signature.name())
+                    function_block.body_safety_claim_label()
                 };
                 let theorems = match claim.proof() {
                     SourceProof::Default | SourceProof::Tactic(SmartTactic::ImplicitTail) => {
@@ -2952,7 +2958,7 @@ fn verify_program_in_context(
     let (proved_program, _termination_certificate) = super::proof::program_termination::prove(
         generated_program,
         termination_proof,
-        SpecDefinitions::new(&predicate_environment, &click_function_environment),
+        spec_definitions.without_termination(),
         &theorem_environment,
         &tactic_names,
         &termination_source_names,
@@ -5489,6 +5495,10 @@ pub(in crate::surface) fn external_c_function_with_layouts(
     )
     .with_return_pointee_constant(function_block.signature().return_pointee_is_constant())
     .with_return_reference(function_block.signature().returns_reference())
+    // A struct pointer's declared pointee is its element: `p[a..b]` counts
+    // whole structs in the contract's clauses, and raising reads the same
+    // layout back.
+    .with_parameter_pointee_layouts(struct_layouts)
 }
 
 /// An instance block's head for the generic interface `name`'s trait, at
@@ -7046,8 +7056,8 @@ fn compile_resource_body_clause(
             segment,
             body.names_plain_scalar_body_at_entry(),
         );
-        if let ContractSegmentSurface::Object(name) = &segment.surface
-            && let Some(record) = environment.struct_layouts().get(name)
+        if let ContractSegmentSurface::Object(object) = &segment.surface
+            && let Some(record) = environment.struct_layouts().get(&object.name)
             && record.symbolic_layout().is_none()
         {
             crate::surface::lowering::set_resource_record_layout(&mut layout, record);

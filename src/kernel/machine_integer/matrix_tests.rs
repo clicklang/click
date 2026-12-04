@@ -292,8 +292,7 @@ fn every_order_is_native_at_its_own_format() {
                     filed,
                     compare,
                     [&a, &b]
-                )
-                .into(),
+                ),
                 "{ty:?} {relation:?}"
             );
             let readings = comparison::integer_observations_of_native_comparison(

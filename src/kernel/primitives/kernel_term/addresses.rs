@@ -30,6 +30,10 @@ enum BlockIdentity {
 
 struct BlockData {
     id: u64,
+    /// The block's content hash (`AddressBase`'s hash), computed once when
+    /// it is interned. Exact hashing writes it instead of `id`, an
+    /// allocation counter that depends on what the process interned before.
+    fingerprint: u64,
     /// The atom the identity was first interned from: only the interner's
     /// key. Handles read their own atom.
     key: AddressBase,
@@ -125,6 +129,11 @@ impl BlockIdentity {
         }
         let node = Arc::new(BlockData {
             id: NEXT_BLOCK_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            fingerprint: {
+                let mut hash = crate::id_hash::FingerprintHasher::default();
+                block.hash(&mut hash);
+                hash.finish()
+            },
             key: block.clone(),
         });
         bucket.retain(|node| node.strong_count() > 0);
@@ -172,7 +181,7 @@ impl BlockIdentity {
             }
             Self::Interned(node) => {
                 1u8.hash(state);
-                node.id.hash(state);
+                node.fingerprint.hash(state);
             }
         }
     }
@@ -961,7 +970,7 @@ mod tests {
                 }
                 assert_eq!(facts.stored_value(&stored), Some(false));
                 assert!(!root.has_cached_native_argument());
-                let native = StoredConditionTerm::from(written);
+                let native = written;
                 assert_eq!(native.root(), Some(root));
                 stored
             });

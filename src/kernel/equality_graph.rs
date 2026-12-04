@@ -493,6 +493,13 @@ pub(in crate::kernel) struct EqualityGraph {
     // forks; each fork still closes these definitions against its own facts.
     logical_reads: std::sync::Arc<std::sync::Mutex<LogicalPointerReads>>,
     resolve_stored_values: bool,
+    /// Whether a read definition derived while registering a term is logged
+    /// as an input. The shared definition table grows after a graph registers
+    /// a read, so a definition one graph derived may be absent from another
+    /// with the same logged inputs; logging it makes replay reproduce it.
+    /// A resource index's graph does not log: it is extended only by
+    /// appending its source's inputs, which must stay a prefix of them.
+    records_derived_inputs: bool,
 }
 
 #[derive(Clone, Default)]
@@ -545,13 +552,25 @@ pub(in crate::kernel) fn restore_logical_pointer_reads(state: &LogicalPointerRea
     });
 }
 
+/// Restores the captured reads into the table every live graph shares, so
+/// definitions a fact-free shadow evaluation added are gone for all of them
+/// (`kernel::fact_stability`).
+pub(in crate::kernel) fn restore_logical_pointer_reads_in_place(state: &LogicalPointerReadsState) {
+    LOGICAL_POINTER_READS.with(|reads| {
+        *reads
+            .borrow()
+            .lock()
+            .expect("logical pointer reads are never poisoned") = state.0.clone();
+    });
+}
+
 pub(in crate::kernel) fn clear_logical_pointer_reads() {
     LOGICAL_POINTER_READS.with(|reads| *reads.borrow_mut() = Default::default());
 }
 
 /// The defining load of a producer-retained typed pointer value. The
 /// definition is term metadata, not a hypothesis about the loaded address.
-pub(in crate::kernel) fn logical_pointer_read_cell(
+pub(crate) fn logical_pointer_read_cell(
     value: &Address,
 ) -> Option<crate::kernel::KernelMemoryRead> {
     if let Some(read) = value.as_loaded_value() {
@@ -597,6 +616,7 @@ impl Default for EqualityGraph {
             admitted: Default::default(),
             logical_reads: LOGICAL_POINTER_READS.with(|reads| reads.borrow().clone()),
             resolve_stored_values: true,
+            records_derived_inputs: true,
         }
     }
 }
@@ -606,6 +626,7 @@ impl Clone for EqualityGraph {
         Self {
             logical_reads: self.logical_reads.clone(),
             resolve_stored_values: self.resolve_stored_values,
+            records_derived_inputs: self.records_derived_inputs,
             admitted: self.admitted.clone(),
             state: std::sync::Mutex::new(self.state.lock().expect("equality graph").clone()),
         }
@@ -874,6 +895,7 @@ impl EqualityGraph {
         let mut definitions = Vec::new();
         let mut stored_values = Vec::new();
         let mut stored_slices = Vec::new();
+        let mut read_domains = Vec::new();
         while let Some(value) = pending.pop() {
             let direct_read = value.as_loaded_value();
             if state.logical_values.contains(&value) {
@@ -926,6 +948,20 @@ impl EqualityGraph {
             }
             if let Some(load) = direct_read {
                 state.logical_values = state.logical_values.with_value(value.clone());
+                // A read whose version is a call the caller kept the cell
+                // across is the same read made before that call: unconditional
+                // edge metadata, one indexed lookup ([`call_kept_pointer_read_source`]).
+                if self.resolve_stored_values {
+                    drop(reads);
+                    let source = crate::kernel::eval::call_kept_pointer_read_source(&load);
+                    reads = self.logical_reads.lock().expect("logical pointer reads");
+                    if let Some(source) = source {
+                        let application = source.with_offset(load.displacement.clone());
+                        pending.push(application.clone());
+                        read_domains.push((value.clone(), application.clone()));
+                        definitions.push((value.clone(), application));
+                    }
+                }
                 pending.push(load.defining_address);
                 crate::instrumentation::record_deterministic_work(1);
             }
@@ -973,18 +1009,40 @@ impl EqualityGraph {
             let application = state.register_pointer_address(application);
             state.terms.add_address_equality(value, application);
         }
+        // The kept read and its pre-call source are the same complete
+        // pointer, including its object and bounds.
+        for (read, source) in read_domains {
+            state.terms.merge_pointer_read_domains(&read, &source);
+        }
         // A complete stored pointer supplies the read's object and bounds,
         // not merely its numeric address. Keep this producer definition in
         // the graph so lowering can retain the read's structural identity.
         for (read, stored) in stored_values {
-            state
-                .terms
-                .add_pointer_equality(&Pointer::new(read, stored.program_type()), &stored);
-        }
-        for (read, stored) in stored_slices {
+            let read = Pointer::new(read, stored.program_type());
+            if self.records_derived_inputs {
+                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
+            }
             state.terms.add_pointer_equality(&read, &stored);
         }
+        for (read, stored) in stored_slices {
+            if self.records_derived_inputs {
+                state.remember_input(inputs::Input::Pointer(read.clone(), stored.clone()));
+            }
+            state.terms.add_pointer_equality(&read, &stored);
+        }
+        if self.records_derived_inputs {
+            for (value, application) in &definitions {
+                state.remember_input(inputs::Input::Address(value.clone(), application.clone()));
+            }
+        }
         state.close(definitions);
+    }
+
+    /// This graph as a resource index's working graph, which derives read
+    /// definitions in its own state without logging them as inputs.
+    pub(in crate::kernel) fn for_resource_index(mut self) -> Self {
+        self.records_derived_inputs = false;
+        self
     }
 
     /// Merges added after `ancestor`, oldest first. `None` means the graphs
@@ -2989,7 +3047,7 @@ impl EqualityGraphState {
                 }
                 continue;
             }
-            let memory = point.seen_memory().clone();
+            let memory = point.seen_memory();
             let Some(address_offset) = AffineOffset::of(&address.offset) else {
                 continue;
             };
@@ -4167,11 +4225,11 @@ mod tests {
         // it cannot determine whether the distinct pointer-load name enters
         // the graph's eight-byte application index.
         crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &p,
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let mut graph = EqualityGraph::default();
         assert!(!graph.are_pointer_loads_equal(&memory, &p, &q));
@@ -4302,11 +4360,11 @@ mod tests {
         let load = |address: &Address| {
             at(
                 AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                    &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                     address,
                     crate::kernel::LoadKind::Int32,
                     8,
-                    &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                    &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 )),
                 0,
             )
@@ -4339,11 +4397,11 @@ mod tests {
         let name = |memory: &crate::kernel::SymbolicMemory| {
             let memory = crate::kernel::intern_memory(memory.clone());
             AddressBase::Symbolic(crate::kernel::load_variable_for_cell_with_origin(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &cell,
                 crate::kernel::LoadKind::Int32,
                 8,
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             ))
         };
         let (read_before, read_after) = (name(&before), name(&after));

@@ -31,7 +31,6 @@ pub(super) enum Mode {
     /// Total source spelling for ordinary diagnostics.
     Source,
     /// Exact Click spelling, refusing unnamed operands.
-    #[cfg_attr(not(test), allow(dead_code))]
     Exact,
     /// Exact spelling that also refuses every read, whose state an
     /// unqualified source spelling would hide.
@@ -248,6 +247,15 @@ pub(super) fn source_resource(resource: &Resource, labels: &mut MemoryStateLabel
     bounded(printer(labels, Mode::Source).resource(resource))
 }
 
+/// The exact Click spelling of an address, such as `old(b[0])` for a pointer
+/// read from `b` at entry, or `None` when it has none: an unnamed operand is
+/// refused, not printed as a placeholder.
+pub(super) fn exact_pointer(pointer: &Address, labels: &mut MemoryStateLabels) -> Option<String> {
+    printer(labels, Mode::Exact)
+        .pointer(pointer, 0)
+        .map(|value| value.text)
+}
+
 pub(super) fn source_separation(
     left: &Resource,
     right: &Resource,
@@ -293,6 +301,21 @@ pub(in crate::surface) fn source_application_count(
         printer(&mut labels, Mode::Source)
             .application_count(application, 0)
             .map_or_else(|| "…".into(), |word| word.text),
+    )
+}
+
+/// The source spelling of a call to a Click function, with each argument
+/// spelled from its retained typed value.
+pub(in crate::surface) fn source_click_call(
+    name: &str,
+    arguments: &[PureFunctionArgument],
+    parameters: crate::surface::ParameterBinding<'_>,
+) -> String {
+    let mut labels = MemoryStateLabels::naming(parameters);
+    bounded(
+        printer(&mut labels, Mode::Source)
+            .call(name, arguments, 0)
+            .map_or_else(|| "…".into(), |call| call.text),
     )
 }
 
@@ -731,8 +754,8 @@ impl Printer<'_> {
             }
             Proposition::ResourceSeparate { left, right } => Some(atom(format!(
                 "separate({}, {})",
-                self.resource(left),
-                self.resource(right)
+                self.resource_subject(left),
+                self.resource_subject(right)
             ))),
             Proposition::ResourceViewable {
                 memory, resource, ..
@@ -742,8 +765,8 @@ impl Printer<'_> {
             }
             Proposition::ResourceContains { parent, child } => Some(atom(format!(
                 "contains({}, {})",
-                self.resource(parent),
-                self.resource(child)
+                self.resource_subject(parent),
+                self.resource_subject(child)
             ))),
             Proposition::ResourceComposition(context) => {
                 const LIMIT: usize = 8;
@@ -981,12 +1004,12 @@ impl Printer<'_> {
                         self.cvalue(&crate::kernel::ProgramValue::Pointer(left.clone()), depth)?;
                     let right =
                         self.cvalue(&crate::kernel::ProgramValue::Pointer(right.clone()), depth)?;
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{} {} {}",
                         operand(left, SHIFT),
                         if polarity { "==" } else { "!=" },
                         operand(right, SHIFT)
-                    )));
+                    )))
                 }
                 crate::kernel::WrittenPointerEquality::Address([left, right]) => {
                     if !self.source_mode() {
@@ -1020,7 +1043,7 @@ impl Printer<'_> {
                     let address_only = *left != Address::null() && *right != Address::null();
                     let left = self.pointer(left, depth)?;
                     let right = self.pointer(right, depth)?;
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{} {} {}",
                         if address_only {
                             format!("address({})", left.text)
@@ -1033,7 +1056,7 @@ impl Printer<'_> {
                         } else {
                             operand(right, SHIFT)
                         }
-                    )));
+                    )))
                 }
                 crate::kernel::WrittenPointerEquality::Offset([left, right]) => {
                     if !self.source_mode() {
@@ -1041,10 +1064,10 @@ impl Printer<'_> {
                     }
                     let left = self.offset(left.shared(), depth);
                     let right = self.offset(right.shared(), depth);
-                    return Some(atom(format!(
+                    Some(atom(format!(
                         "{left} {} {right}",
                         if polarity { "==" } else { "!=" }
-                    )));
+                    )))
                 }
             })
     }
@@ -1823,12 +1846,9 @@ impl Printer<'_> {
         let written = view.written_predicate_operand();
         let value = written.as_ref();
         use OldMachineTerm as B;
-        match value {
-            B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) => {
-                let place = self.place_at(read.load().cell(), depth);
-                return Some(atom(slice_component("len", &place, false)));
-            }
-            _ => {}
+        if let B::MemoryLoad(_, read, crate::kernel::LoadKind::SliceCount) = value {
+            let place = self.place_at(read.load().cell(), depth);
+            return Some(atom(slice_component("len", &place, false)));
         }
         if !self.source_mode() {
             return None;
@@ -2027,18 +2047,9 @@ impl Printer<'_> {
         }
         // Detached and projected memories can carry a legacy origin that no
         // recorded view names. They use the established memory spelling.
-        if self.labels.current_point != Some(id)
-            && !self.labels.source_points.contains_key(&id)
-            && self
-                .labels
-                .recorded_states
-                .as_ref()
-                .and_then(|states| states.point_naming_read(point))
-                .is_none()
-        {
+        let Some((point, naming)) = self.labels.source_read_context(point) else {
             return self.load(point.seen_memory().memory(), address, kind, depth);
-        }
-        let (point, naming) = self.labels.definedness_point_context(id);
+        };
         let outer = self.before_return;
         self.before_return = outer || point.is_some();
         let outer_naming = std::mem::replace(&mut self.labels.naming, naming.clone());
@@ -2322,11 +2333,7 @@ impl Printer<'_> {
         }
         // A pointer read from memory is the place it was read from.
         if let Some(read) = pointer.as_loaded_value() {
-            let place = self.pointer_cell(
-                read.point.seen_memory().memory(),
-                &read.defining_address,
-                depth,
-            );
+            let place = self.pointer_cell(&read.point, &read.defining_address, depth);
             return Some(
                 if matches!(read.displacement.view(), OffsetView::Constant(0)) {
                     place
@@ -2385,10 +2392,10 @@ impl Printer<'_> {
         if !self.source_mode() {
             return None;
         }
-        if let Some(OldMachineTerm::MemoryLoad(memory, address, _)) =
-            crate::kernel::logical_pointer_read_term(pointer)
+        if let Some(definition) = crate::surface::proof_trace::pointer_definition(pointer)
+            && let Some((point, address, _)) = definition.borrowed_read_descriptor()
         {
-            return Some(self.pointer_cell(memory.seen_memory().memory(), &address, depth));
+            return Some(self.pointer_cell(point, address, depth));
         }
         let tables = self.labels.naming.clone();
         if let Some((parameters, arguments)) = tables.as_deref() {
@@ -2447,34 +2454,55 @@ impl Printer<'_> {
         Some(atom(self.labels.unnamed_pointer(pointer)))
     }
 
-    /// The pointer stored at `address` in `memory`, as the place it is read
-    /// from.
+    /// Spell the pointer cell with the declarations at its selected read.
     fn pointer_cell(
         &mut self,
-        memory: &SymbolicMemory,
+        point: &crate::kernel::ProgramPoint,
         address: &Address,
         depth: usize,
     ) -> Spelled {
+        if let Some((selector, naming)) = self.labels.source_read_context(point) {
+            let outer_naming = std::mem::replace(&mut self.labels.naming, naming);
+            let outer_before_return = self.before_return;
+            self.before_return |= selector.is_some();
+            let place = self.pointer_cell_place(address, depth);
+            self.before_return = outer_before_return;
+            self.labels.naming = outer_naming;
+            return match selector.as_deref() {
+                None | Some("current") => place,
+                Some(ENTRY_POINT) => atom(format!("old({})", place.text)),
+                Some(selector) => atom(format!("at({selector}, {})", place.text)),
+            };
+        }
+        self.place_read_in(point.seen_memory().memory(), |printer| {
+            Some(printer.pointer_cell_place(address, depth))
+        })
+        .unwrap_or_else(|| atom("…"))
+    }
+
+    fn pointer_cell_place(&mut self, address: &Address, depth: usize) -> Spelled {
         let tables = self.labels.naming.clone();
         let cell = tables.as_deref().and_then(|(parameters, arguments)| {
             let binding = ParameterBinding::new(parameters, arguments);
             crate::surface::diagnostics::diagnostic_source_pointer_cell(address, binding, None)
                 .or_else(|| crate::surface::diagnostics::diagnostic_source_cell(address, binding))
                 .or_else(|| {
+                    crate::surface::diagnostics::diagnostic_loaded_pointer_field_cell(
+                        address, binding,
+                    )
+                })
+                .or_else(|| {
                     address.as_loaded_value()?;
                     crate::surface::diagnostics::diagnostic_load_place(address, binding)
                 })
         });
-        self.place_read_in(memory, |printer| {
-            Some(match cell {
-                Some(cell) => atom(cell),
-                None => match printer.pointer(address, depth) {
-                    Some(address) => atom(dereference(address)),
-                    None => atom("…"),
-                },
-            })
-        })
-        .unwrap_or_else(|| atom("…"))
+        match cell {
+            Some(cell) => atom(cell),
+            None => match self.pointer(address, depth) {
+                Some(address) => atom(dereference(address)),
+                None => atom("…"),
+            },
+        }
     }
 
     /// A byte range as Click writes a viewable range: in elements of the
@@ -2577,9 +2605,7 @@ impl Printer<'_> {
             .iter()
             .zip(&tables.1)
             .find_map(|(parameter, value)| {
-                let Some(base) = value.pointer_literal() else {
-                    return None;
-                };
+                let base = value.pointer_literal()?;
                 if !parameter.is_reference() || base.address() != pointer {
                     return None;
                 }
@@ -2811,15 +2837,50 @@ impl Printer<'_> {
                 .unwrap_or_else(|| self.unnamed_variable(*v)),
             Resource::Memory(range) => {
                 let text = crate::surface::diagnostics::describe_memory_range(range, binding);
+                // The tables name parameters but not proof binders, so an
+                // index such as an introduced `k` elides there. One element
+                // is the cell at its base, spelled as the printer spells any
+                // read of it: `src[k]`.
+                if text.contains('…')
+                    && range.constant_start() == Some(0)
+                    && range.constant_end() == Some(1)
+                {
+                    // Only where the table chose the same base and element
+                    // type: a byte view `((char *)p)[…]` is no `p[k]`.
+                    let cell = self.place_at(range.base(), 0);
+                    let base_of =
+                        |spelling: &str| spelling.split_once('[').map(|(base, _)| base.to_owned());
+                    if !cell.contains('…')
+                        && base_of(&cell).is_some()
+                        && base_of(&cell) == base_of(&text)
+                    {
+                        return cell;
+                    }
+                }
                 if !text.starts_with('…') {
                     return text;
                 }
                 // A base only a recorded state names, a call's result.
                 let (parameters, arguments) = self.labels.naming_with_state_values();
-                crate::surface::diagnostics::describe_memory_range(
+                let text = crate::surface::diagnostics::describe_memory_range(
                     range,
                     ParameterBinding::new(&parameters, &arguments),
-                )
+                );
+                // A base the tables cannot name, such as a pointer read
+                // through a proof binding (`iid->right`), is spelled as the
+                // printer spells any address, so the owner is named.
+                match text.strip_prefix('…') {
+                    Some(elements) => match self.pointer(range.base(), 0) {
+                        // `*p` binds looser than indexing, so a
+                        // dereferenced base is parenthesized.
+                        Some(base) if base.text.starts_with(['*', '&']) => {
+                            format!("({}){elements}", base.text)
+                        }
+                        Some(base) => format!("{}{elements}", operand(base, ATOM)),
+                        None => text,
+                    },
+                    None => text,
+                }
             }
             Resource::Instance(instance) => {
                 let application = self.resource_arguments(instance.name(), instance.arguments());
@@ -3731,7 +3792,7 @@ fn typed_literal(text: String, suffix: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::kernel::{AddressBase, LoadKind, Pointer, ProgramType, ProgramValue, SharedMemory};
+    use crate::kernel::{AddressBase, LoadKind, Pointer, ProgramType, ProgramValue};
 
     #[test]
     fn shared_argument_leaves_keep_source_and_exact_spellings_without_export() {
@@ -4063,6 +4124,7 @@ mod tests {
                     field: "count".into(),
                     field_index: 0,
                     minted_by,
+                    minted_at: None,
                 },
             )
         };
@@ -4312,6 +4374,47 @@ mod tests {
     }
 
     #[test]
+    fn pointer_cell_spelling_uses_the_declaration_at_its_selected_point() {
+        use crate::surface::{ProgramPointSelector, RecordedStates};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(986_518));
+        let pointer =
+            ProgramValue::Pointer(Pointer::new(cell.clone(), ProgramType::Int32PointerPointer));
+        let entry = ExecutionState::new().begin_function_entry_memory();
+        let before = entry.clone().with_local("before_slot", pointer.clone());
+        let current = entry
+            .begin_function_entry_memory()
+            .with_local("current_slot", pointer);
+        assert!(before.memory().same_storage_roots(current.memory()));
+        assert_ne!(
+            before.observation_point_id(),
+            current.observation_point_id()
+        );
+        let mut recorded = RecordedStates::new();
+        recorded.insert(ProgramPointSelector::Mark("before".into()), before.clone());
+        let mut labels = MemoryStateLabels::with_state(ParameterBinding::default(), &current);
+        labels.recorded_states(&recorded);
+        let fact = |state: &ExecutionState| {
+            let load = Address::loaded_value_at(&state.program_point(), &cell);
+            Proposition::condition_is(
+                StoredConditionTerm::address_equal(&load, &Address::null()),
+                true,
+            )
+        };
+        let historical = source(&fact(&before), &mut labels);
+        assert!(
+            historical.contains("at(before,") && historical.contains("before_slot"),
+            "{historical}"
+        );
+        let now = source(&fact(&current), &mut labels);
+        assert!(
+            now.contains("current_slot") && !now.contains("at(before,"),
+            "{now}"
+        );
+    }
+
+    #[test]
     fn retained_float_reads_take_the_name_for_the_selected_point_and_load_kind() {
         use crate::kernel::{
             ExecutionValue, KernelFloatType, KernelMemoryRead, KernelTerm, KernelTermImport,
@@ -4395,7 +4498,7 @@ mod tests {
         });
         for (root, name) in [(&earlier, "before_ptr"), (&current, "current_ptr")] {
             let text = printer(&mut labels, Mode::Source)
-                .bitvector_operand(MachineOperandView::Shared(&root), Some(Hint::Signed32), 0)
+                .bitvector_operand(MachineOperandView::Shared(root), Some(Hint::Signed32), 0)
                 .unwrap()
                 .text;
             assert!(text.contains(name), "{text}");
@@ -4613,8 +4716,7 @@ fn counted_slice_name(
 mod resource_tests {
     use super::*;
     use crate::kernel::{
-        AddressBase, AlgebraicType, ExecutionState, LoadKind, Pointer, ProgramType, ProgramValue,
-        SharedMemory,
+        AddressBase, AlgebraicType, ExecutionState, LoadKind, ProgramType, ProgramValue,
     };
 
     #[test]

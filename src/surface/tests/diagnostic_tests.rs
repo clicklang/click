@@ -94,6 +94,36 @@ fn full_and_concise_reports_keep_named_pointer_prerequisites() {
     }
 }
 
+/// A cell behind the second pointer parameter is spelled from that parameter,
+/// whose base its address retains, not as a difference from the first
+/// (`dst[((… + k) - …)]`), and a separation goal keeps its `memory(...)`
+/// subjects, so the goal can be written back as Click.
+#[test]
+fn separation_goal_spells_a_cell_from_the_parameter_it_is_formed_from() {
+    let c = "void put(int32 dst[], int32 src[], int32 k) { dst[0] = 1; }";
+    let source = r#"
+        verifying "put.c";
+        void put(int32 dst[], int32 src[], int32 k) {
+            requires 0 <= k and k < 4;
+            consumes dst[0..1];
+            views src[0..4];
+        } by {
+            step();
+            have separate(statement(0).footprint, memory(src[k])) by {
+                close();
+            }
+        }
+    "#;
+    let error = verify_c_sources(source, &[("put.c", c)]).unwrap_err();
+    for report in [error.concise_report(), error.report()] {
+        assert!(
+            report.contains("goal: separate(region(0).footprint, memory(src[k]))"),
+            "{report}"
+        );
+        assert!(!report.contains("dst[(("), "{report}");
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 0.5s in the parallel gate"]
@@ -602,9 +632,17 @@ fn smart_closer_inside_a_have_script_spends_the_smart_budget() {
     )
     .expect_err("the nested solve must exhaust the smart budget");
     assert!(
-        error.message().contains(
-            "tactic `have` in `bound.contract` exhausted its deterministic smart work budget"
-        ),
+        error.message().contains(&format!(
+            "tactic `have` in `{}` exhausted its deterministic smart work budget",
+            crate::surface::claim_labels::claim(
+                source,
+                &[(
+                    "bound.c",
+                    "unsigned long bound(unsigned long a, unsigned long b) { return a; }",
+                )],
+                "result == a; } by {",
+            )
+        )),
         "{error:?}"
     );
     assert!(
@@ -960,7 +998,7 @@ fn a_condition_search_miss_spells_its_goal_and_premises() {
             raw_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::LessEqual,
-                &term,
+                term,
                 &OldMachineTerm::constant(bound),
             ),
             true,
@@ -1090,7 +1128,7 @@ fn failed_algebraic_solve_reports_claim_without_internal_schema_dump() {
     let error = verify_c_sources(source, &[]).unwrap_err();
     let message = error.message();
     assert!(
-        message.contains("false_reconstruction.ensures_0"),
+        message.contains(&crate::surface::claim_labels::claim(source, &[], "ensures")),
         "{message}"
     );
     assert!(
@@ -1137,7 +1175,10 @@ fn failed_compound_algebraic_solve_renders_the_goal_once_without_a_debug_dump() 
     "#;
     let error = verify_c_sources(source, &[]).unwrap_err();
     let message = error.message();
-    assert!(message.contains("color_bit_is_two.ensures_0"), "{message}");
+    assert!(
+        message.contains(&crate::surface::claim_labels::claim(source, &[], "ensures")),
+        "{message}"
+    );
     assert!(message.contains("root_color("), "{message}");
     assert!(message.contains("Color::Red"), "{message}");
     assert!(
@@ -2083,7 +2124,7 @@ int32 f() { ensures result == 2; } by { step(); close(); }
         .unwrap_err();
     assert_eq!(
         error.proof_source_site(),
-        Some(("unproved.ensures_0", &[0][..]))
+        Some(("entry.click:24:30", &[0][..]))
     );
 }
 
@@ -2393,11 +2434,16 @@ fn callback_script_tails_complete_or_report_a_bounded_failure() {
         let source = fixture.click_source.unwrap();
         let (source, c_sources) = if fixture_name.ends_with("owns.md") {
             // The written steps stop after the first callback; the script's
-            // implicit solve tail must finish the remaining valid callbacks.
+            // implicit solve tail must finish the remaining valid callbacks
+            // and carry the table's fields across them.
+            let open = "    with(callback_suite(augment)) {\n";
+            let body = source.find(open).expect("the fixture opens the suite") + open.len();
+            let end = body
+                + source[body..]
+                    .find("    }\n}")
+                    .expect("the fixture closes the suite");
             (
-                source
-                    .replace("step_until(function.exit);", "step(); step(); step();")
-                    .replace("close();", ""),
+                format!("{}        step();\n{}", &source[..body], &source[end..]),
                 fixture.c_sources,
             )
         } else {
@@ -2507,6 +2553,10 @@ fn pure_theorem_tactics_emit_claims_and_nested_written_source_paths() {
         ensures x == x by { close(); }
     }"#;
     let (result, events) = collect(|| verify_click_theorems(source));
+    let claim_nested_ensures_1 =
+        crate::surface::claim_labels::claim(source, &[], "ensures x == x by { close(); }");
+    let claim_nested_ensures_0 =
+        crate::surface::claim_labels::claim(source, &[], "ensures x <= 1000 by {");
     assert_eq!(result.unwrap().len(), 2);
     assert_eq!(
         events
@@ -2525,14 +2575,14 @@ fn pure_theorem_tactics_emit_claims_and_nested_written_source_paths() {
     assert!(
         starts
             .iter()
-            .any(|tactic| tactic.claim == "nested.ensures_0"
+            .any(|tactic| tactic.claim == claim_nested_ensures_0
                 && tactic.source_tactic_path.as_deref() == Some(&[0, 0])
                 && tactic.class == "smart")
     );
     assert!(
         starts
             .iter()
-            .any(|tactic| tactic.claim == "nested.ensures_1"
+            .any(|tactic| tactic.claim == claim_nested_ensures_1
                 && tactic.source_tactic_path.as_deref() == Some(&[0])
                 && tactic.class == "simple")
     );
@@ -2557,12 +2607,13 @@ fn pure_theorem_arithmetic_obeys_its_tactic_budget() {
             || verify_click_theorems(source),
         )
     });
+    let claim_bound_ensures_0 = crate::surface::claim_labels::claim(source, &[], "ensures");
     let error = result.expect_err("a pure theorem bypassed its tactic work budget");
     assert!(error.message().contains("budget"), "{}", error.message());
     assert!(
         events.iter().any(|event| matches!(event,
             VerificationEvent::TacticWorkBudgetExceeded { tactic, .. }
-            if tactic.claim == "bound.ensures_0" && tactic.class == "smart"
+            if tactic.claim == claim_bound_ensures_0 && tactic.class == "smart"
                 && tactic.source_tactic_path.as_deref() == Some(&[0])
         )),
         "{events:?}"
@@ -2579,8 +2630,12 @@ fn wide_conjunction_expansion_stays_parseable_and_checked() {
         conjuncts.join(" and ")
     );
     verify_click_theorems(&source).unwrap();
-    let expanded =
-        crate::surface::expand_c_claim_source_by_label(&source, &[], "wide.ensures_0").unwrap();
+    let expanded = crate::surface::expand_c_claim_source_by_label(
+        &source,
+        &[],
+        &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+    )
+    .unwrap();
     verify_click_theorems(&expanded).unwrap();
     assert!(expanded.contains("have "), "{expanded}");
     let invalid = expanded.replacen("requires x <= 0;", "requires x <= 2;", 1);
@@ -2604,17 +2659,21 @@ fn pure_theorem_generic_and_structural_induction_emit_written_tactics() {
         }
     }"#;
     let (result, events) = collect(|| verify_click_theorems(source));
+    let claim_induction_shape_ensures_0 =
+        crate::surface::claim_labels::claim(source, &[], "ensures xs == xs by {");
+    let claim_reflexive_ensures_0 =
+        crate::surface::claim_labels::claim(source, &[], "ensures x ==");
     assert_eq!(result.unwrap().len(), 2);
     assert!(events.iter().any(|event| matches!(event,
-        VerificationEvent::TacticStarted(tactic) if tactic.claim == "reflexive.ensures_0"
+        VerificationEvent::TacticStarted(tactic) if tactic.claim == claim_reflexive_ensures_0
             && tactic.class == "simple" && tactic.source_tactic_path.as_deref() == Some(&[0])
     )));
     assert!(events.iter().any(|event| matches!(event,
-        VerificationEvent::TacticStarted(tactic) if tactic.claim == "induction_shape.ensures_0"
+        VerificationEvent::TacticStarted(tactic) if tactic.claim == claim_induction_shape_ensures_0
             && tactic.class == "control" && tactic.source_tactic_path.as_deref() == Some(&[1])
     )));
     assert!(events.iter().any(|event| matches!(event,
-        VerificationEvent::TacticStarted(tactic) if tactic.claim == "induction_shape.ensures_0"
+        VerificationEvent::TacticStarted(tactic) if tactic.claim == claim_induction_shape_ensures_0
             && tactic.source_tactic_path.as_deref() == Some(&[1, 1, 0])
     )));
 }
@@ -2666,6 +2725,7 @@ fn pure_theorem_wide_arithmetic_has_attributed_work_at_growing_sizes() {
             "theorem wide(x: uint64) {{ requires x <= 100u64; ensures {expression} <= 1000u64 by {{ deduce(x <= 100u64); }} }}"
         );
         let (result, events) = collect(|| verify_click_theorems(&source));
+        let claim_wide_ensures_0 = crate::surface::claim_labels::claim(&source, &[], "ensures");
         if let Err(error) = result {
             assert!(
                 error.message().contains("budget exhausted"),
@@ -2675,15 +2735,15 @@ fn pure_theorem_wide_arithmetic_has_attributed_work_at_growing_sizes() {
         }
         assert!(
             events.iter().any(|event| matches!(event,
-                VerificationEvent::TacticStarted(tactic) if tactic.claim == "wide.ensures_0"
+                VerificationEvent::TacticStarted(tactic) if tactic.claim == claim_wide_ensures_0
                     && tactic.class == "smart" && tactic.source_tactic_path.as_deref() == Some(&[0])
             )),
             "size {size}: {events:?}"
         );
         assert!(events.iter().any(|event| matches!(event,
-            VerificationEvent::TacticFinished { tactic, work, .. } if tactic.claim == "wide.ensures_0" && *work > 0
+            VerificationEvent::TacticFinished { tactic, work, .. } if tactic.claim == claim_wide_ensures_0 && *work > 0
         ) || matches!(event,
-            VerificationEvent::TacticWorkBudgetExceeded { tactic, used, .. } if tactic.claim == "wide.ensures_0" && *used > 0
+            VerificationEvent::TacticWorkBudgetExceeded { tactic, used, .. } if tactic.claim == claim_wide_ensures_0 && *used > 0
         )), "size {size}: {events:?}");
     }
 }
@@ -2710,7 +2770,8 @@ void run(int32 n, int32 x) { requires n >= 0; requires x == 7; ensures x == 7; }
 "#;
     let sources = [("reuse.c", c)];
     let verified = verify_c_sources(source, &sources).unwrap();
-    let expanded = expand_checked_function_claim(source, &verified, "run.contract").unwrap();
+    let expanded =
+        expand_checked_function_claim(source, &sources, &verified, "decreases n;").unwrap();
     verify_c_sources(&expanded, &sources).expect("the retained closure expands and rechecks");
     let invalid = expanded.replace("invariant x == 7;", "invariant x == 8;");
     assert_ne!(invalid, expanded);
@@ -2758,8 +2819,17 @@ fn wide_loop_invariant_bundle_expands_without_dropping_members() {
     let (source, proof) = wide_loop_invariant_fixture(members);
     let sources = [("bundle.c", source.as_str())];
     let verified_for_label = verify_c_sources(&proof, &sources).unwrap();
-    let expanded =
-        expand_checked_function_claim(&proof, &verified_for_label, "run.contract").unwrap();
+    let expanded = expand_checked_function_claim(
+        &proof,
+        &sources,
+        &verified_for_label,
+        &crate::surface::claim_labels::claim(
+            &proof,
+            &sources,
+            "void run(int32 total) { requires 0 <= total; requires total <= 1000; ensures 0 <= total; } ‸by",
+        ),
+    )
+    .unwrap();
     verify_c_sources(&expanded, &sources).unwrap();
     let last = format!("invariant total <= {};", 1000 + members - 1);
     let invalid = expanded.replacen(&last, "invariant total <= -1;", 1);
@@ -2788,7 +2858,8 @@ fn implicit_theorem_search_is_timed_without_a_written_tactic_path() {
     assert_eq!(starts[0].tactic_name, "solve");
     assert_eq!(starts[0].source_tactic_path, None);
     assert!(events.iter().any(|event| matches!(event,
-        VerificationEvent::ProofClaimFinished { claim, .. } if claim == "implicit.ensures_0"
+        VerificationEvent::ProofClaimFinished { claim, .. }
+            if *claim == crate::surface::claim_labels::claim(source, &[], "ensures")
     )));
 }
 
@@ -3823,19 +3894,20 @@ fn failed_final_known_preserves_its_checked_trace_context() {
             close();
         }
     "#;
+    let sources = [("f.c", "void f(int32 *cell, int32 value) { *cell = value; }")];
     with_proof_trace("f", || {
-        let error = verify_c_sources(
-            source,
-            &[("f.c", "void f(int32 *cell, int32 value) { *cell = value; }")],
-        )
-        .expect_err("the false remaining claim must reject");
-        let failed_claim = "`f.ensures_1`";
+        let error =
+            verify_c_sources(source, &sources).expect_err("the false remaining claim must reject");
+        let failed_claim = format!(
+            "`{} (in f)`",
+            crate::surface::claim_labels::claim(source, &sources, "ensures cell[0] == value + 1")
+        );
         assert!(
-            error.message().contains(failed_claim),
+            error.message().contains(&failed_claim),
             "{}",
             error.message()
         );
-        assert!(error.concise_report_parts().0.contains(failed_claim));
+        assert!(error.concise_report_parts().0.contains(&failed_claim));
         let trace = error
             .trace_context_report()
             .expect("retain the failed focused goal's existing context");
@@ -4087,7 +4159,17 @@ fn have_failure_trace_retains_checked_call_prefix() {
         let error =
             verify_c_sources(source, &[("f.c", c)]).expect_err("the false have must still fail");
         assert!(error.raw_summary().contains("could not establish `x == 2`"));
-        assert_eq!(error.proof_claim_label(), Some("f.contract"));
+        assert_eq!(
+            error.proof_claim_label(),
+            Some(
+                crate::surface::claim_labels::claim(
+                    source,
+                    &[("f.c", c)],
+                    "step(); step(); step(); have x == 2;"
+                )
+                .as_str()
+            )
+        );
         let trace = error.trace_context_report().expect("checked prefix trace");
         assert!(trace.contains("step(helper("), "{trace}");
         assert!(
@@ -4663,7 +4745,8 @@ fn a_failing_tactic_on_an_opened_claim_reports_its_own_source() {
         "{}",
         error.report()
     );
-    assert_eq!(error.proof_source_site(), Some(("f.sorted", &[2][..])));
+    let claim = crate::surface::claim_labels::claim(source, &[("opened.c", c)], "ensures sorted:");
+    assert_eq!(error.proof_source_site(), Some((claim.as_str(), &[2][..])));
 }
 
 #[test]
@@ -4746,9 +4829,40 @@ fn trace_marks_a_dropped_cell_beside_a_store() {
     });
 }
 
+// A return place has no source name: diagnostics spell what it holds by
+// where it came from, `old(*b)`, never by a `<return storage>` placeholder.
+#[test]
+fn a_return_place_is_not_a_naming_entry() {
+    use crate::kernel::{
+        Address, AddressBase, AddressOffset, LocalBindingId, LocalFunctionId, Pointer, ProgramType,
+    };
+    let pointer = ProgramValue::Pointer(Pointer::new(
+        Address::new(
+            AddressBase::Concrete("box".into()),
+            AddressOffset::constant(0),
+        ),
+        ProgramType::Int32Pointer,
+    ));
+    let owner = LocalFunctionId::new(None, "unboxed".into());
+    let state = ExecutionState::new()
+        .with_local(LocalBindingId::return_place(owner), pointer.clone())
+        .with_local("b", pointer);
+    let (parameters, _) = super::diagnostics::local_naming_tables_with_source(&state, None);
+    let names = parameters
+        .iter()
+        .map(|parameter| parameter.binding_name().to_string())
+        .collect::<Vec<_>>();
+    assert!(names.iter().any(|name| name.contains('b')), "{names:?}");
+    assert!(
+        !names.iter().any(|name| name.contains("return")),
+        "{names:?}"
+    );
+}
+
 /// A report is rendered after verification returns, when the library values'
 /// names are no longer entered; it must still spell `stdout`'s value as
-/// `stdout`, not as a report-local `<pointer A>`.
+/// `stdout`, not as a report-local `<pointer A>`. The false postcondition
+/// fails with the held `stream(stdout)` among the rendered resource facts.
 #[test]
 fn a_lazily_rendered_report_names_the_stdout_library_value() {
     const C: &[(&str, &str)] = &[(
@@ -4761,9 +4875,9 @@ fn a_lazily_rendered_report_names_the_stdout_library_value() {
             let m: uint64;
             views cstr_at(message, m);
             requires m <= 100u64;
-            requires click::c::stdio::literal_format(message as (uint8*), 0u64, m as int32);
+            requires click::c::stdio::format_accepts(message as (uint8*), 0u64, m as int32, List<VarArg>::Nil, FormatState::Text);
             owns out: click::c::stdio::stream(stdout);
-            ensures true;
+            ensures false;
         }
     "#;
     let report = verify_c_sources(source, C).unwrap_err().report();
@@ -4809,4 +4923,47 @@ fn a_selected_function_without_a_c_definition_is_a_classified_refusal() {
         assert!(report.contains(expected), "{report}");
         assert!(!report.contains("did not classify"), "{report}");
     }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 1.7s in the parallel gate"]
+fn fold_refusal_names_an_owner_read_through_a_match_binder() {
+    let (source, sources) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_fold_refusal_names_an_owner_read_through_a_match_binder.md",
+    );
+    let sources = sources
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let report = verify_c_sources(&source, &sources)
+        .unwrap_err()
+        .concise_report();
+    assert!(
+        report.contains("goal: owns (*((char *)iid + 8))[0..1]"),
+        "{report}"
+    );
+    assert!(!report.contains("owns …"), "{report}");
+}
+
+/// A trace label for a pointer read from memory leads its legend definition
+/// with the read's Click spelling, so a reader need not follow the
+/// construction's own labels to learn that `value#1` is `pp[0]`.
+#[test]
+fn a_pointer_read_label_is_defined_by_its_click_spelling() {
+    let c = "int f(int **pp) { int *p = *pp; return *p; }";
+    let source = "verifying \"f.c\"; int32 f(int32** pp) { views pp[0..1]; \
+                  views pp[0][0..1]; ensures result == 1; }";
+    with_proof_trace("f", || {
+        let error = verify_c_sources(source, &[("f.c", c)])
+            .expect_err("the intentionally false postcondition must fail");
+        let trace = error.trace_context_report().expect("failure trace");
+        assert!(
+            trace
+                .lines()
+                .any(|line| line.trim_start().starts_with("value#")
+                    && line.contains(" = old(pp[0]); pointer read at")),
+            "{trace}"
+        );
+    });
 }

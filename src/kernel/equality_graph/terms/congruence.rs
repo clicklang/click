@@ -697,6 +697,8 @@ impl TermClasses {
             ) {
                 crate::instrumentation::record_deterministic_work(1);
             }
+            // A 64-bit read, for its call-kept source once interned.
+            let mut uint64_read_cell = None;
             let scalar_source = match &work {
                 Work::Machine(term, W::Bits32) if matches!(term, T::If { .. }) => Some(*term),
                 _ => None,
@@ -1328,8 +1330,10 @@ impl TermClasses {
                             let address =
                                 self.address(pointer.base.clone(), pointer.offset.clone()).0;
                             let numeric = self.read_address(address);
+                            let key = point.congruence_read_key();
+                            uint64_read_cell = Some((point, pointer));
                             // Values enter through explicit equations, never cell-cache lookups.
-                            Node::UInt64Read(point.congruence_read_key(), numeric)
+                            Node::UInt64Read(key, numeric)
                         } else if let Some(pointer) = term.address_pointer() {
                             values.push(self.numeric_address(pointer));
                             continue;
@@ -1498,6 +1502,9 @@ impl TermClasses {
             let id = self.intern_node(node);
             if let Some(term) = scalar_source {
                 self.register_scalar_witness(term, id);
+            }
+            if let Some((point, pointer)) = uint64_read_cell {
+                self.enqueue_call_kept_uint64_read(id, point, pointer);
             }
             values.push(id);
         }
@@ -2426,21 +2433,6 @@ impl TermClasses {
             return Some(self.intern_bool_call(&application));
         }
         self.bool_operand_node(value.producer_view())
-    }
-
-    /// The class of a `Bool` value (`design/machine-integers.md`, Stage 5).
-    ///
-    /// A literal is one class per value, annotated with its truth; a binder
-    /// is its variable's class; an application is a call of its function's
-    /// head on its argument classes, so applications to equal arguments are
-    /// congruent; a conditional is a call of one head on its three classes;
-    /// an equality is the condition node `BoolEq` on its operands' classes,
-    /// true when they meet (rule L-Eq); a read is its state's read head
-    /// applied to its address class. A comparison is its own condition node.
-    /// Each node is interned once, so the work is the value's size. `None`
-    /// for a condition the graph does not intern.
-    pub(in crate::kernel::equality_graph) fn bool_node(&mut self, condition: &C) -> Option<u64> {
-        self.bool_operand_node(condition.operand_view())
     }
 
     fn bool_operand_node(&mut self, operand: crate::kernel::BooleanOperandView<'_>) -> Option<u64> {

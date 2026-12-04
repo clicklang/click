@@ -167,7 +167,6 @@ fn selected_word32_literal_comparisons_ignore_unrelated_facts() {
                             CompareRelation::LessEqual,
                             [&OldMachineTerm::constant(3), &OldMachineTerm::constant(100)],
                         )
-                        .into()
                     },
                     true
                 )
@@ -219,7 +218,6 @@ fn selected_word32_literal_comparisons_scale_with_selected_source() {
                                     &OldMachineTerm::constant(100),
                                 ],
                             )
-                            .into()
                         },
                         true
                     )

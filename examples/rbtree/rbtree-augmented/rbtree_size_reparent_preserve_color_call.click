@@ -44,9 +44,13 @@ void insert::rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 co
                     have 0 <= color by { rewrite(color, 1); close(); }
                     have color <= 1 by { rewrite(color, 1); close(); }
                     step();
+                    // The read names its version; the store gives its value.
+                    have rb->__rb_parent_color == (address(p) | (color as uint64)) by close();
                     have rb->__rb_parent_color == address(p) + 1 by {
+                        rewrite(rb->__rb_parent_color, address(p) | (color as uint64));
                         rewrite(color, 1);
-                        deduce(aligned(p, 8));
+                        have (address(p) & 1u64) == 0u64 by { deduce(aligned(p, 8)); }
+                        apply(click::integer::uint64_or_disjoint(address(p), 1u64));
                     }
                     have (address(p) & 7u64) == 0u64 by close();
                     apply(click::integer::uint64_mask_subset(address(p), 7u64, 3u64));
@@ -86,7 +90,10 @@ void insert::rb_set_parent_color(struct rb_node* rb, struct rb_node* p, int32 co
                     have 0 <= color by { rewrite(color, 0); close(); }
                     have color <= 1 by { rewrite(color, 0); close(); }
                     step();
+                    // The read names its version; the store gives its value.
+                    have rb->__rb_parent_color == (address(p) | (color as uint64)) by close();
                     have rb->__rb_parent_color == address(p) + 0 by {
+                        rewrite(rb->__rb_parent_color, address(p) | (color as uint64));
                         rewrite(color, 0); close();
                     }
                     have (address(p) & 7u64) == 0u64 by close();

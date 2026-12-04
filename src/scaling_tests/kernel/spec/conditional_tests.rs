@@ -201,6 +201,19 @@ fn nested_closed_comparison_conditionals_lower_with_linear_work() {
     }
 }
 
+fn positive_machine_operands(
+    proposition: &Proposition,
+) -> [crate::kernel::MachineOperandView<'_>; 2] {
+    let Proposition::ConditionIs(condition, true) = proposition else {
+        panic!("expected a positive condition");
+    };
+    condition
+        .producer_view()
+        .comparison()
+        .expect("expected a machine comparison")
+        .2
+}
+
 #[test]
 fn symbolic_comparisons_ignore_ambient_guard_facts() {
     for (operator, relation) in [
@@ -263,9 +276,8 @@ fn symbolic_comparisons_ignore_ambient_guard_facts() {
                 });
                 assert_eq!(paths.len(), 1);
                 let actual = &paths[0].proposition;
-                assert!(
-                    matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { .. }))))
-                );
+                let [left, _] = positive_machine_operands(actual);
+                assert!(left.conditional_view().is_some());
                 assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 let first = *baseline.get_or_insert(work);
@@ -327,9 +339,9 @@ fn boolean_guard_comparisons_ignore_ambient_flag_facts() {
             });
             assert_eq!(paths.len(), 1);
             let actual = &paths[0].proposition;
-            assert!(
-                matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { condition, .. } if condition == &guard))))
-            );
+            let [left, _] = positive_machine_operands(actual);
+            let (written_guard, _) = left.conditional_view().expect("written conditional");
+            assert_eq!(written_guard.stored_field(), guard);
             assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             let first = *baseline.get_or_insert(work);
@@ -400,9 +412,8 @@ fn reflexive_conditionals_ignore_unrelated_facts_and_value_aliases() {
                 });
                 assert_eq!(paths.len(), 1);
                 let actual = &paths[0].proposition;
-                assert!(
-                    matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { .. }))))
-                );
+                let [left, _] = positive_machine_operands(actual);
+                assert!(left.conditional_view().is_some());
                 assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                 assert_eq!(KernelTermExport::machine_export_count(), exports);
                 let first = *baseline.get_or_insert(work);
@@ -568,9 +579,10 @@ fn bitwise_arm_comparisons_ignore_ambient_flag_and_operand_facts() {
                             });
                         assert_eq!(paths.len(), 1);
                         let actual = &paths[0].proposition;
-                        assert!(
-                            matches!(&actual, condition_source_0 @ Proposition::ConditionIs(_, true) if matches!(condition_source_0.written_machine_comparison(), Some((_, _, [left, _], _)) if (matches!(left, OldMachineTerm::If { then_term, .. } if matches!(then_term.as_ref(), OldMachineTerm::RetainedBinary { .. })))))
-                        );
+                        let [left, _] = positive_machine_operands(actual);
+                        let (_, [then_arm, _]) =
+                            left.conditional_view().expect("written conditional");
+                        assert!(matches!(then_arm.binary(), Some((_, op, _)) if op == operator));
                         assert_eq!(actual, expected.get_or_insert_with(|| actual.clone()));
                         assert_eq!(KernelTermExport::machine_export_count(), exports);
                         let first = *baseline.get_or_insert(work);
@@ -612,8 +624,7 @@ fn bitwise_arm_comparison_work_scales_with_explicit_source() {
                     &mut SpecEvaluation::logical(&mut execution),
                 )
                 .unwrap();
-                assert!(matches!(
-                    &paths[0].proposition, condition_source_0 @ Proposition::ConditionIs(_, true) if condition_source_0.written_machine_comparison().is_some()));
+                positive_machine_operands(&paths[0].proposition);
             }
         });
         assert_eq!(KernelTermExport::machine_export_count(), exports);

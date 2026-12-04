@@ -1191,6 +1191,18 @@ It retains their graph states, scans no equality history, and leaves no full
 registration pass for a later lookup. A cold view made before publication
 cannot shadow a completed registered ancestor.
 
+A checkpoint reproduces its source only if every equality the source holds
+came from a logged input. Registering a read derives term metadata from
+producer tables that grow during a run: the read-over-write stored pointer, a
+stored slice, or a logical read definition. A graph that registered the read
+earlier marks it done and never re-derives it. So the source logs each
+derived equality as an input when it derives it (O(1) per derivation), and
+appending reproduces it. An index's own graph derives these in its state
+without logging them, so its history remains a prefix of its source's. A fold
+whose instance pointer is equal to its owned cells only through such a read
+(`mdtests/fold_instance_found_through_proven_pointer_equality.md`) relies on
+this.
+
 An index with no memory occurrences has no class-keyed IDs to translate. It
 captures the already-closed source graph in constant work. The first memory
 occurrence can therefore use that state, including in a preexisting

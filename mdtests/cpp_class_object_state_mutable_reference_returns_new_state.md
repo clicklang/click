@@ -47,5 +47,5 @@ int caller(Square& square, int half) {
 ```
 
 ```expect
-fail: caller.ensures_0
+fail: cpp_class_object_state_mutable_reference_returns_new_state.md:46:1 (in caller)
 ```

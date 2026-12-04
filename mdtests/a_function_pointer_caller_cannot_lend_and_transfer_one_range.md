@@ -41,5 +41,5 @@ void caller(void (*f)(int32*, int32*)) {
 ```
 
 ```expect
-fail: `caller.contract` tactic 0: `step()` could not verify C operation: cannot prepare the call's borrow for `owns g[0..1]`. A required resource overlaps a live borrow.
+fail: `19:1 (in caller)` tactic 0: `step()` could not verify C operation: cannot prepare the call's borrow for `owns g[0..1]`. A required resource overlaps a live borrow.
 ```

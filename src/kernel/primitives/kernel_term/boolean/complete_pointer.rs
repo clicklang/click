@@ -317,7 +317,7 @@ mod tests {
                     shared_condition.true_pointer_offset_sides(),
                     native.true_pointer_offset_sides()
                 );
-                let stored = StoredConditionTerm::from(native.clone());
+                let stored = native.clone();
                 assert_eq!(stored.root(), Some(&root));
                 let Some([left, right]) = stored.operand_view().written_pointer_values() else {
                     panic!("expected complete pointer equality");
@@ -342,7 +342,7 @@ mod tests {
         let addr = Address::symbolic(Variable(999132));
         let read = crate::kernel::eval::load_variable_for_exact_cell(
             &crate::kernel::ProgramPoint::starting_at(
-                (&crate::kernel::intern_memory(SymbolicMemory::new())).memory(),
+                crate::kernel::intern_memory(SymbolicMemory::new()).memory(),
             ),
             &addr,
             LoadKind::Bits64,
@@ -460,19 +460,27 @@ mod tests {
     }
     #[test]
     fn a_pointer_compared_with_null_states_address_equality() {
-        // `p == 0` lowers to address equality. Every producer of the
-        // comparison, native or shared, builds that same term, in either
-        // operand order, so a produced fact raises and lowers back to itself.
+        // `p == 0` lowers to address equality with null on the right. Every
+        // producer of the comparison, native or shared, builds that same
+        // term from either operand order, so a produced fact raises and
+        // lowers back to itself.
         let _session = crate::kernel::VerificationSession::enter();
         let value = Pointer::new(
             Address::symbolic(Variable(999130)),
             ProgramType::Int32Pointer,
         );
         let null = Pointer::new(Address::null(), ProgramType::Int32Pointer);
+        let expected = StoredConditionTerm::written_address_equal(
+            &value.address().clone(),
+            &null.address().clone(),
+        );
         for (left, right) in [(value.clone(), null.clone()), (null, value)] {
-            let expected = StoredConditionTerm::address_equal(
-                &left.address().clone(),
-                &right.address().clone(),
+            assert_eq!(
+                StoredConditionTerm::address_equal(
+                    &left.address().clone(),
+                    &right.address().clone()
+                ),
+                expected
             );
             assert_eq!(
                 StoredConditionTerm::reduced_pointer_equal(&left.clone(), &right.clone()),

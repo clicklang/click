@@ -179,7 +179,11 @@ pub(in crate::surface) fn validate_click_definitions(file: &ClickFile) -> Result
             &click_function_types,
             &predicate_definition_map,
             &click_function_definition_map,
-            SpecDefinitions::new(&predicate_environment, &click_function_environment),
+            SpecDefinitions::of_file(
+                &predicate_environment,
+                &click_function_environment,
+                &file.struct_sizes,
+            ),
         )?;
     }
     reject_composite_resource_cycles(&resource_definitions)?;

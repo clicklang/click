@@ -5,7 +5,6 @@ mod scaling_tests {
     include!("../../scaling_tests/surface/proof/resources/observation_partition_tests.rs");
 }
 use crate::kernel::ExecutionFactSource;
-use crate::kernel::constant_u32;
 use crate::kernel::proof::fact_reasoning::holds_by_lookup_or_decision;
 use crate::kernel::{CompareRelation, MachineIntegerType, MachineOperandView, StoredConditionTerm};
 use crate::kernel::{ResourceFieldValues, ResourceInstance};
@@ -2341,7 +2340,7 @@ fn apply_composite_observation_law_with_facts<F: ResourcePureFacts>(
     let substitutions = resource_value_substitutions_with_witnesses(
         definition,
         resource_arguments,
-        &state,
+        state,
         available_pure_facts.assumptions(),
         resource_environment,
         spec_definitions,

@@ -3,6 +3,72 @@ use click::surface::{
     c_smart_tactic_source_sites, c_tactic_source_position, verify_c_sources, verify_c_sources_at,
 };
 
+/// The line and column of `text`, which must occur exactly once in `source`.
+#[track_caller]
+fn unique_position(source: &str, text: &str) -> (usize, usize) {
+    let mut found = source.match_indices(text);
+    let (offset, _) = found
+        .next()
+        .unwrap_or_else(|| panic!("`{text}` does not occur in the source"));
+    assert!(
+        found.next().is_none(),
+        "`{text}` occurs more than once in the source; point at unique text"
+    );
+    let prefix = &source[..offset];
+    let line = prefix.matches('\n').count() + 1;
+    let column = prefix.rsplit('\n').next().unwrap().chars().count() + 1;
+    (line, column)
+}
+
+/// `FILE:LINE:COLUMN` at `text`, unique in the file at `path`: the `--claim`
+/// argument that selects the claim written there.
+#[track_caller]
+fn claim_location(path: &Path, text: &str) -> String {
+    let source = fs::read_to_string(path).unwrap();
+    let (line, column) = unique_position(&source, text);
+    format!("{}:{line}:{column}", path.display())
+}
+
+/// The claim written at `text`, unique in the file at `path`, that
+/// `--claim` selects there.
+#[track_caller]
+fn claim_in(path: &Path, source: &AuditSource, text: &str) -> String {
+    let location = claim_location(path, text);
+    cli::claim_at_argument(
+        &location,
+        path,
+        source.line_offset,
+        source.project.as_ref(),
+        &source.click_source,
+        &source.inputs,
+        click::surface::ClaimLocationScope::Innermost,
+    )
+    .expect("a claim location")
+    .unwrap_or_else(|error| panic!("`{text}`: {error}"))
+    .label
+    .as_str()
+    .to_string()
+}
+
+/// The claim written at `text`, unique in `source`, selected as
+/// `--claim FILE:LINE:COLUMN` selects it.
+#[track_caller]
+fn claim(source: &str, c_sources: &[(&str, &str)], text: &str) -> String {
+    let (line, column) = unique_position(source, text);
+    click::surface::claim_at(
+        None,
+        source,
+        &click::surface::ProgramInputs::Bundle(c_sources.to_vec()),
+        line,
+        Some(column),
+        click::surface::ClaimLocationScope::Innermost,
+    )
+    .unwrap_or_else(|error| panic!("`{text}`: {}", error.reason))
+    .label
+    .as_str()
+    .to_string()
+}
+
 fn audit_all_sites(path: &Path) {
     let arguments = parse_arguments([
         "--time-limit".into(),
@@ -19,7 +85,10 @@ fn theorem_replay_with_a_partial_expression_in_an_unselected_theorem() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/retained_equality_conditionals.md");
     let arguments = parse_arguments([
         "--claim".to_string(),
-        "closed_int64_equality_guards.ensures_0".to_string(),
+        claim_location(
+            &path,
+            "ensures (if 9i64 == 8i64 { 9i64 } else { 3i64 }) == 3i64",
+        ),
         path.display().to_string(),
     ])
     .unwrap();
@@ -33,17 +102,14 @@ fn generic_rust_clause_proofs_stay_on_the_generic_function() {
     for (fixture, claim) in [
         (
             "option-values/options.click",
-            "option_values::wrap.ensures_0",
+            "ensures result == Option<T>::Some(value);",
         ),
-        (
-            "result-values/results.click",
-            "result_values::same.ensures_0",
-        ),
+        ("result-values/results.click", "ensures result == r;"),
     ] {
         let path = root.join("design/charon-trial").join(fixture);
         let arguments = parse_arguments([
             "--claim".to_string(),
-            claim.to_string(),
+            claim_location(&path, claim),
             path.display().to_string(),
         ])
         .unwrap();
@@ -100,34 +166,32 @@ fn generic_rust_clause_proofs_stay_on_the_generic_function() {
     );
 }
 
-/// Runtime inventory names execution-theorem proofs `T.contract`; every
-/// expansion route must resolve that label to the theorem's postcondition.
+/// An execution theorem's postcondition is its one claim; every expansion
+/// route must resolve the name of that claim.
 #[test]
 #[ignore = "nightly: execution-theorem label expansion and full claim audits"]
 fn execution_theorem_contract_labels_expand_and_audit() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
-    for (fixture, theorem) in [
+    for (fixture, postcondition) in [
         (
             "named_contract_value_parameter_execution_theorem",
-            "add3_adds_three",
+            "ensures Adds(&add3, { amount: 3 })",
         ),
         (
             "named_contract_value_parameter_execution_theorem",
-            "adds_three_shifts_three",
+            "ensures Shifts(f, { offset: 3 })",
         ),
-        ("execution_theorem_imported_tactic", "zero_contract"),
+        (
+            "execution_theorem_imported_tactic",
+            "ensures Keep(&zero) as { before: input, after: output }",
+        ),
     ] {
         let path = root.join(format!("{fixture}.md"));
         let source = load_audit_source(&path).unwrap();
-        let claim = format!("{theorem}.contract");
-        let legacy = format!("{theorem}.ensures_0");
+        let claim = claim_in(&path, &source, postcondition);
         let expanded = expand_claim_with_source(&path, &source, &claim)
             .unwrap_or_else(|error| panic!("{claim}: {error}"));
         assert_ne!(expanded, source.container_source);
-        assert_eq!(
-            expanded,
-            expand_claim_with_source(&path, &source, &legacy).unwrap()
-        );
         let rewritten = rewritten_click_source(&source, &expanded).unwrap();
         click::surface::without_implicit_solve(|| {
             verify_rewritten_with_inputs(&source, &claim, &rewritten)
@@ -147,15 +211,6 @@ fn execution_theorem_contract_labels_expand_and_audit() {
             parse_arguments(["--claim".to_string(), claim, path.display().to_string()]).unwrap();
         run_audit(arguments).unwrap_or_else(|error| panic!("{fixture}: {error}"));
     }
-    assert!(
-        expand_c_claim_source_by_label(
-            "theorem ordinary() { ensures 1 == 1; }",
-            &[],
-            "ordinary.contract",
-        )
-        .is_err(),
-        "ordinary theorem postconditions do not acquire a grouped contract alias"
-    );
 }
 
 #[test]
@@ -165,17 +220,17 @@ fn generic_cpp_clause_proofs_stay_on_the_generic_method() {
     for (fixture, claim) in [
         (
             "cpp_class_template_verified_once",
-            "__cpp_q_X7_43656c6c3c543e_I3_get.ensures_0",
+            "ensures result == this->value;",
         ),
         (
             "cpp_generic_resource_checked_once",
-            "__cpp_q_X8_537461636b3c543e_I4_size.ensures_0",
+            "ensures result == this->count;",
         ),
     ] {
         let path = root.join("mdtests").join(format!("{fixture}.md"));
         let arguments = parse_arguments([
             "--claim".to_string(),
-            claim.to_string(),
+            claim_location(&path, claim),
             path.display().to_string(),
         ])
         .unwrap();
@@ -235,7 +290,7 @@ fn parses_arguments_and_duration_units() {
             "--start-at",
             "examples/example.click:12:3",
             "--claim",
-            "example.ensures_0",
+            "examples/example.click:14:5",
             "--changed-since",
             "HEAD~1",
             "--verbose",
@@ -278,7 +333,7 @@ fn parses_arguments_and_duration_units() {
     );
     assert!(arguments.keep_going);
     assert!(arguments.verbose);
-    assert_eq!(arguments.claims, ["example.ensures_0"]);
+    assert_eq!(arguments.claims, ["examples/example.click:14:5"]);
     assert_eq!(arguments.changed_since.as_deref(), Some("HEAD~1"));
     assert_eq!(arguments.max_sites, Some(3));
     assert_eq!(arguments.path, PathBuf::from("examples"));
@@ -291,7 +346,7 @@ fn parses_arguments_and_duration_units() {
 fn static_call_state_paths_expand_and_audit() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/c_static_function.md");
     let source = load_audit_source(&path).unwrap();
-    let claim = "run.contract";
+    let claim = &claim_in(&path, &source, "let { result: r } = step();");
     let expanded = expand_claim_with_source(&path, &source, claim)
         .expect("static calls have a source spelling in expanded states");
     let rewritten = rewritten_click_source(&source, &expanded).unwrap();
@@ -305,7 +360,7 @@ fn static_call_state_paths_expand_and_audit() {
     .expect("the printed call occurrences resolve to their original regions");
     let arguments = parse_arguments([
         "--claim".to_string(),
-        claim.to_string(),
+        claim_location(&path, "let { result: r } = step();"),
         path.display().to_string(),
     ])
     .unwrap();
@@ -366,19 +421,20 @@ fn named_claim_selection_is_exact_ordered_and_rejects_ambiguity() {
             origin: None,
         },
         claim: claim.to_string(),
+        claim_shown: claim.to_string(),
         tactic_name: "implicit tail".to_string(),
     };
     let sites = vec![
-        site("a.click", "alpha.ensures_0", 1),
-        site("a.click", "alpha.ensures_0", 2),
-        site("a.click", "beta.ensures_0", 3),
+        site("a.click", "2:5", 1),
+        site("a.click", "2:5", 2),
+        site("a.click", "7:5", 3),
     ];
     let named = |label: &str| AuditClaim {
         requested: label.to_string(),
         label: label.to_string(),
         path: None,
     };
-    let selected = select_claim_sites(&sites, &[named("alpha.ensures_0")]).unwrap();
+    let selected = select_claim_sites(&sites, &[named("2:5")]).unwrap();
     assert_eq!(selected.len(), 2);
     assert_eq!(selected[0].position.line, 1);
     assert_eq!(selected[1].position.line, 2);
@@ -388,12 +444,9 @@ fn named_claim_selection_is_exact_ordered_and_rejects_ambiguity() {
             .contains("unknown audit claim")
     );
 
-    let ambiguous = vec![
-        site("a.click", "alpha.ensures_0", 1),
-        site("b.click", "alpha.ensures_0", 1),
-    ];
+    let ambiguous = vec![site("a.click", "2:5", 1), site("b.click", "2:5", 1)];
     assert!(
-        select_claim_sites(&ambiguous, &[named("alpha.ensures_0")])
+        select_claim_sites(&ambiguous, &[named("2:5")])
             .unwrap_err()
             .contains("ambiguous")
     );
@@ -401,7 +454,7 @@ fn named_claim_selection_is_exact_ordered_and_rejects_ambiguity() {
     // ambiguity.
     let located = AuditClaim {
         requested: "b.click:1".to_string(),
-        label: "alpha.ensures_0".to_string(),
+        label: "2:5".to_string(),
         path: Some(PathBuf::from("b.click")),
     };
     let selected = select_claim_sites(&ambiguous, std::slice::from_ref(&located)).unwrap();
@@ -440,12 +493,28 @@ int32 unrelated(int32 x) { ensures result == x; }
             origin: None,
         },
         claim: claim.to_string(),
+        claim_shown: claim.to_string(),
         tactic_name: "implicit tail".to_string(),
     };
+    // Each claim is named by its position; the source says whose it is.
+    let owners = claim_owners(
+        None,
+        baseline,
+        &click::surface::ProgramInputs::Bundle(c_sources.to_vec()),
+    )
+    .unwrap();
+    let claim_of = |owner: &str| {
+        owners
+            .iter()
+            .find(|(_, claim_owner)| *claim_owner == owner)
+            .map(|(claim, _)| claim.clone())
+            .unwrap()
+    };
+    let (leaf, caller) = (claim_of("leaf"), claim_of("caller"));
     let sites = vec![
-        site("leaf.contract", 1),
-        site("caller.contract", 2),
-        site("unrelated.contract", 3),
+        site(&leaf, 1),
+        site(&caller, 2),
+        site(&claim_of("unrelated"), 3),
     ];
 
     for changed in [
@@ -460,13 +529,13 @@ int32 unrelated(int32 x) { ensures result == x; }
             .iter()
             .map(String::as_str)
             .collect::<BTreeSet<_>>();
-        let selected = select_function_sites(&sites, &functions);
+        let selected = select_function_sites(&sites, &owners, &functions);
         assert_eq!(
             selected
                 .iter()
                 .map(|site| site.claim.as_str())
                 .collect::<Vec<_>>(),
-            ["leaf.contract", "caller.contract"]
+            [leaf.as_str(), caller.as_str()]
         );
     }
 }
@@ -480,6 +549,11 @@ fn changed_audit_selects_markdown_claims_for_relative_targets() {
     let fixture = fixture_dir.join("scalar.md");
     let original = include_str!("../../../mdtests/scalar.md");
     fs::write(&fixture, original).unwrap();
+    let arithmetic_result = claim_in(
+        &fixture,
+        &load_audit_source(&fixture).unwrap(),
+        "arithmetic_result:",
+    );
 
     let git = |args: &[&str]| {
         let output = Command::new("git")
@@ -525,7 +599,7 @@ fn changed_audit_selects_markdown_claims_for_relative_targets() {
         assert_eq!(inventory.scoped_sites.len(), 1, "{}", path.display());
         let site = &inventory.scoped_sites[0];
         assert_eq!(site.click_path, fs::canonicalize(&fixture).unwrap());
-        assert_eq!(site.claim, "scalar.arithmetic_result");
+        assert_eq!(site.claim, arithmetic_result);
     }
 }
 
@@ -566,7 +640,7 @@ fn resume_command_retries_the_cursor_inclusively() {
         },
         time_limit: Duration::from_secs(600),
         start_at: None,
-        claims: vec!["example.ensures_0".to_string()],
+        claims: vec!["examples/example.click:14:5".to_string()],
         changed_since: Some("HEAD~1".to_string()),
         verbose: true,
         keep_going: false,
@@ -585,7 +659,7 @@ fn resume_command_retries_the_cursor_inclusively() {
              --session-time-limit 30s --expansion-time-limit 2s \
              --verification-time-limit 3s --time-limit 10m \
              --exclude 'examples with spaces/skipped' \
-             --verbose --claim example.ensures_0 --changed-since 'HEAD~1' --max-sites 1 \
+             --verbose --claim examples/example.click:14:5 --changed-since 'HEAD~1' --max-sites 1 \
              --start-at /tmp/example.click:12:34 'examples with spaces'"
     );
 }
@@ -604,7 +678,7 @@ fn lowering_audits_take_the_shared_options() {
     let shared = words(&[
         "--keep-going",
         "--claim",
-        "f.contract",
+        "mdtests/a.md:4:5",
         "--time-limit",
         "5m",
         "--start-at",
@@ -617,7 +691,7 @@ fn lowering_audits_take_the_shared_options() {
         lowering_arguments(&shared, false).unwrap(),
         LoweringArguments {
             path: PathBuf::from("mdtests"),
-            claims: vec!["f.contract".to_string()],
+            claims: vec!["mdtests/a.md:4:5".to_string()],
             time_limit: Some(Duration::from_secs(300)),
             start_at: Some(SourceLocation {
                 path: PathBuf::from("mdtests/b.md"),
@@ -691,7 +765,7 @@ fn successful_replay_reports_work_increase_and_unavailable_original_cost() {
 fn cold_replay_applies_the_absolute_work_budget_and_reports_written_proof_size() {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("mdtests/scalar.md");
     let source = load_audit_source(&path).unwrap();
-    let claim = "scalar.arithmetic_result";
+    let claim = &claim_in(&path, &source, "arithmetic_result:");
     let expanded = expand_claim_with_source(&path, &source, claim).unwrap();
     let limit = AuditLimits::default().verification;
     let replay = cold_verify_expansion(&expanded, &source, claim, limit, true).unwrap();
@@ -846,6 +920,7 @@ fn start_cursor_is_an_inclusive_global_lower_bound() {
             origin: None,
         },
         claim: "claim".to_string(),
+        claim_shown: "claim".to_string(),
         tactic_name: "solve".to_string(),
     };
     let sites = vec![
@@ -891,6 +966,7 @@ int32 example() {
 }
 "#;
     let sources = [("example.c", c_source)];
+    let contract = claim(click_source, &sources, "step_until(function.exit);");
     let inventory = c_smart_tactic_source_sites(click_source, &sources).unwrap();
     assert_eq!(
         inventory
@@ -902,12 +978,12 @@ int32 example() {
             ))
             .collect::<Vec<_>>(),
         vec![
-            ("example.contract", 0, "step_until"),
-            ("example.contract", 1, "close"),
+            (contract.as_str(), 0, "step_until"),
+            (contract.as_str(), 1, "close"),
         ]
     );
     verify_c_sources(click_source, &sources).unwrap();
-    let position = c_tactic_source_position(click_source, &sources, "example.contract", 0).unwrap();
+    let position = c_tactic_source_position(click_source, &sources, &contract, 0).unwrap();
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column).unwrap();
 
@@ -928,7 +1004,8 @@ int32 example() {
 }
 "#;
     let sources = [("example.c", c_source)];
-    let position = c_tactic_source_position(click_source, &sources, "example.contract", 1).unwrap();
+    let contract = claim(click_source, &sources, "step_until(function.exit);");
+    let position = c_tactic_source_position(click_source, &sources, &contract, 1).unwrap();
     let expanded =
         expand_c_tactic_source_at(click_source, &sources, position.line, position.column)
             .expect("redundant trailing solve should expand away");
@@ -943,8 +1020,11 @@ int32 example() {
         line_offset: 0,
         mdtest: None,
     };
-    let relocated = claim_source_position(&source, "example.contract")
-        .expect("the rewritten claim should have a fresh selector");
+    let relocated = claim_source_position(
+        &source,
+        &claim(&source.click_source, &sources, "step_until(function.exit);"),
+    )
+    .expect("the rewritten claim should have a fresh selector");
     verify_c_sources_at(
         &source.click_source,
         &[("example.c", c_source)],
@@ -986,6 +1066,7 @@ int32 count_to_one() {
 }
 "#;
     let sources = [("loop.c", c_source)];
+    let contract = claim(click_source, &sources, "ensures result == 1;");
     let inventory = c_smart_tactic_source_sites(click_source, &sources).unwrap();
 
     assert!(
@@ -994,9 +1075,11 @@ int32 count_to_one() {
             .all(|site| !site.claim_label.contains(".invariant_")),
         "{inventory:?}"
     );
-    assert!(inventory.iter().any(|site| {
-        site.claim_label == "count_to_one.contract" && site.tactic_name == "close"
-    }));
+    assert!(
+        inventory
+            .iter()
+            .any(|site| { site.claim_label == contract && site.tactic_name == "close" })
+    );
 }
 
 #[test]
@@ -1033,11 +1116,15 @@ fn repository_root_targets_examples_and_passing_mdtests() {
     assert!(direct_mdtest_targets.contains(imported_mdtest));
     let imported_sites = inventory_sites(std::slice::from_ref(imported_mdtest))
         .expect("audit should resolve an mdtest's imported Click modules");
+    let imported_claim = claim_in(
+        imported_mdtest,
+        &load_audit_source(imported_mdtest).unwrap(),
+        "ensures imported_identity(x) == x;",
+    );
     assert!(
-        imported_sites.iter().any(|site| {
-            site.claim.contains("imported_function_is_available")
-                && site.tactic_name == "implicit tail"
-        }),
+        imported_sites
+            .iter()
+            .any(|site| { site.claim == imported_claim && site.tactic_name == "implicit tail" }),
         "{imported_sites:?}"
     );
 }
@@ -1075,8 +1162,9 @@ fn cpp_mdtest_audit_inventories_imported_semantics() {
         VerificationInput::PreparedProgram(_)
     ));
     assert!(source.project.is_some());
-    let sites = inventory_sites(&[path]).expect("inventory C++ smart proof sites");
-    assert!(sites.iter().any(|site| site.claim == "caller.ensures_0"));
+    let sites = inventory_sites(&[path.clone()]).expect("inventory C++ smart proof sites");
+    let caller = claim_in(&path, &source, "ensures result == 7;\n}");
+    assert!(sites.iter().any(|site| site.claim == caller));
 }
 
 #[test]
@@ -1115,7 +1203,7 @@ theorem neighbor(x: int32) {
     fs::write(&path, source).unwrap();
     let arguments = parse_arguments([
         "--claim".to_string(),
-        "identity.ensures_0".to_string(),
+        claim_location(&path, "ensures x == 0 by {"),
         "--max-sites".to_string(),
         "1".to_string(),
         path.display().to_string(),
@@ -1150,7 +1238,7 @@ pass
     fs::write(&path, mdtest).unwrap();
     let arguments = parse_arguments([
         "--claim".to_string(),
-        "identity.contract".to_string(),
+        claim_location(&path, "have 0 == x by { close(); }"),
         "--max-sites".to_string(),
         "1".to_string(),
         path.display().to_string(),
@@ -1171,7 +1259,7 @@ pass
         cold_verify_expansion(
             source,
             &original,
-            "identity.ensures_0",
+            &claim_in(&path, &original, "ensures"),
             AuditLimits::default().verification,
             false,
         )
@@ -1199,10 +1287,10 @@ theorem identity(x: int32) {
 }
 "#;
     fs::write(&path, original).unwrap();
-    let claim = "identity.ensures_0";
+    let claim = &claim_in(&path, &load_audit_source(&path).unwrap(), "ensures");
     let arguments = parse_arguments([
         "--claim".to_string(),
-        claim.to_string(),
+        claim_location(&path, "ensures"),
         path.display().to_string(),
     ])
     .unwrap();
@@ -1220,13 +1308,53 @@ theorem identity(x: int32) {
     );
 }
 
+/// An implicit contract's claim is written at the declaration's closing
+/// `}`; its expansion inserts a grouped `by` proof there, which moves the
+/// claim. Every replay names the claim where the rewritten source writes it.
+#[test]
+fn replay_follows_an_implicit_contract_claim_into_its_inserted_proof() {
+    let example = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples/vector-push");
+    let directory = tempfile::tempdir().unwrap();
+    fs::copy(
+        example.join("vector_push.c"),
+        directory.path().join("vector_push.c"),
+    )
+    .unwrap();
+    let written = fs::read_to_string(example.join("vector_push.click")).unwrap();
+    let proof = written.find("} by {").expect("the example's grouped proof");
+    let end = proof
+        + written[proof..]
+            .find("\n}")
+            .expect("the proof's closing brace");
+    let implicit = format!("{}}}{}", &written[..proof], &written[end + 2..]);
+    assert!(!implicit.contains(" by {"), "{implicit}");
+    let path = directory.path().join("vector_push.click");
+    fs::write(&path, &implicit).unwrap();
+
+    let source = load_audit_source(&path).unwrap();
+    let claim = &claim_in(&path, &source, "ensures result == old(owner->len) + 1;");
+    let expanded = expand_claim_with_source(&path, &source, claim).unwrap();
+    let rewritten = rewritten_click_source(&source, &expanded).unwrap();
+    let moved = claim_in_rewritten(&source, &rewritten, claim).unwrap();
+    assert_ne!(moved.as_str(), claim, "the inserted `by` moves the claim");
+    let limit = AuditLimits::default().verification;
+    let replay = cold_verify_expansion(&expanded, &source, claim, limit, true)
+        .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    let speed = proof_speed(&source, &rewritten, claim, replay.claim_elapsed, limit);
+    assert!(speed.contains("written proof lines"), "{speed}");
+}
+
 #[test]
 fn cpp_retained_replay_accepts_a_proof_rewrite_and_rejects_a_contract_edit() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/cpp_class_object_state.md");
     let limits = AuditLimits::default();
     let deadline = Instant::now() + Duration::from_secs(120);
     let mut worker = AuditSessionWorker::start(&path, limits.session).unwrap();
-    let claim = "Shape::twice.contract";
+    let claim = &claim_in(
+        &path,
+        &worker.source,
+        "ensures result == size(this) + scale",
+    );
     let expanded = expand_claim_with_source(&path, &worker.source, claim).unwrap();
 
     verify_rewrite_in_session(&mut worker, claim, &expanded, &limits, deadline)
@@ -1253,7 +1381,7 @@ fn cpp_theorem_expansion_uses_imported_record_layouts() {
         .join("mdtests/cpp_class_template_override_calls_its_own_method.md");
     let arguments = parse_arguments([
         "--claim".to_string(),
-        "stored_value.ensures_0".to_string(),
+        claim_location(&path, "ensures x == v"),
         path.display().to_string(),
     ])
     .unwrap();
@@ -1556,11 +1684,20 @@ int32 compare_smart(uint8 bytes[]) {
     fs::write(directory.join("compare.c"), c_source).unwrap();
     fs::write(&click_path, click_source).unwrap();
     let click_path = fs::canonicalize(&click_path).unwrap();
+    let audited = load_audit_source(&click_path).unwrap();
+    let compare_smart = claim_in(
+        &click_path,
+        &audited,
+        "ensures 1 == 1 by {\n        step();\n        step();\n        close();",
+    );
+    let compare_self = claim_in(
+        &click_path,
+        &audited,
+        "ensures 1 == 1 by {\n        step();\n        step();\n    }",
+    );
     let smart = inventory_sites(std::slice::from_ref(&click_path)).unwrap();
     assert!(
-        smart
-            .iter()
-            .all(|site| site.claim == "compare_smart.ensures_0"),
+        smart.iter().all(|site| site.claim == compare_smart),
         "{smart:?}"
     );
     let (implicit, failures) = implicit_solve_sites(
@@ -1574,7 +1711,7 @@ int32 compare_smart(uint8 bytes[]) {
     let [site] = implicit.as_slice() else {
         panic!("one claim proved only by the implicit `solve`: {implicit:?}");
     };
-    assert_eq!(site.claim, "compare_self.ensures_0");
+    assert_eq!(site.claim, compare_self);
     assert_eq!(
         site.tactic_name,
         click::instrumentation::IMPLICIT_SOLVE_TACTIC
@@ -1589,6 +1726,18 @@ fn implicit_discovery_keeps_library_dependency_proofs_outside_the_audited_source
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("mdtests/unfolded_scalar_definedness_under_quantifier.md");
     audit_all_sites(&path);
+}
+
+#[test]
+fn implicit_discovery_skips_unwritten_named_contracts() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/c_contract_executes_acquire.md");
+    let arguments = parse_arguments([
+        "--claim".to_string(),
+        claim_location(&path, "ensures Boxed(acquire) by {"),
+        path.display().to_string(),
+    ])
+    .unwrap();
+    run_audit(arguments).expect("the selected theorem has a source proof; Boxed is unwritten");
 }
 
 #[test]
@@ -1755,7 +1904,8 @@ uint32 count_live(struct cell* node) {
     // The arm's implicit tail is not a located site; the claim's expansion
     // renders it.
     let original = load_audit_source(&click_path).unwrap();
-    let expanded = expand_claim_with_source(&click_path, &original, "count_live.contract")
+    let contract = claim_in(&click_path, &original, "if node == 0 {");
+    let expanded = expand_claim_with_source(&click_path, &original, &contract)
         .expect("the arm's implicit tail should expand");
     assert!(
         expanded.contains("if at(region(6).entry, (node->word & 1))"),
@@ -1768,7 +1918,7 @@ uint32 count_live(struct cell* node) {
     cold_verify_expansion(
         &expanded,
         &original,
-        "count_live.contract",
+        &contract,
         AuditLimits::default().verification,
         true,
     )
@@ -2350,12 +2500,13 @@ theorem nested(x: int32) {
 }
 "#;
     fs::write(&path, source).unwrap();
+    let claim = claim_in(&path, &load_audit_source(&path).unwrap(), "ensures");
     let sites = inventory_sites(std::slice::from_ref(&path)).unwrap();
     assert_eq!(sites.len(), 2);
     assert!(
         sites
             .iter()
-            .all(|site| site.claim == "nested.ensures_0" && site.tactic_name == "close")
+            .all(|site| site.claim == claim && site.tactic_name == "close")
     );
     assert_ne!(sites[0].position, sites[1].position);
     for site in sites {
@@ -2401,15 +2552,18 @@ fn inventory_obeys_the_work_and_whole_run_bounds() {
 fn expanded_loop_claims_stay_within_checking_work_bounds() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (fixture, claim) in [
-        ("c_decreases_recursive_in_loop", "recursive_loop.contract"),
-        ("later_loop_preserve", "later_loop_preserve.contract"),
-        ("loop_exit_program_point", "count_from_to.contract"),
-        ("nested_loop_preserve", "nested_loop_preserve.contract"),
+        ("c_decreases_recursive_in_loop", "ensures result == 0;"),
+        ("later_loop_preserve", "ensures result == 2;"),
+        (
+            "loop_exit_program_point",
+            "ensures result == n and at(count.exit, i) == n;",
+        ),
+        ("nested_loop_preserve", "ensures result == 1;"),
     ] {
         let path = root.join("mdtests").join(format!("{fixture}.md"));
         let arguments = parse_arguments([
             "--claim".to_string(),
-            claim.to_string(),
+            claim_location(&path, claim),
             path.display().to_string(),
         ])
         .unwrap();
@@ -2422,27 +2576,39 @@ fn expanded_loop_claims_stay_within_checking_work_bounds() {
 fn resource_output_proofs_retain_their_implicit_return_folds() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for (fixture, claim) in [
-        ("cstr_at_folds_at_a_constant_length", "empty.contract"),
+        (
+            "cstr_at_folds_at_a_constant_length",
+            "produces cstr_at(p, 0u64);",
+        ),
         (
             "fold_symbolic_quantity_without_search",
-            "mint_positive.produces_0",
+            "produces k of ok(x);\n}\n\nint32 mint_zero(int32",
         ),
-        ("conditional_allocated_record_output", "create.produces_0"),
+        (
+            "conditional_allocated_record_output",
+            "produces box(result)",
+        ),
         (
             "a_borrowed_composite_quantified_defined_fact_opens_and_folds",
-            "mark.produces_0",
+            "produces valid(p, n) from input;",
         ),
-        ("calloc_zeroed_int32", "calloc_zeroed_int32.produces_0"),
+        (
+            "calloc_zeroed_int32",
+            "produces maybe_zeroed(result, count)",
+        ),
         (
             "fresh_allocation_writes_are_internal_effects",
-            "fresh_allocation_writes_are_internal_effects.produces_0",
+            "produces maybe_initialized_int32(result)",
         ),
-        ("malloc_sizeof_scalar", "malloc_sizeof_scalar.produces_0"),
+        (
+            "malloc_sizeof_scalar",
+            "produces maybe_allocated(result, count)",
+        ),
     ] {
         let path = root.join("mdtests").join(format!("{fixture}.md"));
         let arguments = parse_arguments([
             "--claim".to_string(),
-            claim.to_string(),
+            claim_location(&path, claim),
             path.display().to_string(),
         ])
         .unwrap();
@@ -2539,37 +2705,37 @@ int32 compare(uint8 bytes[]) {
 fn whole_claim_audits_allow_unexpanded_neighbors_and_workers() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests");
     for (fixture, claim) in [
-        ("statement_program_points", "set_first_twice.prefix_exit"),
-        (
-            "statement_program_points",
-            "set_first_twice.adjacent_boundary",
-        ),
-        ("statement_program_points", "set_first_twice.final_exit"),
-        ("composite_resource_borrow_fact", "inspect_server.owns_0"),
+        ("statement_program_points", "prefix_exit:"),
+        ("statement_program_points", "adjacent_boundary:"),
+        ("statement_program_points", "final_exit:"),
         (
             "composite_resource_borrow_fact",
-            "inspect_server.state_is_ready",
+            "owns live_server(fd, state)",
         ),
-        ("composite_resource_observe_nested_fact", "return_fd.owns_0"),
+        ("composite_resource_borrow_fact", "state_is_ready:"),
+        ("composite_resource_observe_nested_fact", "owns live_fd(fd)"),
         (
             "composite_resource_separate_fact",
-            "clobber_dst_packaged.owns_0",
+            "owns separated_first_cells(dst, src)",
         ),
-        (
-            "composite_resource_separate_fact",
-            "clobber_dst_packaged.source_unchanged",
-        ),
+        ("composite_resource_separate_fact", "source_unchanged:"),
         (
             "authority_modeled_pthread_distinct_workers_spend",
-            "run.contract",
+            "ensures result == 0 or result == 1",
         ),
-        ("modeled_pthread_counted_join", "run.contract"),
-        ("modeled_pthread_counted_reverse_join", "run.contract"),
+        (
+            "modeled_pthread_counted_join",
+            "ensures result == 0 or result == 1",
+        ),
+        (
+            "modeled_pthread_counted_reverse_join",
+            "ensures result == 0 or result == 1",
+        ),
     ] {
         let path = root.join(format!("{fixture}.md"));
         let arguments = parse_arguments([
             "--claim".to_string(),
-            claim.to_string(),
+            claim_location(&path, claim),
             path.display().to_string(),
         ])
         .unwrap();
@@ -2583,25 +2749,29 @@ fn cold_claim_scope_keeps_selected_proofs_strict_and_refuses_unknown_labels() {
     use click::surface::{without_implicit_solve, without_implicit_solve_for_claim};
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/statement_program_points.md");
     let source = load_audit_source(&path).unwrap();
-    let check = || {
-        verify_rewritten_with_inputs(&source, "set_first_twice.final_exit", &source.click_source)
-    };
-    let error = without_implicit_solve_for_claim("set_first_twice.final_exit", check).unwrap_err();
-    assert!(error.contains("set_first_twice.final_exit"), "{error}");
-    assert!(error.contains("implicit tail is off"), "{error}");
-    assert!(!error.contains("set_first_twice.prefix_exit"), "{error}");
-    check().expect("a refused selected proof must restore the ordinary policy");
-    let error = without_implicit_solve_for_claim("missing.claim", check).unwrap_err();
+    let final_exit = &claim_in(&path, &source, "final_exit:");
+    let prefix_exit = format!(
+        "{} (in set_first_twice)",
+        claim_in(&path, &source, "prefix_exit:")
+    );
+    let check = || verify_rewritten_with_inputs(&source, final_exit, &source.click_source);
+    let error = without_implicit_solve_for_claim(final_exit, check).unwrap_err();
     assert!(
-        error.contains("did not visit selected proof `missing.claim`"),
+        error.contains(&format!("{final_exit} (in set_first_twice)")),
         "{error}"
     );
-    let error = without_implicit_solve(|| {
-        without_implicit_solve_for_claim("set_first_twice.final_exit", check)
-    })
-    .unwrap_err();
+    assert!(error.contains("implicit tail is off"), "{error}");
+    assert!(!error.contains(&prefix_exit), "{error}");
+    check().expect("a refused selected proof must restore the ordinary policy");
+    let error = without_implicit_solve_for_claim("999:1", check).unwrap_err();
     assert!(
-        error.contains("set_first_twice.prefix_exit"),
+        error.contains("did not visit selected proof `999:1`"),
+        "{error}"
+    );
+    let error =
+        without_implicit_solve(|| without_implicit_solve_for_claim(final_exit, check)).unwrap_err();
+    assert!(
+        error.contains(&prefix_exit),
         "the unconditional strict scope must still reject an unexpanded neighbor: {error}"
     );
     check().expect("nested strict scopes must restore the ordinary policy");
@@ -2775,25 +2945,26 @@ fn body_safety_proofs_have_one_auditable_source_site() {
         2,
         "the synthetic ensure label must not duplicate the body-safety site"
     );
-    assert!(
-        inventory
-            .scoped_sites
-            .iter()
-            .any(|site| site.claim == "read_byte.contract")
-    );
-    assert!(
-        inventory
-            .scoped_sites
-            .iter()
-            .any(|site| site.claim == "healthy.ensures_0")
-    );
     let source = load_audit_source(&path).unwrap();
+    let body_safety = &claim_in(&path, &source, "read_byte(uint8 *p) { views");
+    let healthy = claim_in(&path, &source, "ensures 0 == 0");
+    assert!(
+        inventory
+            .scoped_sites
+            .iter()
+            .any(|site| &site.claim == body_safety)
+    );
+    assert!(
+        inventory
+            .scoped_sites
+            .iter()
+            .any(|site| site.claim == healthy)
+    );
     let VerificationInput::Bundle(inputs) = &source.inputs else {
         panic!("the fixture has ordinary C sources");
     };
     let position =
-        claim_source_position_for_source(&source, &source.click_source, "read_byte.body_safety")
-            .unwrap();
+        claim_source_position_for_source(&source, &source.click_source, body_safety).unwrap();
     assert_eq!(
         verify_c_sources_at(
             &source.click_source,
@@ -2816,24 +2987,17 @@ fn body_safety_proofs_have_one_auditable_source_site() {
         "views p[0..1]; } by { step_until(function.exit); close(); }",
     );
     let written_sites = c_smart_tactic_source_sites(&written, &source_refs(inputs)).unwrap();
+    let written_contract = claim(&written, &source_refs(inputs), "step_until(function.exit);");
     assert_eq!(
         written_sites
             .iter()
-            .filter(|site| site.claim_label == "read_byte.contract")
+            .filter(|site| site.claim_label == written_contract)
             .count(),
         2,
         "written grouped proofs keep their existing contract label"
     );
-    let expanded = expand_claim_with_source(&path, &source, "read_byte.body_safety").unwrap();
+    let expanded = expand_claim_with_source(&path, &source, body_safety).unwrap();
     assert_ne!(expanded, source.container_source);
-    assert_eq!(
-        expanded,
-        expand_claim_with_source(&path, &source, "read_byte.ensures_0").unwrap()
-    );
-    assert_eq!(
-        expanded,
-        expand_claim_with_source(&path, &source, "read_byte.contract").unwrap()
-    );
     run_audit(arguments()).expect("body safety and the neighboring theorem must both audit");
     run_audit(parse_arguments([path.display().to_string()]).unwrap()).unwrap();
     assert!(
@@ -2862,7 +3026,7 @@ fn a_fully_explicit_script_has_an_auditable_fixed_point() {
     )
     .unwrap();
     let source = load_audit_source(&path).unwrap();
-    let claim = "identity.contract";
+    let claim = &claim_in(&path, &source, "step();");
     click::surface::without_implicit_solve(|| {
         verify_rewritten_with_inputs(&source, claim, &source.click_source)
     })
@@ -2873,7 +3037,7 @@ fn a_fully_explicit_script_has_an_auditable_fixed_point() {
     );
     let arguments = parse_arguments([
         "--claim".to_string(),
-        claim.to_string(),
+        claim_location(&path, "step();"),
         path.display().to_string(),
     ])
     .unwrap();
@@ -2887,7 +3051,7 @@ fn pthread_handle_copies_expand_and_cold_replay() {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("mdtests/modeled_pthread_copied_handle.md");
     let arguments = parse_arguments([
         "--claim".to_string(),
-        "run.contract".to_string(),
+        claim_location(&path, "ensures result == 0 or result == 1;"),
         path.display().to_string(),
     ])
     .unwrap();

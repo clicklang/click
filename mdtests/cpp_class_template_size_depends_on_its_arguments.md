@@ -39,5 +39,5 @@ void swap_ints(Pair<int>& pair) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `Pair<T>::swap.ensures_1`
+fail: did not retain a complete proof for `cpp_class_template_size_depends_on_its_arguments.md:32:5 (in Pair<T>::swap)`
 ```

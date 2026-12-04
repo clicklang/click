@@ -243,6 +243,70 @@ fn field_at_two_points<'a>(
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Try a goal-local computation or a checked derivation over selected
     /// premises. A missing list permits only goal-local computation.
+    /// A read through one pointer of a cited pointer equality, where memory
+    /// records a store through the other. The checked `rewrite` names the
+    /// pointer the store used, so the read lowers to the stored value. The
+    /// rewritten goal must hold without facts or from the listed premises
+    /// alone before `CloseByFact` closes it. Each cited pointer equality is tried
+    /// in both orientations; no other premise or state is read. Expansion
+    /// writes `{ rewrite(p, q); close(); }`.
+    fn try_pointer_equality_rewrite_using(
+        input: &Proof<'a>,
+        cited: &Option<Vec<CitedPremise>>,
+        listed: &[Proposition],
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_pointer_equality_rewrite_using");
+        // `deduce` closes from its listed premises only: after the rewrite,
+        // the goal must hold without facts or from those premises alone.
+        let listed = crate::kernel::proof::PureFactStore::from_ordered(listed);
+        let Some(cited) = cited else {
+            return Ok(None);
+        };
+        for premise in cited {
+            let Proposition::ConditionIs(condition, true) = &premise.kernel else {
+                continue;
+            };
+            if condition.pointer_equality().is_none() {
+                continue;
+            }
+            let SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } = &premise.spelling
+            else {
+                continue;
+            };
+            for (from, to) in [(left, right), (right, left)] {
+                crate::instrumentation::record_deterministic_work(1);
+                let equality = SyntaxProposition::Comparison {
+                    left: from.clone(),
+                    operator: ComparisonOperator::Equal,
+                    right: to.clone(),
+                };
+                let Some(rewritten) = attempt::candidate_outcome(
+                    input.driver().apply_step(ProofStep::Rewrite(equality)),
+                )?
+                else {
+                    continue;
+                };
+                if !rewritten.goal().is_some_and(|goal| {
+                    crate::kernel::proposition_holds_without_facts(goal) || listed.available(goal)
+                }) {
+                    continue;
+                }
+                if let Some(closed) = attempt::candidate_outcome(
+                    rewritten.driver().apply_step(ProofStep::CloseByFact),
+                )? && closed.is_complete()
+                {
+                    return Ok(Some(closed));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub(in crate::surface::proof) fn try_local_checked_closure(
         search_input: &Proof<'a>,
         premises: Option<Vec<CitedPremise>>,
@@ -1455,6 +1519,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             return Err(search_input.step_error(
                 "checked-only verification forbids close(); write its proof steps explicitly",
             ));
+        }
+        // A goal the facts refute outright has no proof here; every strategy
+        // below would only spend its budget failing to find one.
+        if let Some(goal) = search_input.goal()
+            && search_input.facts().refutes_equality_goal(goal)
+        {
+            return Ok(None);
         }
         // solve reaches the same failing frame question through several of
         // its strategies and candidates; one closure attempt answers each
@@ -5019,6 +5090,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 "checked-only verification forbids implicit solve; write its proof steps explicitly",
             ));
         }
+        // A goal the facts refute outright has no proof here; every closer
+        // below would only spend its budget failing to find one.
+        if let Some(goal) = search_input.goal()
+            && search_input.facts().refutes_equality_goal(goal)
+        {
+            return Ok(None);
+        }
         if let Some(proof) = Self::try_recorded_allocation_alignment(search_input)? {
             return Ok(Some(proof));
         }
@@ -6875,6 +6953,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         &[],
                     )
                     .and_then(|mut spelled| spelled.pop())
+                    // A fact that a `Bool` function holds, such as a
+                    // precondition's `format_accepts(..)`, evaluates to
+                    // `true` and relates nothing the goal names.
+                    && !is_bare_application(&surface)
                 {
                     surfaces.push(surface);
                 }
@@ -13059,11 +13141,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 );
                 return None;
             }
-            if search_input
-                .claim_label()
-                .strip_prefix(&candidate.name)
-                .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('.'))
-            {
+            if search_input.claim_label().owner() == candidate.name {
                 continue;
             }
             let definition = environment.get(&candidate.name)?;
@@ -14023,6 +14101,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .filter(|(kernel, _)| !condition_polarity_forms(kernel).is_empty())
                 .map(|(kernel, _)| kernel.clone())
                 .collect::<Vec<_>>();
+            // A read through one side of a cited pointer equality may name a
+            // store through the other side. The checked `rewrite` decides.
+            if let Ok(Some(closed)) =
+                Self::try_pointer_equality_rewrite_using(&proof, &cited, &restricted)
+            {
+                return Some(closed);
+            }
             // Use the selected-context reduction only to choose a checked strategy.
             if !conditions.is_empty()
                 && crate::kernel::proof::fact_reasoning::normalize_using_conditions(
@@ -15011,7 +15096,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "smart step selection",
         )?;
@@ -15105,6 +15190,7 @@ fn record_store_separation_misses<'a>(
                         cell_text,
                         store: candidate.store.clone(),
                         fact,
+                        indices_differ: candidate.indices_differ.clone(),
                     },
                 );
             }
@@ -15131,4 +15217,46 @@ fn upper_bound_split_fact(
         ),
         truth,
     )
+}
+
+/// Whether `proposition` states that one function application holds:
+/// `f(..)`, `at(p, f(..))`, or either `== true`.
+fn is_bare_application(proposition: &SyntaxProposition) -> bool {
+    fn unanchored(mut term: &SyntaxTerm) -> &SyntaxTerm {
+        while let SyntaxTerm::At { expression, .. } = term {
+            term = expression;
+        }
+        term
+    }
+    fn application(term: &SyntaxTerm) -> bool {
+        matches!(unanchored(term), SyntaxTerm::Call { .. })
+    }
+    fn truth(term: &SyntaxTerm) -> bool {
+        let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) = unanchored(term)
+        else {
+            return false;
+        };
+        match value.value() {
+            crate::kernel::ExecutionValue::Native(ProgramValue::Bool(word)) => {
+                word.bool_constant_value() == Some(true)
+            }
+            crate::kernel::ExecutionValue::Shared(term) => {
+                matches!(
+                    term.node(),
+                    crate::kernel::KernelTermNode::BoolLiteral(true)
+                )
+            }
+            _ => false,
+        }
+    }
+    match proposition {
+        SyntaxProposition::At { proposition, .. } => is_bare_application(proposition),
+        SyntaxProposition::Value(term) => application(term),
+        SyntaxProposition::Comparison {
+            left,
+            operator: ComparisonOperator::Equal,
+            right,
+        } => (application(left) && truth(right)) || (truth(left) && application(right)),
+        _ => false,
+    }
 }

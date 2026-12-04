@@ -25,7 +25,26 @@ impl SharedAddress {
     }
 }
 
+thread_local! {
+    static WRITTEN_ADDRESS_ORDER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 impl KernelTerm {
+    /// Runs `lower` with address comparisons kept in their written operand
+    /// order. A `rewrite` equality's direction is the order its tactic wrote:
+    /// `rewrite(parent, n->next)` replaces `parent`, even when `parent` is
+    /// null and the comparison would otherwise state null on the right.
+    pub(crate) fn with_written_address_order<R>(lower: impl FnOnce() -> R) -> R {
+        struct Restore(bool);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                WRITTEN_ADDRESS_ORDER.with(|kept| kept.set(self.0));
+            }
+        }
+        let _restore = Restore(WRITTEN_ADDRESS_ORDER.with(|kept| kept.replace(true)));
+        lower()
+    }
+
     pub(crate) fn address_equal_raw(arguments: [SharedAddress; 2]) -> Self {
         let block_payloads = arguments.each_ref().map(|a| a.atom().block_payload());
         Self::intern(
@@ -41,10 +60,18 @@ impl KernelTerm {
         Self::address_equal_with(arguments, SharedAddressOffset::as_const)
     }
 
+    /// A comparison with null states the null operand on the right, in
+    /// whichever order its producer wrote it. Lowering a null test, `p == 0`
+    /// or `0 == p`, builds that order, so every produced comparison raises
+    /// and lowers back to itself. Inside [`Self::with_written_address_order`]
+    /// the operands keep the order they were written in.
     pub(in crate::kernel::primitives) fn address_equal_with(
-        arguments: [SharedAddress; 2],
+        mut arguments: [SharedAddress; 2],
         constant: impl Fn(&SharedAddressOffset) -> Option<i64>,
     ) -> Self {
+        if arguments[0].is_null() && !WRITTEN_ADDRESS_ORDER.with(std::cell::Cell::get) {
+            arguments.swap(0, 1);
+        }
         let [a, b] = &arguments;
         match a.equality_value(b, constant) {
             Some(value) => Self::boolean_literal(value),

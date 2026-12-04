@@ -293,9 +293,7 @@ impl ParameterPlaceScope {
 }
 
 fn input_struct_pointer_place(base: &SyntaxTerm) -> Option<String> {
-    let Some(pointer) = base.pointer_literal() else {
-        return None;
-    };
+    let pointer = base.pointer_literal()?;
     REFERENCE_CARRIERS.with(|scopes| {
         let scopes = scopes.borrow();
         let scope = scopes.last()?;
@@ -1396,6 +1394,14 @@ fn local_naming_entries(
         })
         .filter_map(|(name, value)| {
             let binding = crate::kernel::program_local_source_name(name);
+            // A return place with no source name is not a name: what it
+            // holds is spelled by where it came from.
+            if binding
+                .local_id()
+                .is_some_and(crate::kernel::LocalBindingId::is_return_place)
+            {
+                return None;
+            }
             let spelling = if binding
                 .local_id()
                 .is_some_and(crate::kernel::LocalBindingId::is_iterator_field)
@@ -1745,6 +1751,39 @@ pub(super) fn unknown_function_message(name: &str) -> String {
     )
 }
 
+/// Describe the obligations a call left pending. `spell_goal` writes each
+/// obligation's goal line; a caller holding the execution's recorded states
+/// spells it in its authored Surface form.
+pub(super) fn describe_pending_call_obligations(
+    pending: &[crate::kernel::ProofObligation],
+    parameter_binding: ParameterBinding<'_>,
+    mut spell_goal: impl FnMut(
+        &crate::kernel::ProofObligation,
+        &mut crate::surface::proof_diagnostics::render::MemoryStateLabels,
+    ) -> String,
+) -> String {
+    use crate::surface::proof_diagnostics::render::MemoryStateLabels;
+    let mut labels = MemoryStateLabels::naming(parameter_binding);
+    let mut message = "call cannot finish with unresolved proof obligations:".to_string();
+    for obligation in pending {
+        if let Some(context) = describe_live_view_write_context(obligation)
+            .or_else(|| obligation.context().map(str::to_owned))
+        {
+            message.push_str(&format!("\n  context: {context}"));
+        }
+        if let Some(source) = obligation.call_requirement_site() {
+            message.push_str(&format!("\n  callee: {}", source.callee));
+            if let Some(ordinal) = source.source_requirement_ordinal {
+                message.push_str(&format!("; source contract input clause {}", ordinal + 1));
+            }
+        }
+        message.push_str("\n  ");
+        message.push_str(&spell_goal(obligation, &mut labels));
+    }
+    message.push_str(&labels.trace_legend());
+    message
+}
+
 pub(super) fn describe_runtime_error(
     error: &crate::kernel::RuntimeError,
     parameter_binding: ParameterBinding<'_>,
@@ -1924,25 +1963,10 @@ pub(super) fn describe_runtime_error(
             message
         }
         crate::kernel::RuntimeError::PendingCallObligations(pending) => {
-            use crate::surface::proof_diagnostics::render::{MemoryStateLabels, render_proposition_labeled};
-            let mut labels = MemoryStateLabels::naming(parameter_binding);
-            let mut message = "call cannot finish with unresolved proof obligations:".to_string();
-            for obligation in pending.iter() {
-                if let Some(context) = describe_live_view_write_context(obligation)
-                    .or_else(|| obligation.context().map(str::to_owned))
-                {
-                    message.push_str(&format!("\n  context: {context}"));
-                }
-                if let Some(source) = obligation.call_requirement_site() {
-                    message.push_str(&format!("\n  callee: {}", source.callee));
-                    if let Some(ordinal) = source.source_requirement_ordinal {
-                        message.push_str(&format!("; source contract input clause {}", ordinal + 1));
-                    }
-                }
-                message.push_str(&format!("\n  pending goal: {}", render_proposition_labeled(obligation.proposition(), &mut labels)));
-            }
-            message.push_str(&labels.trace_legend());
-            message
+            use crate::surface::proof_diagnostics::render::render_proposition_labeled;
+            describe_pending_call_obligations(pending, parameter_binding, |obligation, labels| {
+                format!("pending goal: {}", render_proposition_labeled(obligation.proposition(), labels))
+            })
         }
         crate::kernel::RuntimeError::UnboundedWriteWithLiveView { callee, effect_source, protected } => {
             let callee = super::proof::callback_source_name(callee).unwrap_or_else(|| callee.clone());
@@ -2314,12 +2338,33 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
             format!("memory({})", describe_contract_segment(segment))
         }
         ResourceSubject::SavedMemory { base, start, end } => {
+            if end.is_none()
+                && let Some(referent) = reference_referent_place(base)
+                && match start {
+                    SyntaxTerm::IntegerLiteral(zero) => zero == "0",
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(zero)) => {
+                        *zero == int32(0)
+                    }
+                    _ => false,
+                }
+            {
+                return format!("memory({referent})");
+            }
+            let rendered_base = describe_contract_expression(base);
             let start = describe_contract_expression(start);
-            let bounds = match end {
-                Some(end) => format!("{start}..{}", describe_contract_expression(end)),
-                None => start,
-            };
-            format!("memory({}[{bounds}])", describe_contract_expression(base))
+            match end {
+                Some(end) => {
+                    let bounds = format!("{start}..{}", describe_contract_expression(end));
+                    format!(
+                        "memory({})",
+                        describe_indexed_place(&rendered_base, &bounds, true)
+                    )
+                }
+                None => format!(
+                    "memory({})",
+                    describe_indexed_place(&rendered_base, &start, true)
+                ),
+            }
         }
         ResourceSubject::Declared {
             name, arguments, ..
@@ -2546,9 +2591,7 @@ fn struct_byte_bounds(
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let Some(base) = argument.pointer_literal() else {
-                return None;
-            };
+            let base = argument.pointer_literal()?;
             if parameter.is_struct_value()
                 || parameter
                     .interface_type()
@@ -2746,19 +2789,24 @@ pub(super) fn describe_memory_range(
     // A wide range is spelled from its base and its own 64-bit bounds.
     let (start, end) = range.retained_bounds();
     if range.kind() == crate::kernel::RangeIndexKind::UInt64 {
+        let describe_bound = |bound: &StoredMachineTerm| {
+            let operand = bound.operand_view();
+            // A written range bound names its field in this diagnostic.
+            // Retaining the read descriptor also makes its point available
+            // to the proof printer, which has a separate spelling policy.
+            if bound.root().is_none()
+                && matches!(operand, MachineOperandView::Shared(_))
+                && operand.read_kind().is_some()
+            {
+                return describe_machine_operand(operand, parameter_binding);
+            }
+            describe_machine_word(operand, MachineIntegerType::UInt64, parameter_binding)
+        };
         return format!(
             "{}[{}..{}]",
             describe_pointer(range.base(), parameter_binding),
-            describe_machine_word(
-                start.operand_view(),
-                MachineIntegerType::UInt64,
-                parameter_binding
-            ),
-            describe_machine_word(
-                end.operand_view(),
-                MachineIntegerType::UInt64,
-                parameter_binding
-            )
+            describe_bound(start),
+            describe_bound(end)
         );
     }
     if let Some(place) = describe_struct_place_range(range, parameter_binding) {
@@ -3018,11 +3066,11 @@ fn range_end_is_next_element(start: &OldMachineTerm, end: &OldMachineTerm) -> bo
 /// The parameter a range is spelled against, with the element index of the
 /// range's base from that parameter's base.
 ///
-/// Every external pointer parameter shares one block, so any of them can name
-/// a range as a symbolic offset from its own base: `b[0..1]` is also
-/// `a[(b - a)..(b - a) + 1]`. Prefer the parameter the range sits at a
-/// constant offset from, and fall back to the first symbolic one only when no
-/// parameter does.
+/// Every external pointer parameter shares one block, so the block alone does
+/// not say which parameter an address was formed from. The address's offset
+/// does: `src + k * 4` retains `src`'s offset summand and not `dst`'s. The
+/// range is spelled against the parameter whose base it retains; an address
+/// that retains no parameter's base is not spelled as a difference from one.
 fn parameter_relative_base<'a>(
     range: &MemoryRange,
     parameter_binding: ParameterBinding<'a>,
@@ -3030,31 +3078,24 @@ fn parameter_relative_base<'a>(
     &'a crate::languages::interface::ImportedParameter,
     OldMachineTerm,
 )> {
-    let mut symbolic = None;
-    for (parameter, argument) in parameter_binding
+    // A pointer a load read is no offset from a parameter.
+    if loaded_pointer_split(range.base()).is_some() {
+        return None;
+    }
+    parameter_binding
         .parameters
         .iter()
         .zip(parameter_binding.arguments)
-    {
-        let Some(base) = argument.pointer_literal() else {
-            continue;
-        };
-        let Some(base_index) = diagnostic_pointer_element_index_from_base(
-            range.base(),
-            base,
-            i64::from(range.element_width()),
-        ) else {
-            continue;
-        };
-        if base_index.as_const().is_some() {
-            return Some((parameter, base_index));
-        }
-        // A pointer a load read is no symbolic offset from a parameter.
-        if loaded_pointer_split(range.base()).is_none() {
-            symbolic.get_or_insert((parameter, base_index));
-        }
-    }
-    symbolic
+        .find_map(|(parameter, argument)| {
+            let base = argument.pointer_literal()?;
+            range.base().offset_from_base(base)?;
+            let base_index = diagnostic_pointer_element_index_from_base(
+                range.base(),
+                base,
+                i64::from(range.element_width()),
+            )?;
+            Some((parameter, base_index))
+        })
 }
 
 fn rescale_range_index(index: &OldMachineTerm, from: u32, to: u32) -> Option<OldMachineTerm> {
@@ -3626,6 +3667,7 @@ pub(super) fn describe_model_field_mismatch(
 /// write it has to rule out and how.
 pub(super) fn describe_unseparated_write(
     value: &StoredProgramValue,
+    stated: &[&Proposition],
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
     let (read, _) = unresolved_load(value)?;
@@ -3640,7 +3682,7 @@ pub(super) fn describe_unseparated_write(
     describe_resource_version_mismatch(
         &explanation,
         "earlier in this function",
-        &[],
+        stated,
         parameter_binding,
     )
     .map(|mismatch| format!("; {mismatch}"))
@@ -3900,6 +3942,17 @@ pub(super) fn describe_read_memory(
     recorded: Option<&crate::surface::RecordedStates>,
 ) -> Option<ReadMemoryName> {
     let (read, _) = unresolved_load(value)?;
+    describe_point_memory(&read.point, entry, outcome, recorded)
+}
+
+/// The memory a read at `point` reads, named as [`describe_read_memory`]
+/// names it.
+fn describe_point_memory(
+    point: &crate::kernel::ProgramPoint,
+    entry: Option<crate::kernel::program_point::ProgramPointId>,
+    outcome: Option<crate::kernel::program_point::ProgramPointId>,
+    recorded: Option<&crate::surface::RecordedStates>,
+) -> Option<ReadMemoryName> {
     let named = |id: Option<crate::kernel::program_point::ProgramPointId>| {
         if id.is_some() && id == entry {
             Some(ReadMemoryName {
@@ -3916,11 +3969,10 @@ pub(super) fn describe_read_memory(
         }
     };
     // A read names its version point.
-    if let Some(name) = named(read.point.read_version_id()) {
+    if let Some(name) = named(point.read_version_id()) {
         return Some(name);
     }
-    let (selector, state) =
-        recorded.and_then(|recorded| recorded.point_naming_read(&read.point))?;
+    let (selector, state) = recorded.and_then(|recorded| recorded.point_naming_read(point))?;
     if let Some(name) = named(state.observation_point_id()) {
         return Some(name);
     }
@@ -3935,6 +3987,38 @@ pub(super) fn describe_read_memory(
         memory,
         since: format!("`{spelled}`"),
     })
+}
+
+/// Two pointers at one address that differ only in provenance print alike,
+/// so say where each side's provenance comes from. A pointer converted from
+/// an integer keeps the provenance of the word it was read from; a preserve
+/// of that word as an integer carries its value but not that provenance.
+pub(super) fn describe_pointer_provenance_mismatch(
+    left: &StoredProgramValue,
+    right: &StoredProgramValue,
+    entry: Option<crate::kernel::program_point::ProgramPointId>,
+    outcome: Option<crate::kernel::program_point::ProgramPointId>,
+    recorded: Option<&crate::surface::RecordedStates>,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
+    let (left, right) = (left.pointer()?, right.pointer()?);
+    if left.address() != right.address() || left.provenance() == right.provenance() {
+        return None;
+    }
+    let source = |pointer: &crate::kernel::Pointer| {
+        let origin = pointer.provenance().as_loaded_value()?;
+        let cell = describe_source_cell(&origin.defining_address, parameter_binding)?.text();
+        let memory = describe_point_memory(&origin.point, entry, outcome, recorded)?;
+        Some((cell, memory.memory))
+    };
+    let ((left_cell, left_memory), (right_cell, right_memory)) = (source(left)?, source(right)?);
+    Some(format!(
+        "the two sides are the same address with different provenance: the left side's \
+         pointer takes its provenance from `{left_cell}` in {left_memory}, the right side's \
+         from `{right_cell}` in {right_memory}. A pointer keeps the provenance of the word it \
+         was converted from, and preserving that word as an integer does not carry it; \
+         preserve the word as a complete pointer read, such as `load<uint64 *>(...)`, as well"
+    ))
 }
 
 /// The function a recorded call-exit point (`statement(0).call(f, 0).exit`)
@@ -4055,14 +4139,25 @@ pub(super) fn describe_proposition_version_mismatch_explained(
 /// implicit tail's store search spelled and could not prove before it.
 /// `fact` is that search's own spelling; the cell is spelled as the history
 /// explanation spells it, and is left unnamed where that has no spelling.
+/// `known_here` says the refusal's facts already hold `fact`: it was learned
+/// after the statement, by a later case split, so the repair is to have it
+/// before the statement, not to state it again.
 pub(in crate::surface) fn describe_store_separation_miss(
     statement: &str,
     cell: Option<&str>,
     fact: &str,
+    known_here: bool,
 ) -> String {
     let overwritten = cell
         .map(|cell| format!("`{cell}`"))
         .unwrap_or_else(|| "the cell this goal reads".to_string());
+    if known_here {
+        return format!(
+            "{statement} may have overwritten {overwritten}; `{fact}` holds here but was not \
+             known before {statement}; split on it before {statement}, or prove the cell \
+             unchanged across {statement} with `preserve`"
+        );
+    }
     format!(
         "{statement} may have overwritten {overwritten}; it is kept if you state \
          `have {fact} by {{ ... }};` before {statement}"
@@ -4388,11 +4483,17 @@ fn describe_cell_cause(
                 .to_string()
         }
         resource_tracker::Change::Call { ranges } => {
-            describe_havoc_cause("the call in between", cell, ranges, parameter_binding)
+            describe_havoc_cause("the call in between", cell, ranges, stated, parameter_binding)
         }
         resource_tracker::Change::Loop {
             ranges: Some(ranges),
-        } => describe_havoc_cause("the loop in between", cell, ranges, parameter_binding),
+        } => describe_havoc_cause(
+            "the loop in between",
+            cell,
+            ranges,
+            stated,
+            parameter_binding,
+        ),
         resource_tracker::Change::Loop { ranges: None } => {
             "the loop in between may have written it. The loop declares no write set, so nothing \
              can be shown separate from it: carry the fact through it as an invariant instead."
@@ -4515,7 +4616,16 @@ fn describe_store_cause(
         return describe_same_object_store_cause(cell, store, widths, stated);
     }
     let repair = match (cell.element_range(), store.element_range()) {
-        (Some(read), Some(written)) => format!(" {}", spelled_separation_repair(&read, &written)),
+        (Some(read), Some(written)) => format!(
+            " {}",
+            spelled_separation_repair(
+                &read,
+                Some(&cell.text()),
+                &written,
+                stated,
+                parameter_binding
+            )
+        ),
         _ => format!(
             " If they are separate, require a `separate(memory({}[…]), memory({}[…]))` between \
              them.",
@@ -4872,6 +4982,7 @@ fn describe_havoc_cause(
     step: &str,
     cell: Option<&SourceCell>,
     ranges: &[MemoryRange],
+    stated: &[&Proposition],
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
     let spelled = ranges
@@ -4889,7 +5000,13 @@ fn describe_havoc_cause(
     if let ([written], Some(read)) = (spelled.as_slice(), cell_range.as_ref()) {
         return format!(
             "{step} may write `{written}`, which is not shown separate from it. {}",
-            spelled_separation_repair(read, written)
+            spelled_separation_repair(
+                read,
+                cell.map(SourceCell::text).as_deref(),
+                written,
+                stated,
+                parameter_binding
+            )
         );
     }
     format!(
@@ -4915,12 +5032,57 @@ fn describe_havoc_cause(
 /// composite. Every range that reaches here is spelled through a parameter
 /// or a file-scope declaration — `SourceCell::element_range` yields nothing
 /// for a local — so both clauses are ones the reader can write.
-fn spelled_separation_repair(read: &str, written: &str) -> String {
+///
+/// Where a stated fact already separates the two ranges, requiring it again
+/// is no repair: this history walk does not read stated facts, so the read
+/// is carried across the step with `preserve` instead.
+fn spelled_separation_repair(
+    read: &str,
+    read_cell: Option<&str>,
+    written: &str,
+    stated: &[&Proposition],
+    parameter_binding: ParameterBinding<'_>,
+) -> String {
+    if separation_is_stated(read, read_cell, written, stated, parameter_binding) {
+        return format!(
+            "`separate(memory({read}), memory({written}))` is already stated, and this check \
+             does not read stated facts; prove the read unchanged across the step with \
+             `preserve(memory({read}), ...)`."
+        );
+    }
     format!(
         "If they are separate, require `separate(memory({read}), memory({written}))`; where the \
          contract already transfers `{written}` with `owns` or `consumes`, declaring \
          `views {read}` says the same."
     )
+}
+
+/// Whether a stated `separate` relates the two ranges, compared as their
+/// source spellings, in either order. A one-element range is spelled as its
+/// cell (`out[0]` for `out[0..1]`), so the read matches either spelling.
+/// Only stated memory separations are read; nothing is derived.
+fn separation_is_stated(
+    read: &str,
+    read_cell: Option<&str>,
+    written: &str,
+    stated: &[&Proposition],
+    parameter_binding: ParameterBinding<'_>,
+) -> bool {
+    let spelled = |resource: &Resource| match resource {
+        Resource::Memory(range) => describe_source_range(range, parameter_binding),
+        _ => None,
+    };
+    stated.iter().any(|proposition| {
+        crate::instrumentation::record_deterministic_work(1);
+        let Proposition::ResourceSeparate { left, right } = proposition else {
+            return false;
+        };
+        let (Some(left), Some(right)) = (spelled(left), spelled(right)) else {
+            return false;
+        };
+        let is_read = |side: &str| side == read || Some(side) == read_cell;
+        (is_read(&left) && right == written) || (left == written && is_read(&right))
+    })
 }
 
 /// At most three written ranges, so a wide write set stays one short clause.
@@ -5110,12 +5272,33 @@ fn describe_source_cell_of_width(
         if let Some(field) =
             describe_parameter_struct_field_pointer(pointer, parameter, base.address())
         {
-            return Some(SourceCell {
-                object: field,
-                index: CellIndex::Whole,
-                element_bytes: None,
-                index_term: None,
-            });
+            match pointer.as_loaded_value() {
+                // The field's own storage-relative encoding is the field.
+                None => {
+                    return Some(SourceCell {
+                        object: field,
+                        index: CellIndex::Whole,
+                        element_bytes: None,
+                        index_term: None,
+                    });
+                }
+                // A pointer loaded from the field is spelled as the field,
+                // but the cell it points at is one dereference further: the
+                // first element, `input->data[0]`, of a scalar pointee. A
+                // struct pointee's first field is named through the load
+                // (`diagnostic_loaded_pointer_field_cell`), never as the
+                // field the pointer was loaded from.
+                Some(read) => {
+                    if pointee_struct_at(&read.defining_address, parameter_binding).is_none() {
+                        return Some(SourceCell {
+                            object: field,
+                            index: CellIndex::Named("0".to_string()),
+                            element_bytes: None,
+                            index_term: None,
+                        });
+                    }
+                }
+            }
         }
         if let Some(member) =
             describe_parameter_struct_member(pointer, parameter, base.address(), parameter_binding)
@@ -6436,6 +6619,23 @@ fn is_parenthesized(rendered: &str) -> bool {
     depth == 0
 }
 
+/// A pointer displaced by `bytes`: `byte_offset(p, 8)`, or, at a symbolic
+/// layout's field, which has no number, the field's address `&p->f`, which
+/// lowers to the same displacement.
+fn describe_pointer_offset_bytes(pointer: &str, bytes: crate::kernel::LayoutOffset) -> String {
+    match bytes {
+        crate::kernel::LayoutOffset::Bytes(_) => format!("byte_offset({pointer}, {bytes})"),
+        crate::kernel::LayoutOffset::Field(layout, field) => {
+            let field = layout.field_name(field);
+            if is_place_spelling(pointer) {
+                format!("&{pointer}->{field}")
+            } else {
+                format!("&({pointer})->{field}")
+            }
+        }
+    }
+}
+
 /// Whether a rendered pointer reads as one operand under a prefix `*`.
 fn is_place_spelling(rendered: &str) -> bool {
     let mut delimiters = Vec::new();
@@ -6520,6 +6720,18 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
             ) =>
         {
             describe_contract_expression(operand)
+        }
+        // The one element at a reference's carrier is the referenced place,
+        // which the source names by the reference.
+        ContractSegmentSurface::Range {
+            base,
+            start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(start)),
+            end: SyntaxTerm::ProgramExpression(ProgramExpression::Value(end)),
+        } if let Some(referent) = reference_referent_place(base)
+            && *start == int32(0)
+            && *end == int32(1) =>
+        {
+            referent
         }
         ContractSegmentSurface::Range { base, start, end }
         | ContractSegmentSurface::StructRange {
@@ -6962,10 +7174,7 @@ pub(super) fn describe_program_expression(expression: &ProgramExpression) -> Str
             )
         }
         ProgramExpression::PointerOffsetBytes { pointer, bytes } => {
-            format!(
-                "byte_offset({}, {bytes})",
-                describe_program_expression(pointer)
-            )
+            describe_pointer_offset_bytes(&describe_program_expression(pointer), *bytes)
         }
         ProgramExpression::Subobject { pointer, .. } => describe_program_expression(pointer),
         ProgramExpression::LessThan(left, right) => {
@@ -7089,14 +7298,36 @@ pub(in crate::surface) fn diagnostic_loaded_field_load_cell(
     kind: crate::kernel::LoadKind,
     parameter_binding: ParameterBinding<'_>,
 ) -> Option<String> {
+    loaded_field_cell(pointer, parameter_binding, |field_type| {
+        crate::kernel::LoadKind::of_type(field_type.to_kernel_type())
+            .is_some_and(|read| read.reads_word_of(kind))
+    })
+}
+
+/// A pointer field of the struct a loaded pointer points at, `o->b->next`,
+/// where `o->b` is that load: the cell a pointer read at `pointer` reads.
+pub(in crate::surface) fn diagnostic_loaded_pointer_field_cell(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
+    loaded_field_cell(pointer, parameter_binding, |field_type| {
+        field_type.is_pointer()
+    })
+}
+
+/// The one field of the struct a loaded pointer points at that starts at
+/// `pointer` and whose declared type `accepts`, spelled through the load.
+fn loaded_field_cell(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    accepts: impl Fn(&crate::languages::interface::InterfaceType) -> bool,
+) -> Option<String> {
     pointer.as_loaded_value()?;
     let (address, offset) = loaded_pointer_base(pointer)?;
     let layout =
         object_fields::ambient_struct_layout(&pointee_struct_at(&address, parameter_binding)?)?;
     let mut fields = layout.fields().iter().filter(|(_, field)| {
-        field.offset().bytes().map(u64::from) == Some(offset)
-            && crate::kernel::LoadKind::of_type(field.interface_type().to_kernel_type())
-                .is_some_and(|read| read.reads_word_of(kind))
+        field.offset().bytes().map(u64::from) == Some(offset) && accepts(&field.interface_type())
     });
     let (Some((name, _)), None) = (fields.next(), fields.next()) else {
         return None;
@@ -7146,9 +7377,7 @@ fn describe_load_at(pointer: &Address, parameter_binding: ParameterBinding<'_>) 
         .iter()
         .zip(parameter_binding.arguments)
         .find_map(|(parameter, argument)| {
-            let Some(base) = argument.pointer_literal() else {
-                return None;
-            };
+            let base = argument.pointer_literal()?;
             (parameter.is_reference() && base.address() == pointer)
                 .then_some((parameter, parameter.name()))
         });
@@ -7425,6 +7654,18 @@ fn indexed_local_address(base: &ProgramExpression) -> bool {
         && matches!(base, ProgramExpression::AddressOf(object)
             if matches!(object.as_ref(), ProgramExpression::Variable(name)
                 if name.local_id().is_some_and(|local| !local.is_parameter())))
+}
+
+/// The place a reference names, when `base` is that reference's carrier
+/// address. The source writes the place by the reference's own name.
+fn reference_referent_place(base: &SyntaxTerm) -> Option<String> {
+    let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(carrier)) = base else {
+        return None;
+    };
+    let referent = carrier.reference_referent()?;
+    Some(describe_program_expression(&ProgramExpression::Variable(
+        referent.clone(),
+    )))
 }
 
 fn describe_indexed_place(base: &str, index: &str, explicit_local: bool) -> String {
@@ -8162,7 +8403,7 @@ fn describe_contract_expression_grouping_casts(
                     }
                 }
                 ProgramExpression::PointerOffsetBytes { bytes, .. } => {
-                    format!("byte_offset({operand}, {bytes})")
+                    describe_pointer_offset_bytes(&operand, *bytes)
                 }
                 ProgramExpression::TypedLoad {
                     value_type,
@@ -8734,6 +8975,7 @@ pub(super) fn describe_program_point_ref_as_recorded(point: &ProgramPointRef) ->
         ProgramPointKind::Entry => "entry",
         ProgramPointKind::Exit => "exit",
         ProgramPointKind::Effect => "effect",
+        ProgramPointKind::Head => "head",
     };
     format!("{}.{}", describe_code_region_ref(&point.region), kind)
 }
@@ -8974,8 +9216,12 @@ fn describe_machine_operand(
                 .collect::<Vec<_>>()
                 .join(", ")
         ),
-        OldMachineTerm::ClickFunctionApplication { name, .. } => {
-            format!("{name}(<typed Click arguments>)")
+        OldMachineTerm::ClickFunctionApplication { name, arguments } => {
+            crate::surface::proof_diagnostics::render::source_click_call(
+                name,
+                arguments,
+                parameter_binding,
+            )
         }
         OldMachineTerm::PureApplicationCount(application) => {
             crate::surface::proof_diagnostics::render::source_application_count(
@@ -9036,20 +9282,38 @@ fn describe_parameter_machine_operand(
     if term.written_literal_bits().is_some() {
         return None;
     }
-    describe_matching_parameter(parameter_binding, |value| {
-        value.same_predicate_operand(term)
-    })
+    let matches = |value: MachineOperandView<'_>| value.same_predicate_operand(term);
+    // The naming index holds, in order, the arguments whose operand has this
+    // term's scalar key: the only ones the scan below could accept.
+    match parameter_binding.naming {
+        Some(naming) => first_matching_parameter(naming.predicate_sources(term), matches),
+        None => describe_matching_parameter(parameter_binding, matches),
+    }
 }
 
 fn describe_matching_parameter(
     parameter_binding: ParameterBinding<'_>,
     matches: impl Fn(MachineOperandView<'_>) -> bool,
 ) -> Option<String> {
-    for (parameter, argument) in parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-    {
+    first_matching_parameter(
+        parameter_binding
+            .parameters
+            .iter()
+            .zip(parameter_binding.arguments),
+        matches,
+    )
+}
+
+fn first_matching_parameter<'p>(
+    candidates: impl Iterator<
+        Item = (
+            &'p crate::languages::interface::ImportedParameter,
+            &'p ProgramExpression,
+        ),
+    >,
+    matches: impl Fn(MachineOperandView<'_>) -> bool,
+) -> Option<String> {
+    for (parameter, argument) in candidates {
         if let ProgramExpression::Value(value) = argument
             && value.program_type() == parameter.interface_type().to_kernel_type()
             && let Some(format) = MachineIntegerType::from_program_type(value.program_type())
@@ -9210,7 +9474,7 @@ fn describe_condition_with_context(
     view: BooleanOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
 ) -> String {
-    if let Some(logical) = describe_logical_condition(view) {
+    if let Some(logical) = describe_logical_condition(view, parameter_binding) {
         return logical;
     }
     if let Some((format, relation, operands)) = view.comparison() {
@@ -9284,15 +9548,24 @@ fn describe_overflow_condition(view: crate::kernel::BooleanOperandView<'_>) -> O
     ))
 }
 
-fn describe_logical_condition(view: crate::kernel::BooleanOperandView<'_>) -> Option<String> {
+fn describe_logical_condition(
+    view: crate::kernel::BooleanOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+) -> Option<String> {
     if let Some(literal) = view.constant() {
         return Some(literal.to_string());
     }
     if let Some(variable) = view.variable() {
         return Some(lowering_only_variable("cond", variable.0));
     }
-    if let Some(name) = view.call_name() {
-        return Some(format!("{name}(<typed Click arguments>)"));
+    if let Some(call) = view.written_call() {
+        return Some(
+            crate::surface::proof_diagnostics::render::source_click_call(
+                call.name(),
+                call.arguments(),
+                parameter_binding,
+            ),
+        );
     }
     if let Some(comparison) = describe_integer_comparison(view) {
         return Some(comparison);
@@ -9334,6 +9607,7 @@ pub(super) fn describe_stated_fact(
     describe_pure_fact(fact, parameter_binding)
 }
 
+#[cfg(test)]
 pub(super) fn describe_binary_condition(
     left: &OldMachineTerm,
     operator: &str,
@@ -9421,9 +9695,19 @@ fn describe_float_diagnostic_operand(
         return read;
     }
     if let FloatOperandView::Shared(root) = operand {
-        if let crate::kernel::KernelTermNode::FloatCall(call) = root.node() {
-            // This diagnostic names the call without spelling its arguments.
-            return format!("{}(<typed Click arguments>)", call.name);
+        if let Some((name, arguments)) = operand.call() {
+            // Each argument is spelled from its retained term, as the
+            // call's other operands are.
+            let arguments = arguments
+                .iter()
+                .map(|argument| {
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(argument.clone()),
+                        binding,
+                    )
+                })
+                .collect::<Vec<_>>();
+            return format!("{name}({})", arguments.join(", "));
         }
         if let Some((carrier, bits)) = operand.literal() {
             return describe_written_machine_literal(carrier, bits);
@@ -9629,6 +9913,25 @@ mod float_diagnostic_tests {
         KernelTermImport, ProgramPoint, StoredConditionTerm, SymbolicMemory,
     };
 
+    /// A Click call inside a machine word spells each argument from its
+    /// retained typed value, not a placeholder.
+    #[test]
+    fn a_click_call_in_a_word_spells_its_arguments() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let call = OldMachineTerm::ClickFunctionApplication {
+            name: "scale".into(),
+            arguments: vec![
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(3),
+                )),
+                crate::kernel::PureFunctionArgument::Value(crate::kernel::ProgramValue::Int32(
+                    OldMachineTerm::constant(4),
+                )),
+            ],
+        };
+        assert_eq!(describe_bitvector(&call), "scale(3, 4)");
+    }
+
     #[test]
     fn float_predicate_operands_keep_their_written_diagnostics_and_cold_cache() {
         let _session = crate::kernel::VerificationSession::enter();
@@ -9718,7 +10021,17 @@ mod float_diagnostic_tests {
                     &crate::kernel::ExecutionValue::Shared(call.clone()),
                     names,
                 ),
-                "selected_float(<typed Click arguments>)"
+                format!(
+                    "selected_float({}, {})",
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(read.clone()),
+                        names,
+                    ),
+                    describe_execution_value(
+                        &crate::kernel::ExecutionValue::Shared(variable.clone()),
+                        names,
+                    )
+                )
             );
             assert_eq!(KernelTermExport::float_export_count(), exports);
             for root in [read, literal, variable, negate, sum, call] {
@@ -10093,6 +10406,7 @@ mod wide_pointer_description_tests {
                 minted_by: ModelMint::ContractEntry {
                     owner: "counter".into(),
                 },
+                minted_at: None,
             },
         );
         let stored = |root: &KernelTerm| {
@@ -10331,5 +10645,68 @@ mod wide_pointer_description_tests {
         assert!(!described.contains('['), "{described}");
         let refusal = crate::kernel::RuntimeError::slice_type_mismatch_message("`.len()`");
         assert!(refusal.contains("takes a slice"), "{refusal}");
+    }
+}
+
+#[cfg(test)]
+mod reference_place_description_tests {
+    use super::*;
+
+    fn carrier_expression() -> ProgramExpression {
+        ProgramExpression::Variable(crate::kernel::BindingName::reference_carrier(
+            crate::kernel::BindingName::Named("cell".into()),
+        ))
+    }
+
+    fn carrier() -> SyntaxTerm {
+        SyntaxTerm::ProgramExpression(carrier_expression())
+    }
+
+    #[test]
+    fn a_reference_cell_is_spelled_by_the_reference() {
+        // A closer's saved cell at a reference's carrier is the referenced place.
+        let saved = ResourceSubject::SavedMemory {
+            base: carrier(),
+            start: SyntaxTerm::IntegerLiteral("0".into()),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory(cell)");
+        // The closer's pointed cell carries its index as a program value.
+        let saved = ResourceSubject::SavedMemory {
+            base: carrier(),
+            start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0).into())),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory(cell)");
+        // A current one-element range over the carrier, as `memory(cell)` records it.
+        let zero = ProgramExpression::Value(int32(0).into());
+        let one = ProgramExpression::Value(int32(1).into());
+        let current = ResourceSubject::Memory(ContractSegment {
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: carrier_expression(),
+            start: zero.clone(),
+            end: one.clone(),
+            surface: ContractSegmentSurface::Range {
+                base: carrier(),
+                start: SyntaxTerm::ProgramExpression(zero),
+                end: SyntaxTerm::ProgramExpression(one),
+            },
+        });
+        assert_eq!(describe_resource_subject(&current), "memory(cell)");
+    }
+
+    #[test]
+    fn a_saved_cell_under_a_prefix_operator_keeps_its_parentheses() {
+        // `&a[1]` would index `a` before taking its address.
+        let address = SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(Box::new(
+            ProgramExpression::Variable(crate::kernel::BindingName::Named("a".into())),
+        )));
+        let saved = ResourceSubject::SavedMemory {
+            base: address,
+            start: SyntaxTerm::IntegerLiteral("1".into()),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory((&a)[1])");
     }
 }

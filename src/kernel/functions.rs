@@ -3850,7 +3850,7 @@ fn execute_verified_function_applications_with_suspension(
             && !transfer.memory_effects.is_empty()
         {
             match representation_copy_initialization(
-                &entry_state.memory(),
+                entry_state.memory(),
                 &entry_state.memory_point(),
                 argument_values
                     .native_values()
@@ -3937,7 +3937,7 @@ fn execute_verified_function_applications_with_suspension(
         // destination's freshly owned bytes into typed observations.
         let memory = if let Some(effect) = application.representation_copy {
             transfer_representation_copy_cells(
-                &entry_state.memory(),
+                entry_state.memory(),
                 argument_values
                     .native_values()
                     .expect("representation copy arguments"),
@@ -4276,17 +4276,15 @@ fn execute_verified_function_applications_with_suspension(
                     )]);
                 }
             };
-            let fields = fresh_resource_instance_fields(
-                schema,
-                ModelFieldMintSite {
-                    identity: produced,
-                    minted_by: &ModelMint::Produced {
-                        callee: std::sync::Arc::from(application.name),
-                    },
+            let site = ModelFieldMintSite {
+                identity: produced,
+                minted_by: &ModelMint::Produced {
+                    callee: std::sync::Arc::from(application.name),
                 },
-                &mut variables,
-                budget,
-            )?;
+                minted_at: caller_state.program_point().id(),
+            };
+            let introduction = site.introduction();
+            let fields = fresh_resource_instance_fields(schema, site, &mut variables, budget)?;
             let references =
                 match evaluate_resource_reference_arguments(&entry_contract_state, resource) {
                     Ok(references) => references,
@@ -4308,7 +4306,8 @@ fn execute_verified_function_applications_with_suspension(
                     fields,
                     references,
                 )
-                .expect("fresh symbolic fields have their declared types"),
+                .expect("fresh symbolic fields have their declared types")
+                .introduced(introduction),
             );
         }
         let callee_resources = if produced_instances.is_empty() {
@@ -4340,18 +4339,17 @@ fn execute_verified_function_applications_with_suspension(
                         "returned resource parameter is not owned at call entry",
                     )]);
                 };
-                let fields = fresh_resource_instance_fields(
-                    before.schema(),
-                    ModelFieldMintSite {
-                        identity: before.identity,
-                        minted_by: &ModelMint::CallReturn {
-                            callee: std::sync::Arc::from(application.name),
-                        },
+                let site = ModelFieldMintSite {
+                    identity: before.identity,
+                    minted_by: &ModelMint::CallReturn {
+                        callee: std::sync::Arc::from(application.name),
                     },
-                    &mut variables,
-                    budget,
-                )?;
-                let mut after = before.clone();
+                    minted_at: caller_state.program_point().id(),
+                };
+                let introduction = site.introduction();
+                let fields =
+                    fresh_resource_instance_fields(before.schema(), site, &mut variables, budget)?;
+                let mut after = before.clone().introduced(introduction);
                 after.fields = fields;
                 after
             };
@@ -6762,7 +6760,7 @@ fn prepare_verified_function_call<'a>(
                         application.interface_name,
                         candidate_ordinal,
                         source_arguments,
-                        &caller_state.memory(),
+                        caller_state.memory(),
                     )
                     .with_reference_binding(application.reference_binding);
                     site.value_arguments = contract_interface
@@ -10292,10 +10290,7 @@ fn allocation_continuity(
     } else if pointers_proven_distinct_for_memory_resolution(input_base, output_base, assumptions) {
         AllocationContinuity::Distinct
     } else {
-        AllocationContinuity::Undecided(StoredConditionTerm::address_equal(
-            &input_base,
-            &output_base,
-        ))
+        AllocationContinuity::Undecided(StoredConditionTerm::address_equal(input_base, output_base))
     }
 }
 
@@ -10798,7 +10793,7 @@ pub(crate) fn initialize_program_program_storage(
             return None;
         }
     }
-    state.resources = initial_static_resources(&state.memory(), || {})?;
+    state.resources = initial_static_resources(state.memory(), || {})?;
     Some(state)
 }
 
@@ -14849,7 +14844,7 @@ fn held_child_witness(
             own_pointers.iter().all(|own| {
                 own.base != pointer.base
                     || assumptions.decide_boolean_operand(
-                        StoredConditionTerm::address_equal(&pointer, &own).producer_view(),
+                        StoredConditionTerm::address_equal(pointer, own).producer_view(),
                     ) == Some(false)
             })
         });
@@ -16401,9 +16396,9 @@ fn rewrite_resource_instance_selecting_children_unspelled(
         if observe {
             // The attached view supplies permission after the tactic. A
             // state-bearing loadability fact is needed only for body checking.
-            local_loadability.push(range.loadable_fact(&state.memory(), state.memory_point()));
+            local_loadability.push(range.loadable_fact(state.memory(), state.memory_point()));
         } else {
-            facts.push(range.loadable_fact(&state.memory(), state.memory_point()));
+            facts.push(range.loadable_fact(state.memory(), state.memory_point()));
         }
     }
     // What a fold consumes is what holding the folded instance lets C read.

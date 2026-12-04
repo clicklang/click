@@ -8,7 +8,7 @@ items it checked fail.
 |---|---|---|
 | `expansion` | every smart tactic expands to a simple proof that verifies | smart-tactic sites |
 | `raise-lower` | every fact and goal a step holds raises to Surface syntax that lowers back to the same term ([raise-lower principle](../../internals/raise-lower-principle.md)) | distinct facts and goals |
-| `fact-stability` | lowering never depends on the facts available ([fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable)) | lowerings |
+| `fact-stability` | lowering and C program reads never depend on the facts available ([fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable)) | lowerings and reads |
 
 With no audit named, all three run on the same target and the run ends with
 an `AUDITS:` block of their headlines. Only the expansion audit's failures
@@ -51,7 +51,18 @@ to another term (`differs`) or the other polarity of the same comparison
 and lowers in its own context; a program proof's fact at no fixed program
 state cannot be raised there and is reported as not checkable. The fact-stability headline counts lowerings
 whose term facts changed (`differs`) or among whose paths facts chose
-(`paths`); `refused` lowerings are tracked.
+(`paths`), and C program reads whose outcomes facts changed, which are
+`differs` lines at site `program read: <cause>`; `refused` lowerings are
+tracked. It then counts the failing program reads by cause: `prune` (facts
+chose among the read's cases), `definedness` (facts decided that it is
+defined), `version-alias` (facts selected the cell or version it reads),
+`value-fold` (facts replaced it by another value) and `id-only` (equal but for
+shared-term ids). The causes are defined in
+[fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable).
+
+```text
+fact-stability audit: 439 failing of 659409 lowerings and reads checked (0.1%); 688 refused without facts (tracked); program reads: 206 prune, 28 definedness, 176 version-alias, 20 value-fold, 5 id-only; records: target/click-audit/fact-stability.tsv
+```
 
 ### Reading and reproducing failures
 
@@ -63,9 +74,9 @@ failure:
 
 ```text
 raise-lower audit: 4 failing of 22 facts checked (18.2%); 6 not checkable (no fixed state); ...
-  4. unraised in `arena_release.contract` (mdtests/arena_prefix_free_reads_region_arena.md)
+  4. unraised in `arena_prefix_free_reads_region_arena.md:78:3 (in arena_release)` (arena_prefix_free_reads_region_arena.md)
        fact: viewable((byte_offset(old(region->arena), s * 4) as (uint8 *))[0..(e - s) * 4])
-       reproduce: click audit raise-lower --claim arena_release.contract mdtests/arena_prefix_free_reads_region_arena.md
+       reproduce: click audit raise-lower --claim arena_prefix_free_reads_region_arena.md:78:3 arena_prefix_free_reads_region_arena.md
 ```
 
 Every failure, with its reproduce command, is in `raise-lower.failures.tsv` or
@@ -77,8 +88,12 @@ prints a reproduce command for each failing site, and writes every failing
 site or container to `expansion.failures.tsv` in the same columns.
 
 Each `raise-lower.tsv` record ends with the reasons the raiser noted for
-reads it could not spell while raising that fact, separated by `; ` (the
-eleventh field, empty when it noted none):
+reads it could not spell while raising that fact, for an `unraised` record
+with no such reason the innermost term it could not spell, and, for an
+`unlowered` record, the lowering error, separated by `; ` (the eleventh field,
+empty when there are none), then the claim's printed name,
+`PATH:LINE:COLUMN (in OWNER)` (the twelfth field; the claim field holds the
+bare `PATH:LINE:COLUMN` that `--claim` takes):
 
 | Reason | Meaning |
 |---|---|
@@ -87,6 +102,8 @@ eleventh field, empty when it noted none):
 | `point read: the recorded state at its point selects another version` | the point is named, but a read there names the cell at another version |
 | `point read: no place spells its cell at its point` | no declaration or address expression spells the cell |
 | `pointer load at a point: ...`, `pointer load at a snapshot: ...` | a loaded pointer inside an address that no route spelled, with whether its point is named or its memory matches a recorded point |
+| `lowering: ...` | on an `unlowered` record, the first line of the error lowering the raised form reported: the step and its cause |
+| `unspelled: <sort> <constructor>` | on an `unraised` record no other reason explains, the innermost term the raiser failed to spell on the chain that failed: its sort (`proposition`, `term`, `machine`, `integer`, `bool`, `algebraic`, `pointer`) and kernel constructor, such as `unspelled: machine IntegerAddress`; a proposition names its census kind, such as `unspelled: proposition condition:Compare(int32 <=)`, when no term in it failed |
 
 Count them over a run with, for example,
 `awk -F'\t' '$1 != "same" && $11 != "" { n[$11]++ } END { for (r in n) print n[r], r }' raise-lower.tsv`.
@@ -177,7 +194,7 @@ the phase watchdog's configured time limit in place.
 | `--verification-time-limit DURATION` | `10m` | Contain a hung proof-unit verification. |
 | `--time-limit DURATION` | `10m` (expansion), none (lowering) | Limit the whole audit, including inventory; print a resume cursor when sites are known. A lowering audit stops starting containers. |
 | `--start-at PATH:LINE:COLUMN` | none | Resume inclusively at a source location; a lowering audit resumes at the container `PATH`. |
-| `--claim CLAIM` | all | Select an exact claim by its [label](expand.md#claim-labels), or `PATH:LINE[:COLUMN]`: the claim whose clause or proof covers that line of an audited sidecar or mdtest (Markdown lines), as `click expand --claim` resolves it, except that a line of a loop phase written in a `loop` tactic selects the proof that writes the tactic, whose sites include the phase's. A label shared by several audited files is ambiguous; a location names one. Repeat the option to select several claims. |
+| `--claim CLAIM` | all | Select a claim by its [name](expand.md#claim-names), `PATH:LINE[:COLUMN]`: the claim whose clause or proof covers that line of an audited sidecar or mdtest (Markdown lines), as `click expand --claim` resolves it, except that a line of a loop phase written in a `loop` tactic selects the proof that writes the tactic, whose sites include the phase's. Repeat the option to select several claims. |
 | `--changed-since REVISION` | none | Select claims affected since a Git revision. |
 | `--verbose` | off | Include phase costs, proof size, and throughput for each claim batch. |
 | `--keep-going` | off (expansion), on (lowering) | Continue after failures instead of stopping at the first failure. |

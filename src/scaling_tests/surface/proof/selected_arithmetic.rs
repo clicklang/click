@@ -312,7 +312,7 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
                 raw_machine_comparison(
                     format,
                     CompareRelation::Equal,
-                    &root.machine_conversion_leaf().unwrap(),
+                    root.machine_conversion_leaf().unwrap(),
                     &crate::kernel::machine_integer::range::constant_word(format, &0.into())
                         .unwrap(),
                 ),
@@ -352,4 +352,247 @@ fn rewrite_history_keys_share_call_carriers_and_keep_state_authority() {
         samples[0] > 0 && samples[1] <= 5 * samples[0] && samples[2] <= 5 * samples[1],
         "{samples:?}"
     );
+}
+
+/// A false claim `(x & 1u64) == 0u64` beside `x == (p | 1u64)`, `related`
+/// equalities `y == x` connected to it, and `unrelated` equalities on other
+/// values. Rewriting `x` by `p | 1u64` gives a goal that computes false.
+/// Returns the work of the refusal, and its message.
+#[cfg(not(feature = "fast-gate"))]
+fn refuted_rewrite_chain_work(related: usize, unrelated: usize) -> (usize, String) {
+    let (result, work) = rewrite_chain_theorem_work(related, unrelated, "(x & 1u64) == 0u64");
+    (work, result.expect_err("the claim is false"))
+}
+
+/// The work of verifying `ensures claim;` beside the facts that
+/// `refuted_rewrite_chain_work` states.
+#[cfg(not(feature = "fast-gate"))]
+fn rewrite_chain_theorem_work(
+    related: usize,
+    unrelated: usize,
+    claim: &str,
+) -> (Result<(), String>, usize) {
+    let parameters = (0..related)
+        .map(|index| format!(", y{index}: uint64"))
+        .chain((0..unrelated).map(|index| format!(", z{index}: uint64")))
+        .collect::<String>();
+    let requirements = (0..related)
+        .map(|index| format!("requires y{index} == x; "))
+        .chain((0..unrelated).map(|index| format!("requires z{index} == q; ")))
+        .collect::<String>();
+    let source = format!(
+        "theorem wrong_low_bit(x: uint64, p: uint64, q: uint64{parameters}) {{ \
+         requires x == (p | 1u64); requires (x & 1u64) == 1u64; {requirements}\
+         ensures {claim}; }}"
+    );
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        crate::surface::verify_c_sources(&source, &[])
+    });
+    (result.map(|_| ()).map_err(|error| error.to_string()), work)
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: refused claims beside growing connected equalities take 1.1s"]
+fn connected_rewrite_chain_stops_at_a_rewrite_that_computes_false() {
+    // The first call pays one-time setup.
+    refuted_rewrite_chain_work(0, 0);
+    let sizes = [4, 16, 32];
+    let samples = sizes.map(|related| refuted_rewrite_chain_work(related, 0));
+    for (sample, _) in samples.iter().zip(sizes) {
+        assert!(
+            !sample.1.contains("budget"),
+            "the refusal must not exhaust a budget: {}",
+            sample.1
+        );
+    }
+    for (pair, size) in samples.windows(2).zip(sizes.windows(2)) {
+        // Linear in the connected equalities: once a rewrite computes
+        // false, the search stops instead of trying every short chain.
+        assert!(
+            pair[1].0 * size[0] <= pair[0].0 * size[1],
+            "the chain kept searching a refuted goal: {:?}",
+            samples.each_ref().map(|sample| sample.0)
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: refused and proved claims beside growing unrelated equalities take 1.2s"]
+fn connected_rewrite_chain_refutation_ignores_unrelated_equalities() {
+    refuted_rewrite_chain_work(0, 0);
+    // Stating more facts costs the same with any claim; subtract the work of
+    // the same theorem with a claim that closes directly.
+    let samples = [0, 16, 64].map(|unrelated| {
+        let (stated, baseline) = rewrite_chain_theorem_work(4, unrelated, "x == x");
+        stated.expect("the claim holds");
+        refuted_rewrite_chain_work(4, unrelated)
+            .0
+            .saturating_sub(baseline)
+    });
+    assert!(
+        samples
+            .iter()
+            .all(|work| *work <= samples[0] + samples[0] / 4),
+        "the refusal read unrelated equalities: {samples:?}"
+    );
+}
+
+/// Verify `ensures claim;` beside `related` equalities `y == x` connected to
+/// it and `bounds` facts `x != c` that each decision of a rewritten goal
+/// reads. Returns the result, the work, and how many rewritten goals the
+/// connected chain searches decided as `solve` does, per search entered.
+#[cfg(not(feature = "fast-gate"))]
+fn undecided_rewrite_chain(
+    related: usize,
+    bounds: usize,
+    claim: &str,
+) -> (Result<(), String>, usize, usize, usize) {
+    let parameters = (0..related)
+        .map(|index| format!(", y{index}: uint64"))
+        .collect::<String>();
+    let requirements = (0..bounds)
+        .map(|index| format!("requires x != {}u64; ", 1000 + index))
+        .chain((0..related).map(|index| format!("requires y{index} == x; ")))
+        .collect::<String>();
+    let source = format!(
+        "theorem undecided(x: uint64, p: uint64{parameters}) {{ \
+         requires x == (p | 1u64); {requirements}ensures {claim}; }}"
+    );
+    let decisions = CHAIN_SOLVE_DECISIONS.with(std::cell::Cell::get);
+    let searches = CHAIN_SEARCHES.with(std::cell::Cell::get);
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        crate::surface::verify_c_sources(&source, &[])
+    });
+    (
+        result.map(|_| ()).map_err(|error| error.to_string()),
+        work,
+        CHAIN_SOLVE_DECISIONS.with(std::cell::Cell::get) - decisions,
+        CHAIN_SEARCHES.with(std::cell::Cell::get) - searches,
+    )
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: undecided claims beside 8 to 64 connected equalities take 6.5s"]
+fn connected_rewrite_chain_solve_decisions_stay_within_their_allowance() {
+    undecided_rewrite_chain(0, 0, "x == x").0.unwrap();
+    let sizes = [8, 16, 32, 64];
+    let samples = sizes.map(|related| undecided_rewrite_chain(related, 0, "x <= 5u64"));
+    for (result, _, decisions, searches) in &samples {
+        result.as_ref().expect_err("x <= 5 does not follow");
+        assert!(
+            *decisions <= REWRITE_SOLVE_CLOSURES * *searches,
+            "solve decisions escaped the allowance: {decisions} in {searches} searches"
+        );
+    }
+    // Once the allowance binds, a larger component decides no more goals.
+    assert!(
+        samples
+            .iter()
+            .all(|sample| (sample.2, sample.3) == (samples[0].2, samples[0].3)),
+        "{:?}",
+        samples.each_ref().map(|sample| (sample.2, sample.3))
+    );
+    let work = samples.each_ref().map(|sample| sample.1);
+    for (pair, size) in work.windows(2).zip(sizes.windows(2)) {
+        assert!(
+            pair[1] * size[0] <= 2 * pair[0] * size[1],
+            "chain work grew faster than the component: {work:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: undecided claims beside growing bounds take 4.4s"]
+fn connected_rewrite_chain_decides_a_bounded_number_of_larger_goals() {
+    undecided_rewrite_chain(0, 0, "x == x").0.unwrap();
+    let sizes = [4, 16, 64];
+    let samples = sizes.map(|bounds| undecided_rewrite_chain(32, bounds, "x <= 5u64"));
+    for (result, _, decisions, searches) in &samples {
+        result.as_ref().expect_err("x <= 5 does not follow");
+        assert!(*decisions <= REWRITE_SOLVE_CLOSURES * *searches);
+    }
+    // The facts each decision reads do not buy more decisions.
+    assert!(
+        samples.iter().all(|sample| sample.2 == samples[0].2),
+        "{:?}",
+        samples.each_ref().map(|sample| sample.2)
+    );
+    let work = samples.each_ref().map(|sample| sample.1);
+    for (pair, size) in work.windows(2).zip(sizes.windows(2)) {
+        assert!(
+            pair[1] * size[0] <= 2 * pair[0] * size[1],
+            "decision work grew faster than the facts it reads: {work:?}"
+        );
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: two rewrite-chain proofs take 0.7s"]
+fn connected_rewrite_chain_still_closes_a_goal_one_rewrite_away() {
+    for related in [8, 64] {
+        let (result, ..) = undecided_rewrite_chain(related, 0, "(y5 & 1u64) == 1u64");
+        result.expect("rewriting y5 by x and x by p | 1u64 proves the low bit");
+    }
+}
+
+/// Verifies the undecided `ensures x <= u;` beside `related` aliases
+/// `a == x` and `b == u` of each side, with the seen-goal skip on or off.
+/// Rewriting the two sides commutes, so the chain reaches each goal by
+/// more than one order. Returns the goals the chain explored, in order, the
+/// checked rewrite steps it applied, the steps whose goal the applicability
+/// scan mispredicted, and the work.
+#[cfg(not(feature = "fast-gate"))]
+fn explored_rewrite_chain(
+    related: usize,
+    skip: bool,
+) -> (Vec<(search::RewriteGoalKey, usize)>, usize, usize, usize) {
+    let parameters = (0..related)
+        .map(|index| format!(", a{index}: int32, b{index}: int32"))
+        .collect::<String>();
+    let requirements = (0..related)
+        .map(|index| format!("requires a{index} == x; requires b{index} == u; "))
+        .collect::<String>();
+    let source = format!(
+        "theorem commuting(x: int32, u: int32{parameters}) {{ {requirements}ensures x <= u; }}"
+    );
+    CHAIN_SEEN_SKIP_DISABLED.with(|disabled| disabled.set(!skip));
+    CHAIN_EXPLORED.with(|explored| explored.borrow_mut().clear());
+    let steps = CHAIN_REWRITE_STEPS.with(std::cell::Cell::get);
+    let misses = CHAIN_PREDICTION_MISSES.with(std::cell::Cell::get);
+    let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+        crate::surface::verify_c_sources(&source, &[])
+    });
+    CHAIN_SEEN_SKIP_DISABLED.with(|disabled| disabled.set(false));
+    result.expect_err("x <= u does not follow");
+    (
+        CHAIN_EXPLORED.with(|explored| explored.take()),
+        CHAIN_REWRITE_STEPS.with(std::cell::Cell::get) - steps,
+        CHAIN_PREDICTION_MISSES.with(std::cell::Cell::get) - misses,
+        work,
+    )
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: four undecided rewrite-chain claims take 3s"]
+fn connected_rewrite_chain_skips_explored_goals_without_changing_them() {
+    undecided_rewrite_chain(0, 0, "x == x").0.unwrap();
+    for related in [2, 4] {
+        let (explored, steps, misses, work) = explored_rewrite_chain(related, true);
+        let (unskipped, all_steps, all_misses, all_work) = explored_rewrite_chain(related, false);
+        assert!(!explored.is_empty());
+        assert_eq!(misses + all_misses, 0, "the scan predicts each step's goal");
+        assert_eq!(explored, unskipped, "the skip changed the explored goals");
+        assert!(
+            steps < all_steps,
+            "explored goals were rewritten again: {steps} of {all_steps} steps"
+        );
+        assert!(work < all_work, "{work} of {all_work} units");
+        eprintln!("related {related}: {steps} of {all_steps} steps, {work} of {all_work} units");
+    }
 }

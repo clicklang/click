@@ -1036,6 +1036,12 @@ impl LoopPreservationContext {
         &self.loop_entry_state
     }
 
+    /// The head of the arbitrary pass this preservation proof checks, with
+    /// the loop's own resources: recorded as `loop(i).head` in it.
+    pub fn head_state(&self) -> &ExecutionState {
+        &self.head.body
+    }
+
     pub(crate) fn entry_guard(&self) -> &[Proposition] {
         &self.entry_guard
     }
@@ -2149,12 +2155,12 @@ fn abstract_execution_state_for_join_across_with_policy(
         && sibling_states.iter().all(|sibling| {
             state
                 .memory()
-                .differs_only_within(&sibling.memory(), preserved)
+                .differs_only_within(sibling.memory(), preserved)
         });
     if !common_memory {
         if let Some(ledger) = abstract_state.borrow_ledger() {
             for sibling in sibling_states {
-                branch_memory_delta_supported(&abstract_state.memory(), &sibling.memory(), ledger)?;
+                branch_memory_delta_supported(abstract_state.memory(), sibling.memory(), ledger)?;
             }
         }
         if preserve_exact_common_memory {
@@ -5059,7 +5065,7 @@ pub fn prove_symbolic_program_condition_evaluation(
 ) -> SymbolicConditionEvaluation {
     let mut budget = ExecutionBudget::beside_live_state().with_program_expression_cost(&condition);
     let expression_paths =
-        match evaluate_program_condition_paths(&state, &condition, &assumptions, &mut budget) {
+        match evaluate_retained_condition_paths(&state, &condition, &assumptions, &mut budget) {
             Ok(paths) => paths,
             Err(limit) => {
                 return SymbolicConditionEvaluation {
@@ -5073,15 +5079,20 @@ pub fn prove_symbolic_program_condition_evaluation(
         match path.outcome {
             ExpressionOutcome::Value(value) => {
                 outcomes.extend(
-                    program_truthiness_paths(value, path.facts, path.obligations, &assumptions)
-                        .into_iter()
-                        .map(|path| {
-                            (
-                                ConditionOutcome::Value(path.is_true),
-                                path.facts,
-                                path.obligations,
-                            )
-                        }),
+                    retained_program_truthiness_paths(
+                        value,
+                        path.facts,
+                        path.obligations,
+                        &assumptions,
+                    )
+                    .into_iter()
+                    .map(|path| {
+                        (
+                            ConditionOutcome::Value(path.is_true),
+                            path.facts,
+                            path.obligations,
+                        )
+                    }),
                 );
             }
             ExpressionOutcome::UndefinedBehavior(kind) => outcomes.push((
@@ -6138,6 +6149,7 @@ pub(in crate::kernel) fn proof_evidence_initial_state<'e>(
     use crate::kernel::proof::CheckedExecutionEvent;
 
     events.into_iter().find_map(|event| match event {
+        CheckedExecutionEvent::RefutedFrontier(refutation) => Some(refutation.state()),
         CheckedExecutionEvent::ProofCase(_)
         | CheckedExecutionEvent::ReturnProposition(_)
         | CheckedExecutionEvent::Context(_)
@@ -6214,6 +6226,7 @@ pub(in crate::kernel) fn proof_case_partitions_are_exhaustive(
                     }
                 }
                 CheckedExecutionEvent::Statement(_)
+                | CheckedExecutionEvent::RefutedFrontier(_)
                 | CheckedExecutionEvent::LoopEntry { .. }
                 | CheckedExecutionEvent::Call(_)
                 | CheckedExecutionEvent::Condition(_)
@@ -8135,7 +8148,7 @@ pub(crate) fn prove_program_function_contract_refinement(
                         .value_arguments()
                         .iter()
                         .cloned()
-                        .map(|value| Term::ProgramValue(value.into())),
+                        .map(Term::ProgramValue),
                 )
                 .collect(),
             };
@@ -8255,12 +8268,7 @@ pub(crate) fn prove_executed_contract_refinement(
                 Term::ProgramValue(ProgramValue::Pointer(pointer.clone()).into()),
             ]
             .into_iter()
-            .chain(
-                source_values
-                    .iter()
-                    .cloned()
-                    .map(|value| Term::ProgramValue(value.into())),
-            )
+            .chain(source_values.iter().cloned().map(Term::ProgramValue))
             .collect(),
         };
         implication = Proposition::Implies(Box::new(premise), Box::new(implication));

@@ -89,6 +89,19 @@ void set_parent_black(struct rb_node* node, struct rb_node* old_parent, struct r
                 close();
             }
             step_until(function.exit);
+            // The read names its version; the store gives its value.
+            have node->__rb_parent_color == (address(parent) | 1u64) by close();
+            have (node->__rb_parent_color & 1) == 1 by {
+                rewrite(node->__rb_parent_color, address(parent) | 1u64);
+                close();
+            }
+            have node->__rb_parent_color == address(parent) + (node->__rb_parent_color & 1) by {
+                have (address(parent) & 1u64) == 0u64 by { deduce(aligned(parent, 8)); }
+                apply(click::integer::uint64_or_disjoint(address(parent), 1u64));
+                rewrite(node->__rb_parent_color & 1, 1);
+                rewrite(node->__rb_parent_color, address(parent) | 1u64);
+                close();
+            }
             let u = fold(rb_at(node), {
                 model: RbTree::Node(identity, parent, Color::Red, left_model, right_model),
                 left: l, right: r

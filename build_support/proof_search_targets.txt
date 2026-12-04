@@ -261,6 +261,7 @@ try_direct_logical_leaf
 try_integer_algebra
 try_quotient_shift_using
 try_address_words_using
+try_pointer_equality_rewrite_using
 
 try_int32_add_sub_using
 try_interval_fact_using

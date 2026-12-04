@@ -145,6 +145,61 @@ fn an_aliased_read_uses_its_store_equation_without_scanning_unrelated_cells_or_a
     }
 }
 
+// A logical read names its version under any spelling; the stored word's
+// carrier contributes only its numeric store equation, which an aliased read
+// reaches by congruence without scanning unrelated cells or aliases.
+#[test]
+fn an_aliased_read_of_a_stored_word_carrier_uses_its_store_equation() {
+    let mut previous = None;
+    for size in [4_u64, 16, 64] {
+        let _session = VerificationSession::enter();
+        let mut memory = SymbolicMemory::new().with_block("cells", 8 * (size as u32 + 1));
+        let cell = |i: u64| Address::new("cells".into(), AddressOffset::constant(8 * i as i64));
+        for i in 0..size {
+            memory = memory.store(
+                cell(i),
+                ProgramValue::UInt64(OldMachineTerm::uint64_constant(i)),
+            );
+        }
+        let stored = OldMachineTerm::uint64_add(
+            OldMachineTerm::var(Variable(978_000)),
+            OldMachineTerm::uint64_constant(1),
+        );
+        let carrier = ProgramValue::UInt64(stored.clone())
+            .complete_word(Address::symbolic(Variable(978_001)));
+        assert!(matches!(carrier, ProgramValue::PointerInteger(_)));
+        memory = memory.store(cell(size), carrier.clone());
+        let memory = intern_memory(memory);
+        let mut context = PureFactContext::new();
+        for i in 0..size {
+            let other = Address::symbolic(Variable(970_000 + i));
+            context = context.assume_proposition(alias(&other, &cell(i)));
+        }
+        let read_at = Address::symbolic(Variable(979_999));
+        context = context.assume_proposition(alias(&read_at, &cell(size)));
+        let read = word(&memory, &read_at, 8);
+        context = context.assume_proposition(
+            crate::kernel::memory_history::store_value_equation(
+                memory.memory(),
+                &cell(size),
+                &carrier,
+            )
+            .unwrap(),
+        );
+        let (ok, work) = crate::instrumentation::measure_deterministic_work(|| {
+            context.equality_graph.are_uint64_equal(&read, &stored)
+        });
+        assert!(ok);
+        if let Some(previous) = previous {
+            assert_eq!(
+                work, previous,
+                "unrelated cells or aliases changed work at {size}"
+            );
+        }
+        previous = Some(work);
+    }
+}
+
 #[test]
 fn a_late_alias_rechecks_only_the_reads_of_its_own_address_class() {
     let mut unrelated = None;

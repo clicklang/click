@@ -83,7 +83,7 @@ cargo run --bin click -- import lock examples/basic-rust/borrow.click
 cargo run --bin click -- verify examples/basic-rust/borrow.click
 cargo run --bin click -- profile examples/basic-rust/borrow.click
 cargo run --bin click -- audit examples/basic-rust/borrow.click
-cargo run --bin click -- expand --claim update.contract --in-place examples/basic-rust/borrow.click
+cargo run --bin click -- expand --claim examples/basic-rust/borrow.click:18 --in-place examples/basic-rust/borrow.click
 cargo run --bin click -- verify examples/basic-rust/borrow.click
 ```
 
@@ -547,7 +547,8 @@ An item of a crate import is named by its path from the crate:
 `fn quad::walk(bytes: &[u8]) -> u32`, a type `quad::Quad`, and
 `impl adler2::algo::U32X4 { ... }`. The path stands for the name the
 importer gives the item (`__rust_q_I4_quad_I4_walk`). A diagnostic prints
-the path, `quad::walk.contract`, and `--claim` and `--trace-proof` take it.
+the path as a claim's owner, ``walk.click:12:1 (in quad::walk)``, and
+`--trace-proof` takes it.
 An operator-trait method prints in Rust's qualified form: the method of
 `impl MulAssign<u32> for adler2::algo::U32X4` is
 `<adler2::algo::U32X4 as MulAssign<u32>>::mul_assign`, a reference or by-value
@@ -558,9 +559,9 @@ a concrete generic type as `step(generic_stack::Stack::<u32>::push, { ... })`.
 A crate trait is named by its path,
 and its method's implementation prints as
 `<trait_methods::Square as trait_methods::Shape>::area` ([trait method
-interfaces](#trait-method-interfaces)). `--claim` and `--trace-proof` take
-that form, the importer's name, or a `FILE:LINE` location in the sidecar
-([claim labels](cli/expand.md#claim-labels)). The importer names an inherent method by the
+interfaces](#trait-method-interfaces)). `--trace-proof` takes that form, the
+importer's name, or a `FILE:LINE` location in the sidecar; `--claim` takes the
+location ([claim names](cli/expand.md#claim-names)). The importer names an inherent method by the
 module its `impl` block is in, which Rust does not write: the method is
 found in the import by its type and name, of which Rust allows one.
 
@@ -699,8 +700,8 @@ Each implementation is written in an `impl` block naming the trait and the
 type by their paths, `impl trait_methods::Shape for trait_methods::Square
 { fn area(&self, scale: i32) -> i32 { ... } by { ... } }`, and verified as
 any method is. It inherits the interface: the interface's `ensures` join its
-own in the `<trait_methods::Circle as trait_methods::Shape>::area.contract`
-proof; an implementation that writes no `requires` takes the
+own in the contract proof of
+`<trait_methods::Circle as trait_methods::Shape>::area`; an implementation that writes no `requires` takes the
 interface's. The inherited clauses are read with the implementation's own
 names for its parameters: `Square`'s `area` names `scale` as `factor`. It may accept more calls than the
 interface, a wider precondition, and its `requires` are checked to follow
@@ -751,7 +752,7 @@ parameters, then its own block's. `trait generic_traits::Scale<T> { fn
 scale(&self, x: T) -> T { ensures result != x; } }` binds every instance,
 and `trait generic_traits::Scale<i32>` adds `requires 0 <= x and x <= 1000;
 ensures x < result;` at `i32`. An implementation inherits and refines its
-instance's interface in its `.contract` proof, and a call through `S:
+instance's interface in its contract proof, and a call through `S:
 generic_traits::Scale<i32>` or `&dyn generic_traits::Scale<i32>` assumes
 it. The generic block is also checked once for every type, whether or not
 the import uses an instance: its interface, `generic_traits::Scale<T>::scale`,
@@ -1962,8 +1963,14 @@ for an unbounded `T`, the box holding `T(x)` and `unboxed` returning `*b` with
 what it owns, and `unboxed(boxed(x)) == x` at `u32`. It refuses a contract
 that also keeps `T(x)` for the caller, and an `unboxed` that does not consume
 the box it frees. A box of a box, `Box<Box<u32>>`, is a `uint32**`, and
-`Box::new` of one moves the inner box's resource into the outer box; moving it
-back out of the outer box is later work.
+`Box::new` of one moves the inner box's resource into the outer box. A generic
+call at a box type argument, `boxed(Box::new(x))` at `T = Box<u32>`, consumes
+the argument's `Box<u32>(x)` and produces the result's in place of `T(x)` and
+`T(result)`; the fixture's `drop_nested` imports so, and moving the inner box
+back out of the outer one is later work. A sidecar type resource whose box
+holds a name that is not a crate struct, a Rust scalar, a box, or a type
+parameter some function of the sidecar declares, such as `Box<Integer>(b)`,
+is a type error.
 
 A function contract may also state clauses under a condition, `if c {
 produces ...; allocates(result, n); consumes ...; }`. A condition that

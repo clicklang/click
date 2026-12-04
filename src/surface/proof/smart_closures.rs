@@ -1497,12 +1497,68 @@ fn kernel_upper_bound_split(
 }
 
 /// An Integer observation, `to_integer(x)`, possibly under the `let`s of a
-/// theorem statement, `let n: int32 = v + 1; to_integer(n)`.
+/// theorem statement, `let n: int32 = v + 1; to_integer(n)`, or read at a
+/// state, `at(s, to_integer(x))`.
 fn observed_integer(operand: &SyntaxTerm) -> bool {
     match operand {
         SyntaxTerm::Call { name, arguments } => name == "to_integer" && arguments.len() == 1,
         SyntaxTerm::Let { body, .. } => observed_integer(body),
+        SyntaxTerm::At { expression, .. } | SyntaxTerm::Old(expression) => {
+            observed_integer(expression)
+        }
         _ => false,
+    }
+}
+
+/// An exact observation's native operand is the value it
+/// observes: `x as int32`, not `to_integer(x) as int32`. A
+/// theorem `let` around an observation keeps its binding:
+/// `let n: int32 = v + 1; to_integer(n)` is natively
+/// `let n: int32 = v + 1; n as int32`.
+fn native_observation(operand: SyntaxTerm) -> SyntaxTerm {
+    match operand {
+        SyntaxTerm::Let {
+            name,
+            click_type,
+            value,
+            body,
+        } if observed_integer(&body) => SyntaxTerm::Let {
+            name,
+            click_type,
+            value,
+            body: Box::new(native_observation(*body)),
+        },
+        // An observation read at a state is native at that
+        // state: `at(s, to_integer(x))` is `at(s, x as int32)`.
+        SyntaxTerm::At {
+            selector,
+            expression,
+        } if observed_integer(&expression) => SyntaxTerm::At {
+            selector,
+            expression: Box::new(native_observation(*expression)),
+        },
+        SyntaxTerm::Old(expression) if observed_integer(&expression) => {
+            SyntaxTerm::Old(Box::new(native_observation(*expression)))
+        }
+        operand => SyntaxTerm::CUnary {
+            operand: Box::new(match operand {
+                SyntaxTerm::Call {
+                    name,
+                    mut arguments,
+                } if name == "to_integer" && arguments.len() == 1 => arguments.remove(0),
+                operand => operand,
+            }),
+            lowered: ProgramExpression::Cast {
+                expression: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
+                target_type: crate::kernel::ProgramType::Int32,
+                integer_mode: crate::kernel::IntegerCastMode::CConversion,
+                pointee_struct: None,
+                pointee_struct_size: None,
+                pointee_volatile: false,
+                pointee_constant: false,
+                explicit_qualification: false,
+            },
+        },
     }
 }
 
@@ -1887,56 +1943,11 @@ impl<'a> Proof<'a> {
                 left,
                 operator,
                 right,
-            } if !claim.terms.is_empty() => {
-                // An exact observation's native operand is the value it
-                // observes: `x as int32`, not `to_integer(x) as int32`. A
-                // theorem `let` around an observation keeps its binding:
-                // `let n: int32 = v + 1; to_integer(n)` is natively
-                // `let n: int32 = v + 1; n as int32`.
-                fn native(operand: SyntaxTerm) -> SyntaxTerm {
-                    match operand {
-                        SyntaxTerm::Let {
-                            name,
-                            click_type,
-                            value,
-                            body,
-                        } if observed_integer(&body) => SyntaxTerm::Let {
-                            name,
-                            click_type,
-                            value,
-                            body: Box::new(native(*body)),
-                        },
-                        operand => SyntaxTerm::CUnary {
-                            operand: Box::new(match operand {
-                                SyntaxTerm::Call {
-                                    name,
-                                    mut arguments,
-                                } if name == "to_integer" && arguments.len() == 1 => {
-                                    arguments.remove(0)
-                                }
-                                operand => operand,
-                            }),
-                            lowered: ProgramExpression::Cast {
-                                expression: Box::new(ProgramExpression::value(
-                                    crate::kernel::int32(0),
-                                )),
-                                target_type: crate::kernel::ProgramType::Int32,
-                                integer_mode: crate::kernel::IntegerCastMode::CConversion,
-                                pointee_struct: None,
-                                pointee_struct_size: None,
-                                pointee_volatile: false,
-                                pointee_constant: false,
-                                explicit_qualification: false,
-                            },
-                        },
-                    }
-                }
-                SyntaxProposition::Comparison {
-                    left: native(left),
-                    operator,
-                    right: native(right),
-                }
-            }
+            } if !claim.terms.is_empty() => SyntaxProposition::Comparison {
+                left: native_observation(left),
+                operator,
+                right: native_observation(right),
+            },
             value => value,
         };
         let native_conclusion = |value, proposition| {
@@ -2048,24 +2059,32 @@ impl<'a> Proof<'a> {
             }
         };
         // The additions of a chain of three or more inequalities: an `Add`
-        // whose left input is an `Add` of two inequalities, and that input.
-        // Each is spelled as the comparison of the chain's ends, because the
-        // sum of the source operands grows by one term per premise and no
-        // longer reads back as the claim it denotes.
+        // with an `Add` of two inequalities as one input, and that input,
+        // whichever side the chain nests on. Each is spelled as the
+        // comparison of the chain's ends, because the sum of the source
+        // operands grows by one term per premise and no longer reads back as
+        // the claim it denotes.
         let mut chain_additions = BTreeSet::new();
         for (index, node) in plan.nodes.iter().enumerate() {
-            if let SignedArithmeticNode::Add { left, right, .. } = node
-                && matches!(
-                    plan.nodes.get(*left),
-                    Some(SignedArithmeticNode::Add { .. })
-                )
-                && !matches!(
-                    plan.nodes.get(*right),
-                    Some(SignedArithmeticNode::Trivial { .. })
-                )
-            {
-                chain_additions.insert(index);
-                chain_additions.insert(*left);
+            if let SignedArithmeticNode::Add { left, right, .. } = node {
+                let is_add = |input: usize| {
+                    matches!(
+                        plan.nodes.get(input),
+                        Some(SignedArithmeticNode::Add { .. })
+                    )
+                };
+                let is_trivial = |input: usize| {
+                    matches!(
+                        plan.nodes.get(input),
+                        Some(SignedArithmeticNode::Trivial { .. })
+                    )
+                };
+                for (inner, other) in [(*left, *right), (*right, *left)] {
+                    if is_add(inner) && !is_trivial(other) {
+                        chain_additions.insert(index);
+                        chain_additions.insert(inner);
+                    }
+                }
             }
         }
         let has_affine_premise = plan
@@ -3301,11 +3320,14 @@ impl<'a> Proof<'a> {
             // store on this path dropped because the store search missed.
             return self
                 .store_separation_miss_for_goal(goal)
-                .map(|(miss, _)| describe_recorded_store_separation_miss(&miss));
+                .map(|(miss, _)| describe_recorded_store_separation_miss(&miss, self.facts()));
         };
         if let Some(miss) = self.store_separation_miss(&explanation) {
             message.push_str("\n  ");
-            message.push_str(&describe_recorded_store_separation_miss(&miss));
+            message.push_str(&describe_recorded_store_separation_miss(
+                &miss,
+                self.facts(),
+            ));
         }
         Some(message)
     }
@@ -3405,8 +3427,8 @@ impl<'a> Proof<'a> {
         match self.context.as_ref() {
             ProofContext::Pure(context) => {
                 super::surface_synthesis::synthesize_store_index_disequality(
-                    left.structural_value(),
-                    right.structural_value(),
+                    left.operand_view(),
+                    right.operand_view(),
                     format,
                     ParameterBinding::new(&[], &[]),
                     &context.source_state,
@@ -3424,8 +3446,8 @@ impl<'a> Proof<'a> {
                     execution_view.surface_propositions,
                 );
                 super::surface_synthesis::synthesize_store_index_disequality(
-                    left.structural_value(),
-                    right.structural_value(),
+                    left.operand_view(),
+                    right.operand_view(),
                     format,
                     context.parameter_binding(),
                     &execution.core.state,
@@ -4465,7 +4487,7 @@ fn source_backed_call_requirement_surface(
             &execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "smart retained-have call source",
         )
@@ -5383,6 +5405,49 @@ fn selected_premise_contains_goal(premise: &Proposition, goal: &Proposition) -> 
 }
 
 #[cfg(test)]
+mod native_observation_tests {
+    use super::*;
+
+    fn observed() -> SyntaxTerm {
+        SyntaxTerm::Call {
+            name: "to_integer".into(),
+            arguments: vec![SyntaxTerm::Call {
+                name: "v".into(),
+                arguments: Vec::new(),
+            }],
+        }
+    }
+
+    fn is_native_of_v(term: &SyntaxTerm) -> bool {
+        matches!(
+            term,
+            SyntaxTerm::CUnary { operand, .. }
+                if matches!(operand.as_ref(), SyntaxTerm::Call { name, .. } if name == "v")
+        )
+    }
+
+    #[test]
+    fn an_observation_read_at_a_state_is_native_at_that_state() {
+        let at = SyntaxTerm::At {
+            selector: ProgramPointSelector::Mark("entry".into()),
+            expression: Box::new(observed()),
+        };
+        assert!(observed_integer(&at));
+        let SyntaxTerm::At { expression, .. } = native_observation(at) else {
+            panic!("at(s, to_integer(v)) keeps its state");
+        };
+        assert!(is_native_of_v(&expression), "{expression:?}");
+
+        let old = SyntaxTerm::Old(Box::new(observed()));
+        assert!(observed_integer(&old));
+        let SyntaxTerm::Old(expression) = native_observation(old) else {
+            panic!("old(to_integer(v)) keeps its state");
+        };
+        assert!(is_native_of_v(&expression), "{expression:?}");
+    }
+}
+
+#[cfg(test)]
 mod synthesized_literal_tests {
     use super::*;
     use crate::surface::tests::raw_machine_comparison;
@@ -5826,6 +5891,19 @@ mod scaling_tests {
     mod product_identity {
         include!("../../scaling_tests/surface/proof/smart_closures/product_identity_tests.rs");
     }
+    mod literal_scaled_identity {
+        include!(
+            "../../scaling_tests/surface/proof/smart_closures/literal_scaled_identity_tests.rs"
+        );
+    }
+    mod refuted_goal {
+        include!("../../scaling_tests/surface/proof/smart_closures/refuted_goal_tests.rs");
+    }
+    mod pointer_equality_rewrite {
+        include!(
+            "../../scaling_tests/surface/proof/smart_closures/pointer_equality_rewrite_tests.rs"
+        );
+    }
 }
 
 /// The sides of a native machine equality fact a smart `rewrite` can cite:
@@ -5940,15 +6018,32 @@ impl<'a> Proof<'a> {
 mod driver;
 
 /// One line naming the statement that may have overwritten a cell and the
-/// fact that keeps it, as the store search spelled that fact.
+/// fact that keeps it, as the store search spelled that fact. `facts` are
+/// the refusal's own: where they already hold the fact, it was learned
+/// after the statement, and stating it again is no repair.
 pub(in crate::surface::proof) fn describe_recorded_store_separation_miss(
     miss: &crate::surface::proof::proof_object::StoreSeparationMiss,
+    facts: &crate::kernel::proof::PureFactStore,
 ) -> String {
     crate::surface::diagnostics::describe_store_separation_miss(
         &miss.statement,
         miss.cell_text.as_deref(),
         &crate::surface::printing::source_click_proposition(&miss.fact),
+        store_separation_fact_known(miss, facts),
     )
+}
+
+/// Whether `facts` already hold the disequality `miss` could not prove, in
+/// either orientation: a case split states `0 != u` where the search spelled
+/// `u != 0`.
+pub(in crate::surface::proof) fn store_separation_fact_known(
+    miss: &crate::surface::proof::proof_object::StoreSeparationMiss,
+    facts: &crate::kernel::proof::PureFactStore,
+) -> bool {
+    let assumptions = facts.assumptions();
+    assumptions.proves_exact(&miss.indices_differ)
+        || crate::kernel::mirrored_equality(&miss.indices_differ)
+            .is_some_and(|mirrored| assumptions.proves_exact(&mirrored))
 }
 
 mod division;

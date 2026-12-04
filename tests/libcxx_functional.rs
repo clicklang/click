@@ -10,6 +10,8 @@ use std::process::Command;
 
 use click::cli::read_click_project;
 use click::languages::cpp::PreparedCppImport;
+#[path = "support/claims.rs"]
+mod claims;
 #[path = "support/cpp_description.rs"]
 mod cpp_description;
 use click::surface::{
@@ -96,6 +98,7 @@ fn verify(
     root: &std::path::Path,
     import: &PreparedCppImport,
     sidecar: &str,
+    // Text that points at each claim to expand.
     claims: &[&str],
 ) -> Result<(), String> {
     let path = root.join("callback.click");
@@ -103,7 +106,8 @@ fn verify(
     let parsed = read_click_project(&path, sidecar).unwrap();
     verify_program_prepared_project(&parsed, import)
         .map_err(|error| display_source_names(error.message()).into_owned())?;
-    for claim in claims {
+    for text in claims {
+        let claim = &claims::claim_in_project(&parsed, &ProgramInputs::program(import), text);
         let expanded =
             expand_project_claim_source_by_label(&parsed, &ProgramInputs::program(import), claim)
                 .map_err(|error| display_source_names(error.message()).into_owned())?;
@@ -155,8 +159,9 @@ fn libcxx_std_function_holds_a_capturing_lambda() {
         &import,
         CAPTURING_SIDECAR,
         &[
-            "caller.statement(0).call(0).argument(0).ensures_0",
-            "caller.ensures_0",
+            "‸ensures result == y + k",
+            "int caller(int k, int x) {\n    requires 0 <= k and k <= 1000;\n    \
+             requires 0 <= x and x <= 1000;\n    ‸ensures",
         ],
     )
     .unwrap_or_else(|error| panic!("{error}"));
@@ -169,7 +174,7 @@ fn libcxx_std_function_holds_a_capturing_lambda() {
         (
             "    ensures result == y + k;\n",
             "    ensures result == y + k + 1;\n",
-            "caller.statement(0).call(0).argument(0).ensures_0",
+            "(in caller.statement(0).call(0).argument(0))`",
         ),
         (
             "    requires Adds(f, { amount: k });\n",

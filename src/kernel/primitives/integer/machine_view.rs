@@ -646,6 +646,7 @@ impl<'a> MachineCallWords<'a> {
         })
     }
 
+    #[cfg(test)]
     /// Borrow the selected call's own format, name and argument slots. A retained
     /// call with no result carrier can lend its children before it has any native output.
     pub(in crate::kernel) fn nested_call(
@@ -835,6 +836,14 @@ impl<'a> MachineOperandView<'a> {
         match self {
             Self::Shared(root) if let Some((name, slots)) = root.node().written_word_slots() => {
                 Some((name, MachineCallWords::Written(slots)))
+            }
+            Self::Shared(root)
+                if let Some(call) = root
+                    .written_machine_slot()
+                    .and_then(|slot| slot.root())
+                    .and_then(|producer| Self::Shared(producer).word_call()) =>
+            {
+                Some(call)
             }
             Self::Shared(root) => match root.node() {
                 KernelTermNode::MachineWordCall { name, arguments } => {
@@ -1159,7 +1168,7 @@ impl<'a> MachineOperandView<'a> {
 
     /// Native compatibility view of a selected read. Shared addresses are adapted
     /// once at the read leaf; surrounding arithmetic is never exported.
-    pub(crate) fn read(self) -> Option<(&'a SharedMemory, &'a Address, LoadKind)> {
+    pub(crate) fn read(self) -> Option<(SharedMemory, &'a Address, LoadKind)> {
         let (point, address, kind) = self.read_point()?;
         Some((point.seen_memory(), address, kind))
     }

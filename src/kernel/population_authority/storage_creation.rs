@@ -8,8 +8,8 @@ use super::{Anchor, AuthorityState, Holder, Refusal};
 use crate::kernel::execution_value::storage_keys::ScalarStorageKey;
 use crate::kernel::{
     AddressBase, AddressOffset, AlgebraicValue, CompositeResourceDefinition, ExecutionState,
-    OldMachineTerm, ProgramValue, PureFactContext, Resource, ResourceDescription, ResourceFact,
-    ResourceReference, StoredMachineTerm, Variable,
+    MachineOperandView, OldMachineTerm, ProgramValue, PureFactContext, Resource,
+    ResourceDescription, ResourceFact, ResourceReference, StoredMachineTerm, Variable,
 };
 use crate::kernel::{OffsetTree, OffsetView};
 use crate::persistent::{PersistentMap, PersistentSet};
@@ -36,6 +36,26 @@ fn same_quantity(
             crate::kernel::CompareRelation::Equal,
             left,
             right,
+        )
+}
+
+/// Check the selected stored quantity before transferring or retiring its batch.
+fn same_stored_quantity(
+    stored: &StoredMachineTerm,
+    requested: &OldMachineTerm,
+    assumptions: &PureFactContext,
+) -> bool {
+    let root = stored.producer_root();
+    let left = root
+        .as_ref()
+        .map_or_else(|| stored.operand_view(), MachineOperandView::Shared);
+    let right = MachineOperandView::Old(requested);
+    crate::kernel::machine_operand_syntax_cmp(left, right).is_eq()
+        || crate::kernel::quantity_comparison_holds_views(
+            assumptions,
+            crate::kernel::MachineIntegerType::Int32,
+            crate::kernel::CompareRelation::Equal,
+            [left, right],
         )
 }
 
@@ -1611,7 +1631,7 @@ impl CreationEvents {
         });
         let symbolic_batch = !authority_fact && symbolic_quantity.is_some() && !numeric_custody;
         let quantity = if symbolic_batch {
-            if !same_quantity(symbolic_quantity.unwrap().old_form(), quantity, assumptions) {
+            if !same_stored_quantity(symbolic_quantity.unwrap(), quantity, assumptions) {
                 return Err(CreationRefusal::InvalidQuantity);
             }
             // Numeric batches are bounded by i32::MAX. This disjoint cache tag
@@ -2371,7 +2391,7 @@ impl CreationEvents {
                     .get(&population)
                     .ok_or(CreationRefusal::MissingMembers)?;
                 if batch.owner != self.0.invocation
-                    || !same_quantity(batch.quantity.old_form(), quantity, assumptions)
+                    || !same_stored_quantity(&batch.quantity, quantity, assumptions)
                 {
                     return Err(CreationRefusal::MissingMembers);
                 }
@@ -2445,7 +2465,7 @@ impl CreationEvents {
                     OldMachineTerm::add(prior.old_form().clone(), quantity.clone()).into(),
                 ))
             } else {
-                if !same_quantity(prior.old_form(), quantity, assumptions) {
+                if !same_stored_quantity(prior, quantity, assumptions) {
                     return Err(CreationRefusal::InvalidQuantity);
                 }
                 // Retiring the entire owned birth cancels only its symbolic delta.
@@ -2591,7 +2611,7 @@ impl CreationEvents {
             if assumptions.exact_signed_add_overflow(&current, &OldMachineTerm::constant(1))
                 != Some(false)
                 && !assumptions
-                    .indexed_constant_interval(&entry)
+                    .indexed_constant_interval(entry)
                     .is_some_and(|(_, high)| {
                         high + i64::from(aggregate.delta) < i64::from(i32::MAX)
                     })
@@ -3200,7 +3220,7 @@ impl CreationEvents {
         if !authority_fact
             && let Some(batch) = self.0.symbolic_batches.get(&population)
             && (batch.owner != from.0.invocation
-                || !same_quantity(batch.quantity.old_form(), quantity, assumptions))
+                || !same_stored_quantity(&batch.quantity, quantity, assumptions))
         {
             return Err(CreationRefusal::MissingMembers);
         }
@@ -3660,11 +3680,11 @@ impl CreationEvents {
             .symbolic_delta
             .map(|(_, quantity)| quantity.old_form().clone())
             .unwrap_or_else(|| OldMachineTerm::constant(symbolic.delta.unsigned_abs()));
-        let current =
-            OldMachineTerm::subtract(symbolic.entry_count.old_form().clone(), consumed.clone());
-        if !same_quantity(symbolic.entry_count.old_form(), &consumed, assumptions)
-            && !same_quantity(&current, &OldMachineTerm::constant(0), assumptions)
-        {
+        if same_stored_quantity(&symbolic.entry_count, &consumed, assumptions) {
+            return Ok(());
+        }
+        let current = OldMachineTerm::subtract(symbolic.entry_count.old_form().clone(), consumed);
+        if !same_quantity(&current, &OldMachineTerm::constant(0), assumptions) {
             return Err(CreationRefusal::UnknownTotal);
         }
         Ok(())

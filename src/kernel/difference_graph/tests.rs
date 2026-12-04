@@ -144,7 +144,7 @@ fn unsigned_conversion_keeps_a_nonnegative_value() {
         CompareRelation::LessThan,
         [&wide, &length],
     );
-    let graph = graph(&[(le(&constant(0), &i), true), (below.into(), true)]);
+    let graph = graph(&[(le(&constant(0), &i), true), (below, true)]);
     let length_positive = crate::kernel::StoredConditionTerm::from_written_machine_comparison(
         MachineIntegerType::UInt64,
         CompareRelation::LessThan,
@@ -932,7 +932,7 @@ fn pointer_offsets_of_int32_elements_compare_as_indices() {
     );
     // A recorded offset equality is an index equality.
     let recorded = graph(&[
-        (offsets_equal(scaled(&i), scaled(&j)).into(), true),
+        (offsets_equal(scaled(&i), scaled(&j)), true),
         (le(&j, &constant(5)), true),
     ]);
     assert_eq!(recorded.decide_stored(&le(&i, &constant(5))), Some(true));
@@ -1186,7 +1186,7 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
     );
     assert_eq!(pinned.decide_stored(&positive), Some(true));
     let correction = T::If {
-        condition: positive.clone().into(),
+        condition: positive.clone(),
         then_term: Box::new(T::constant(1)),
         else_term: Box::new(T::constant(0)),
     };
@@ -1230,7 +1230,7 @@ fn quotients_remainders_and_conditionals_are_bounded_by_their_operands() {
         None
     );
     let either = T::If {
-        condition: positive.into(),
+        condition: positive,
         then_term: Box::new(T::constant(1)),
         else_term: Box::new(T::constant(0)),
     };
@@ -1324,7 +1324,7 @@ fn an_unsigned_value_rounded_down_to_a_multiple_stays_in_range() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [&T::uint64_constant(4), &rounded],
+            [&T::uint64_constant(4), rounded],
         )
     };
     assert_eq!(unknown.decide_stored(&at_least_four(&rounded)), None);
@@ -1448,8 +1448,7 @@ fn field_offsets_from_equal_bases_are_equal() {
         StoredConditionTerm::written_offset_equal(
             &O::scale_int32(variable(0), 4),
             &O::scale_int32(variable(1), 4),
-        )
-        .into(),
+        ),
         true,
     )]);
     assert_eq!(equal.decide(&same_field), Some(true));
@@ -1526,27 +1525,24 @@ fn pointer_equalities_and_disequalities_compose() {
         StoredConditionTerm::written_offset_equal(&a.offset.clone(), &b.offset.clone())
     };
     let (p, q, r) = (argument(0), argument(1), argument(2));
-    let split = graph(&[
-        (equal(&p, &null).into(), true),
-        (equal(&q, &null).into(), false),
-    ]);
+    let split = graph(&[(equal(&p, &null), true), (equal(&q, &null), false)]);
     assert_eq!(split.decide(&equal(&p, &q)), Some(false));
     assert_eq!(split.decide(&offsets(&p, &q)), Some(false));
     assert_eq!(split.decide(&equal(&p, &r)), None);
     // Equality is transitive across classes, and contradicts a recorded
     // disequality.
     let chained = graph(&[
-        (equal(&p, &null).into(), true),
-        (equal(&r, &null).into(), true),
-        (equal(&q, &r).into(), false),
+        (equal(&p, &null), true),
+        (equal(&r, &null), true),
+        (equal(&q, &r), false),
     ]);
     assert_eq!(chained.decide(&equal(&p, &r)), Some(true));
     assert_eq!(chained.decide(&offsets(&p, &r)), Some(true));
     assert_eq!(chained.decide(&equal(&q, &p)), Some(false));
     let contradictory = graph(&[
-        (equal(&p, &q).into(), true),
-        (equal(&q, &r).into(), true),
-        (equal(&p, &r).into(), false),
+        (equal(&p, &q), true),
+        (equal(&q, &r), true),
+        (equal(&p, &r), false),
     ]);
     assert!(contradictory.is_contradictory());
     assert_eq!(graph(&[]).decide(&equal(&p, &q)), None);
@@ -1750,7 +1746,7 @@ fn low_bits_from_alignment_survive_tagged_word_arithmetic() {
         address(pointer(scaled(0, 4))),
         address(pointer(scaled(1, 4))),
     );
-    let aligned = |a: &OldMachineTerm| (equal(&and(a, 7), &u(0)).into(), true);
+    let aligned = |a: &OldMachineTerm| (equal(&and(a, 7), &u(0)), true);
     let graph = super::tests::graph(&[aligned(&p), aligned(&q)]);
     let tagged = add(&p, &u(1));
     assert_eq!(
@@ -1767,7 +1763,7 @@ fn low_bits_from_alignment_survive_tagged_word_arithmetic() {
     // Bits above the known ones stay unknown.
     assert_eq!(graph.decide_stored(&equal(&and(&tagged, 15), &u(1))), None);
     let word = variable(5);
-    let stated = super::tests::graph(&[aligned(&p), (equal(&word, &tagged).into(), true)]);
+    let stated = super::tests::graph(&[aligned(&p), (equal(&word, &tagged), true)]);
     assert_eq!(
         stated.decide_stored(&equal(&and(&word, 1), &u(1))),
         Some(true)
@@ -2349,12 +2345,12 @@ fn a_rounded_down_value_stays_below_the_bound_of_its_dividend() {
         crate::kernel::StoredConditionTerm::from_written_machine_comparison(
             MachineIntegerType::UInt64,
             CompareRelation::LessEqual,
-            [&left, &right],
+            [left, right],
         )
     };
     let length = variable(10);
     let divisor = variable(11);
-    let positive = (at_most(&T::uint64_constant(1), &divisor).into(), true);
+    let positive = (at_most(&T::uint64_constant(1), &divisor), true);
     let nested = round(
         round(length.clone(), divisor.clone()),
         T::uint64_constant(4),

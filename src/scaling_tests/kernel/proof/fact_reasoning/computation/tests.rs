@@ -2,6 +2,51 @@
 use super::*;
 
 #[test]
+fn wide_integer_conversion_comparison_skips_the_dormant_arm() {
+    let _session = VerificationSession::enter();
+    let format = MachineIntegerType::Int64;
+    let exact =
+        KernelTerm::integer_to_machine(format, KernelTerm::integer_literal((-1).into())).unwrap();
+    let selected = KernelTerm::written_machine_literal(MachineIntegerType::UInt64, u64::MAX.into());
+    let one = KernelTerm::written_machine_literal(format, 1);
+    let mut dormant = one.clone();
+    let mut depth = 0;
+    let mut baseline = None;
+    for size in [16, 64, 256] {
+        for _ in depth..size {
+            dormant = KernelTerm::machine_binary_shared(
+                format,
+                MachineBinaryOp::Add,
+                [dormant, one.clone()],
+            );
+        }
+        depth = size;
+        for truth in [false, true] {
+            let [yes, no] = if truth {
+                [selected.clone(), dormant.clone()]
+            } else {
+                [dormant.clone(), selected.clone()]
+            };
+            let choice = KernelTerm::machine_if_shared(
+                format,
+                [KernelTerm::boolean_literal(truth), yes, no],
+            );
+            let field = StoredConditionTerm::written_machine_comparison(
+                format,
+                CompareRelation::Equal,
+                [&choice, &exact].map(MachineOperandView::Shared),
+            );
+            let exports = KernelTermExport::machine_export_count();
+            let (value, work) =
+                crate::instrumentation::measure_deterministic_work(|| condition_value(&field));
+            assert_eq!(value, Some(true));
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+            assert!(work <= *baseline.get_or_insert(work) + 8, "{size}: {work}");
+        }
+    }
+}
+
+#[test]
 fn literal_conditional_computation_skips_the_dormant_arm() {
     let _session = VerificationSession::enter();
     let format = MachineIntegerType::Int32;
@@ -869,5 +914,102 @@ fn integer_normalization_uses_intrinsic_widenings_with_linear_work() {
     assert_ne!(
         integer_linear_comparison(IntegerComparisonOperator::Equal, narrowing.each_ref()),
         Some(true)
+    );
+}
+
+fn integer_leaf(left: IntegerTerm, right: IntegerTerm) -> Proposition {
+    Proposition::condition_is(
+        IntegerComparisonOperator::Equal.written(left.into(), right.into()),
+        true,
+    )
+}
+
+/// `close()`'s leaf distributes a literal coefficient over a written sum.
+/// Its work follows the written sum, one node at a time.
+#[test]
+fn literal_scaled_sum_leaf_work_grows_linearly() {
+    let samples = [16u64, 64, 256].map(|size| {
+        let atoms = (0..size)
+            .map(|n| IntegerTerm::var(Variable(884000 + n)))
+            .collect::<Vec<_>>();
+        let scale = || IntegerTerm::constant_i64(3826);
+        let sum = atoms.iter().cloned().reduce(IntegerTerm::add).unwrap();
+        let left = IntegerTerm::multiply(scale(), sum);
+        let right = atoms
+            .iter()
+            .map(|atom| IntegerTerm::multiply(atom.clone(), scale()))
+            .reduce(IntegerTerm::add)
+            .unwrap();
+        let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            computes_leaf(&integer_leaf(left.clone(), right.clone()))
+        });
+        assert!(proved, "size {size}");
+        let off_by_one = IntegerTerm::add(right, IntegerTerm::constant_i64(1));
+        assert!(!computes_leaf(&integer_leaf(left, off_by_one)));
+        work
+    });
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 5 * pair[0] + 16),
+        "{samples:?}"
+    );
+}
+
+/// A product of symbolic factors whose last factor is a sum is one monomial
+/// with the sum as an opaque factor, at every nesting depth: the leaf never
+/// distributes it, so its work follows the written nodes.
+#[test]
+fn nested_monomial_times_sum_leaf_work_grows_linearly() {
+    let samples = [4u64, 16, 64].map(|depth| {
+        let var = |n: u64| IntegerTerm::var(Variable(885000 + n));
+        let mut inner = var(0);
+        let (mut left, mut right) = (inner.clone(), inner.clone());
+        for level in 1..=depth {
+            let (y, z) = (var(2 * level), var(2 * level + 1));
+            let step = IntegerTerm::add(inner.clone(), IntegerTerm::constant_i64(1));
+            left = IntegerTerm::multiply(IntegerTerm::multiply(y.clone(), z.clone()), step.clone());
+            right = IntegerTerm::multiply(step, IntegerTerm::multiply(z, y));
+            inner = left.clone();
+        }
+        let scale = |value: IntegerTerm| IntegerTerm::multiply(IntegerTerm::constant_i64(2), value);
+        let left = scale(left);
+        let right = IntegerTerm::add(right.clone(), right);
+        let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            computes_leaf(&integer_leaf(left.clone(), right.clone()))
+        });
+        assert!(proved, "depth {depth}");
+        work
+    });
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 5 * pair[0] + 16),
+        "{samples:?}"
+    );
+}
+
+/// Repeated squaring shares each factor: `p_k = p_(k-1) * p_(k-1)` has 2^k
+/// occurrences of `x` but k + 1 nodes. The leaf counts multiplicities once per
+/// shared node, so its work follows the nodes, not the occurrences.
+#[test]
+fn shared_squaring_leaf_work_follows_shared_nodes() {
+    let samples = [8u32, 32, 128].map(|depth| {
+        let x = IntegerTerm::var(Variable(886000));
+        let y = IntegerTerm::var(Variable(886001));
+        let mut p = x.clone();
+        for _ in 0..depth {
+            p = IntegerTerm::multiply(p.clone(), p);
+        }
+        let left = IntegerTerm::multiply(p.clone(), y.clone());
+        let right = IntegerTerm::multiply(y.clone(), p.clone());
+        let (proved, work) = crate::instrumentation::measure_deterministic_work(|| {
+            computes_leaf(&integer_leaf(left.clone(), right.clone()))
+        });
+        assert!(proved, "depth {depth}");
+        // One more factor of `x` is a different monomial.
+        let other = IntegerTerm::multiply(IntegerTerm::multiply(y, p), x);
+        assert!(!computes_leaf(&integer_leaf(left, other)));
+        work
+    });
+    assert!(
+        samples.windows(2).all(|pair| pair[1] <= 6 * pair[0] + 16),
+        "{samples:?}"
     );
 }

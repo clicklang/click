@@ -19,5 +19,5 @@ uint16_t narrow_return_missing_range(int32 value) {
 ```
 
 ```expect
-fail: `ensures result == value` failed for `narrow_return_missing_range.narrowed_return`
+fail: `ensures result == value` failed for `4:5 (narrowed_return in narrow_return_missing_range)`
 ```

@@ -1677,6 +1677,72 @@ fn symbolic_condition_evaluation_exposes_both_truthiness_paths() {
 }
 
 #[test]
+fn symbolic_condition_theorems_keep_the_written_match() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let ty = KernelType::Program(format.program_type());
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_034)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let condition =
+        ProgramExpression::value(crate::kernel::ExecutionValue::Shared(matched.clone()));
+    let zero = KernelTerm::machine_word(format, 0);
+    let comparison = StoredConditionTerm::machine_compare_views(
+        format,
+        CompareRelation::Equal,
+        [
+            MachineOperandView::Shared(&matched),
+            MachineOperandView::Shared(&zero),
+        ],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+
+    let evaluation = prove_symbolic_program_condition_evaluation(
+        ExecutionState::new(),
+        condition,
+        PureFactContext::new(),
+    );
+    assert_eq!(evaluation.paths().len(), 2);
+    for (path, truth) in evaluation.paths().iter().zip([true, false]) {
+        assert_eq!(path.outcome(), &ConditionOutcome::Value(truth));
+        assert!(path.obligations().is_empty());
+        let expected = Proposition::condition_is(comparison.clone(), !truth);
+        assert!(
+            path.facts()
+                .iter()
+                .any(|fact| fact.proposition() == &expected)
+        );
+        let Proposition::ProgramConditionEvaluates {
+            condition: ProgramExpression::Value(value),
+            outcome: ConditionOutcome::Value(outcome),
+            ..
+        } = path.theorem().proposition().peel_implications()
+        else {
+            panic!("expected a condition theorem for the written match");
+        };
+        assert_eq!(*outcome, truth);
+        assert_eq!(value.producer_root().as_ref(), Some(&matched));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
+
+#[test]
 fn int32_subtraction_is_native() {
     let state = ExecutionState::new();
     let statement = program_return(crate::kernel::program_expression::subtract(
@@ -2330,6 +2396,55 @@ fn void_pointer_dereferences_report_indeterminate_pointee_type() {
             }
         );
     }
+}
+
+#[test]
+fn dereferences_refuse_a_scalar_match_without_exporting_its_arms() {
+    use crate::kernel::execution_value::ExecutionValue;
+    use crate::kernel::program_expression::{load, typed_load};
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(989_901)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let child = ProgramExpression::value(ExecutionValue::Shared(matched));
+    let exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    for (expression, expected) in [
+        (load(child.clone()), RuntimeError::IndeterminatePointeeType),
+        (
+            typed_load(child, ProgramType::Int32),
+            RuntimeError::TypeMismatch,
+        ),
+    ] {
+        let paths = evaluate_program_expression_paths(
+            &ExecutionState::new(),
+            &expression,
+            &PureFactContext::new(),
+            &mut ExecutionBudget::default(),
+        )
+        .unwrap();
+        assert!(matches!(
+            paths.as_slice(),
+            [path] if path.outcome == ExpressionOutcome::RuntimeError(expected)
+        ));
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
 }
 
 #[test]

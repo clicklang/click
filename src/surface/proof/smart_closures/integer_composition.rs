@@ -47,6 +47,10 @@ struct Node {
     equal: bool,
     claim: SyntaxProposition,
     semantic: IntegerAffineClaim,
+    /// The written sides of a [`native_plan`] node's claim, `left <= right`
+    /// or `left == right`, whose difference is `form`. `None` for a
+    /// difference-form claim `form <= 0`.
+    native: Option<(SyntaxTerm, SyntaxTerm)>,
 }
 
 fn literal(value: &BigInt) -> SyntaxTerm {
@@ -163,12 +167,117 @@ fn expression(form: &Form, atoms: &BTreeMap<u64, Atom>) -> SyntaxTerm {
     result.expect("a linear form includes its zero")
 }
 
-fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, atoms: &mut BTreeMap<u64, Atom>) -> Form {
+/// The two sides `left <= right` of `form <= 0`: its positive terms on the
+/// left and its negative terms, negated, on the right.
+fn form_sides(form: &Form, atoms: &BTreeMap<u64, Atom>) -> (SyntaxTerm, SyntaxTerm) {
+    let (mut left, mut right) = (Form::default(), Form::default());
+    for (key, coefficient) in &form.terms {
+        if coefficient.is_positive() {
+            left.terms.insert(*key, coefficient.clone());
+        } else {
+            right.terms.insert(*key, -coefficient);
+        }
+    }
+    if form.constant.is_positive() {
+        left.constant = form.constant.clone();
+    } else {
+        right.constant = -&form.constant;
+    }
+    (expression(&left, atoms), expression(&right, atoms))
+}
+
+/// The number of written nodes in `term`.
+fn spelled_size(term: &SyntaxTerm) -> usize {
+    let mut size = 0;
+    super::super::fixed_state_proofs::conversion_conditions::walk_written_expressions(
+        term,
+        &mut |_| size += 1,
+    );
+    size
+}
+
+/// The value of a written Integer literal, `5` or `-5`.
+fn written_literal(surface: &SyntaxTerm) -> Option<BigInt> {
+    match surface {
+        SyntaxTerm::IntegerLiteral(digits) => digits.parse().ok(),
+        SyntaxTerm::Negate(value) => match value.as_ref() {
+            SyntaxTerm::IntegerLiteral(digits) => digits.parse::<BigInt>().ok().map(|v| -v),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The linear form of one written comparison side.
+///
+/// A side `s + c`, `c + s`, `s - c` or `c - s`, whose lowered term is the
+/// same operation with the written nonzero literal `c` as its constant
+/// operand, is the form of `s` with that constant applied. So `x1 + 1` and
+/// `x1` share the atom `x1` and cancel, and a node composed along a chain
+/// is spelled by its own claim, not by every side composed before it.
+///
+/// The constant operand is what shows that the lowered operation is the
+/// written one, operand for operand: a lowering that folded a zero operand
+/// away leaves no such constant beside the other. A product stays one atom:
+/// splitting off its factor leaves scaled atoms that each node's identity
+/// must then normalize. Any other side is one atom, spelled as written.
+///
+/// Only the difference form splits a side (`split`): a native plan renders
+/// each premise side from its form, so a split `x - 1` there would read
+/// `x + -1`, which is not the written fact.
+fn operand(
+    term: &SharedIntegerTerm,
+    surface: SyntaxTerm,
+    split: bool,
+    atoms: &mut BTreeMap<u64, Atom>,
+) -> Form {
     if let Some(constant) = term.as_const() {
         return Form {
             constant: constant.clone(),
             ..Form::default()
         };
+    }
+    // `IntegerTerm::add` and `subtract` fold a zero operand, so only a
+    // nonzero constant shows that the operation was kept as written.
+    let kept = |kernel: &SharedIntegerTerm, written: &SyntaxTerm| {
+        kernel
+            .as_const()
+            .filter(|value| !value.is_zero())
+            .is_some_and(|value| written_literal(written).as_ref() == Some(value))
+    };
+    let constant = |value: &BigInt| Form {
+        constant: value.clone(),
+        ..Form::default()
+    };
+    let negative = BigInt::from(-1);
+    match (term.as_ref(), &surface) {
+        _ if !split => {}
+        (IntegerTerm::Add(left, right), SyntaxTerm::Add(written_left, written_right)) => {
+            if kept(right, written_right) {
+                return operand(left, written_left.as_ref().clone(), true, atoms)
+                    .add(&constant(right.as_const().expect("checked constant")));
+            }
+            if kept(left, written_left) {
+                return constant(left.as_const().expect("checked constant")).add(&operand(
+                    right,
+                    written_right.as_ref().clone(),
+                    true,
+                    atoms,
+                ));
+            }
+        }
+        (IntegerTerm::Subtract(left, right), SyntaxTerm::Subtract(written_left, written_right)) => {
+            if kept(right, written_right) {
+                return operand(left, written_left.as_ref().clone(), true, atoms)
+                    .add(&constant(right.as_const().expect("checked constant")).scaled(&negative));
+            }
+            if kept(left, written_left) {
+                return constant(left.as_const().expect("checked constant")).add(
+                    &operand(right, written_right.as_ref().clone(), true, atoms).scaled(&negative),
+                );
+            }
+        }
+        _ => {}
     }
     atoms.entry(term.id()).or_insert_with(|| Atom {
         _term: term.clone(),
@@ -178,6 +287,41 @@ fn operand(term: &SharedIntegerTerm, surface: SyntaxTerm, atoms: &mut BTreeMap<u
         terms: BTreeMap::from([(term.id(), BigInt::one())]),
         constant: BigInt::zero(),
     }
+}
+
+/// Whether a goal operand is written exactly as the plan spells it: its
+/// constant's literal, or its atom's spelling with no Integer `let` on it.
+fn spelled_as_plan_atom(
+    term: &SharedIntegerTerm,
+    surface: &SyntaxTerm,
+    atoms: &BTreeMap<u64, Atom>,
+) -> bool {
+    if let Some(constant) = term.as_const() {
+        return literal(constant) == *surface;
+    }
+    !integer_let_spine(surface)
+        && atoms
+            .get(&term.id())
+            .is_some_and(|atom| atom.surface == *surface)
+}
+
+/// Whether an Integer `let` occurs on a term's arithmetic spine.
+fn integer_let_spine(term: &SyntaxTerm) -> bool {
+    let mut pending = vec![term];
+    while let Some(node) = pending.pop() {
+        match node {
+            SyntaxTerm::Let {
+                click_type: Some(ClickType::Integer),
+                ..
+            } => return true,
+            SyntaxTerm::Negate(value) => pending.push(value),
+            SyntaxTerm::Add(a, b) | SyntaxTerm::Subtract(a, b) | SyntaxTerm::Multiply(a, b) => {
+                pending.extend([a.as_ref(), b.as_ref()])
+            }
+            _ => {}
+        }
+    }
+    false
 }
 
 pub(super) fn is_non_strict_integer_comparison(proposition: &Proposition) -> bool {
@@ -314,8 +458,8 @@ fn prepare_relation(
     // contextual Integer arithmetic can otherwise retain a different tree.
     let mut left = relation.left.as_const().map(literal).unwrap_or(left);
     let right = relation.right.as_const().map(literal).unwrap_or(right);
-    let mut form = operand(&relation.left, left.clone(), atoms)
-        .add(&operand(&relation.right, right.clone(), atoms).scaled(&BigInt::from(-1)));
+    let mut form = operand(&relation.left, left.clone(), true, atoms)
+        .add(&operand(&relation.right, right.clone(), true, atoms).scaled(&BigInt::from(-1)));
     let mut body = Vec::new();
     let mut ordered = SyntaxProposition::Comparison {
         left: left.clone(),
@@ -375,6 +519,256 @@ fn prepare_relation(
     ));
     body.extend(transfer(&target, &shifted));
     (form, relation.equal, body)
+}
+
+/// [`prepare_relation`] for a native plan: the premise keeps its written
+/// order `left <= right` (or `left == right`), after `lt_step_le` for a
+/// strict one, instead of moving to `left - right <= 0`. Returns the claim's
+/// two sides; the form is still `left - right`.
+fn prepare_native_relation(
+    relation: Reading,
+    canonical: &SyntaxProposition,
+    source: &SyntaxProposition,
+    atoms: &mut BTreeMap<u64, Atom>,
+) -> (Form, bool, (SyntaxTerm, SyntaxTerm), Vec<ProofStep>) {
+    let (left, operator, right) = integer_surface_ordered_parts(canonical).expect("ordered source");
+    let left = relation.left.as_const().map(literal).unwrap_or(left);
+    let right = relation.right.as_const().map(literal).unwrap_or(right);
+    let left_form = operand(&relation.left, left, false, atoms);
+    let right_form = operand(&relation.right, right, false, atoms);
+    let mut form = left_form.add(&right_form.scaled(&BigInt::from(-1)));
+    // Each side keeps the plan's atom spellings, as the identities relating
+    // the plan's forms to the written operands expect.
+    let mut left = expression(&left_form, atoms);
+    let right = expression(&right_form, atoms);
+    let ordered = SyntaxProposition::Comparison {
+        left: left.clone(),
+        operator,
+        right: right.clone(),
+    };
+    let mut body = Vec::new();
+    if relation.strict {
+        if &ordered != source {
+            body.push(have(ordered.clone(), vec![ProofStep::CloseByFact]));
+        }
+        form.constant += 1;
+        body.push(application(
+            "lt_step_le",
+            vec![left.clone(), right.clone()],
+            vec![ordered],
+        ));
+        left = add(left, literal(&BigInt::one()));
+    } else {
+        body.push(ProofStep::CloseByFact);
+    }
+    (form, relation.equal, (left, right), body)
+}
+
+/// Whether a plan is summed in written order ([`prepare_native_relation`]):
+/// its order premises, scales, sums, constant tautologies and equality
+/// directions keep their sides, and only the conclusion moves to difference
+/// form, once. Other node kinds, an equality result, a negated goal and a
+/// refutation keep the difference-form emitter. Decided from the plan
+/// before any step is emitted.
+fn native_plan(
+    plan: &IntegerArithmeticPlan,
+    used: &BTreeSet<usize>,
+    uses_negated_goal: bool,
+    contradictory: bool,
+) -> bool {
+    let order = |claim: &IntegerAffineClaim| claim.relation == IntegerAffineRelation::LessEqual;
+    !uses_negated_goal
+        && !contradictory
+        && order(node_claim(&plan.nodes[plan.conclusion]))
+        && used.iter().all(|index| match &plan.nodes[*index] {
+            IntegerArithmeticNode::Premise { .. }
+            | IntegerArithmeticNode::TypeRange { .. }
+            | IntegerArithmeticNode::OperationBound { .. }
+            | IntegerArithmeticNode::EqualityToLessEqual { .. } => true,
+            IntegerArithmeticNode::Add { result, .. }
+            | IntegerArithmeticNode::Trivial { result } => order(result),
+            IntegerArithmeticNode::Scale {
+                result,
+                coefficient,
+                ..
+            } => order(result) && !coefficient.is_negative(),
+            _ => false,
+        })
+}
+
+/// One node of a [`native_plan`]: its form, whether it is an equality, its
+/// written sides and the steps that establish `left <= right` (or `==`)
+/// from the nodes before it. `None` declines the plan's ordinary proof, as
+/// the difference-form emitter does for an unreadable source.
+#[allow(clippy::type_complexity)]
+fn native_node(
+    proof: &Proof<'_>,
+    plan: &IntegerArithmeticPlan,
+    index: usize,
+    pairs: &[(Proposition, SyntaxProposition)],
+    ranges: &[SpelledBound],
+    nodes: &BTreeMap<usize, Node>,
+    atoms: &mut BTreeMap<u64, Atom>,
+) -> Result<Option<(Form, bool, (SyntaxTerm, SyntaxTerm), Vec<ProofStep>)>, ClickError> {
+    let sides = |node: &Node| {
+        node.native
+            .clone()
+            .expect("a native plan's nodes keep their sides")
+    };
+    Ok(Some(match &plan.nodes[index] {
+        IntegerArithmeticNode::Premise { index, result } => {
+            let (kernel, source) = &pairs[*index];
+            let observed = observed_native_surface_comparison(kernel, source);
+            let lowered =
+                proof.lower_cited_surface_proposition(&observed, "Integer composition premise")?;
+            let (Some(relation), Some(canonical)) = (
+                reading_matching(&lowered, result),
+                canonical_surface(&observed),
+            ) else {
+                return Ok(None);
+            };
+            prepare_native_relation(relation, &canonical, source, atoms)
+        }
+        node @ (IntegerArithmeticNode::TypeRange { value, upper, .. }
+        | IntegerArithmeticNode::OperationBound { value, upper, .. }) => {
+            let kind = if matches!(node, IntegerArithmeticNode::TypeRange { .. }) {
+                BoundSource::TypeRange
+            } else {
+                BoundSource::Operation
+            };
+            let Some(source) = spelled_bound(ranges, kind, value, *upper) else {
+                return Ok(None);
+            };
+            let lowered =
+                proof.lower_cited_surface_proposition(&source, "Integer intrinsic bound")?;
+            let (Some(relation), Some(canonical)) = (
+                reading_matching(&lowered, node_claim(node)),
+                canonical_surface(&source),
+            ) else {
+                return Ok(None);
+            };
+            let (form, equal, sides, mut body) =
+                prepare_native_relation(relation, &canonical, &source, atoms);
+            // The written range bound is established once; the node's claim
+            // restates it only when spelled through the plan's atoms.
+            if compare(sides.0.clone(), equal, sides.1.clone()) != source {
+                body.insert(0, have(source, vec![ProofStep::CloseByFact]));
+            }
+            (form, equal, sides, body)
+        }
+        IntegerArithmeticNode::EqualityToLessEqual {
+            source, reverse, ..
+        } => {
+            let source = &nodes[source];
+            let (left, right) = sides(source);
+            let (law, sides, form) = if *reverse {
+                (
+                    "equal_ge",
+                    (right, left.clone()),
+                    source.form.scaled(&BigInt::from(-1)),
+                )
+            } else {
+                ("equal_le", (left.clone(), right), source.form.clone())
+            };
+            let arguments = if *reverse {
+                vec![sides.1.clone(), sides.0.clone()]
+            } else {
+                vec![sides.0.clone(), sides.1.clone()]
+            };
+            let body = vec![application(law, arguments, vec![source.claim.clone()])];
+            (form, false, sides, body)
+        }
+        IntegerArithmeticNode::Add { left, right, .. } => {
+            let (left, right) = (&nodes[left], &nodes[right]);
+            let ((a, b), (c, d)) = (sides(left), sides(right));
+            let form = left.form.add(&right.form);
+            let sum = application(
+                "add_le",
+                vec![a.clone(), b.clone(), c.clone(), d.clone()],
+                vec![left.claim.clone(), right.claim.clone()],
+            );
+            let (sum_left, sum_right) = (add(a, c), add(b, d));
+            // An atom the two sides cancel would stay in the summed spelling
+            // and grow every later step along a chain. Such a sum is restated
+            // once with its own form's sides.
+            let cancels = left.form.terms.iter().any(|(key, coefficient)| {
+                right
+                    .form
+                    .terms
+                    .get(key)
+                    .is_some_and(|other| coefficient.is_positive() != other.is_positive())
+            });
+            let (normal_left, normal_right) = form_sides(&form, atoms);
+            // A node summed with itself, or with a node that shares its
+            // inputs, would spell each shared input once per use: doubling a
+            // sum k times writes 2^k atoms. Such a sum is restated once with
+            // its form's sides, so every spelling stays within twice its
+            // form's own.
+            let grows = spelled_size(&sum_left) + spelled_size(&sum_right)
+                > 2 * (spelled_size(&normal_left) + spelled_size(&normal_right));
+            if !cancels && !grows {
+                return Ok(Some((form, false, (sum_left, sum_right), vec![sum])));
+            }
+            let summed = compare(sum_left.clone(), false, sum_right.clone());
+            let identity = compare(
+                SyntaxTerm::Subtract(Box::new(sum_left.clone()), Box::new(sum_right.clone())),
+                true,
+                SyntaxTerm::Subtract(
+                    Box::new(normal_left.clone()),
+                    Box::new(normal_right.clone()),
+                ),
+            );
+            let body = vec![
+                have(summed.clone(), vec![sum]),
+                computational_fact(identity.clone()),
+                application(
+                    "le_rearrange",
+                    vec![
+                        sum_left,
+                        sum_right,
+                        normal_left.clone(),
+                        normal_right.clone(),
+                    ],
+                    vec![summed, identity],
+                ),
+            ];
+            (form, false, (normal_left, normal_right), body)
+        }
+        IntegerArithmeticNode::Scale {
+            source,
+            coefficient,
+            ..
+        } => {
+            let source = &nodes[source];
+            let (left, right) = sides(source);
+            let factor = literal(coefficient);
+            let positive = compare(zero(), false, factor.clone());
+            let body = vec![
+                computational_fact(positive.clone()),
+                application(
+                    "multiply_order_nonnegative",
+                    vec![left.clone(), right.clone(), factor.clone()],
+                    vec![source.claim.clone(), positive],
+                ),
+            ];
+            (
+                source.form.scaled(coefficient),
+                false,
+                (multiply(left, factor.clone()), multiply(right, factor)),
+                body,
+            )
+        }
+        IntegerArithmeticNode::Trivial { result } => (
+            Form {
+                constant: result.constant.clone(),
+                ..Form::default()
+            },
+            false,
+            (literal(&result.constant), zero()),
+            vec![ProofStep::CloseByFact],
+        ),
+        _ => return Ok(None),
+    }))
 }
 
 fn restore(target: &SyntaxProposition, node: &Node, atoms: &BTreeMap<u64, Atom>) -> Vec<ProofStep> {
@@ -1104,8 +1498,38 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let mut atoms = BTreeMap::new();
         let mut nodes: BTreeMap<usize, Node> = BTreeMap::new();
         let mut steps = Vec::new();
+        let native =
+            goal_surface.is_some() && native_plan(plan, &used, uses_negated_goal, contradictory);
         for index in used {
             check_verification_deadline()?;
+            if native {
+                let Some((form, equal, (left, right), body)) =
+                    native_node(proof, plan, index, pairs, ranges, &nodes, &mut atoms)?
+                else {
+                    return Ok(None);
+                };
+                let claim = compare(left.clone(), equal, right.clone());
+                // A premise used as written is already a fact.
+                let written_premise = matches!(
+                    &plan.nodes[index],
+                    IntegerArithmeticNode::Premise { index: premise, .. }
+                        if pairs[*premise].1 == claim
+                ) && matches!(body.as_slice(), [ProofStep::CloseByFact]);
+                if !written_premise {
+                    steps.push(have(claim.clone(), body));
+                }
+                nodes.insert(
+                    index,
+                    Node {
+                        form,
+                        equal,
+                        claim,
+                        semantic: node_claim(&plan.nodes[index]).clone(),
+                        native: Some((left, right)),
+                    },
+                );
+                continue;
+            }
             let (form, equal, body) = match &plan.nodes[index] {
                 IntegerArithmeticNode::Premise { index, result } => {
                     let (kernel, source) = &pairs[*index];
@@ -1222,6 +1646,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         equal,
                         claim: base_claim.clone(),
                         semantic: integer_affine_claim(&base_kernel).unwrap(),
+                        native: None,
                     };
                     let (form, equal, mut body) =
                         strict_node(proof, &base, &pairs[*premise], &mut atoms)?;
@@ -1392,9 +1817,15 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     equal,
                     claim,
                     semantic: node_claim(&plan.nodes[index]).clone(),
+                    native: None,
                 },
             );
         }
+        // A native conclusion `left <= right` reaches the goal's written
+        // order in one rearrangement below; it never passes through `F <= 0`.
+        let native_conclusion = nodes
+            .get_mut(&plan.conclusion)
+            .and_then(|node| node.native.take());
         let conclusion = &nodes[&plan.conclusion];
         let refuted_fact = if contradictory {
             Some(conclusion.claim.clone())
@@ -1410,8 +1841,75 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             };
             let (left, _, right) =
                 integer_surface_non_strict_parts(&canonical).expect("ordered goal");
-            let non_strict = compare(left, relation.equal, right);
-            steps.extend(restore(&canonical, conclusion, &atoms));
+            let non_strict = compare(left.clone(), relation.equal, right.clone());
+            if let Some((native_left, native_right)) = native_conclusion {
+                // The plan's conclusion and the goal have one affine form, so
+                // their differences agree as an Integer identity. A conclusion
+                // spelled as the goal is proved in place, not as a `have` of
+                // the goal.
+                if (&native_left, &native_right) == (&left, &right) {
+                    // A strict goal cites the non-strict claim, so keeps it.
+                    if !relation.strict
+                        && let Some(ProofStep::Have { proposition, proof }) = steps.last()
+                        && *proposition == non_strict
+                    {
+                        let body = proof.steps().to_vec();
+                        steps.pop();
+                        steps.extend(body);
+                    }
+                } else {
+                    let identity = compare(
+                        SyntaxTerm::Subtract(
+                            Box::new(native_left.clone()),
+                            Box::new(native_right.clone()),
+                        ),
+                        true,
+                        SyntaxTerm::Subtract(Box::new(left.clone()), Box::new(right.clone())),
+                    );
+                    // When each goal operand is spelled as the plan spells
+                    // it, the identity is algebra over one set of spellings.
+                    // Otherwise (an Integer `let`, or a value the plan's atom
+                    // spells at another program point) the operands agree
+                    // with the plan only through its form, so the identity
+                    // passes through that form. The route follows from the
+                    // spellings alone.
+                    let plan_spelled = [(&relation.left, &left), (&relation.right, &right)]
+                        .into_iter()
+                        .all(|(term, surface)| spelled_as_plan_atom(term, surface, &atoms));
+                    let body = if plan_spelled {
+                        Vec::new()
+                    } else {
+                        let value = expression(&conclusion.form, &atoms);
+                        vec![
+                            computational_fact(compare(
+                                SyntaxTerm::Subtract(
+                                    Box::new(native_left.clone()),
+                                    Box::new(native_right.clone()),
+                                ),
+                                true,
+                                value.clone(),
+                            )),
+                            computational_fact(compare(
+                                value,
+                                true,
+                                SyntaxTerm::Subtract(
+                                    Box::new(left.clone()),
+                                    Box::new(right.clone()),
+                                ),
+                            )),
+                            ProofStep::CloseByFact,
+                        ]
+                    };
+                    steps.push(have(identity.clone(), body));
+                    steps.push(application(
+                        "le_rearrange",
+                        vec![native_left, native_right, left, right],
+                        vec![conclusion.claim.clone(), identity],
+                    ));
+                }
+            } else {
+                steps.extend(restore(&canonical, conclusion, &atoms));
+            }
             if relation.strict {
                 let (left, _, right) =
                     integer_surface_ordered_parts(&canonical).expect("strict goal");
@@ -1424,7 +1922,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if uses_negated_goal {
                 Some(surface_goal.clone())
             } else {
-                steps = vec![have(canonical.clone(), steps), ProofStep::CloseByFact];
+                // A native plan's steps conclude a goal written in its
+                // canonical spelling themselves; another spelling, or a
+                // difference-form restoration, keeps the closing bridge.
+                if !native || &canonical != surface_goal {
+                    steps = vec![have(canonical.clone(), steps), ProofStep::CloseByFact];
+                }
                 None
             }
         };
@@ -1785,6 +2288,123 @@ mod tests {
         (work, printed.len(), certificate.steps().len())
     }
 
+    #[cfg(not(feature = "fast-gate"))]
+    /// Composes the chain `x0 + 0 == x1`, `x1 + 1 == x2`, ... of `links`
+    /// premises into `x0 + c == x{links}`, one `Add` node per link, beside
+    /// `ambient` bounds on an unrelated value. Equalities keep every node in
+    /// the difference form. Returns the composition's work and the length
+    /// of its printed proof.
+    pub(super) fn chain_plan(links: usize, ambient: usize) -> (usize, usize) {
+        let relate = |operator: crate::kernel::IntegerComparisonOperator,
+                      left: IntegerTerm,
+                      right: IntegerTerm| {
+            Proposition::condition_is(operator.written(left.into(), right.into()), true)
+        };
+        let eq = |left, right| relate(crate::kernel::IntegerComparisonOperator::Equal, left, right);
+        let values = (0..=links)
+            .map(|index| IntegerTerm::Variable(Variable(872_000 + index as u64)))
+            .collect::<Vec<_>>();
+        let name = |index: usize| SyntaxTerm::Binding(format!("x{index}"));
+        let unrelated = IntegerTerm::Variable(Variable(871_999));
+        let mut pairs = Vec::new();
+        for index in 0..links {
+            let offset = BigInt::from(index);
+            pairs.push((
+                eq(
+                    IntegerTerm::add(values[index].clone(), IntegerTerm::Constant(offset.clone())),
+                    values[index + 1].clone(),
+                ),
+                compare(add(name(index), literal(&offset)), true, name(index + 1)),
+            ));
+        }
+        let mut context = PureTheoremContext {
+            diagnostic_names: Default::default(),
+            declaration_bindings: BTreeMap::new(),
+            point: crate::kernel::ProgramPoint::starting_at(&SymbolicMemory::new()),
+            values: ProgramValueBindings::new(),
+            integer_values: PersistentBinderMap::default(),
+            array_refs: BTreeMap::new(),
+            requires: pairs.iter().map(|(premise, _)| premise.clone()).collect(),
+            surface_requirements: SurfacePropositionMap::default(),
+            native_parameter_types: Default::default(),
+        };
+        for (index, value) in values.iter().enumerate() {
+            context.integer_values = context.integer_values.with_inserted(
+                format!("x{index}"),
+                SpecIntegerExpression::Term(value.clone()),
+            );
+        }
+        context.integer_values = context
+            .integer_values
+            .with_inserted("z", SpecIntegerExpression::Term(unrelated.clone()));
+        for index in 1..=ambient {
+            context.requires.push(relate(
+                crate::kernel::IntegerComparisonOperator::LessEqual,
+                unrelated.clone(),
+                IntegerTerm::constant_i64(index as i64),
+            ));
+        }
+        // Node `links + j - 1` composes links `0..=j`: `x0 + c_j == x{j+1}`.
+        let composed = |last: usize| {
+            let total = BigInt::from(last * (last + 1) / 2);
+            eq(
+                IntegerTerm::add(values[0].clone(), IntegerTerm::Constant(total)),
+                values[last + 1].clone(),
+            )
+        };
+        let mut nodes = pairs
+            .iter()
+            .enumerate()
+            .map(|(index, (premise, _))| IntegerArithmeticNode::Premise {
+                index,
+                result: integer_affine_claim(premise).unwrap(),
+            })
+            .collect::<Vec<_>>();
+        for last in 1..links {
+            let left = if last == 1 { 0 } else { nodes.len() - 1 };
+            nodes.push(IntegerArithmeticNode::Add {
+                left,
+                right: last,
+                result: integer_affine_claim(&composed(last)).unwrap(),
+            });
+        }
+        let total = BigInt::from((links - 1) * links / 2);
+        let goal = composed(links - 1);
+        let surface_goal = compare(add(name(0), literal(&total)), true, name(links));
+        let predicates = PredicateEnvironment::new(&[]);
+        let functions = ClickFunctionEnvironment::new(&[]);
+        let file = crate::surface::parse("").unwrap();
+        let definitions = proof_theorem_definitions(&file).unwrap();
+        let theorems = TheoremEnvironment::new(&definitions);
+        let root = Proof::for_pure_surface_goal(
+            crate::surface::ClaimId::test("composed chain"),
+            &context.requires,
+            goal,
+            surface_goal.clone(),
+            &context,
+            SpecDefinitions::new(&predicates, &functions),
+            &theorems,
+        );
+        let plan = IntegerArithmeticPlan {
+            conclusion: nodes.len() - 1,
+            nodes,
+        };
+        let (result, work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::kernel::search::ProofSearch::apply_integer_composition(
+                &root,
+                &plan,
+                &pairs,
+                &surface_goal,
+                &[],
+            )
+        });
+        let result = result
+            .unwrap_or_else(|error| panic!("{links} links: {}", error.message()))
+            .unwrap_or_else(|| panic!("{links} links: the chain plan is supported"));
+        assert!(result.is_complete());
+        (work, format!("{:?}", result.certificate().steps()).len())
+    }
+
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: shared-plan construction takes 0.6s in parallel"]
@@ -1809,8 +2429,16 @@ mod tests {
                 }
             }
         "#;
-        let expanded = expand_c_claim_source_by_label(source, &[], "composition.ensures_0")
-            .unwrap_or_else(|error| panic!("{}", error.message()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(
+                source,
+                &[],
+                "ensures (let value: Integer = weight(xs) + 1; value) >= 0 by {",
+            ),
+        )
+        .unwrap_or_else(|error| panic!("{}", error.message()));
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[]))
             .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
@@ -1829,7 +2457,7 @@ mod tests {
                     $requirements.replace("requires ", "").trim_end_matches(';').replace(';', ",")
                 );
                 let expanded =
-                    expand_c_claim_source_by_label(&source, &[], "composition.ensures_0")
+                    expand_c_claim_source_by_label(&source, &[], &crate::surface::claim_labels::claim(&source, &[], "ensures (let value: Integer = weight(xs) + 1; value) >= 0 by {"))
                         .unwrap_or_else(|error| panic!("{}", error.message()));
                 assert!(!expanded.contains("normalize("), "{expanded}");
                 assert!(!expanded.contains("solve("), "{expanded}");
@@ -1989,8 +2617,12 @@ mod tests {
     #[ignore = "nightly: wide default expansion and replay"]
     fn integer_composition_wide_constant_keeps_integer_context_after_expansion() {
         let source = "theorem composition(z: Integer) { requires 0 <= z; requires z <= 4000; ensures z <= 18446744073709551615 by { close(); } }";
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "composition.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -1999,8 +2631,12 @@ mod tests {
     #[ignore = "nightly: two composed branches and replay"]
     fn integer_composition_closes_its_focused_conjunction_branch() {
         let source = "theorem composition(x: Integer) { requires x <= 3; ensures 2 * x <= 6 and 3 * x <= 9 by { all { 2 * x <= 6 => { deduce(x <= 3); } 3 * x <= 9 => { deduce(x <= 3); } } } }";
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "composition.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -2009,8 +2645,12 @@ mod tests {
     #[ignore = "nightly: ordinary expansion and replay take 0.6–0.8s in parallel"]
     fn integer_composition_unrestricted_solve_uses_the_same_ordinary_emitter() {
         let source = "theorem composition(x: Integer, y: Integer) { requires x <= 3; requires y <= 4; ensures 2 * x + 3 * y <= 18 by { close(); } }";
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "composition.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         assert!(!expanded.contains("normalize("), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
@@ -2024,8 +2664,12 @@ mod tests {
             "theorem composition(x: Integer, y: Integer) { let z: Integer = x + y; requires z <= 3; ensures 2 * z <= 6 by { deduce(z <= 3); } }",
             "theorem composition(x: Integer, y: Integer) { requires x * y <= 3; ensures 2 * (x * y) <= 6 by { deduce(x * y <= 3); } }",
         ] {
-            let expanded =
-                expand_c_claim_source_by_label(source, &[], "composition.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            )
+            .unwrap();
             assert!(!expanded.contains("normalize("), "{expanded}");
             without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
         }
@@ -2041,8 +2685,12 @@ mod tests {
         // spellings, `defined((hi - 1) as int32)` and `old(...)`, are the
         // same fact here and are not proved again.
         let source = "theorem domain(lo: int32, hi: int32) { requires 0 <= lo; requires lo < hi; requires hi <= 1073741823; ensures 0 <= to_integer(hi - 1) by { close(); } }";
-        let expanded = expand_c_claim_source_by_label(source, &[], "domain.ensures_0")
-            .unwrap_or_else(|error| panic!("{}", error.report()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap_or_else(|error| panic!("{}", error.report()));
         let (_, domain) = expanded
             .split_once("have defined((hi - 1)) by {")
             .unwrap_or_else(|| panic!("{expanded}"));
@@ -2064,13 +2712,16 @@ mod tests {
     }
 
     #[test]
-    fn integer_scaling_requires_an_explicit_certificate_for_checked_replay() {
+    fn integer_scaling_is_decided_by_the_computed_leaf_without_search() {
+        // Literal coefficients distribute in close()'s computed leaf, so the
+        // written proof is already explicit: it checks with search disabled.
         let source = "theorem identity(x: Integer, y: Integer) { ensures 3 * (x - y) == x + x + x - 3 * y by { close(); } }";
         verify_c_sources(source, &[]).unwrap();
-        crate::surface::without_proof_search_for_claim("identity.ensures_0", || {
-            verify_c_sources(source, &[]).map_err(|error| error.report())
-        })
-        .expect_err("the unexpanded proof needs search");
+        crate::surface::without_proof_search_for_claim(
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            || verify_c_sources(source, &[]).map_err(|error| error.report()),
+        )
+        .expect("the computed leaf decides the identity without search");
         for source in [
             "theorem wrong(x: Integer) { ensures 2 * x == x + x + 1 by { close(); } }",
             "theorem ignores_facts(x: Integer) { requires x == 0; ensures 2 * x == 3 * x by { deduce(); } }",

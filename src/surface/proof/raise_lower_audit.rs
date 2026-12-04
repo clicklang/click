@@ -60,11 +60,93 @@ pub(crate) fn note_reason(reason: impl FnOnce() -> String) {
 /// Runs `run` and returns the reasons the raiser noted during it.
 pub(super) fn collecting_reasons<R>(run: impl FnOnce() -> R) -> (R, String) {
     let previous = REASONS.with(|reasons| reasons.replace(Some(Default::default())));
+    let previous_unspelled = UNSPELLED.with(|slot| slot.take());
     let result = run();
+    UNSPELLED.with(|slot| slot.replace(previous_unspelled));
     let noted = REASONS
         .with(|reasons| reasons.replace(previous))
         .unwrap_or_default();
     (result, noted.into_iter().collect::<Vec<_>>().join("; "))
+}
+
+thread_local! {
+    /// The innermost term the raiser failed to spell on the chain that made
+    /// the fact being raised fail ([`spelling`]).
+    static UNSPELLED: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `raise`, the raiser's spelling of one term, and keeps the innermost
+/// term it failed on. A spelling that succeeds discards the failures under
+/// it; one that fails keeps the failure under it, or `describe`s its own term
+/// when none was kept. A caller that fails after an operand failed keeps that
+/// operand, even if it fails for another reason after a later alternative
+/// succeeded. Only while the audit raises a fact ([`collecting_reasons`]).
+pub(crate) fn spelling<T>(
+    describe: impl FnOnce() -> String,
+    raise: impl FnOnce() -> Option<T>,
+) -> Option<T> {
+    if REASONS.with(|reasons| reasons.borrow().is_none()) {
+        return raise();
+    }
+    // Set aside what the caller kept, so a failure under this spelling is
+    // told from one before it.
+    let before = UNSPELLED.with(|slot| slot.take());
+    let raised = raise();
+    UNSPELLED.with(|slot| {
+        let mut slot = slot.borrow_mut();
+        if raised.is_some() {
+            // The failures under it were alternatives it did not need; what
+            // the caller kept may still be the caller's cause, such as an
+            // operand raised before this one.
+            *slot = before;
+        } else if slot.is_none() {
+            *slot = Some(describe());
+        }
+    });
+    raised
+}
+
+/// The reason for a fact the raiser produced no Surface form for: the
+/// innermost term [`spelling`] kept, or the proposition itself.
+pub(super) fn unspelled_reason() -> String {
+    let term = UNSPELLED.with(|slot| slot.take());
+    format!(
+        "unspelled: {}",
+        term.unwrap_or_else(|| "proposition".to_string())
+    )
+}
+
+/// Notes [`unspelled_reason`] for a fact the raiser produced no Surface
+/// form for, when no route noted a reason of its own: every `unraised`
+/// record then says why.
+pub(super) fn note_unspelled_reason() {
+    REASONS.with(|reasons| {
+        if let Some(reasons) = reasons.borrow_mut().as_mut()
+            && reasons.is_empty()
+        {
+            reasons.insert(unspelled_reason());
+        }
+    });
+}
+
+/// `sort` and the kernel constructor `term` is built by: its `Debug` text up
+/// to the first delimiter, without formatting the rest of the term.
+pub(crate) fn term_head(sort: &str, term: &dyn std::fmt::Debug) -> String {
+    struct Head(String);
+    impl std::fmt::Write for Head {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            for character in text.chars() {
+                if matches!(character, '(' | '{' | ' ' | ',' | ')' | '}') || self.0.len() >= 48 {
+                    return Err(std::fmt::Error);
+                }
+                self.0.push(character);
+            }
+            Ok(())
+        }
+    }
+    let mut head = Head(String::new());
+    let _ = std::fmt::write(&mut head, format_args!("{term:?}"));
+    format!("{sort} {}", head.0)
 }
 
 /// How one round trip ended.
@@ -113,14 +195,16 @@ pub(super) fn classify(original: &KernelProposition, lowered: &KernelProposition
 /// Appends one audit line: the outcome, the role (`fact` or `goal`), the
 /// census kind, the claim, the tactic, the origin (`written` or `smart`),
 /// the original proposition's diagnostic rendering, the raised form, for
-/// `differs` the lowered proposition's rendering, the container, and the reasons
-/// the raiser noted for reads it could not spell.
+/// `differs` the lowered proposition's rendering, the container, the reasons
+/// the raiser noted for reads it could not spell, and the claim as messages
+/// print it (`identity (in owner)`). The claim column holds the bare
+/// identity, which `--claim` selects and a shell command can carry unquoted.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn record(
     outcome: RoundTrip,
     role: &str,
     kind: &str,
-    claim: &str,
+    claim: &crate::surface::ClaimId,
     tactic: &str,
     original: &str,
     raised: &str,
@@ -145,13 +229,15 @@ pub(super) fn record(
     // The last field is the verifier thread's name, which names the proof
     // container under `click audit` and the mdtest harness.
     let line = format!(
-        "{}\t{role}\t{kind}\t{claim}\t{tactic}\t{origin}\t{}\t{}\t{}\t{}\t{}\n",
+        "{}\t{role}\t{kind}\t{}\t{tactic}\t{origin}\t{}\t{}\t{}\t{}\t{}\t{}\n",
         outcome.tag(),
+        claim.as_str(),
         field(original),
         field(raised),
         field(lowered),
         std::thread::current().name().unwrap_or(""),
         field(reasons),
+        field(claim.printed()),
     );
     #[cfg(test)]
     if CAPTURE.with(|lines| {
@@ -203,7 +289,7 @@ mod tests {
                 RoundTrip::Unraised,
                 "fact",
                 "condition",
-                "f.contract",
+                &crate::surface::ClaimId::test("4:1"),
                 "step",
                 "x == y",
                 "",
@@ -212,10 +298,11 @@ mod tests {
             );
         });
         assert_eq!(lines.len(), 1);
-        assert_eq!(
-            lines[0].trim_end().split('\t').nth(10),
-            Some(reasons.as_str())
-        );
+        let fields = lines[0].trim_end().split('\t').collect::<Vec<_>>();
+        assert_eq!(fields.get(3), Some(&"4:1"));
+        assert_eq!(fields.get(10), Some(&reasons.as_str()));
+        // The last field is the claim as messages print it.
+        assert_eq!(fields.get(11), Some(&"4:1"));
     }
 
     #[test]
@@ -281,6 +368,39 @@ theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
         );
     }
 
+    /// Right after `step(Raw)` runs the callback to its return, before any
+    /// tactic focuses that outcome, the step's fact about the returned value
+    /// raises as `result` and lowers back to it in the step's own context.
+    #[test]
+    fn a_step_fact_reports_the_unfocused_returned_value_as_result() {
+        let source = r#"contract int32 Raw(int32 x) { ensures result == x; }
+contract int32 Target(int32 x) { ensures result == x; }
+theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
+    requires Raw(callback);
+    ensures Target(callback) by { step(Raw); close(); }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        let step_lines = lines
+            .iter()
+            .filter(|line| line.split('\t').nth(4) == Some("step"))
+            .collect::<Vec<_>>();
+        assert!(
+            step_lines
+                .iter()
+                .any(|line| line.starts_with("same\t") && line.contains("result")),
+            "{lines:#?}"
+        );
+        assert!(
+            step_lines
+                .iter()
+                .all(|line| !line.starts_with("unraised\t") && !line.starts_with("unlowered\t")),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
@@ -304,8 +424,12 @@ int32 alg_if(int32 x) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("anchor.c", c)]).unwrap();
         });
-        for claim in ["int_if", "alg_if"] {
-            let marker = format!("\t{claim}.contract\tintro()\twritten\t");
+        for claim in [
+            "((if 1 < 2 { n } else { 7 }) : Integer) <= n",
+            "(if 1 == 2 { Choice::Left } else { Choice::Right }) == Choice::Right",
+        ] {
+            let claim = crate::surface::claim_labels::claim(source, &[("anchor.c", c)], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             assert!(
                 lines.iter().any(|line| line.starts_with("same\tgoal\t")
                     && line.contains(&marker)
@@ -358,16 +482,21 @@ int32 probe(const struct Input* src, {index_type} n, {index_type} k, struct Opti
             let lines = capture(|| {
                 crate::surface::verify_c_sources(&source, &[("indexed_view.c", &c)]).unwrap();
             });
+            let probe = crate::surface::claim_labels::claim(
+                &source,
+                &[("indexed_view.c", &c)],
+                "have at(function.entry, defined(load<uint8>(src->data + k)))",
+            );
             let published = lines.iter().filter(|line| {
-                line.starts_with(
-                    "same\tfact\tforall/implies/MemoryReadDefined\tprobe.contract\thave\t",
-                ) && line.split('\t').nth(7).is_some_and(|raised| {
+                line.starts_with(&format!(
+                    "same\tfact\tforall/implies/MemoryReadDefined\t{probe}\thave\t",
+                )) && line.split('\t').nth(7).is_some_and(|raised| {
                     raised.contains("forall (") && raised.contains("at(function.entry,")
                 })
             });
             assert_eq!(published.count(), 1, "{index_type}: {lines:#?}");
             for kind in ["implies/MemoryReadDefined", "MemoryReadDefined"] {
-                let prefix = format!("same\tfact\t{kind}\tprobe.contract\tinstantiate\t");
+                let prefix = format!("same\tfact\t{kind}\t{probe}\tinstantiate\t");
                 assert!(
                     lines.iter().any(|line| line.starts_with(&prefix)
                         && line
@@ -422,8 +551,9 @@ int32 short_sum(int32 seed) {
         let lines = capture(|| {
             crate::surface::verify_c_sources(source, &[("folds.c", c)]).unwrap();
         });
-        for claim in ["projection", "short_sum"] {
-            let marker = format!("\t{claim}.contract\tintro()\twritten\t");
+        for claim in ["(1..4).fold(seed", "(1..3).fold(5"] {
+            let claim = crate::surface::claim_labels::claim(source, &[("folds.c", c)], claim);
+            let marker = format!("\t{claim}\tintro()\twritten\t");
             assert!(
                 lines.iter().any(|line| line.starts_with("same\tgoal\t")
                     && line.contains(&marker)
@@ -448,9 +578,10 @@ int32 short_sum(int32 seed) {
             crate::surface::verify_c_sources(source, &[]).unwrap();
         });
         for claim in [
-            "short_fold_in_arithmetic.ensures_0",
-            "short_fold_with_symbolic_arithmetic.ensures_0",
+            "ensures to_integer(total + 1) == 9 by {",
+            "ensures to_integer(total) == to_integer(seed + 1) by {",
         ] {
+            let claim = &crate::surface::claim_labels::claim(source, &[], claim);
             let prefix = format!("same\tgoal\tcondition:Compare(int32 ==)\t{claim}\thave\t");
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
@@ -459,10 +590,12 @@ int32 short_sum(int32 seed) {
                     })),
                 "{claim}: {lines:#?}"
             );
-            let expanded = crate::surface::expand_c_claim_source_by_label(source, &[], claim)
-                .unwrap_or_else(|error| panic!("{}", error.report()));
+            let selected_claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let expanded =
+                crate::surface::expand_c_claim_source_by_label(source, &[], &selected_claim)
+                    .unwrap_or_else(|error| panic!("{}", error.report()));
             assert!(!expanded.contains("normalize("), "{expanded}");
-            crate::surface::without_proof_search_for_claim(claim, || {
+            crate::surface::without_proof_search_for_claim(&selected_claim, || {
                 crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report())
             })
             .unwrap_or_else(|error| panic!("{claim}\n{error}\n{expanded}"));
@@ -541,6 +674,23 @@ int32 short_sum(int32 seed) {
                 "{name}: {original}: {lines:#?}"
             );
         }
+    }
+
+    /// A pointer a call returned, read as an integer, raises as the call's
+    /// result under the cast, `statement(0).call(f, 0).result as uint64`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_call_result_pointer_read_as_an_integer_round_trips() {
+        let original = "statement(0).call(as_long, 0).result as uint64 == raw as uint64";
+        let lines = round_trips(
+            "a_returned_pointer_designates_its_declared_type.md",
+            include_str!("../../../mdtests/a_returned_pointer_designates_its_declared_type.md"),
+        );
+        assert!(
+            lines.contains(&("same".to_string(), original.to_string())),
+            "{original}: {lines:#?}"
+        );
     }
 
     /// A checked read of a caller's struct field the path leaves unchanged
@@ -639,7 +789,7 @@ int32 short_sum(int32 seed) {
         assert!(
             lines.contains(&(
                 "same".to_string(),
-                "contains(p[0], region(0).footprint)".to_string()
+                "contains(memory(p[0]), region(0).footprint)".to_string()
             )),
             "{lines:#?}"
         );
@@ -657,7 +807,7 @@ int32 short_sum(int32 seed) {
         assert!(
             lines.contains(&(
                 "same".to_string(),
-                "separate(region(2).footprint, link[0])".to_string()
+                "separate(region(2).footprint, memory(link[0]))".to_string()
             )),
             "{lines:#?}"
         );
@@ -832,25 +982,271 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
-    fn an_unraised_resource_kind_is_named_as_the_reason() {
+    fn a_contract_resource_instance_round_trips_by_its_binder() {
         let lines = round_trip_reasons(
             "an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md",
             include_str!(
                 "../../../mdtests/an_owned_resource_instance_with_fields_is_separate_from_another_owned_cell.md"
             ),
         );
+        let separations = lines
+            .iter()
+            .filter(|(_, original, _)| original == "separate(box(child), memory(slot[0]))")
+            .collect::<Vec<_>>();
+        assert!(!separations.is_empty(), "{lines:#?}");
         assert!(
-            lines.contains(&(
-                "unraised".to_string(),
-                "separate(box(child), slot[0])".to_string(),
-                "resource: no Surface route for a `Instance` resource".to_string(),
-            )),
+            separations.iter().all(|(outcome, _, _)| outcome == "same"),
+            "{separations:#?}"
+        );
+    }
+
+    /// A raised form that does not lower records the lowering error as its
+    /// reason.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn an_unlowered_fact_records_the_lowering_error_as_its_reason() {
+        let lines = round_trip_reasons(
+            "byte_representation_partial_memset_fresh_cell_uninitialized.md",
+            include_str!(
+                "../../../mdtests/byte_representation_partial_memset_fresh_cell_uninitialized.md"
+            ),
+        );
+        let unlowered = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unlowered")
+            .collect::<Vec<_>>();
+        assert!(!unlowered.is_empty(), "{lines:#?}");
+        assert!(
+            unlowered
+                .iter()
+                .all(|(_, _, reasons)| reasons
+                    .split("; ")
+                    .any(|reason| reason.starts_with("lowering: ")
+                        && reason.len() > "lowering: ".len())),
+            "{unlowered:#?}"
+        );
+    }
+
+    /// A fact the raiser produces no Surface form for, and no route noted a
+    /// reason for, records the innermost term it failed on: here a machine
+    /// variable that execution minted and no source construct names.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn an_unraised_fact_records_the_innermost_unspelled_term_as_its_reason() {
+        let lines = round_trip_reasons(
+            "an_empty_population_counts_no_member.md",
+            include_str!("../../../mdtests/an_empty_population_counts_no_member.md"),
+        );
+        let unraised = lines
+            .iter()
+            .filter(|(outcome, _, _)| outcome == "unraised")
+            .collect::<Vec<_>>();
+        assert!(!unraised.is_empty(), "{lines:#?}");
+        assert!(
+            unraised.iter().all(|(_, _, reasons)| reasons
+                .split("; ")
+                .any(|reason| reason == "unspelled: machine Variable")),
+            "{unraised:#?}"
+        );
+    }
+
+    /// Spelling records a failure only while a fact is raised, keeps the
+    /// innermost one on the failing chain, and drops the failures under a
+    /// spelling that succeeded.
+    #[test]
+    fn spelling_keeps_the_innermost_failure_of_the_failing_chain() {
+        assert_eq!(
+            spelling(|| unreachable!("not collecting"), || None::<()>),
+            None
+        );
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "outer".to_string(),
+                || {
+                    // An alternative that failed, then one that succeeded.
+                    let _ = spelling(|| "abandoned".to_string(), || None::<()>);
+                    spelling(|| "spelled".to_string(), || Some(()))?;
+                    spelling(|| "innermost".to_string(), || None::<()>)
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: innermost");
+        // An operand that failed before another succeeded stays the cause of
+        // the comparison that needed both.
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "comparison".to_string(),
+                || {
+                    let left = spelling(|| "left".to_string(), || None::<()>);
+                    let right = spelling(|| "right".to_string(), || Some(()));
+                    left.zip(right)
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: left");
+        // A term whose parts all spell, but which has no spelling itself,
+        // names itself.
+        let (reason, _) = collecting_reasons(|| {
+            spelling(
+                || "whole".to_string(),
+                || {
+                    spelling(|| "part".to_string(), || Some(()))?;
+                    None::<()>
+                },
+            );
+            unspelled_reason()
+        });
+        assert_eq!(reason, "unspelled: whole");
+        let (reason, _) = collecting_reasons(unspelled_reason);
+        assert_eq!(reason, "unspelled: proposition");
+    }
+
+    /// A bare binder names the instance its state holds. Once a call
+    /// consumes that instance, a fact about it is raised where it was minted:
+    /// the function's entry for the entry instance `b`, even when the proof
+    /// holds it open across the first statement (whose recorded entry shares
+    /// the function entry's point), and the exit of the call that returned it
+    /// for the first call's `c`.
+    #[test]
+    fn a_consumed_instance_is_raised_at_its_introduction() {
+        let c = "struct node { struct node *next; };\n\
+                 void touch(struct node *child) {}\n\
+                 void caller(struct node *child, int *slot) { *slot = 0; touch(child); touch(child); }\n";
+        let source = r#"
+import click::separation;
+verifying "named.c";
+resource box(p: struct node*) {
+    field tag: int32;
+    owns p->next;
+}
+void touch(struct node* child) {
+    consumes b: box(child);
+    produces c: box(child);
+} by {
+    unfold(b);
+    let c = fold(box(child), { tag: 0 });
+}
+void caller(struct node* child, int32* slot) {
+    consumes b: box(child);
+    owns *slot;
+    produces c: box(child);
+} by {
+    have separate(b, memory(*slot)) by { close(); }
+    unfold(b);
+    step();
+    fold(b);
+    let { c: c } = step(touch, { b: b });
+    have separate(c, memory(*slot)) by { close(); }
+    let { c: c } = step(touch, { b: c });
+}
+"#;
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(source, &[("named.c", c)]);
+        });
+        let raised = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[2] == "ResourceSeparate" || fields[2] == "ResourceContains")
+            .map(|fields| {
+                (
+                    fields[0].to_string(),
+                    fields[7].to_string(),
+                    fields[10].trim_end().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            raised
+                .iter()
+                .any(|(outcome, raised, _)| outcome == "same" && raised.contains("separate(b, ")),
+            "{raised:#?}"
+        );
+        assert!(
+            raised.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("at(function.entry, b)")),
+            "{raised:#?}"
+        );
+        assert!(
+            raised.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("at(statement(1).exit, c)")),
+            "{raised:#?}"
+        );
+        assert!(
+            raised.iter().all(|(outcome, _, _)| outcome == "same"),
+            "{raised:#?}"
+        );
+    }
+
+    /// A match binder's own pointer raises by the binder's name, not by a
+    /// C local `parent` that holds a read at the same address. The local's
+    /// pointer has the read's provenance, so naming it lowers to another
+    /// pointer.
+    #[test]
+    fn a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local() {
+        let lines = raised_round_trips(
+            "a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md",
+            include_str!(
+                "../../../mdtests/a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md"
+            ),
+        );
+        for raised in [
+            "parent == entry_parent",
+            "link_parent_is(Link::Node(entry_identity, entry_parent), entry_parent) == 1",
+        ] {
+            let outcomes = lines
+                .iter()
+                .filter(|(_, text)| text == raised)
+                .map(|(outcome, _)| outcome.as_str())
+                .collect::<Vec<_>>();
+            assert!(!outcomes.is_empty(), "{raised}: {lines:#?}");
+            assert!(
+                outcomes.iter().all(|outcome| *outcome == "same"),
+                "{raised}: {lines:#?}"
+            );
+        }
+        assert!(
+            !lines.iter().any(|(_, text)| text == "parent == parent"
+                || text.contains("Link::Node(entry_identity, parent)")),
             "{lines:#?}"
         );
     }
 
+    /// The reverse: at the exit, the returned read sits at the binder's
+    /// address with the read's provenance, and no C local holds it. The
+    /// binder's name would lower to the binder's own pointer, so the fact
+    /// stays unraised and says why.
     #[test]
-    fn an_unspelled_memory_range_base_is_named_as_the_reason() {
+    fn a_read_at_a_match_binder_address_is_not_spelled_by_the_binder() {
+        let lines = round_trip_reasons(
+            "a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md",
+            include_str!(
+                "../../../mdtests/a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md"
+            ),
+        );
+        let returned = lines
+            .iter()
+            .filter(|(_, original, _)| original == "link_parent_is(t.model, entry_parent) == 1")
+            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            returned,
+            [(
+                "unraised",
+                "pointer at a proof binder's address with another provenance: no retained form spells it"
+            )],
+            "{lines:#?}"
+        );
+    }
+
+    /// A memory range whose base raises (`dst->data`, read at the version
+    /// the plain read names) but whose end bound, an integer read of the
+    /// marked parameter, has no spelling names the bound as the reason.
+    #[test]
+    fn an_unspelled_memory_range_bound_is_named_as_the_reason() {
         let lines = round_trip_reasons(
             "by_value_parameter_entry_range_separation.md",
             include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
@@ -863,13 +1259,30 @@ int32 short_sum(int32 seed) {
         assert!(
             unraised.iter().all(|(_, _, reasons)| reasons
                 .split("; ")
-                .any(|reason| reason == "memory range: base unspelled")),
+                .any(|reason| reason == "memory range: end bound unspelled")),
             "{unraised:#?}"
         );
     }
 
     /// The round trips `fixture` records, as `(outcome, original)` pairs.
     fn round_trips(name: &str, text: &str) -> Vec<(String, String)> {
+        round_trip_field(name, text, 6)
+    }
+
+    /// Each fact's outcome and the text it raised to.
+    fn raised_round_trips(name: &str, text: &str) -> Vec<(String, String)> {
+        round_trip_field(name, text, 7)
+    }
+
+    fn round_trip_field(name: &str, text: &str, field: usize) -> Vec<(String, String)> {
+        round_trip_records(name, text)
+            .into_iter()
+            .map(|fields| (fields[0].clone(), fields[field].clone()))
+            .collect()
+    }
+
+    /// Every field of each audit line, in record order.
+    fn round_trip_records(name: &str, text: &str) -> Vec<Vec<String>> {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), text).unwrap();
         let sources = fixture
             .c_sources
@@ -884,10 +1297,75 @@ int32 short_sum(int32 seed) {
         })
         .iter()
         .map(|line| {
-            let fields = line.split('\t').collect::<Vec<_>>();
-            (fields[0].to_string(), fields[6].to_string())
+            line.trim_end_matches('\n')
+                .split('\t')
+                .map(str::to_string)
+                .collect()
         })
         .collect()
+    }
+
+    /// A null pointer in a constructor's pointer field raises as the literal
+    /// `0` source writes there, which lowers to the field type's null. It
+    /// raised as an `int32` zero value, which also prints `0` but does not
+    /// fit the field, so the constructor lowered to no path.
+    #[test]
+    fn a_null_constructor_pointer_field_round_trips() {
+        let text = r#"
+```c filename=keep.c
+int32 keep(int32* p) {
+    return 0;
+}
+```
+```click
+verifying "keep.c";
+spec enum Link {
+    End,
+    Node(int32*, int32*, int32),
+}
+
+int32 keep(int32* p) {
+    ensures result == 0;
+} by {
+    have Link::Node(p, 0, 1) != Link::End by close();
+    step();
+}
+```
+"#;
+        let records = round_trip_records("keep.md", text);
+        let constructor = records
+            .iter()
+            .filter(|fields| fields[6].contains("Link::Node"))
+            .map(|fields| (fields[0].as_str(), fields[7].as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            constructor,
+            [("same", "not Link::Node(p, 0, 1) == Link::End()")],
+            "{records:?}"
+        );
+    }
+
+    /// A `have` beside a match binder: `byte_offset` over a recorded call
+    /// result keeps its placeholder C operand through binder substitution,
+    /// so the fact lowers and round-trips.
+    #[test]
+    fn a_byte_offset_over_a_call_result_round_trips_beside_a_match_binder() {
+        let lines = round_trips(
+            "a_byte_offset_over_a_call_result_beside_a_match_binder.md",
+            include_str!(
+                "../../../mdtests/a_byte_offset_over_a_call_result_beside_a_match_binder.md"
+            ),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, original)| outcome == "same" && original.contains("== v")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unlowered"),
+            "{lines:#?}"
+        );
     }
 
     /// A pure proof's `match` arm binds a pointer, an Integer and an
@@ -950,30 +1428,142 @@ int32 short_sum(int32 seed) {
              }\n\
              ```\n\
              ```expect\npass\n```\n";
-        let fixture = crate::cli::parse_mdtest(std::path::Path::new("pick.md"), text).unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        // Each line's outcome and the text its fact raised to.
-        let lines = capture(|| {
-            let _ = crate::surface::verify_c_sources(
-                fixture.click_source.as_deref().unwrap(),
-                &sources,
-            );
-        })
-        .iter()
-        .map(|line| {
-            let fields = line.split('\t').collect::<Vec<_>>();
-            (fields[0].to_string(), fields[7].to_string())
-        })
-        .collect::<Vec<_>>();
+        let lines = raised_round_trips("pick.md", text);
         assert!(
             lines.iter().any(|(outcome, raised)| outcome == "same"
                 && raised.contains("memory(p[region(1).result])")),
             "{lines:#?}"
         );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A struct element's member is the element's pointer displaced by the
+    /// member's offset, `byte_offset((p + i), 8)`, the form a member address
+    /// raises to elsewhere.
+    #[test]
+    fn a_member_of_a_parameter_element_raises_as_its_byte_offset() {
+        let lines = raised_round_trips(
+            "symbolic_struct_range_at.md",
+            include_str!("../../../mdtests/symbolic_struct_range_at.md"),
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("byte_offset((p + i), 8)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A constant count of elements added to a pointer that already has an
+    /// index raises as written, `(bytes + prefix) + 3`.
+    #[test]
+    fn a_constant_count_after_an_index_raises_as_written() {
+        let lines = raised_round_trips(
+            "constant_count_after_an_index.md",
+            "```click\n\
+             theorem suffix(bytes: uint8[], prefix: uint64) {\n\
+             requires (bytes + prefix)[3] == 7;\n\
+             ensures (bytes + prefix)[3] + 0 == 7 by {\n\
+             have (bytes + prefix)[3] == 7;\n\
+             close();\n\
+             }\n\
+             }\n\
+             ```\n",
+        );
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("((bytes + prefix) + 3)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A C++ class template's member sits at its layout's symbolic offset,
+    /// `this + offsetof(L, second)`, which has no number. It raises as the
+    /// member's address, `&this->second`, which the parser lowers back to
+    /// that offset.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_template_member_raises_as_its_address() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests/cpp_class_template_size_depends_on_its_arguments.md");
+        let target = crate::cli::load_target_inputs(&path, None).unwrap();
+        let lines = capture(|| {
+            // `Pair<T>::swap`, by its exported name.
+            let _ = crate::surface::verify_project_functions(
+                &target.project,
+                &target.inputs.program_inputs(),
+                ["__cpp_q_X7_506169723c543e_I4_swap".to_string()],
+            );
+        });
+        let lines = lines
+            .iter()
+            .map(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                (fields[0].to_string(), fields[7].to_string())
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            lines
+                .iter()
+                .any(|(outcome, raised)| outcome == "same"
+                    && raised.contains("load<T>(&this->second)")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A pure theorem's array names an index added to a pointer that
+    /// already has one, `(bytes + prefix) + suffix`, as written, and an
+    /// element at an index only a function names, `xs + first(xs)`.
+    #[test]
+    fn nested_and_named_indices_of_a_theorem_array_raise_as_written() {
+        let lines = raised_round_trips(
+            "theorem_array_indices.md",
+            "```click\n\
+             function first(xs: int32[]) -> int32 { xs[0] }\n\
+             theorem nested(bytes: uint8[], prefix: uint64, suffix: uint64) {\n\
+             requires (bytes + prefix)[suffix] == 3;\n\
+             ensures (bytes + prefix)[suffix] + 0 == 3 by {\n\
+             have (bytes + prefix)[suffix] == 3;\n\
+             close();\n\
+             }\n\
+             }\n\
+             theorem picked(xs: int32[]) {\n\
+             requires xs[first(xs)] == 3;\n\
+             ensures xs[first(xs)] + 0 == 3 by {\n\
+             have xs[first(xs)] == 3;\n\
+             close();\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n",
+        );
+        for spelling in ["((bytes + prefix) + suffix)", "(xs + first(xs)"] {
+            assert!(
+                lines
+                    .iter()
+                    .any(|(outcome, raised)| outcome == "same" && raised.contains(spelling)),
+                "{spelling}: {lines:#?}"
+            );
+        }
         assert!(
             lines.iter().all(|(outcome, _)| outcome != "unraised"),
             "{lines:#?}"
@@ -1019,6 +1609,172 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
+    fn a_non_int32_machine_constructor_field_round_trips() {
+        // An `int32` widened to an `int64` field raised to nothing, with no
+        // reason noted; so did a `uint8` byte read as a `List<uint8>` field.
+        let lines = round_trips(
+            "a_constructor_field_takes_an_exact_widening.md",
+            include_str!("../../../mdtests/a_constructor_field_takes_an_exact_widening.md"),
+        );
+        let constructors = lines
+            .iter()
+            .filter(|(_, original)| original.contains("Seq::Cons(x as int64"))
+            .collect::<Vec<_>>();
+        assert!(!constructors.is_empty(), "{lines:#?}");
+        assert!(
+            constructors.iter().all(|(outcome, _)| outcome == "same"),
+            "{constructors:#?}"
+        );
+    }
+
+    #[test]
+    fn a_narrow_library_call_result_round_trips() {
+        // A `uint8` result of a Click function raised to nothing, with no
+        // reason noted: a narrow machine observation was refused before its
+        // captured call was looked at.
+        let lines = round_trips(
+            "narrow_arithmetic_at_a_narrow_result_or_parameter_is_native.md",
+            include_str!(
+                "../../../mdtests/narrow_arithmetic_at_a_narrow_result_or_parameter_is_native.md"
+            ),
+        );
+        let calls = lines
+            .iter()
+            .filter(|(_, original)| {
+                original.starts_with("add8(200u8, 100u8)") || original.starts_with("id8(")
+            })
+            .collect::<Vec<_>>();
+        assert!(calls.len() >= 2, "{lines:#?}");
+        assert!(
+            calls.iter().all(|(outcome, _)| outcome == "same"),
+            "{calls:#?}"
+        );
+    }
+
+    #[test]
+    fn an_unsigned_comparison_of_a_state_relative_read_round_trips() {
+        // A uint32 comparison whose operand reads `at(state, x)` raised to
+        // nothing: the operand was refused rather than spelled in its state.
+        // The havocked `x` is named where the loop's head introduced it.
+        let lines = round_trips(
+            "an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md",
+            include_str!(
+                "../../../mdtests/an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md"
+            ),
+        );
+        let compared = lines
+            .iter()
+            .filter(|(_, original)| original.contains("at(loop(0).head, x)"))
+            .collect::<Vec<_>>();
+        assert!(!compared.is_empty(), "{lines:#?}");
+        assert!(
+            compared.iter().all(|(outcome, _)| outcome == "same"),
+            "{compared:#?}"
+        );
+    }
+
+    #[test]
+    fn a_uint32_comparison_over_a_computed_word_round_trips_as_observations() {
+        // After `x--` the local `x` holds `x0 - 1u32`. A written `x < K`
+        // lowers to the Integer comparison of `to_integer(x0 - 1u32)`, so the
+        // execution's machine comparison over that word does not raise
+        // through the name: it raises with observations,
+        // `to_integer(at(entry, x) - 1u32) < to_integer(K)`, as at every other
+        // format. A comparison over leaves, such as `0u32 < at(entry, x)`,
+        // keeps its spelling.
+        let text = r#"
+```c filename=drain.c
+int32 drain(uint32 x) {
+    while (x > 0u) {
+        x--;
+    }
+    return 0;
+}
+```
+```click
+verifying "drain.c";
+
+int32 drain(uint32 x) {
+    ensures result == 0;
+} by {
+    loop {
+        decreases x;
+        initialize by { close(); }
+        maintain by {
+            step();
+            have 0u32 < at(statement(0).statement(0).entry, x);
+            have x < 4294967295u32;
+            close();
+        }
+    }
+}
+```
+"#;
+        let records = round_trip_records("drain.md", text);
+        let uint32 = records
+            .iter()
+            .filter(|fields| fields[2] == "condition:Compare(uint32 <)")
+            .map(|fields| {
+                (
+                    fields[0].as_str(),
+                    fields.get(10).map_or("", String::as_str),
+                    fields[6].as_str(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            uint32.iter().all(|(outcome, _, _)| *outcome != "differs"),
+            "{uint32:#?}"
+        );
+        let computed = uint32
+            .iter()
+            .filter(|(_, _, original)| original.contains("- 1u32"))
+            .collect::<Vec<_>>();
+        assert!(!computed.is_empty(), "{uint32:#?}");
+        assert!(
+            computed.iter().all(|(outcome, _, _)| *outcome == "same"),
+            "{computed:#?}"
+        );
+        assert!(
+            uint32
+                .iter()
+                .any(|(outcome, _, original)| *outcome == "same"
+                    && original.starts_with("0u32 < at(")),
+            "{uint32:#?}"
+        );
+    }
+
+    #[test]
+    fn integer_and_algebraic_quantifiers_round_trip() {
+        // A quantifier over Integer or an algebraic type raised to nothing,
+        // with no reason noted: only machine-integer and slice binders were
+        // raised.
+        for (name, text, quantifier) in [
+            (
+                "integer_exists_choose.md",
+                include_str!("../../../mdtests/integer_exists_choose.md"),
+                "exists (",
+            ),
+            (
+                "have_algebraic_existential_implication_alpha.md",
+                include_str!("../../../mdtests/have_algebraic_existential_implication_alpha.md"),
+                "exists (caller_path: Nat)",
+            ),
+        ] {
+            let lines = round_trips(name, text);
+            let quantified = lines
+                .iter()
+                .filter(|(_, original)| original.contains(quantifier))
+                .collect::<Vec<_>>();
+            assert!(!quantified.is_empty(), "{lines:#?}");
+            assert!(
+                quantified.iter().all(|(outcome, _)| outcome == "same"),
+                "{quantified:#?}"
+            );
+        }
+    }
+
+    #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.7s in the parallel gate"]
     fn copied_parameter_pointer_definedness_round_trips() {
@@ -1036,9 +1792,14 @@ int32 short_sum(int32 seed) {
             crate::surface::verify_c_sources(fixture.click_source.as_deref().unwrap(), &sources)
                 .unwrap();
         });
+        let caller = crate::surface::claim_labels::claim(
+            fixture.click_source.as_deref().unwrap(),
+            &sources,
+            "step_until(call(0).entry);",
+        );
         assert!(
             lines.iter().any(|line| {
-                line.starts_with("same\tfact\tMemoryReadDefined\tcaller.contract\tstep\t")
+                line.starts_with(&format!("same\tfact\tMemoryReadDefined\t{caller}\tstep\t"))
                     && line
                         .split('\t')
                         .nth(7)
@@ -1095,7 +1856,10 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "implies/MemoryReadDefined",
             "MemoryReadDefined",
         ] {
-            let prefix = format!("same\tfact\t{kind}\tf.contract\t");
+            let prefix = format!(
+                "same\tfact\t{kind}\t{}\t",
+                crate::surface::claim_labels::claim(source, &[("indexed.c", c)], "step();")
+            );
             assert!(
                 lines.iter().any(|line| line.starts_with(&prefix)
                     && line
@@ -1109,7 +1873,9 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
 
     /// A pointer a call returned raises as that call's result, and a read
     /// at an earlier point as `at(point, ..)`: the audit raises with the
-    /// path's recorded points, as goal presentation does.
+    /// path's recorded points, as goal presentation does. The earlier read
+    /// is taken before a store to the same cell; a free through the pointer
+    /// leaves the cell itself unchanged, so it alone gives no earlier read.
     #[test]
     #[cfg(not(feature = "fast-gate"))]
     #[ignore = "nightly: 0.9s in the parallel gate"]
@@ -1118,15 +1884,22 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "a_call_result_is_spelled_by_its_call.md",
             include_str!("../../../mdtests/a_call_result_is_spelled_by_its_call.md"),
         );
-        for original in [
-            "statement(0).call(make, 0).result == h->p",
-            "at(statement(0).exit, h->p) == h->p",
-        ] {
-            assert!(
-                lines.contains(&("same".to_string(), original.to_string())),
-                "{original}: {lines:#?}"
-            );
-        }
+        let original = "statement(0).call(make, 0).result == h->p";
+        assert!(
+            lines.contains(&("same".to_string(), original.to_string())),
+            "{original}: {lines:#?}"
+        );
+        let lines = round_trips(
+            "an_earlier_read_of_a_stored_pointer_raises_at_its_point.md",
+            include_str!(
+                "../../../mdtests/an_earlier_read_of_a_stored_pointer_raises_at_its_point.md"
+            ),
+        );
+        let original = "at(statement(0).exit, h->p) == statement(0).call(make, 0).result";
+        assert!(
+            lines.contains(&("same".to_string(), original.to_string())),
+            "{original}: {lines:#?}"
+        );
         let lines = round_trips(
             "a_guarded_memset_value_claim_crosses_a_disjoint_store.md",
             include_str!(
@@ -1167,11 +1940,102 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "private_state_mutation_reset.md",
             include_str!("../../../mdtests/private_state_mutation_reset.md"),
         );
-        let fact = "statement(4).call(left, 0).result == at(<state A>, state[0])";
+        let fact =
+            "statement(4).call(left, 0).result == at(statement(4).call(left, 0).effect, state[0])";
         assert!(
             lines
                 .iter()
                 .any(|(outcome, original)| outcome == "same" && original.starts_with(fact)),
+            "{lines:#?}"
+        );
+    }
+
+    /// A read of a file-static struct's field raises as the field,
+    /// `"left.c"::static(0).value`, not as a typed read of the object's
+    /// storage, `load<int64>("left.c"::static(0).storage() as (uint8 *))`,
+    /// which lowers to a different equality.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.5s in the parallel gate"]
+    fn a_static_struct_field_read_round_trips_as_the_field() {
+        let lines = round_trips(
+            "private_state_mutation_reset.md",
+            include_str!("../../../mdtests/private_state_mutation_reset.md"),
+        );
+        let fact = "at(statement(0).call(bump, 0).effect, state.value) == \
+                    click::integer::uint64_wrapping_add(old(state.value), 1u64)";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// A 64-bit read of an `unsigned long` field beside a `uint64` call
+    /// raises as the field, `rng->state`: a signed `load<int64>(rng)` makes
+    /// C convert the call's side, which lowers to a different equality.
+    #[test]
+    fn an_unsigned_field_beside_an_unsigned_call_round_trips_as_the_field() {
+        let lines = round_trips(
+            "a_saved_uint64_field_read_survives_a_struct_store.md",
+            include_str!("../../../mdtests/a_saved_uint64_field_read_survives_a_struct_store.md"),
+        );
+        let fact = "at(statement(1).exit, rng->state) == \
+                    click::integer::uint64_wrapping_add(old(rng->state), old(rng->inc))";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// An exact read of a cell the path left unchanged is a different load
+    /// from the place's plain read, which names the cell's entry version: it
+    /// raises as `exact(h->next)`, the spelling that lowers back to it, and
+    /// the plain read beside it as `h->next`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn an_exact_read_of_an_unchanged_cell_round_trips_as_exact() {
+        let lines = raised_round_trips(
+            "an_exact_read_takes_a_field_or_a_dereference.md",
+            include_str!("../../../mdtests/an_exact_read_takes_a_field_or_a_dereference.md"),
+        );
+        assert!(
+            lines.contains(&("same".to_string(), "exact(h->next) == h->next".to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A field read through a parameter the loop then reassigns raises at
+    /// the passed pointer, not as `p->parent_word`, whose bare `p` now names
+    /// the new pointer.
+    #[test]
+    fn a_field_read_through_a_reassigned_parameter_round_trips() {
+        let lines = round_trips(
+            "model_pointer_fields_keep_object_class.md",
+            include_str!("../../../mdtests/model_pointer_fields_keep_object_class.md"),
+        );
+        let fact = "old(p->parent_word) == q as uint64";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// Beside a signed operand, a 64-bit read of an `unsigned long` field
+    /// stays the signed `load<int64>(node)`: the field there would make C
+    /// convert the address, a different equality.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.7s in the parallel gate"]
+    fn an_unsigned_field_beside_a_signed_operand_round_trips() {
+        let lines = round_trips("rb_next.md", include_str!("../../../mdtests/rb_next.md"));
+        let fact = "old(node->__rb_parent_color) != node as uint64";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"
         );
     }
@@ -1274,6 +2138,187 @@ pass
         }
     }
 
+    /// After `i++`, the store holds `at(.., i) + 1` under the name `i`, so
+    /// the C arithmetic in `i + 1 <= n` raises as the name. The kernel term
+    /// decides the spelling: `to_integer(i) <= to_integer(n)` lowers back to
+    /// the signed machine comparison, where `i <= n` would lower to an
+    /// Integer comparison of the names.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 2.7s in the parallel gate"]
+    fn named_signed_arithmetic_round_trips_as_observations() {
+        let text = r#"```c filename=count.c
+int32 count_to_n(int32 n) {
+    int32 i;
+    i = 0;
+    while (i < n) {
+        i++;
+    }
+    return i;
+}
+```
+```click
+verifying "count.c";
+int32 count_to_n(int32 n) {
+    requires n >= 0;
+    ensures result == n;
+} by {
+    step();
+    step();
+    loop {
+        decreases n - i;
+        invariant i >= 0;
+        invariant i <= n;
+        initialize by close();
+        maintain by {
+            step();
+        }
+    }
+    step();
+    close();
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("named_signed_arithmetic.md", text);
+        let named = |original: &str| {
+            original.starts_with("to_integer(at(") && original.ends_with(", i) + 1) <= n")
+        };
+        assert!(
+            lines.iter().any(|(_, original)| named(original)),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| !named(original) || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// An unsigned comparison over `uint64` arithmetic, `lo <= hi - 1u64`,
+    /// raises with observations, `to_integer(lo) <= to_integer((hi - 1u64))`,
+    /// as a signed one does. A cast `(hi - 1u64) as uint64` or the bare
+    /// arithmetic lowers to an Integer comparison instead.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.1s in the parallel gate"]
+    fn unsigned_arithmetic_comparison_round_trips_as_observations() {
+        let text = r#"```click
+function tally(lo: uint64, hi: uint64) -> Integer {
+    (lo..hi).fold(0, |acc, k| { acc + 1 })
+}
+
+theorem tally_append(lo: uint64, hi: uint64) {
+    requires lo < hi;
+    ensures tally(lo, hi) == tally(lo, hi - 1u64) + 1 by {
+        unfold(tally(lo, hi));
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("unsigned_arithmetic_comparison.md", text);
+        for fact in [
+            "lo <= to_integer(hi - 1u64)",
+            "to_integer(hi - 1u64) < 18446744073709551615u64",
+        ] {
+            assert!(
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|(result, original)| original != fact || result == "same"),
+                "{fact}: {lines:#?}"
+            );
+        }
+    }
+
+    /// A machine comparison over a conversion to its own format, the int32
+    /// comparison `x as uint8 as int32 == x` that the returned byte's
+    /// widening states, lowers as an Integer comparison of observations. It
+    /// raises with `to_integer(..)` on both sides, as C arithmetic does.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.5s alone"]
+    fn widened_conversion_comparison_round_trips_as_observations() {
+        let text = r#"```c filename=narrow.c
+uint8 narrow_return(int32 x) {
+    return x;
+}
+```
+```click
+verifying "narrow.c";
+uint8 narrow_return(int32 x) {
+    requires x >= 0;
+    requires x <= 255;
+    ensures result == x;
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("widened_conversion_comparison.md", text);
+        let fact = "x as uint8 as int32 == x";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| original != fact || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A `uint32` equality over `uint32` arithmetic,
+    /// `to_integer(n + n) == to_integer(n + n)`, raises with observations as
+    /// at every other format. The arithmetic given an explicit `uint32` cast,
+    /// `((n + n) as uint32) == ((n + n) as uint32)`, lowers to an Integer
+    /// comparison instead.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s alone"]
+    fn a_uint32_arithmetic_equality_round_trips_as_observations() {
+        let text = r#"```c filename=twice.c
+unsigned int twice(unsigned int n) {
+    return n + n;
+}
+```
+```click
+verifying "twice.c";
+uint32 twice(uint32 n) {
+    requires n <= 1000u32;
+    ensures to_integer(result) == to_integer(n + n);
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("uint32_arithmetic_equality.md", text);
+        let fact = "to_integer(n + n) == to_integer(n + n)";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| original != fact || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// An Integer comparison over a C conditional raises with machine
     /// operands, `(if old(n[0]) == 0 { 0 } else { 1 }) == 1`: lowering keeps
     /// that comparison Integer, as the fact is. Explicit `to_integer`
@@ -1373,5 +2418,146 @@ pass
             "{lines:#?}"
         );
         assert!(unfold("same", "old(pair(p).first.v) >= 0"), "{lines:#?}");
+    }
+
+    /// A struct pointer's range counts whole structs, so the second
+    /// four-byte field of an eight-byte struct is not `p[1..2]`: a tactic's
+    /// struct-pointer parameter carries its declared layout, and the raised
+    /// range lowers back to the same bytes.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn a_tactic_struct_pointer_range_raises_by_the_struct_width() {
+        let c = "struct pr { int32 a; int32 b; };\nvoid split(struct pr *p) {}\n";
+        let source = r#"verifying "split.c";
+resource both(p: struct pr*) { field tag: int32; owns p->a; owns p->b; }
+resource first(p: struct pr*) { field tag: int32; owns p->a; }
+resource second(p: struct pr*) { field tag: int32; owns p->b; }
+tactic divide(p: struct pr*) {
+    consumes x: both(p);
+    produces y: first(p);
+    produces z: second(p);
+} by {
+    unfold(x);
+    let y = fold(first(p), { tag: 0 });
+    let z = fold(second(p), { tag: 0 });
+}
+void split(struct pr* p) {
+    consumes x: both(p);
+    produces y: first(p);
+    produces z: second(p);
+} by {
+    step_until(function.exit);
+    let { y: y, z: z } = divide(p, { x: x });
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("split.c", c)]).unwrap();
+        });
+        let divide = crate::surface::claim_labels::claim(
+            source,
+            &[("split.c", c)],
+            "produces z: second(p);\n} ‸by {\n    unfold(x);",
+        );
+        let loadable = lines
+            .iter()
+            .filter(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                fields.get(2) == Some(&"MemoryLoadable") && fields.get(3) == Some(&divide.as_str())
+            })
+            .collect::<Vec<_>>();
+        assert!(loadable.len() >= 2, "{lines:#?}");
+        assert!(
+            loadable.iter().all(|line| line.starts_with("same\t")),
+            "{loadable:#?}"
+        );
+    }
+
+    /// A range over a struct's array member is formed through the member,
+    /// whose subobject carries it; it raises as `p->data[a..b]` or the one
+    /// element `p->data[j]`, which lower back to that member subobject,
+    /// rather than as a byte view of the owner's own pointer.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.8s in the parallel gate"]
+    fn a_member_array_range_raises_through_its_member() {
+        let c = "struct bytes { int32 tag; uint8 data[4]; };\n\
+                 uint8 set_pointer(struct bytes* p, uint8 value) {\n\
+                 \x20   p->data[2] = value;\n\
+                 \x20   return p->data[1];\n\
+                 }\n";
+        let source = r#"verifying "bytes.c";
+uint8 set_pointer(struct bytes* p, uint8 value) {
+    views p->data[1..2];
+    owns p->data[2..3];
+    ensures p->data[2] == value;
+    ensures result == old(p->data[1]);
+} by {
+    have contains(memory(p->data[2..3]), memory(p->data[2])) by { close(); }
+    have separate(memory(p->data[2]), memory(p->data[1..2])) by {
+        apply(click::separation::separate_restrict(memory(p->data[2..3]), memory(p->data[1..2]), memory(p->data[2]), memory(p->data[1..2])));
+    }
+    step() by { close(); }
+    step_until(function.exit);
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("bytes.c", c)]).unwrap();
+        });
+        let resources = lines
+            .iter()
+            .filter(|line| {
+                line.split('\t')
+                    .nth(2)
+                    .is_some_and(|kind| kind == "ResourceContains" || kind == "ResourceSeparate")
+            })
+            .collect::<Vec<_>>();
+        assert!(resources.len() >= 2, "{lines:#?}");
+        assert!(
+            resources.iter().all(|line| line.starts_with("same\t")),
+            "{resources:#?}"
+        );
+        assert!(
+            resources.iter().any(|line| line
+                .split('\t')
+                .nth(7)
+                .is_some_and(|raised| raised.contains("p->data[1..2]"))),
+            "{resources:#?}"
+        );
+    }
+
+    /// A pointer parameter named like the contract result is read through
+    /// `program::result`, so the raised form lowers to the parameter, not
+    /// to the result the contract returns.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s in the parallel gate"]
+    fn a_parameter_named_result_raises_through_program() {
+        let c = "int32 *select(int32 *result, int32 *next) { return next; }\n";
+        let source = r#"verifying "select.c";
+int32 *select(int32 *result, int32 *next) {
+    views result[0..1];
+    views next[0..1];
+    requires program::result[0] == 3 and next[0] == 7;
+    ensures load<int32>(program::result) == 3;
+    ensures address(program::result) == address(program::result);
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("select.c", c)]).unwrap();
+        });
+        let rows = lines
+            .iter()
+            .filter(|line| {
+                line.split('\t')
+                    .nth(6)
+                    .is_some_and(|original| original.contains("result"))
+            })
+            .collect::<Vec<_>>();
+        assert!(!rows.is_empty(), "{lines:#?}");
+        assert!(
+            rows.iter().all(|line| line.starts_with("same\t")),
+            "{rows:#?}"
+        );
     }
 }

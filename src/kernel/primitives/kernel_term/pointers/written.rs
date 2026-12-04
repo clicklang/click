@@ -555,14 +555,31 @@ impl Pointer {
         Arc::make_mut(value.qualifiers.get_or_insert_with(Default::default))
     }
 
+    /// An unchanged array object keeps this handle; so do the address and
+    /// provenance setters below. A setter that changes nothing yields the
+    /// same term, not a content-equal copy.
     pub(in crate::kernel) fn with_array_object(mut self, array: ArrayObject) -> Self {
-        self.update(|value| value.array = array.0);
+        if &array != self.array_object() {
+            self.update(|value| value.array = array.0);
+        }
         self
     }
 
     pub(in crate::kernel) fn with_provenance(mut self, provenance: Address) -> Self {
-        self.update(|value| value.provenance = provenance.into_shared());
+        if !provenance
+            .shared()
+            .same_written_producer(&self.node().provenance)
+        {
+            self.update(|value| value.provenance = provenance.into_shared());
+        }
         self
+    }
+
+    /// [`Self::with_provenance`] for tests outside the kernel that need a
+    /// value at one address with another value's provenance.
+    #[cfg(test)]
+    pub(crate) fn with_test_provenance(self, provenance: Address) -> Self {
+        self.with_provenance(provenance)
     }
 
     /// The same value at another type. Retyping never adds or removes a
@@ -587,7 +604,9 @@ impl Pointer {
     /// The same value at another address in the same subobject: the result
     /// of pointer arithmetic, which keeps the type, qualifiers and bounds.
     pub(crate) fn with_address(mut self, pointer: Address) -> Self {
-        self.replace_pointer(pointer);
+        if !pointer.shared().same_written_producer(&self.node().address) {
+            self.replace_pointer(pointer);
+        }
         self
     }
 
@@ -604,6 +623,7 @@ impl Pointer {
             .map(PointerMetadata::ElementCount)
     }
 
+    #[cfg(test)]
     /// A wide pointer's element count (`s.len()`). `None` for a thin pointer.
     pub(crate) fn len(&self) -> Option<&KernelTerm> {
         self.shared().len()

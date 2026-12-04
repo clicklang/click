@@ -69,7 +69,13 @@ pub(super) fn run(
         all_targets.len().min(first + count)
     });
     let targets = &all_targets[first..end];
-    let claims = arguments.claims.as_slice();
+    // A selected claim is resolved as the expansion audit and `click expand`
+    // resolve it, so a claim's printed name, its bare identity, or any
+    // location in its clause or proof selects it.
+    let claims = super::resolve_audit_claims(&all_targets, &arguments.claims)?
+        .into_iter()
+        .map(|claim| claim.label)
+        .collect::<Vec<_>>();
     if let Some(parent) = records.parent() {
         fs::create_dir_all(parent)
             .map_err(|error| format!("failed to create `{}`: {error}", parent.display()))?;
@@ -233,8 +239,12 @@ struct Failure {
     /// what failures of one shape share.
     kind: String,
     container: String,
-    /// The raise-lower claim, or the fact-stability lowering site.
+    /// The raise-lower claim's identity, which `--claim` selects, or the
+    /// fact-stability lowering site.
     place: String,
+    /// How the failure names its place: the claim as messages print it
+    /// (`identity (in owner)`), or the lowering site.
+    shown: String,
     original: String,
     /// The raised Surface form, or the fact-free lowering.
     other: String,
@@ -266,12 +276,18 @@ fn raise_lower_failures(lines: &str) -> Vec<Failure> {
             continue;
         };
         let container = fields.get(9).copied().unwrap_or("");
+        let shown = fields
+            .get(11)
+            .copied()
+            .filter(|printed| !printed.is_empty())
+            .unwrap_or(claim);
         if FAILING_ROUND_TRIPS.contains(&outcome) && seen.insert((container, claim, original)) {
             failures.push(Failure {
                 outcome: outcome.to_string(),
                 kind: kind.to_string(),
                 container: container.to_string(),
                 place: claim.to_string(),
+                shown: shown.to_string(),
                 original: original.to_string(),
                 other: raised.to_string(),
                 lowered: lowered.to_string(),
@@ -298,6 +314,7 @@ fn fact_stability_failures(lines: &str) -> Vec<Failure> {
                 kind: site.to_string(),
                 container: container.to_string(),
                 place: site.to_string(),
+                shown: site.to_string(),
                 original: with_facts.to_string(),
                 other: fact_free.to_string(),
                 lowered: String::new(),
@@ -348,7 +365,7 @@ fn render_failures(audit: LoweringAudit, failures: &[Failure], records: &Path) -
             "  {}. {} in `{}` ({})\n       {original}: {}\n",
             index + 1,
             failure.outcome,
-            failure.place,
+            failure.shown,
             failure.container,
             failure.original,
         ));
@@ -420,11 +437,23 @@ fn headline(audit: LoweringAudit, counts: &Counts, records: &Path) -> String {
             records.display()
         ),
         LoweringAudit::FactStability => format!(
-            "fact-stability audit: {} failing of {} lowerings checked ({}); {} refused without facts (tracked); records: {}",
+            "fact-stability audit: {} failing of {} lowerings and reads checked ({}); {} refused without facts (tracked); program reads: {}; records: {}",
             counts.failing,
             counts.checked,
             percent(counts.failing, counts.checked),
             counts.tracked,
+            PROGRAM_READ_CAUSES
+                .iter()
+                .map(|cause| format!(
+                    "{} {cause}",
+                    counts
+                        .outcomes
+                        .get(&format!("read {cause}"))
+                        .copied()
+                        .unwrap_or(0)
+                ))
+                .collect::<Vec<_>>()
+                .join(", "),
             records.display()
         ),
     }
@@ -533,17 +562,34 @@ fn raise_lower_counts(lines: &str) -> Counts {
     }
 }
 
+/// The causes a program read's `differs` line names, in headline order.
+const PROGRAM_READ_CAUSES: [&str; 5] = [
+    "prune",
+    "definedness",
+    "version-alias",
+    "value-fold",
+    "id-only",
+];
+
 /// A lowering fails when facts changed its term or chose among its paths.
+/// A program read fails as `differs`, and also counts under its cause.
 fn fact_stability_counts(lines: &str, checked: usize) -> Counts {
     let mut outcomes = BTreeMap::<String, usize>::new();
     for line in lines.lines() {
-        let outcome = line.split('\t').next().unwrap_or("");
+        let mut fields = line.split('\t');
+        let outcome = fields.next().unwrap_or("");
         let outcome = if outcome.starts_with("paths:") {
             "paths"
         } else {
             outcome
         };
         *outcomes.entry(outcome.to_string()).or_default() += 1;
+        if let Some(cause) = fields
+            .next()
+            .and_then(|site| site.strip_prefix("program read: "))
+        {
+            *outcomes.entry(format!("read {cause}")).or_default() += 1;
+        }
     }
     let count = |outcome: &str| outcomes.get(outcome).copied().unwrap_or(0);
     Counts {
@@ -654,7 +700,7 @@ mod tests {
 
         let out_of_time = audit(LoweringArguments {
             path: path.clone(),
-            claims: vec!["bound.contract".to_string()],
+            claims: vec!["3:1".to_string()],
             time_limit: Some(std::time::Duration::ZERO),
             ..LoweringArguments::default()
         });
@@ -673,7 +719,7 @@ mod tests {
         );
         let resume = out_of_time.resume.unwrap();
         assert!(
-            resume.starts_with("click audit raise-lower --claim bound.contract --time-limit 0s "),
+            resume.starts_with("click audit raise-lower --claim 3:1 --time-limit 0s "),
             "{resume}"
         );
         assert!(resume.ends_with(&resume_at("a.md")), "{resume}");
@@ -692,17 +738,85 @@ mod tests {
         assert!(error.contains("is not a proof container"), "{error}");
     }
 
+    /// An mdtest's claims are named as `click verify` names them, by the
+    /// Markdown file and its line, and a failure's reproduce command selects
+    /// exactly that claim's records, as do its printed name and a location
+    /// in its clause.
+    #[test]
+    fn an_mdtest_failure_reproduce_command_selects_its_claim() {
+        let directory = tempfile::tempdir().unwrap();
+        let fixture = "# Two claims\n\n```click\ntheorem low(x: int32) {\n    requires x <= 5;\n    ensures x <= 10;\n}\ntheorem high(x: int32) {\n    requires x <= 50;\n    ensures x <= 100;\n}\n```\n";
+        for name in ["a.md", "b.md"] {
+            fs::write(directory.path().join(name), fixture).unwrap();
+        }
+        let records = directory.path().join("records/raise-lower.tsv");
+        let audit = |claims: Vec<String>| {
+            let report = run(
+                LoweringAudit::RaiseLower,
+                &LoweringArguments {
+                    path: directory.path().to_path_buf(),
+                    claims,
+                    ..LoweringArguments::default()
+                },
+                &records,
+            )
+            .unwrap();
+            (report.headline, fs::read_to_string(&records).unwrap())
+        };
+        let (whole_headline, whole) = audit(Vec::new());
+        // `high`'s claim is its `ensures`, on line 10 of the Markdown file.
+        let identity = "a.md:10:5";
+        let record = whole
+            .lines()
+            .find(|line| line.split('\t').nth(3) == Some(identity))
+            .unwrap_or_else(|| panic!("{whole}"));
+        let printed = record.split('\t').nth(11).unwrap().to_string();
+        assert_eq!(printed, "a.md:10:5 (in high)");
+        // A failure built from one of its records prints the claim's name
+        // and reproduces with a command whose `--claim` is its identity.
+        let failure = &raise_lower_failures(&format!(
+            "differs\t{}\n",
+            record.split_once('\t').unwrap().1
+        ))[0];
+        assert_eq!(failure.shown, printed);
+        let reproduce = failure.reproduce(LoweringAudit::RaiseLower);
+        let requested = reproduce
+            .strip_prefix("click audit raise-lower --claim ")
+            .and_then(|rest| rest.split_once(' '))
+            .map(|(claim, _)| claim.to_string())
+            .unwrap_or_else(|| panic!("{reproduce}"));
+        assert_eq!(requested, identity);
+        // The claim's records, counted as the report counts them.
+        let selected = whole
+            .lines()
+            .filter(|line| line.split('\t').nth(3) == Some(identity))
+            .map(|line| format!("{line}\n"))
+            .collect::<String>();
+        let counts = raise_lower_counts(&selected);
+        assert!(counts.checked > 0, "{whole}");
+        for requested in [requested, printed, "a.md:10".to_string()] {
+            let (headline, _) = audit(vec![requested.clone()]);
+            assert!(
+                headline.contains(&format!("of {} facts checked", counts.checked))
+                    && headline != whole_headline,
+                "`{requested}` selects exactly the claim's records: {headline}\n{selected}"
+            );
+        }
+        let (other, _) = audit(vec!["b.md:6:5".to_string()]);
+        assert!(other.contains("facts checked"), "{other}");
+    }
+
     /// A fact counts once per container, claim and rendering; a fact at no
     /// fixed state counts only as not checkable.
     #[test]
     fn the_raise_lower_headline_counts_distinct_facts() {
         let lines = [
-            record("same", "f.contract", "x == 1", "a.md"),
-            record("same", "f.contract", "x == 1", "a.md"),
-            record("unraised", "f.contract", "y == 2", "a.md"),
-            record("unraised", "f.contract", "y == 2", "a.md"),
-            record("differs", "f.contract", "y == 2", "b.md"),
-            record("no-state", "g.contract", "z == 3", "a.md"),
+            record("same", "4:1", "x == 1", "a.md"),
+            record("same", "4:1", "x == 1", "a.md"),
+            record("unraised", "4:1", "y == 2", "a.md"),
+            record("unraised", "4:1", "y == 2", "a.md"),
+            record("differs", "4:1", "y == 2", "b.md"),
+            record("no-state", "9:1", "z == 3", "a.md"),
         ]
         .concat();
         let headline = headline(
@@ -725,17 +839,24 @@ mod tests {
     /// A fact-dependent term or path choice fails; a refusal is tracked.
     #[test]
     fn the_fact_stability_headline_counts_failing_lowerings() {
-        let lines = "differs\ts\ta\tb\tt\npaths:2\ts\ta\t\tt\nrefused\ts\ta\t\tt\n";
-        let headline = headline(
-            LoweringAudit::FactStability,
-            &fact_stability_counts(lines, 40),
-            Path::new("f.tsv"),
-        );
+        let lines = "differs\ts\ta\tb\tt\npaths:2\ts\ta\t\tt\nrefused\ts\ta\t\tt\n\
+                     differs\tprogram read: prune\ta\tb\tt\n\
+                     differs\tprogram read: version-alias\ta\tb\tt\n\
+                     differs\tprogram read: version-alias\tc\td\tt\n";
+        let counts = fact_stability_counts(lines, 40);
+        let headline = headline(LoweringAudit::FactStability, &counts, Path::new("f.tsv"));
         assert!(
             headline.starts_with(
-                "fact-stability audit: 2 failing of 40 lowerings checked (5.0%); 1 refused"
+                "fact-stability audit: 5 failing of 40 lowerings and reads checked (12.5%); 1 refused"
             ),
             "{headline}"
         );
+        assert!(
+            headline.contains(
+                "program reads: 1 prune, 0 definedness, 2 version-alias, 0 value-fold, 0 id-only;"
+            ),
+            "{headline}"
+        );
+        assert_eq!(counts.outcomes["read version-alias"], 2);
     }
 }

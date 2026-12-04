@@ -149,6 +149,7 @@ mod separation_classes;
 pub(in crate::kernel) use separation_classes::SeparatedAddressIndex;
 
 mod memory_reasoning;
+#[cfg(test)]
 pub(in crate::kernel) use memory_reasoning::additive_base_spellings;
 pub(crate) use memory_reasoning::arm_frame_composite_definitions;
 pub(crate) use memory_reasoning::entry_loadability_read_range;
@@ -726,36 +727,6 @@ pub(crate) fn pointers_equal_ignoring_memories(left: &Address, right: &Address) 
     pointers_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
 }
 
-/// Cheap, assumption-free necessary condition for
-/// [`PureFactContext::conditions_equal_modulo_proven_states`]: same structure,
-/// with load atoms compared by pointer only.
-///
-/// MemoryState-blind, so it is NOT an equivalence and must never decide fact
-/// availability on its own — it only narrows the candidate set before the
-/// proving comparison runs.
-pub fn conditions_equal_ignoring_memories(
-    left: &StoredConditionTerm,
-    right: &StoredConditionTerm,
-) -> bool {
-    if let (Some([a, b]), Some([c, d])) = (
-        left.operand_view().written_pointer_values(),
-        right.operand_view().written_pointer_values(),
-    ) {
-        // Candidate selection only. The context's state bridge separately
-        // compares both complete provenances before accepting this candidate.
-        return pointers_equal_with_load_atoms(
-            a.address(),
-            c.address(),
-            &load_atoms_equal_ignoring_memories,
-        ) && pointers_equal_with_load_atoms(
-            b.address(),
-            d.address(),
-            &load_atoms_equal_ignoring_memories,
-        );
-    }
-    conditions_equal_with_load_atoms(left, right, &load_atoms_equal_ignoring_memories)
-}
-
 /// The address of a memory range's first element, when the range provably
 /// has one.
 ///
@@ -799,11 +770,18 @@ fn condition_match_key_for_view(
 pub(in crate::kernel) fn literal_machine_match_operand<'a>(
     format: MachineIntegerType,
     relation: CompareRelation,
-    [left, right]: [MachineOperandView<'a>; 2],
+    operands: [MachineOperandView<'a>; 2],
 ) -> Option<&'a crate::kernel::KernelMatch> {
     if relation != CompareRelation::Equal {
         return None;
     }
+    machine_match_with_literal(format, operands)
+}
+
+fn machine_match_with_literal<'a>(
+    format: MachineIntegerType,
+    [left, right]: [MachineOperandView<'a>; 2],
+) -> Option<&'a crate::kernel::KernelMatch> {
     for (matched, literal) in [(left, right), (right, left)] {
         if let MachineOperandView::Shared(root) = matched
             && let KernelTermNode::Match(matched) = root.node()
@@ -819,6 +797,15 @@ pub(in crate::kernel) fn literal_machine_match_operand<'a>(
         }
     }
     None
+}
+
+fn is_opaque_machine_match_comparison(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> bool {
+    (relation == CompareRelation::Equal || format == MachineIntegerType::Int32)
+        && machine_match_with_literal(format, operands).is_some()
 }
 
 pub(in crate::kernel) fn is_unsigned_match_lower_bound(
@@ -846,6 +833,34 @@ pub(in crate::kernel) fn is_unsigned_match_lower_bound(
                 Some((MachineIntegerType::UInt64, _))
             )
         }
+}
+
+fn is_unsigned_match_bound_without_signed_range(
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+    value: bool,
+) -> bool {
+    use crate::kernel::machine_integer::{Relation, comparison::directed_machine_comparison};
+
+    if is_unsigned_match_lower_bound(format, relation, operands, value) {
+        return true;
+    }
+    if format != MachineIntegerType::UInt32 {
+        return false;
+    }
+    let (relation, [term, maximum]) = directed_machine_comparison(relation, operands, value);
+    let sign_bit = 1u32 << 31;
+    // A strict bound at the sign bit still implies the signed range. A bound
+    // that admits the sign bit cannot supply that projection.
+    matches!(term, MachineOperandView::Shared(root) if matches!(root.node(), KernelTermNode::Match(_)))
+        && maximum
+            .written_word32()
+            .is_some_and(|maximum| match relation {
+                Relation::Less => maximum > sign_bit,
+                Relation::LessEqual => maximum >= sign_bit,
+                _ => false,
+            })
 }
 
 fn machine_comparison_match_key(
@@ -2304,8 +2319,8 @@ fn loads_equal_by_bounded_state_match(
             *left_kind,
         )
         && crate::kernel::reasoning::memories_match_for_pointer_load_under_assumptions(
-            left_memory.seen_memory(),
-            right_memory.seen_memory(),
+            &left_memory.seen_memory(),
+            &right_memory.seen_memory(),
             left_pointer,
             crate::kernel::reasoning::read_pair_access_width(
                 left_memory,
@@ -5035,7 +5050,7 @@ impl PureFactContext {
 
     fn register_cached_pointer_read_value(&self, site: &ProgramPoint, address: &Address) {
         let memory = site.seen_memory();
-        let start = crate::kernel::prelude::canonical_load_projection_source(memory, address)
+        let start = crate::kernel::prelude::canonical_load_projection_source(&memory, address)
             .unwrap_or_else(|| memory.clone());
         for spelling in self.equality_graph.pointer_spellings(address) {
             if let Some(ProgramValue::Pointer(value)) = start.known_value(&spelling) {
@@ -5104,7 +5119,7 @@ impl PureFactContext {
                         self,
                     )
                     .is_some();
-                let [before] = site.path_link().predecessors() else {
+                let [before] = &*site.path_link().predecessors() else {
                     return None;
                 };
                 // The store's base is the predecessor's state, or a view of
@@ -8271,7 +8286,7 @@ impl PureFactContext {
                     } else if let Some(written) =
                         equivalent.is_pointer_equality().then_some(&equivalent)
                     {
-                        self.equality_graph.knows_condition(&written, value)
+                        self.equality_graph.knows_condition(written, value)
                     } else {
                         self.equality_graph
                             .knows_bool_value(equivalent.producer_view(), value)
@@ -8325,7 +8340,13 @@ impl PureFactContext {
             };
         if let Some((BitvectorComparisonOp::Compare(format, relation), operands)) =
             field.root().and_then(KernelTerm::machine_predicate_roots)
-            && operands.iter().any(|operand| operand.has_machine_folds())
+            && (operands.iter().any(|operand| operand.has_machine_folds())
+                || (format == MachineIntegerType::Int32
+                    && relation == CompareRelation::Equal
+                    && value
+                    && operands
+                        .iter()
+                        .any(|operand| matches!(operand.node(), KernelTermNode::Match(_)))))
         {
             return knows_machine(format, relation, operands.map(MachineOperandView::Shared));
         }
@@ -8909,15 +8930,16 @@ impl PureFactContext {
             crate::kernel::load_variable_fact_census::observe(&proposition);
         }
         let retained = condition.stored_field();
-        // An opaque match contributes no variable widths to a comparison.
-        // A literal opposite it has no additions or cast carriers to publish.
-        // Equalities and lower bounds also leave the unsigned upper-bound
-        // projection idle.
+        // An opaque match and a literal contribute no variable widths,
+        // additions or cast carriers. Only unsigned upper bounds can publish
+        // the additional signed range projection below.
         let comparison = if condition
             .comparison()
             .is_some_and(|(format, relation, operands)| {
-                literal_machine_match_operand(format, relation, operands).is_some()
-                    || is_unsigned_match_lower_bound(format, relation, operands, value)
+                is_opaque_machine_match_comparison(format, relation, operands)
+                    || is_unsigned_match_bound_without_signed_range(
+                        format, relation, operands, value,
+                    )
             }) {
             None
         } else {
@@ -9344,7 +9366,7 @@ impl PureFactContext {
                     logical.insert(guard, value);
                 }
             } else if let Some(written) = guard.is_pointer_equality().then_some(&guard) {
-                if let Some(value) = self.exact_condition_value(&written) {
+                if let Some(value) = self.exact_condition_value(written) {
                     native.insert(written.clone(), value);
                 }
             } else if guard.producer_view().is_integer_comparison() {
@@ -12694,14 +12716,10 @@ mod dynamic_current_load_tests {
         let integer = SharedIntegerTerm::intern(IntegerTerm::Machine(
             SharedMachineIntegerTerm::intern(MachineIntegerType::Int64, load),
         ));
-        let condition = Term::Condition(
-            crate::kernel::IntegerComparisonOperator::Equal
-                .written(
-                    integer,
-                    SharedIntegerTerm::intern(IntegerTerm::constant_i64(0)),
-                )
-                .into(),
-        );
+        let condition = Term::Condition(crate::kernel::IntegerComparisonOperator::Equal.written(
+            integer,
+            SharedIntegerTerm::intern(IntegerTerm::constant_i64(0)),
+        ));
         assert_eq!(
             current_memory_loads_in_term(&condition, &memory).unwrap(),
             vec![(pointer, 4)]
@@ -14545,7 +14563,7 @@ mod execution_variable_ceiling_tests {
                 ProgramValue::Int32(OldMachineTerm::var(execution_variable(71))),
             ));
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &word(4),
             LoadKind::Int32,
             4,
@@ -14700,7 +14718,10 @@ mod bool_sort_tests;
 /// its value, so a constant
 /// node finds every edge whose lower end is a constant at least as large by
 /// one range read; and when `lower` is a load also under its pointer and
-/// kind, the only loads memory-derivation bridging relates to it. A 64-bit
+/// kind, the only loads memory-derivation bridging relates to it. When
+/// `upper` is a constant or a load the fact is also filed under its value,
+/// or under that load's pointer and kind, and every fact under its written
+/// `upper`: the backward walks from a path's end follow these. A 64-bit
 /// or `uint32` fact is filed under its canonical lower end, per format
 /// (`WIDE_ORDER_FORMATS`), as the format-indexed walk matches.
 #[derive(Clone, Debug, Default)]
@@ -14714,7 +14735,16 @@ pub(crate) struct OrderFactsByLower {
         crate::persistent::PersistentSet<StoredConditionTerm>,
     >,
     constant: imbl::OrdMap<i64, imbl::OrdSet<StoredConditionTerm>>,
+    constant_upper: imbl::OrdMap<i64, imbl::OrdSet<StoredConditionTerm>>,
+    written_upper: crate::persistent::PersistentMap<
+        checked_scalar_facts::ScalarOperandKey,
+        crate::persistent::PersistentSet<StoredConditionTerm>,
+    >,
     load: crate::persistent::PersistentMap<
+        (Address, LoadKind),
+        crate::persistent::PersistentSet<StoredConditionTerm>,
+    >,
+    upper_load: crate::persistent::PersistentMap<
         (Address, LoadKind),
         crate::persistent::PersistentSet<StoredConditionTerm>,
     >,
@@ -14761,6 +14791,24 @@ impl OrderFactsByLower {
             if let Some((_, pointer, kind)) = lower.read() {
                 file(&mut self.load, (pointer.clone(), kind), condition);
             }
+            let upper = view.operands[1].operand_view();
+            if let Some(constant) = upper.word32_constant().map(|bits| i64::from(bits as i32)) {
+                let mut filed = self
+                    .constant_upper
+                    .get(&constant)
+                    .cloned()
+                    .unwrap_or_default();
+                filed.insert(condition.clone());
+                self.constant_upper.insert(constant, filed);
+            }
+            if let Some((_, pointer, kind)) = upper.read() {
+                file(&mut self.upper_load, (pointer.clone(), kind), condition);
+            }
+            file(
+                &mut self.written_upper,
+                Key::for_format(view.format, upper),
+                condition,
+            );
             file(
                 &mut self.canonical,
                 Key::canonical(view.format, lower),
@@ -14834,6 +14882,55 @@ impl OrderFactsByLower {
         kind: LoadKind,
     ) -> impl Iterator<Item = &'a StoredConditionTerm> + 'a {
         self.load
+            .get(&(pointer.clone(), kind))
+            .into_iter()
+            .flat_map(crate::persistent::PersistentSet::iter)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    /// The `int32` order facts written with upper end `upper`.
+    pub(in crate::kernel) fn written_to<'a>(
+        &'a self,
+        upper: &checked_scalar_facts::ScalarOperandKey,
+    ) -> impl Iterator<Item = &'a StoredConditionTerm> + use<'a> {
+        self.written_upper
+            .get(upper)
+            .into_iter()
+            .flat_map(crate::persistent::PersistentSet::iter)
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    /// The `int32` order facts whose upper end is a constant in `range`.
+    pub(crate) fn constant_upper_in(
+        &self,
+        range: impl std::ops::RangeBounds<i64>,
+    ) -> impl Iterator<Item = &StoredConditionTerm> {
+        self.constant_upper
+            .range(range)
+            .flat_map(|(_, filed)| filed.iter())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    /// The `int32` order facts whose upper end is a constant at most
+    /// `constant`.
+    pub(crate) fn constant_at_most(
+        &self,
+        constant: i64,
+    ) -> impl Iterator<Item = &StoredConditionTerm> {
+        self.constant_upper
+            .range(..=constant)
+            .flat_map(|(_, filed)| filed.iter())
+            .inspect(|_| crate::instrumentation::record_deterministic_work(1))
+    }
+
+    /// The `int32` order facts whose upper end is a load of `pointer` as
+    /// `kind`, at any state.
+    pub(crate) fn loads_below<'a>(
+        &'a self,
+        pointer: &Address,
+        kind: LoadKind,
+    ) -> impl Iterator<Item = &'a StoredConditionTerm> + 'a {
+        self.upper_load
             .get(&(pointer.clone(), kind))
             .into_iter()
             .flat_map(crate::persistent::PersistentSet::iter)
@@ -15588,7 +15685,7 @@ mod shared_load_atom_comparison_tests {
             OverflowOperation::Add,
             operands.each_ref().map(MachineOperandView::Shared),
         );
-        let root = condition.root().expect("stored overflow");
+        let _root = condition.root().expect("stored overflow");
 
         let source = std::sync::Arc::new(Proposition::condition_is(condition.clone(), false));
         let stored = PureFactContext::new().assume_shared_proposition(source.clone());
@@ -15660,7 +15757,7 @@ mod shared_load_atom_comparison_tests {
         let source = Proposition::condition_is(stated.clone(), false);
         let facts = PureFactContext::new().assume_proposition(source.clone());
         let reversed = add([&b, &a]);
-        let root = reversed.root().expect("stored overflow");
+        let _root = reversed.root().expect("stored overflow");
 
         let (known, premises) = collect_consulted_premises(|| {
             capture_implicit_consulted_premises(|| {

@@ -99,11 +99,11 @@ fn charon_function_pointer_tools_recheck_expanded_certificates() {
         assert_cli(&p, &[command]);
     }
     for claim in [
-        "__rust_q_I17_function_pointers_I5_apply.ensures_0",
-        "__rust_q_I17_function_pointers_I6_caller.ensures_0",
-        "__rust_q_I17_function_pointers_I5_relay.ensures_0",
+        "fn function_pointers::apply(f: fn(i32) -> i32, x: i32) -> i32 {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",
+        "fn function_pointers::caller(x: i32) -> i32 {\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",
+        "fn function_pointers::relay(f: fn(i32) -> i32, x: i32) -> i32 {\n    requires Doubling(f);\n    requires 0 <= x and x <= 1000;\n    ‸ensures result == x + x;",
     ] {
-        assert_cli(&p, &["expand", "--claim", claim, "--in-place"]);
+        assert_cli(&p, &["expand", "--claim", &p.claim(claim), "--in-place"]);
     }
     assert_cli(&p, &["verify"]);
 }

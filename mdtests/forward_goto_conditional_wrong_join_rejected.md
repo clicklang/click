@@ -26,5 +26,5 @@ int32 conditional_cleanup_wrong_join(int32 failed) {
 ```
 
 ```expect
-fail: `ensures result == 2` failed for `conditional_cleanup_wrong_join.ensures_0` path 0: unclosed goal: result == 2; left side evaluated to 1
+fail: `ensures result == 2` failed for `4:5 (in conditional_cleanup_wrong_join)` path 0: unclosed goal: result == 2; left side evaluated to 1
 ```

@@ -49,7 +49,19 @@ void caller(struct Node* p, struct Node* q, struct Node* t, struct Root* root) {
     produces after: link(q, root);
 } by {
     step_until(call(helper, 0).entry);
-    have r->next == 0;
+    // `p->next = q` stores through another owned cell: carry `r->next` over it.
+    have at(statement(3).entry, r->next) == 0 by close();
+    have separate(memory(r->next), memory(p->next)) by close();
+    have separate(statement(3).footprint, memory(r->next)) by {
+        deduce(separate(memory(r->next), memory(p->next)));
+    }
+    have at(statement(3).exit, r->next) == at(statement(3).entry, r->next) by {
+        preserve(memory(r->next), statement(3));
+    }
+    have r->next == 0 by {
+        rewrite(at(statement(3).exit, r->next), at(statement(3).entry, r->next));
+        close();
+    }
     mark call_entry;
     let {after: after} = step(helper, {before: before});
     step();

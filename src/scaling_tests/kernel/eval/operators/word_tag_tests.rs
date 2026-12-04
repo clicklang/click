@@ -1,8 +1,8 @@
-// Selected checked-tag addition must not inspect unrelated assumptions.
+// Word-tag arithmetic must not inspect unrelated assumptions.
 use super::*;
 
 #[test]
-fn checked_word_tag_addition_ignores_unrelated_facts() {
+fn word_tag_addition_ignores_unrelated_facts() {
     let costs = [4u64, 16, 64, 256].map(|size| {
         let _session = crate::kernel::VerificationSession::enter();
         let (bits, value) = word();
@@ -34,9 +34,11 @@ fn checked_word_tag_addition_ignores_unrelated_facts() {
                 &context,
             )
         });
+        // Fact-stable: the carry check is recorded for the cast, not decided here.
         assert!(matches!(&paths[0].outcome,
             ExpressionOutcome::Value(ProgramValue::PointerInteger(record))
-                if matches!(record.kind, PointerIntegerKind::Word { changed_bits: 1 })));
+                if matches!(&record.kind,
+                    PointerIntegerKind::Word { changed_bits: 1, unchecked } if unchecked.len() == 1)));
         work
     });
     assert!(
@@ -51,8 +53,8 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let (_, value) = word();
         let tag = OldMachineTerm::var(Variable(997_080));
-        let tag_value =
-            ProgramValue::UInt64(tag.clone()).complete_word(Address::symbolic(Variable(997_081)));
+        // A plain variable tag: a second pointer carrier would be ambiguous.
+        let tag_value = ProgramValue::UInt64(tag.clone());
         let mut context = PureFactContext::new().assume_condition_field(
             StoredConditionTerm::uint64_less_equal(tag, OldMachineTerm::uint64_constant(1)),
             true,
@@ -66,9 +68,6 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
                 true,
             );
         }
-        let ProgramValue::PointerInteger(expected) = &value else {
-            panic!("word carrier")
-        };
         let (paths, work) = crate::instrumentation::measure_deterministic_work(|| {
             apply_program_bitwise_binary(
                 tag_value,
@@ -79,10 +78,11 @@ fn commuted_word_tag_or_ignores_unrelated_facts() {
                 BitwiseOperation::Or,
             )
         });
+        // Fact-stable: the variable tag is recorded for the cast to bound.
         assert!(matches!(&paths[0].outcome,
             ExpressionOutcome::Value(ProgramValue::PointerInteger(record))
-                if record.pointer == expected.pointer
-                    && matches!(record.kind, PointerIntegerKind::Word { changed_bits: 1 })));
+                if matches!(&record.kind,
+                    PointerIntegerKind::Word { changed_bits: 0, unchecked } if unchecked.len() == 1)));
         work
     });
     assert!(

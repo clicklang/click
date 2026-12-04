@@ -239,6 +239,7 @@ pub fn claim_at_argument(
     inputs: &VerificationInput,
     scope: crate::surface::ClaimLocationScope,
 ) -> Option<Result<crate::surface::SourceClaim, String>> {
+    let argument = crate::surface::strip_printed_owner(argument);
     let location = parse_claim_location(argument)?;
     Some(location.and_then(|(path, line, column)| {
         if !same_file(&path, target) {
@@ -266,10 +267,17 @@ pub fn claim_at_argument(
 
 /// Whether `named` and `target` are the same file, as `--claim FILE:LINE`
 /// must name the file the command reads.
+/// Whether a path a claim name or location gives names `target`. A claim
+/// is named by its file as diagnostics print it, which for a project entry
+/// or an mdtest is the file's name rather than the path the command was
+/// given, so a name that is not a path from here matches the target it ends.
 pub fn same_file(named: &Path, target: &Path) -> bool {
     match (fs::canonicalize(named), fs::canonicalize(target)) {
         (Ok(named), Ok(target)) => named == target,
-        _ => named == target,
+        (Err(_), Ok(canonical)) => {
+            named == target || target.ends_with(named) || canonical.ends_with(named)
+        }
+        _ => named == target || target.ends_with(named),
     }
 }
 
@@ -1869,7 +1877,10 @@ pub fn read_mdtest_project_if_needed(
 /// Loads an mdtest's Click project with each fenced block placed in the
 /// markdown file, so diagnostics in the ```click and ```c blocks name the
 /// line of the `.md` file that holds them rather than a line of the block.
-fn read_mdtest_click_project(
+/// Every tool that names an mdtest's claims loads it this way, so a claim
+/// carries the same `FILE:LINE:COLUMN` name in `click verify`, `click audit`,
+/// `click expand`, and `click profile`.
+pub fn read_mdtest_click_project(
     path: &Path,
     mdtest: &MdTest,
     click_source: &str,
@@ -2683,7 +2694,7 @@ mod tests {
     fn tactic(index: usize, name: &str, class: &str) -> TacticEvent {
         TacticEvent {
             source_tactic_path: None,
-            claim: "f.contract".to_string(),
+            claim: "4:1".to_string(),
             tactic_index: index,
             tactic_name: name.to_string(),
             class: class.to_string(),
@@ -2710,10 +2721,7 @@ mod tests {
         ];
         let violations = structured_tactic_budget_violations(&events);
         assert_eq!(violations.len(), 1, "{violations:?}");
-        assert!(
-            violations[0].contains("f.contract 0 step"),
-            "{violations:?}"
-        );
+        assert!(violations[0].contains("4:1 0 step"), "{violations:?}");
         assert!(violations[0].contains("simple budget"), "{violations:?}");
     }
 
@@ -2755,10 +2763,7 @@ mod tests {
         ];
         let violations = structured_tactic_budget_violations(&events);
         assert_eq!(violations.len(), 1, "{violations:?}");
-        assert!(
-            violations[0].contains("f.contract 1 step"),
-            "{violations:?}"
-        );
+        assert!(violations[0].contains("4:1 1 step"), "{violations:?}");
     }
 
     #[test]

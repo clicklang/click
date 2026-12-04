@@ -166,7 +166,7 @@ types. `void` is not an object or parameter type. A `void` contract has
 no `result` binding; it may still state resource transfer and return-state
 propositions that do not mention a result.
 Unsigned `uint32` literals retain their nonnegative decimal value and `u32`
-suffix in failed claim labels, including values at and above `2147483648u32`;
+suffix in failed claim messages, including values at and above `2147483648u32`;
 see [`failed_uint32_claim_preserves_the_high_bit.md`](https://github.com/clicklang/click/blob/master/mdtests/failed_uint32_claim_preserves_the_high_bit.md).
 
 Character literals such as `'x'`, `'\n'`, and `'\0'` are `uint8` values.
@@ -4219,6 +4219,20 @@ removed once reads are named by the write that made their value
 have at(call(set, 0).effect, *p) == 7 by close();
 ```
 
+A loop proved by its rule also has a `.head` point: `loop(i).head` is the
+state of an arbitrary pass before its test, the state its invariants
+describe. It is named after the loop, where it is the head of the pass that
+exits, and inside the loop's `maintain` proof, where it is the head of the
+pass being preserved. A value the head introduced, such as a location the
+loop writes, is raised there. A loop whose passes are stepped one at a time
+reaches its head several times, so `loop(i).head` is refused for it
+(`mdtests/a_loop_proved_pass_by_pass_has_no_head.md`).
+
+<!-- verified-example: mdtests/a_loop_head_names_the_state_of_an_arbitrary_pass.md -->
+```click
+have at(loop(0).head, n) >= 0 by close();
+```
+
 A call's region also has a value: `R.result` is the result of the call `R`
 names, such as `statement(0).call(make, 0).result`. It is the value the
 call returned, retained at the region's exit even if the source discards it.
@@ -4630,7 +4644,12 @@ pair of source-level `int32` fields. Use `owner->field` for one field and
 cells, wide integer fields take their own type while pointer fields are
 held as pointer-width words that read back as pointers; the field's source
 text is unaffected. Explicit ranges such as
-`p[0..count]` remain the usual syntax for array storage.
+`p[0..count]` remain the usual syntax for array storage. `*(&e)` and
+`*&e` name the place `e` itself: `owns *(&node->rb)` is `owns node->rb`
+(`mdtests/owning_an_addressed_place_is_owning_the_place.md`). For a bare
+pointer variable `p`, whose place `p` alone a resource refuses, `*(&p)` names
+the variable's own storage
+(`mdtests/a_pointer_variables_addressed_cell_is_its_own_storage.md`).
 
 `owns *p` and `views *p` cover every field of the object, including the
 padding after each field, an embedded struct's fields and an inline array

@@ -221,7 +221,7 @@ fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
         );
         let block = format!("branch-{depth}");
         let mut load = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &Address::new(
                 AddressBase::Concrete(block.clone()),
                 AddressOffset::scaled_int32_node(source_term.clone(), 4),
@@ -231,7 +231,7 @@ fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
         );
         for _ in 0..depth {
             load = crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &Address::new(
                     AddressBase::Concrete(block.clone()),
                     AddressOffset::raw_add(
@@ -271,9 +271,9 @@ fn registered_load_rewrite_keeps_branching_pointer_dag_compact() {
                 .unwrap()
                 .1
         );
-        assert_eq!(retained_state, &memory);
+        assert_eq!(&retained_state, &memory);
         assert!(pointer.offset.native_scaled_values_for_output().iter().all(
-            |value| matches!(value, OldMachineTerm::MemoryLoad(retained_state, _, _) if retained_state.seen_memory() == &memory)
+            |value| matches!(value, OldMachineTerm::MemoryLoad(retained_state, _, _) if retained_state.seen_memory() == memory)
         ));
         last_load = Some(load);
         work.push(measured);
@@ -935,14 +935,14 @@ fn checked_substitution_collector_reuses_registered_load_dag() {
             ),
         );
         let mut load = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &leaf_pointer,
             crate::kernel::LoadKind::Int32,
             4,
         );
         for _ in 0..depth {
             load = crate::kernel::eval::load_variable_for_exact_cell(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &Address::new(
                     AddressBase::Concrete("array".into()),
                     AddressOffset::variable(load),

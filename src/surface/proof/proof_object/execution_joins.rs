@@ -137,7 +137,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "branch",
             )
@@ -230,7 +230,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "branch",
             )?;
@@ -717,7 +717,7 @@ impl<'a> Proof<'a> {
             &parent_execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "decided branch",
         )?;
@@ -1725,6 +1725,7 @@ impl<'a> Proof<'a> {
         execution_start_state: ExecutionState,
         proof_case_condition: Option<ProofCaseCondition>,
         call: Option<&CallOutcomeSplitPresentation>,
+        route: Option<usize>,
         arms: [CheckedExecutionJoinArm<'_>; 2],
     ) -> Result<CheckedExecutionJoinParts, ClickError> {
         // Both arms completed at function exit. Their outcomes remain
@@ -1740,8 +1741,12 @@ impl<'a> Proof<'a> {
             arm.execution.presentation.post_execution_tactics.len()
                 > parent_execution.presentation.post_execution_tactics.len()
         });
+        // The split recorded this route in each arm as it opened, so every
+        // path the arms completed already carries its decision.
         let terminal_route = if !call_outcomes && has_terminal_cursor {
-            Some(new_terminal_execution_route()?)
+            Some(route.ok_or_else(|| {
+                self.step_error("terminal execution split did not record its route")
+            })?)
         } else {
             None
         };
@@ -1767,7 +1772,7 @@ impl<'a> Proof<'a> {
                 &parent_execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "terminal branch join",
             )?;
@@ -1882,7 +1887,6 @@ impl<'a> Proof<'a> {
         let trace_arm_paths = crate::surface::proof_trace::enabled_for(self.claim_label())
             .then(|| completed_arms.map(|completed| completed.path_count()));
         let can_share_publication = !call_outcomes
-            && terminal_route.is_none()
             && arms.iter().zip(completed_arms).all(|(arm, completed)| {
                 arm.execution.core.frontier_loop_rules.is_empty()
                     && arm.execution.presentation.loop_return_proofs.is_empty()
@@ -1952,14 +1956,6 @@ impl<'a> Proof<'a> {
                 // (otherwise unindexed) streams.
                 let arm_case_facts = arm.execution.core.publication_case_prefix();
                 arm_case_facts.ensure_indexed();
-                let route_decision = terminal_route.map(|_| {
-                    Arc::new(ExecutionBranchDecision {
-                        disjunction_arm: None,
-                        fingerprint: std::sync::OnceLock::new(),
-                        condition: surface_condition.clone(),
-                        value: arm_index == 0,
-                    })
-                });
                 for (arm_path_index, path) in completed.paths().iter().enumerate() {
                     let mut path_evidence = arm.execution.evidence_for_outcome(arm_path_index);
                     // A guard that finished before this split never takes
@@ -2068,19 +2064,10 @@ impl<'a> Proof<'a> {
                     paths.push(published);
                     execution_evidence
                         .push(arm.execution.core.execution_evidence[arm_path_index].clone());
-                    // Proof cases retain their decision when the checked arm
-                    // opens, so this path already shares the complete ordered
-                    // case history. A join must not rebuild its nested suffix.
-                    if let Some(route) = terminal_route {
-                        path_evidence.branch_decisions.record_route(
-                            route,
-                            Arc::clone(
-                                route_decision
-                                    .as_ref()
-                                    .expect("terminal route owns its decision"),
-                            ),
-                        );
-                    }
+                    // Proof cases and terminal routes retain their decision
+                    // when the checked arm opens, so this path already shares
+                    // the complete ordered case history. A join must not
+                    // rebuild its nested suffix.
                     outcome_evidence.push(path_evidence);
                 }
             }
@@ -2646,6 +2633,7 @@ impl<'a> Proof<'a> {
             record.execution_start_state.clone(),
             None,
             None,
+            record.route,
             arms,
         )?;
         self.resume_parent_after_sibling_join(record, ids, parts)
@@ -2746,6 +2734,7 @@ impl<'a> Proof<'a> {
             record.execution_start_state.clone(),
             None,
             record.call_outcomes.as_ref(),
+            None,
             [returned_view, threw_view],
         )?;
         self.resume_parent_after_sibling_join(record, [returned_id, threw_id], parts)
@@ -2787,6 +2776,7 @@ impl<'a> Proof<'a> {
             record.execution_start_state.clone(),
             Some(record.case_condition.clone()),
             None,
+            Some(record.route),
             [then_view, else_view],
         )?;
         self.resume_parent_after_sibling_join_from_marker(
@@ -2874,7 +2864,7 @@ impl<'a> Proof<'a> {
                         &record.parent_execution.core.state,
                         context.function,
                         context.arguments,
-                        context.claim_label,
+                        context.claim_label.printed(),
                         context.tactic_index,
                         "branch join",
                     )?;
@@ -3476,7 +3466,7 @@ impl<'a> Proof<'a> {
             &record.parent_execution.core.state,
             context.function,
             context.arguments,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             "expanded execution branch",
         )?;
@@ -3590,7 +3580,7 @@ impl<'a> Proof<'a> {
                 &execution.core.state,
                 context.function,
                 context.arguments,
-                context.claim_label,
+                context.claim_label.printed(),
                 context.tactic_index,
                 "planned case split",
             )
@@ -3933,6 +3923,9 @@ impl<'a> Proof<'a> {
         let mut base_executions: [Option<Arc<ExecutionProofState>>; 2] = [None, None];
         let mut path_facts: [Option<Vec<Proposition>>; 2] = [None, None];
         let mut arms = [None, None];
+        // Each arm records the route it took as it opens, so a terminal join
+        // adds no per-path decision and its paths share their publication.
+        let route = new_terminal_execution_route()?;
         for (arm_index, prepared_arm) in prepared.arms.into_iter().enumerate() {
             let Some(prepared_arm) = prepared_arm else {
                 continue;
@@ -3940,7 +3933,12 @@ impl<'a> Proof<'a> {
             condition_theorems[arm_index] = Some(prepared_arm.condition_theorem);
             base_facts[arm_index] = Some(prepared_arm.facts.clone());
             path_facts[arm_index] = Some(prepared_arm.path_facts);
-            let execution = Arc::new(prepared_arm.execution);
+            let mut execution = prepared_arm.execution;
+            execution
+                .presentation
+                .branch_decisions
+                .record_route(route, arm_index == 0);
+            let execution = Arc::new(execution);
             base_executions[arm_index] = Some(execution.clone());
             arms[arm_index] = Some((prepared_arm.facts, execution));
         }
@@ -3961,6 +3959,7 @@ impl<'a> Proof<'a> {
         successor.record_trace_program_branch(&successor.node, arm_ids, &path_facts);
         let record = Arc::new(ExecutionSplitData {
             marker: successor.checkpoint(),
+            route: Some(route),
             split,
             arm_branches: arm_ids,
             condition_theorems,
@@ -4122,6 +4121,7 @@ impl<'a> Proof<'a> {
         })?;
         let record = Arc::new(ExecutionSplitData {
             marker: successor.checkpoint(),
+            route: None,
             split,
             arm_branches: arm_ids,
             condition_theorems: [Some(normal.theorem.clone()), Some(thrown.theorem.clone())],
@@ -4253,7 +4253,7 @@ mod progress_tests {
         let click_functions = ClickFunctionEnvironment::new(&[]);
         let theorems = TheoremEnvironment::new(&[]);
         let proof = Proof::for_execution_frontier(
-            crate::surface::ClaimId::test("identity.contract"),
+            crate::surface::ClaimId::test("identity"),
             0,
             ExecutionProofState::at_entry(
                 ExecutionState::new(),
@@ -4475,6 +4475,11 @@ mod scaling_tests {
     mod call_outcome_split {
         include!(
             "../../../scaling_tests/surface/proof/proof_object/execution_joins/call_outcome_split_tests.rs"
+        );
+    }
+    mod terminal_route {
+        include!(
+            "../../../scaling_tests/surface/proof/proof_object/execution_joins/terminal_route_tests.rs"
         );
     }
 }

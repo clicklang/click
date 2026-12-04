@@ -28,8 +28,6 @@ pub(super) fn check_concrete_branch_interface(
     assert_eq!(assertions.len(), written_assertions.len());
     let tactic_index = proof_context.tactic_index;
     let parameter_binding = proof_context.parameter_binding();
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let resource_environment = proof_context.resource_environment;
     let claim_label = proof_context.claim_label;
 
@@ -48,7 +46,7 @@ pub(super) fn check_concrete_branch_interface(
                         concrete_facts.assumptions(),
                         parameter_binding,
                         FixedStateFrame::from_result(proof_context.old_reference_state(&execution.core.frontier, state), state, result, &execution.presentation.recorded_states),
-                        SpecDefinitions::new(predicate_environment, click_function_environment),
+                        proof_context.spec_definitions.without_termination(),
                     )
                     .map_err(|message| {
                         ClickError::new(format!(
@@ -92,7 +90,7 @@ pub(super) fn check_concrete_branch_interface(
                     resource,
                     &established_interface_resources,
                     resource_environment,
-                    claim_label,
+                    claim_label.printed(),
                     tactic_index,
                 )?;
                 if !is_observed_core
@@ -147,8 +145,6 @@ pub(super) fn apply_branch_interface_with_proof_facts(
     )?;
     let tactic_index = proof_context.tactic_index;
     let parameter_binding = proof_context.parameter_binding();
-    let predicate_environment = proof_context.spec_definitions.predicates;
-    let click_function_environment = proof_context.spec_definitions.functions;
     let claim_label = proof_context.claim_label;
     let state: &mut ExecutionState = &mut execution.core.state;
     let Some(join_inputs) = join_inputs else {
@@ -267,7 +263,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
             if matches!(resource, ResourceClause::ViewMemory(_)) {
                 let _timing = crate::instrumentation::OperationTiming::new(
                     proof_context.parsed_function.name(),
-                    claim_label,
+                    claim_label.as_str(),
                     "branch interface entry loadability",
                 );
                 if let Ok(entry_lowered) =
@@ -310,7 +306,7 @@ pub(super) fn apply_branch_interface_with_proof_facts(
                     &exported_pure_facts,
                     parameter_binding,
                     FixedStateFrame::new(&old_reference, &abstract_state, None, &interface_records),
-                    SpecDefinitions::new(predicate_environment, click_function_environment),
+                    proof_context.spec_definitions.without_termination(),
                 )
                 .map_err(|message| {
                     ClickError::new(format!(
@@ -553,7 +549,7 @@ pub(super) fn execute_branch_step_from_frontier_position(
             state,
             function,
             arguments,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             tactic_name,
         )?;
@@ -673,7 +669,7 @@ pub(super) fn execute_branch_step_from_frontier_position(
     {
         let _allocation_resolution = crate::instrumentation::OperationTiming::new(
             function.name(),
-            claim_label,
+            claim_label.as_str(),
             "branch allocation resolution",
         );
         // Condition certification selects pending allocation and pthread-create
@@ -1616,7 +1612,7 @@ pub(super) fn prepare_call_outcome_split(
             &prepared.core.state,
             function,
             arguments,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             tactic_name,
         )?;
@@ -1852,7 +1848,7 @@ pub(super) fn apply_prepared_call_outcome_transition(
             ParameterBinding::new(parameters, arguments),
             function_block,
             function_environment,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             "outcomes",
             StatementPrerequisitePolicy::Retained,
@@ -1907,7 +1903,7 @@ pub(super) fn apply_prepared_call_outcome_transition(
                 );
             set_function_exit_execution(
                 &mut execution.core.frontier,
-                claim_label,
+                claim_label.printed(),
                 tactic_index,
                 "outcomes",
                 prepared.execution_start_state.clone(),
@@ -1992,6 +1988,7 @@ pub(super) fn execute_step_successor_from_frontier_position(
 /// explicit placeholders as well as legacy source-place elisions.
 fn describe_runtime_error_before_statement(
     error: &crate::kernel::RuntimeError,
+    execution: &ExecutionProofState,
     state: &ExecutionState,
     function: &crate::languages::interface::ImportedFunction,
     parameter_binding: ParameterBinding<'_>,
@@ -2001,6 +1998,35 @@ fn describe_runtime_error_before_statement(
             + text.matches("<pointer ").count()
             + text.matches("<unnamed ").count()
     };
+    if let crate::kernel::RuntimeError::PendingCallObligations(pending) = error {
+        // Spell each goal in its authored form, naming loads by the program
+        // points the execution recorded, so the text pastes back as a `have`.
+        let _points = super::surface_synthesis::SynthesisRecordedPointsScope::enter(
+            &execution.presentation.recorded_states,
+        );
+        let entry = execution.core.frontier.execution_start_state(state);
+        return crate::surface::diagnostics::describe_pending_call_obligations(
+            pending,
+            parameter_binding,
+            |obligation, _labels| {
+                let (synthesized, reasons) = super::raise_lower_audit::collecting_reasons(|| {
+                    super::surface_synthesis::synthesize_surface_proposition_at_entry_and_post(
+                        obligation.proposition(),
+                        parameter_binding,
+                        entry,
+                        state,
+                    )
+                });
+                match synthesized {
+                    Some(goal) => format!(
+                        "pending goal: {}",
+                        crate::surface::printing::source_click_proposition(&goal)
+                    ),
+                    None => format!("pending goal has no Surface form: {reasons}"),
+                }
+            },
+        );
+    }
     let over_parameters = describe_runtime_error(error, parameter_binding);
     let missing_parameters = missing_names(&over_parameters);
     if missing_parameters == 0 {
@@ -2062,7 +2088,7 @@ fn execute_step_from_frontier_position_selecting_path(
             state,
             function,
             arguments,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             tactic_name,
         )?;
@@ -2589,7 +2615,7 @@ fn execute_step_from_frontier_position_selecting_path(
         let execution_state = execution_start_state.clone();
         set_function_exit_execution(
             &mut execution.core.frontier,
-            claim_label,
+            claim_label.printed(),
             tactic_index,
             tactic_name,
             execution_start_state,
@@ -2828,6 +2854,7 @@ fn execute_step_from_frontier_position_selecting_path(
                         "{}{}",
                         describe_runtime_error_before_statement(
                             error,
+                            execution,
                             &current_state,
                             proof_context.parsed_function,
                             parameter_binding,
@@ -3021,6 +3048,15 @@ fn apply_certified_statement_successor(
             .presentation
             .recorded_states
             .record_loop_iterations_root(loop_index, iterations.clone());
+    }
+    if let (Some(loop_index), Some(head)) = (loop_index, &transition.loop_head) {
+        record_loop_program_state(
+            &mut execution.presentation.recorded_states,
+            function_block,
+            loop_index,
+            ProgramPointKind::Head,
+            head.clone(),
+        );
     }
 
     let footprint_bound = execution
@@ -3455,7 +3491,7 @@ fn apply_certified_statement_successor(
                     parameter_binding,
                     function_block,
                     function_environment,
-                    claim_label,
+                    claim_label.printed(),
                     tactic_index,
                     tactic_name,
                     prerequisite_policy,
@@ -3472,7 +3508,7 @@ fn apply_certified_statement_successor(
                 let return_assumptions = {
                     let _return_context = crate::instrumentation::OperationTiming::new(
                         function.name(),
-                        claim_label,
+                        claim_label.as_str(),
                         "statement return context",
                     );
                     successor_pure_facts.context()
@@ -3533,7 +3569,7 @@ fn apply_certified_statement_successor(
                 let execution_state = execution_start_state.clone();
                 set_function_exit_execution(
                     &mut execution.core.frontier,
-                    claim_label,
+                    claim_label.printed(),
                     tactic_index,
                     tactic_name,
                     execution_start_state,
@@ -3647,7 +3683,7 @@ fn apply_certified_statement_successor(
             let execution_state = execution_start_state.clone();
             set_function_exit_execution(
                 &mut execution.core.frontier,
-                claim_label,
+                claim_label.printed(),
                 tactic_index,
                 tactic_name,
                 execution_start_state,
@@ -3712,6 +3748,7 @@ fn apply_certified_statement_successor(
                     "{}{}",
                     describe_runtime_error_before_statement(
                         &error,
+                        execution,
                         &current_state,
                         proof_context.parsed_function,
                         parameter_binding,
@@ -3829,7 +3866,7 @@ pub(super) fn record_current_statement_entry(
     function_block: &FunctionBlock,
     function: &ProgramFunction,
     arguments: &[ProgramExpression],
-    claim_label: &str,
+    claim_label: &crate::surface::ClaimId,
     tactic_index: usize,
     tactic_name: &str,
 ) -> Result<(), ClickError> {

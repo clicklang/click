@@ -15,7 +15,7 @@ impl Proof<'_> {
         let view = self.execution_fixed_state_view()?;
         let locals = self.proof_local_values();
         let fact = Proposition::condition_is(
-            crate::kernel::StoredConditionTerm::address_equal(&left, &right),
+            crate::kernel::StoredConditionTerm::address_equal(left, right),
             true,
         );
         let surface = crate::kernel::search::ProofSearch::available_surface_fact(
@@ -26,7 +26,7 @@ impl Proof<'_> {
         )
         .or_else(|| {
             let reversed = Proposition::condition_is(
-                crate::kernel::StoredConditionTerm::address_equal(&right, &left),
+                crate::kernel::StoredConditionTerm::address_equal(right, left),
                 true,
             );
             crate::kernel::search::ProofSearch::available_surface_fact(
@@ -85,10 +85,8 @@ impl Proof<'_> {
                     retained_state: None,
                 });
             }
-            let Some(OldMachineTerm::MemoryLoad(memory, address, _)) = pointer_definition(pointer)
-            else {
-                return None;
-            };
+            let definition = pointer_definition(pointer)?;
+            let (read_point, address, _) = definition.borrowed_read_descriptor()?;
             let states = recent
                 .iter()
                 .filter(|(selector, _)| matches!(selector, ProgramPointSelector::Mark(_)))
@@ -98,9 +96,14 @@ impl Proof<'_> {
                         .filter(|(selector, _)| !matches!(selector, ProgramPointSelector::Mark(_))),
                 )
                 .filter(|(_, state)| {
+                    // A version can identify the bytes without identifying the
+                    // lexical view that gave the pointer base its name. Use an
+                    // unqualified field spelling only in the defining view.
                     state
                         .memory()
-                        .same_storage_roots(memory.seen_memory().memory())
+                        .same_storage_roots(read_point.seen_memory().memory())
+                        && (read_point.read_version_id().is_none()
+                            || state.program_point().names_exact_read(read_point))
                 });
             let matching: Vec<_> = states.collect();
             let point = matching.first().map(|(selector, _)| {
@@ -110,15 +113,10 @@ impl Proof<'_> {
             // usable even when the defining state has no retained C locals.
             // Check the field's address and pointer type, not merely its text.
             for hint in &hints {
-                if let Some(text) = immutable_field_hint(hint, &address, &locals) {
+                if let Some(text) = immutable_field_hint(hint, address, &locals) {
                     return Some(PointerTraceView {
                         text: text.to_string(),
-                        retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory)
-                                .seen_memory()
-                                .clone(),
-                            point,
-                        )),
+                        retained_state: Some((read_point.clone(), point)),
                     });
                 }
             }
@@ -126,16 +124,14 @@ impl Proof<'_> {
                 let (parameters, arguments) =
                     crate::surface::diagnostics::local_naming_tables_with_source(state, function);
                 if let Some(text) = crate::surface::diagnostics::diagnostic_source_pointer_cell(
-                    &address,
+                    address,
                     ParameterBinding::new(&parameters, &arguments),
                     None,
                 ) {
                     return Some(PointerTraceView {
                         text: text.to_string(),
                         retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory)
-                                .seen_memory()
-                                .clone(),
+                            read_point.clone(),
                             Some(
                                 crate::surface::diagnostics::describe_program_point_selector(
                                     selector,
@@ -162,18 +158,13 @@ impl Proof<'_> {
                 let base_point =
                     crate::surface::diagnostics::describe_program_point_selector(selector);
                 if let Some(text) = crate::surface::diagnostics::diagnostic_source_pointer_cell(
-                    &address,
+                    address,
                     ParameterBinding::new(&parameters, &arguments),
                     Some(&base_point),
                 ) {
                     return Some(PointerTraceView {
                         text: text.to_string(),
-                        retained_state: Some((
-                            crate::kernel::ProgramPoint::from(memory)
-                                .seen_memory()
-                                .clone(),
-                            point,
-                        )),
+                        retained_state: Some((read_point.clone(), point)),
                     });
                 }
             }
@@ -219,9 +210,7 @@ fn immutable_field_hint(
         | SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
             crate::kernel::BindingName::Named(name),
         )) => {
-            let Some(base) = locals.get(name)?.pointer_literal() else {
-                return None;
-            };
+            let base = locals.get(name)?.pointer_literal()?;
             (SurfaceBinder::from(name), base)
         }
         // Checked surface forms substitute model binders with their exact

@@ -71,6 +71,37 @@ use std::hash::{Hash, Hasher};
 use std::ops::Bound;
 use std::sync::OnceLock;
 
+/// A cell a forgetting rule may inspect. Concrete cells keep their producer;
+/// run slots still supply the value they generate.
+#[derive(Clone, Copy, Debug)]
+pub(super) enum CellValueRef<'a> {
+    Stored(&'a StoredMemoryValue),
+    Written(&'a ProgramValue),
+}
+
+impl<'a> CellValueRef<'a> {
+    pub(super) fn native(self) -> &'a ProgramValue {
+        match self {
+            Self::Stored(value) => value.native(),
+            Self::Written(value) => value,
+        }
+    }
+
+    pub(super) fn program_type(self) -> ProgramType {
+        match self {
+            Self::Stored(value) => value.program_type(),
+            Self::Written(value) => value.program_type(),
+        }
+    }
+
+    pub(super) fn byte_width(self) -> u32 {
+        match self {
+            Self::Stored(value) => value.physical_cell_width(),
+            Self::Written(value) => value.byte_width(),
+        }
+    }
+}
+
 type NativeCellIter<'a> = std::iter::Map<
     imbl::ordmap::Iter<'a, Address, StoredMemoryValue, imbl::shared_ptr::DefaultSharedPtr>,
     fn((&'a Address, &'a StoredMemoryValue)) -> (&'a Address, &'a ProgramValue),
@@ -516,13 +547,8 @@ impl CellRun {
 
     /// The memory every slot's load reads.
     /// The memory the run's slots are read in; none for a constant run.
-    pub(crate) fn source(&self) -> Option<&SharedMemory> {
+    pub(crate) fn source(&self) -> Option<SharedMemory> {
         self.source.as_ref().map(ProgramPoint::seen_memory)
-    }
-
-    /// The point the run's slots are read at; none for a constant run.
-    pub(crate) fn source_point(&self) -> Option<&ProgramPoint> {
-        self.source.as_ref()
     }
 
     /// The source of a run that reads: a load or copy run.
@@ -538,7 +564,7 @@ impl CellRun {
                 .source
                 .as_ref()
                 .and_then(|source| source.read_version_id().map(|_| source.read_key())),
-            view: self.source().cloned(),
+            view: self.source(),
         }
     }
 
@@ -1984,7 +2010,7 @@ impl CellStore {
         selected: &[Address],
         candidates: &AliasCandidates,
         selected_runs: Option<&[RunKey]>,
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        mut keep: impl FnMut(&Address, CellValueRef<'_>) -> bool,
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> Vec<DroppedRunSlots> {
         self.reset();
@@ -1993,7 +2019,7 @@ impl CellStore {
             if self
                 .concrete
                 .get(key)
-                .is_some_and(|value| !keep(key, value.native()))
+                .is_some_and(|value| !keep(key, CellValueRef::Stored(value)))
             {
                 self.concrete.remove(key);
             }
@@ -2278,14 +2304,14 @@ impl CellStore {
 
     /// Borrow the value of an exact cell or a constant run slot. Other run
     /// modes need a derivation to produce a value.
-    pub(super) fn exact_stored_value(&self, pointer: &Address) -> Option<&ProgramValue> {
-        if let Some(value) = self.explicitly_stored_value(pointer) {
-            return Some(value);
+    pub(super) fn exact_stored_value(&self, pointer: &Address) -> Option<CellValueRef<'_>> {
+        if let Some(value) = self.concrete.get(pointer) {
+            return Some(CellValueRef::Stored(value));
         }
         let RunValueMode::Constant(value) = self.exact_run_at(pointer).ok()??.value_mode() else {
             return None;
         };
-        Some(value)
+        Some(CellValueRef::Written(value))
     }
 
     /// Splits the cover segment of `line` holding `offset`, if one does
@@ -2503,6 +2529,15 @@ impl CellStore {
             .map(|slot| slot.run.value(slot.index).into())
     }
 
+    pub(super) fn pointer_integer_at(&self, pointer: &Address) -> Option<ProgramValue> {
+        if let Some(value) = self.concrete.get(pointer) {
+            return value.pointer_integer().cloned();
+        }
+        let slot = self.live_run_slot(pointer)?;
+        let value = slot.run.value(slot.index);
+        matches!(value, ProgramValue::PointerInteger(_)).then_some(value)
+    }
+
     pub(crate) fn contains_key(&self, pointer: &Address) -> bool {
         self.concrete.contains_key(pointer) || self.live_run_slot(pointer).is_some()
     }
@@ -2593,31 +2628,59 @@ impl CellStore {
         &'a self,
         candidates: &'a AliasCandidates,
     ) -> impl Iterator<Item = (Address, ProgramValue)> + 'a {
-        self.candidate_logical_entries_selected(candidates, None, None, |_| None)
+        self.candidate_logical_entries_selected(
+            candidates,
+            None,
+            None,
+            |_| None,
+            |value| value.native().clone(),
+            CellRun::value,
+        )
     }
 
-    pub(crate) fn candidate_logical_entries_selected<'a>(
+    pub(crate) fn candidate_cell_widths<'a>(
         &'a self,
         candidates: &'a AliasCandidates,
         selected: Option<&'a [Address]>,
         selected_runs: Option<&'a [RunKey]>,
         run_window: impl Fn(&CellRun) -> Option<(u32, u32)>,
-    ) -> impl Iterator<Item = (Address, ProgramValue)> + 'a {
-        type Sequence<'a> = Box<dyn Iterator<Item = (Address, ProgramValue)> + 'a>;
-        let concrete: Sequence<'a> = match selected {
-            Some(selected) => Box::new(selected.iter().filter_map(|pointer| {
+    ) -> impl Iterator<Item = (Address, u32)> + 'a {
+        self.candidate_logical_entries_selected(
+            candidates,
+            selected,
+            selected_runs,
+            run_window,
+            StoredMemoryValue::physical_cell_width,
+            |run, _| match run.value_mode() {
+                RunValueMode::Constant(value) => value.byte_width(),
+                RunValueMode::Load | RunValueMode::Copy { .. } => run.value_width(),
+            },
+        )
+    }
+
+    fn candidate_logical_entries_selected<'a, T: 'a>(
+        &'a self,
+        candidates: &'a AliasCandidates,
+        selected: Option<&'a [Address]>,
+        selected_runs: Option<&'a [RunKey]>,
+        run_window: impl Fn(&CellRun) -> Option<(u32, u32)>,
+        concrete_value: impl Fn(&StoredMemoryValue) -> T + 'a,
+        run_value: impl Fn(&CellRun, u32) -> T + Copy + 'a,
+    ) -> impl Iterator<Item = (Address, T)> + 'a {
+        type Sequence<'a, T> = Box<dyn Iterator<Item = (Address, T)> + 'a>;
+        let concrete: Sequence<'a, T> = match selected {
+            Some(selected) => Box::new(selected.iter().filter_map(move |pointer| {
                 self.concrete
                     .get(pointer)
-                    .cloned()
-                    .map(|value| (pointer.clone(), value.into_native()))
+                    .map(|value| (pointer.clone(), concrete_value(value)))
             })),
             None => Box::new(
                 candidates
                     .entries(&self.concrete)
-                    .map(|(pointer, value)| (pointer.clone(), value.native().clone())),
+                    .map(move |(pointer, value)| (pointer.clone(), concrete_value(value))),
             ),
         };
-        let mut sequences: Vec<Sequence<'a>> = vec![concrete];
+        let mut sequences: Vec<Sequence<'a, T>> = vec![concrete];
         let runs: Box<dyn Iterator<Item = &CellRun> + '_> = match selected_runs {
             Some(keys) => Box::new(keys.iter().filter_map(|key| self.runs.get(key))),
             None => Box::new(self.candidate_runs(candidates)),
@@ -2628,7 +2691,7 @@ impl CellStore {
                 // including slot zero, ascend in slot order.
                 sequences
                     .push(Box::new(run.live_indexes_in(low, high).map(move |index| {
-                        (run.slot_pointer(index), run.value(index))
+                        (run.slot_pointer(index), run_value(run, index))
                     })));
                 continue;
             }
@@ -2636,7 +2699,7 @@ impl CellStore {
             // as the base plus its shift, so the two are ascending apart.
             sequences.push(Box::new(
                 (!run.holes.contains(0))
-                    .then(|| (run.slot_pointer(0), run.value(0)))
+                    .then(|| (run.slot_pointer(0), run_value(run, 0)))
                     .into_iter(),
             ));
             sequences.push(Box::new(
@@ -2644,7 +2707,7 @@ impl CellStore {
                     .gaps(run.count)
                     .into_iter()
                     .flat_map(|(low, high)| low.max(1)..high)
-                    .map(move |index| (run.slot_pointer(index), run.value(index))),
+                    .map(move |index| (run.slot_pointer(index), run_value(run, index))),
             ));
         }
         let mut values = Vec::with_capacity(sequences.len());
@@ -2727,24 +2790,22 @@ impl CellStore {
     /// the same value, with their values: every concrete cell when there is
     /// no earlier store. Runs are not visited. For stores derived from one
     /// another the walk is proportional to the changed cells.
-    pub(crate) fn changed_concrete_cells<'a>(
+    pub(crate) fn changed_concrete_values<'a>(
         &'a self,
         earlier: Option<&'a Self>,
-    ) -> Vec<(&'a Address, &'a ProgramValue)> {
+    ) -> Vec<&'a StoredMemoryValue> {
         match earlier {
             Some(earlier) => earlier
                 .concrete
                 .diff(&self.concrete)
                 .filter_map(|change| match change {
                     HashedOrdMapChange::Added(pointer) | HashedOrdMapChange::Changed(pointer) => {
-                        self.concrete
-                            .get(pointer)
-                            .map(|value| (pointer, value.native()))
+                        self.concrete.get(pointer)
                     }
                     HashedOrdMapChange::Removed(_) => None,
                 })
                 .collect(),
-            None => self.concrete.iter().map(native_cell).collect(),
+            None => self.concrete.values().collect(),
         }
     }
 
@@ -3086,14 +3147,14 @@ impl CellStore {
 
     /// Retains cells using `keep`, with a whole-run answer from `run_rule`
     /// as in [`Self::retain_only_candidates_by`]. Returns the run slots it dropped.
-    pub(crate) fn retain_by(
+    pub(super) fn retain_by(
         &mut self,
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        mut keep: impl FnMut(&Address, CellValueRef<'_>) -> bool,
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> Vec<DroppedRunSlots> {
         self.reset();
         self.concrete
-            .retain(|pointer, value| keep(pointer, value.native()));
+            .retain(|pointer, value| keep(pointer, CellValueRef::Stored(value)));
         self.retain_runs_by(None, keep, &mut run_rule)
     }
 
@@ -3105,16 +3166,16 @@ impl CellStore {
     /// `kept`: those cells are kept without being visited
     /// ([`AliasCandidates::retain_map_outside`]). Runs are asked as before.
     /// Returns the run slots it dropped.
-    pub(crate) fn retain_candidates_outside_by(
+    pub(super) fn retain_candidates_outside_by(
         &mut self,
         candidates: &AliasCandidates,
         kept: &[(Address, Address)],
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        mut keep: impl FnMut(&Address, CellValueRef<'_>) -> bool,
         mut run_rule: impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> Vec<DroppedRunSlots> {
         self.reset();
         candidates.retain_map_outside(&mut self.concrete, kept, |pointer, value| {
-            keep(pointer, value.native())
+            keep(pointer, CellValueRef::Stored(value))
         });
         self.retain_runs_by(Some(candidates), keep, &mut run_rule)
     }
@@ -3137,7 +3198,7 @@ impl CellStore {
     fn retain_runs_by(
         &mut self,
         candidates: Option<&AliasCandidates>,
-        keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        keep: impl FnMut(&Address, CellValueRef<'_>) -> bool,
         run_rule: &mut impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> Vec<DroppedRunSlots> {
         self.retain_runs_from(self.visited_runs(candidates), keep, run_rule)
@@ -3146,9 +3207,11 @@ impl CellStore {
     fn retain_runs_from(
         &mut self,
         runs: Vec<(RunKey, CellRun)>,
-        mut keep: impl FnMut(&Address, &ProgramValue) -> bool,
+        mut keep: impl FnMut(&Address, CellValueRef<'_>) -> bool,
         run_rule: &mut impl FnMut(&CellRun) -> (SlotSet, RuleAnswer),
     ) -> Vec<DroppedRunSlots> {
+        let mut keep_written =
+            |pointer: &Address, value: &ProgramValue| keep(pointer, CellValueRef::Written(value));
         let mut visited = 0usize;
         let mut updates = Vec::new();
         let mut dropped = Vec::new();
@@ -3158,13 +3221,13 @@ impl CellStore {
             #[cfg(debug_assertions)]
             if answer == RuleAnswer::Exact {
                 crate::instrumentation::uncharged_debug_check(|| {
-                    decision.check_against(&run, &mut keep);
+                    decision.check_against(&run, &mut keep_written);
                 });
             }
             let _ = answer;
             let before = run.holes.clone();
             let newly_dropped = run
-                .keep_only(decision, &mut keep, &mut visited)
+                .keep_only(decision, &mut keep_written, &mut visited)
                 .or_else(|| (run.holes != before).then(|| run.holes.difference(&before)));
             if let Some(elements) = newly_dropped.filter(|elements| elements.count() > 0) {
                 dropped.push(DroppedRunSlots {
@@ -3964,7 +4027,7 @@ mod tests {
                                 plain.element_width(),
                                 plain.element_type(),
                                 plain.count(),
-                                plain.reading_source().seen_memory().clone(),
+                                plain.reading_source().seen_memory(),
                                 mode,
                                 IndexIntervals::default(),
                             )
@@ -4008,19 +4071,23 @@ mod tests {
                     }
                     8 => {
                         let modulus = 2 + stream.next(3) as i64;
-                        let keep = |pointer: &Address, _: &ProgramValue| !matches!(pointer.offset.view(), crate::kernel::OffsetView::Constant(offset) if offset % (4 * modulus) == 0);
-                        store.retain_by(keep, |_| (SlotSet::PerSlot, RuleAnswer::Exact));
-                        model.retain(|pointer, value| keep(pointer, value));
+                        let keep = |pointer: &Address| !matches!(pointer.offset.view(), crate::kernel::OffsetView::Constant(offset) if offset % (4 * modulus) == 0);
+                        store.retain_by(
+                            |pointer, _| keep(pointer),
+                            |_| (SlotSet::PerSlot, RuleAnswer::Exact),
+                        );
+                        model.retain(|pointer, _| keep(pointer));
                     }
                     _ => {
                         let only = AliasCandidates::only_block(&global);
-                        let keep = |pointer: &Address, _: &ProgramValue| !matches!(pointer.offset.view(), crate::kernel::OffsetView::Constant(offset) if offset % 8 == 4);
-                        store.retain_candidates_outside_by(&only, &[], keep, |_| {
-                            (SlotSet::PerSlot, RuleAnswer::Exact)
-                        });
-                        model.retain(|pointer, value| {
-                            pointer.base != global || keep(pointer, value)
-                        });
+                        let keep = |pointer: &Address| !matches!(pointer.offset.view(), crate::kernel::OffsetView::Constant(offset) if offset % 8 == 4);
+                        store.retain_candidates_outside_by(
+                            &only,
+                            &[],
+                            |pointer, _| keep(pointer),
+                            |_| (SlotSet::PerSlot, RuleAnswer::Exact),
+                        );
+                        model.retain(|pointer, _| pointer.base != global || keep(pointer));
                     }
                 }
                 assert!(

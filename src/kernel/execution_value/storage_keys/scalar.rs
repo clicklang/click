@@ -194,7 +194,7 @@ impl ArrayReadStateKey {
         if point.read_version_id().is_some() {
             Self::Selected(point.read_key())
         } else {
-            Self::Memory(point.seen_memory().clone())
+            Self::Memory(point.seen_memory())
         }
     }
 }
@@ -1281,6 +1281,24 @@ pub(super) fn for_root(source: &KernelTerm) -> ScalarStorageKey {
         while let Some((root, finish)) = pending.pop() {
             if keys.borrow().contains_key(&root.id()) {
                 continue;
+            }
+            if let KernelTermNode::MachineObservationInput { .. } = root.node() {
+                let producer = root.retained_observation_producer();
+                if matches!(
+                    producer.node(),
+                    KernelTermNode::Fold(_)
+                        | KernelTermNode::ApplicationCount(_)
+                        | KernelTermNode::MemoryLoad { .. }
+                        | KernelTermNode::IntegerAddress { .. }
+                ) {
+                    let key = keys.borrow().get(&producer.id()).cloned();
+                    if let Some(key) = key {
+                        keys.borrow_mut().insert(root.id(), key);
+                    } else {
+                        pending.extend([(root, true), (producer, false)]);
+                    }
+                    continue;
+                }
             }
             if !finish {
                 let children: Vec<_> = match root.node() {

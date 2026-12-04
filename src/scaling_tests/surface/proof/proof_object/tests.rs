@@ -2732,6 +2732,100 @@ fn fixed_state_application_proves_premises_and_replays_explicitly() {
     }
 }
 
+// A generated `using` application is presented bare when a bare replay
+// would reconstruct it. The checked application notes what that replay owes,
+// so the presentation costs no second preparation of the application: the
+// generated step does the work of the same written step.
+#[test]
+fn generated_application_presents_bare_without_preparing_it_again() {
+    let file = crate::surface::parse(
+        "theorem nonnegative(n: int32) { requires n >= 0; ensures n >= 0 by close(); }",
+    )
+    .unwrap();
+    let parsed = syntax::parse_function("int32 identity(int32 x) { return x; }").unwrap();
+    let predicates = PredicateEnvironment::new(&[]);
+    let functions = ClickFunctionEnvironment::new(&[]);
+    let definitions = SpecDefinitions::new(&predicates, &functions);
+    let theorem_definitions = proof_theorem_definitions(&file).unwrap();
+    let theorems = TheoremEnvironment::new(&theorem_definitions);
+    let value = ProgramValue::Int32(OldMachineTerm::var(Variable(8_910_000)));
+    let state = ExecutionState::new().with_local("x", value.clone());
+    let arguments = vec![ProgramExpression::value(value)];
+    let binding = ParameterBinding::new(parsed.parameters(), &arguments);
+    let retained_states = RecordedStates::new();
+    let premise = SyntaxProposition::Comparison {
+        left: SyntaxTerm::Binding("x".into()),
+        operator: ComparisonOperator::GreaterEqual,
+        right: SyntaxTerm::IntegerLiteral("0".into()),
+    };
+    let lower = |p: &SyntaxProposition| {
+        lower_fixed_state_proposition_with_assumptions(
+            p,
+            &PureFactContext::new(),
+            binding,
+            FixedStateFrame::new(&state, &state, None, &retained_states),
+            definitions,
+        )
+        .unwrap()
+    };
+    let premise_kernel = lower(&premise);
+    let mut forms = SurfacePropositionMap::default();
+    forms.record_lowering(&premise, &premise_kernel).unwrap();
+    let tactics = [
+        ProofTactic::ApplyTheoremUsing {
+            application: TheoremApplication {
+                name: "nonnegative".into(),
+                arguments: vec![SyntaxTerm::Binding("x".into())],
+            },
+            premises: vec![premise.clone()],
+        },
+        ProofTactic::CloseByFact,
+    ];
+    for size in [4u32, 16, 64] {
+        let mut facts = (0..size).map(indexed_fact).collect::<Vec<_>>();
+        facts.push(premise_kernel.clone());
+        let root = Proof::for_fixed_state_goal(
+            crate::surface::ClaimId::test("generated theorem presentation"),
+            0,
+            &facts,
+            premise_kernel.clone(),
+            binding,
+            &state,
+            &state,
+            &retained_states,
+            &forms,
+            definitions,
+            &theorems,
+            &[],
+        );
+        let (written, written_work) = crate::instrumentation::measure_deterministic_work(|| {
+            crate::surface::without_implicit_solve(|| {
+                root.driver().try_authoritative_linear_script(&tactics)
+            })
+        });
+        let written = written.unwrap().unwrap();
+        assert!(matches!(
+            written.certificate().steps(),
+            [ProofStep::ApplyTheoremUsing { .. }, ..]
+        ));
+        let (generated, generated_work) =
+            crate::instrumentation::measure_deterministic_work(|| {
+                crate::surface::without_implicit_solve(|| {
+                    root.driver().try_generated_linear_script(&tactics)
+                })
+            });
+        let generated = generated.unwrap().unwrap();
+        assert!(matches!(
+            generated.certificate().steps(),
+            [ProofStep::ApplyTheorem(_), ..]
+        ));
+        assert!(
+            generated_work <= written_work + written_work / 8,
+            "{size} facts: generated step work {generated_work}, written step work {written_work}"
+        );
+    }
+}
+
 #[test]
 fn cold_theorem_application_ignores_declaration_proof_length() {
     let mut baseline = None;

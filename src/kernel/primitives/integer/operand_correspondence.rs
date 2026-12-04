@@ -61,6 +61,13 @@ pub(crate) fn shared_machine_syntax_equal(left: &KernelTerm, right: &KernelTerm)
     .is_some()
 }
 
+fn captured_application(term: &KernelTerm) -> Option<&SharedPureApplication> {
+    if let KernelTermNode::MachineObservationInput { observation, .. } = term.node() {
+        return observation.captured_machine_application();
+    }
+    term.captured_machine_application()
+}
+
 fn shared_operand_leaf_pairs_with_policy(
     format: MachineIntegerType,
     left: &KernelTerm,
@@ -81,6 +88,14 @@ fn shared_operand_leaf_pairs_with_policy(
             }
             crate::instrumentation::record_deterministic_work(1);
             if left == right {
+                pairs.insert(key, Some(Pairs::default()));
+                continue;
+            }
+            if let (Some(a), Some(b)) = (captured_application(left), captured_application(right))
+                && a == b
+            {
+                // The existing native fallback also accepts equal application
+                // keys. Keep each captured producer and its selected slots.
                 pairs.insert(key, Some(Pairs::default()));
                 continue;
             }
@@ -106,9 +121,18 @@ fn shared_operand_leaf_pairs_with_policy(
                 && (b.variable().is_some() || b.read().is_some())
             {
                 let result = if let P::MemoryState(frame) = policy {
-                    let a_source = a.read_source().expect("selected atom");
-                    let b_source = b.read_source().expect("selected atom");
-                    if a_source == b_source {
+                    let same_atom = match (a.variable(), b.variable()) {
+                        (Some(a), Some(b)) => a == b,
+                        (None, None) => a.read_point().zip(b.read_point()).is_some_and(
+                            |((a_point, a_address, a_kind), (b_point, b_address, b_kind))| {
+                                a_kind == b_kind
+                                    && a_point.read_key() == b_point.read_key()
+                                    && a_address == b_address
+                            },
+                        ),
+                        _ => false,
+                    };
+                    if same_atom {
                         Some(Pairs::default())
                     } else if frame && a.read().is_some() && b.read().is_some() {
                         Some(
@@ -646,6 +670,57 @@ pub(crate) fn machine_operand_syntax_cmp(
 mod tests {
     use super::*;
     use crate::kernel::{AlgebraicValueType, KernelMatch, KernelMatchArm, KernelType, ProgramType};
+
+    #[test]
+    fn corresponding_mixed_calls_keep_each_written_read_selection_cold() {
+        use crate::kernel::{
+            Address, IntegerTerm, KernelTermExport, Pointer, ProgramPoint, PureFunctionArgument,
+            SymbolicMemory, VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new());
+        let pointer = ProgramValue::Pointer(Pointer::new(
+            Address::symbolic(Variable(1_008_017)),
+            ProgramType::Int32Pointer,
+        ));
+        let make = |point| {
+            let observation = SharedMachineIntegerTerm::intern(
+                format,
+                OldMachineTerm::ClickFunctionApplication {
+                    name: "select_array_element".into(),
+                    arguments: vec![
+                        PureFunctionArgument::Integer(IntegerTerm::constant_i64(4).into()),
+                        PureFunctionArgument::ArrayRef {
+                            point: Some(point),
+                            pointer: pointer.clone(),
+                            element_type: ProgramType::Int32,
+                        },
+                    ],
+                },
+            );
+            KernelTerm::machine_observation_input(format, observation, true)
+        };
+        let exact = make(point.clone().for_exact_read());
+        let indexed = make(point.for_indexed_cell_read());
+        assert_ne!(exact, indexed);
+        let exports = KernelTermExport::machine_export_count();
+        assert!(shared_machine_syntax_equal(&exact, &indexed));
+        for (root, exact) in [(&exact, true), (&indexed, false)] {
+            let producer = captured_application(root).unwrap();
+            assert_eq!(producer.name(), "select_array_element");
+            let PureFunctionArgument::ArrayRef {
+                point: Some(point), ..
+            } = producer.argument(1)
+            else {
+                panic!("selected array argument");
+            };
+            assert_eq!(point.is_exact_read(), exact);
+            assert!(!producer.has_native_call_output());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
 
     #[test]
     fn retained_conversion_order_agrees_with_the_written_word() {

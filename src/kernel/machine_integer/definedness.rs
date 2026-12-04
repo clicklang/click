@@ -55,17 +55,14 @@ fn exact_result(
 
 pub(crate) fn ordinary_bounds(format: MachineIntegerType, exact: IntegerTerm) -> [Proposition; 2] {
     let exact = SharedIntegerTerm::from(exact);
-    let (minimum, maximum) = range::range(format);
+    let range = range::format_range(format);
     [
-        (IntegerComparisonOperator::LessEqual, maximum),
-        (IntegerComparisonOperator::GreaterEqual, minimum),
+        (IntegerComparisonOperator::LessEqual, &range.maximum_term),
+        (IntegerComparisonOperator::GreaterEqual, &range.minimum_term),
     ]
     .map(|(operator, limit)| {
-        let condition = StoredConditionTerm::integer_comparison(
-            operator,
-            exact.clone(),
-            IntegerTerm::constant(limit).into(),
-        );
+        let condition =
+            StoredConditionTerm::integer_comparison(operator, exact.clone(), limit.clone());
         Proposition::condition_is(condition, true)
     })
 }
@@ -532,9 +529,7 @@ mod shared_query_tests {
                 false,
             );
 
-            let output = range_domain_query(&source).unwrap().stored_condition();
-
-            output
+            range_domain_query(&source).unwrap().stored_condition()
         });
         assert_eq!(outputs[0], outputs[1]);
         for (output, class) in outputs.iter().zip(classes) {

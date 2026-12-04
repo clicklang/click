@@ -150,20 +150,20 @@ impl MemoryStateLabels {
             return "null pointer (0)".into();
         }
         if let Some(read) = pointer.as_loaded_value() {
-            let retained_state = self.memory_state_name(read.point.seen_memory().memory());
+            let retained_state = self.read_state_name(&read.point);
             let address = self.pointer_value_name(&read.defining_address);
             let displacement = self.legend_offset(&read.displacement, 4);
             return format!(
                 "pointer read at {retained_state}, address {address}, plus {displacement}"
             );
         }
-        if let Some(OldMachineTerm::MemoryLoad(memory, address, _)) =
-            crate::surface::proof_trace::pointer_definition(pointer)
+        if let Some(definition) = crate::surface::proof_trace::pointer_definition(pointer)
+            && let Some((point, address, _)) = definition.borrowed_read_descriptor()
         {
             return format!(
                 "pointer read at {}, address {}",
-                self.memory_state_name(memory.seen_memory().memory()),
-                self.pointer_value_name(&address)
+                self.read_state_name(point),
+                self.pointer_value_name(address)
             );
         }
         // A source alias may name this immutable value, but its recorded
@@ -538,8 +538,8 @@ impl MemoryStateLabels {
             MemoryDerivation::CellsSeeded { run, .. } => {
                 let address = self.pointer_value_name(run.base());
                 let source = match run.source() {
-                    Some(source) if source == edge.base() => "base".to_owned(),
-                    Some(source) => self.memory_state_name(source),
+                    Some(source) if &source == edge.base() => "base".to_owned(),
+                    Some(source) => self.memory_state_name(&source),
                     None => String::new(),
                 };
                 let mode = match run.value_mode() {
@@ -599,7 +599,26 @@ impl MemoryStateLabels {
                 .iter()
                 .find_map(|(pointer, index)| (*index == pointer_index).then(|| pointer.clone()))
             {
-                let definition = self.legend_pointer(&pointer);
+                let mut definition = self.legend_pointer(&pointer);
+                // Lead with the value's exact Click spelling, `old(b[0])`, so
+                // a reader need not follow the construction's own labels. A
+                // pure call's result is already spelled as that call: a source
+                // alias would hide which model produced it.
+                let pure_call = matches!(pointer.base, AddressBase::PureFunctionApplication(_));
+                if !pure_call
+                    && let Some(spelled) =
+                        super::surface::exact_pointer(&pointer, self).filter(|text| {
+                            // A label or an unnamed binding's placeholder,
+                            // `<return storage>`, is not a Click spelling.
+                            text.len() <= 300
+                                && !text.contains('#')
+                                && !text.contains('…')
+                                && !text.contains("<return storage>")
+                                && *text != definition
+                        })
+                {
+                    definition = format!("{spelled}; {definition}");
+                }
                 output.push_str(&format!(
                     "\n    value#{pointer_index} = {}",
                     short(&definition)

@@ -24,5 +24,5 @@ int32 twice() {
 ```
 
 ```expect
-fail: stale_initializer
+fail: 7:5 (stale_initializer in twice)
 ```

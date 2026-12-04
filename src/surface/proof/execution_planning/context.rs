@@ -113,13 +113,22 @@ impl FrontierLoopProofSource {
     /// the claim's first top-level tactic. The place is the `loop` tactic,
     /// then the phase: the written phase script's own tactic, or, for the
     /// steps Click plans itself, what those steps were doing.
+    /// The `loop` tactic as messages name it: the claim whose proof writes
+    /// it and its tactic index there.
+    pub(in crate::surface::proof) fn loop_place(&self) -> String {
+        format!(
+            "`{}` tactic {} (`loop`)",
+            self.claim_label, self.loop_tactic_index
+        )
+    }
+
     pub(in crate::surface::proof) fn locate_phase_error(
         &self,
         error: ClickError,
         phase: LoopPhasePlace,
     ) -> ClickError {
         let head = format!("`{}` tactic ", self.claim_label);
-        let loop_place = format!("{head}{} (`loop`)", self.loop_tactic_index);
+        let loop_place = self.loop_place();
         error.with_rewritten_place(|message| {
             let rest = message.strip_prefix(&head)?;
             let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -1461,15 +1470,15 @@ mod tests {
         // alternative below: its kind, and the width that term's naming
         // walks with.
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
             crate::kernel::load_term_access_width_at(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &pointer,
                 crate::kernel::LoadKind::Int32,
             ),
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         use crate::kernel::{
             KernelTerm, KernelTermExport, KernelTermImport, KernelTermNode, MachineBinaryOp,
@@ -1539,15 +1548,15 @@ mod tests {
             AddressOffset::constant(0),
         );
         let dynamic_variable = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &dynamic_pointer,
             crate::kernel::LoadKind::Int32,
             crate::kernel::load_term_access_width_at(
-                &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+                &crate::kernel::ProgramPoint::starting_at(memory.memory()),
                 &dynamic_pointer,
                 crate::kernel::LoadKind::Int32,
             ),
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         let dynamic_load = Proposition::condition_is(
             raw_machine_comparison(

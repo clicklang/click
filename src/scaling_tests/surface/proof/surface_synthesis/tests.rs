@@ -110,7 +110,7 @@ fn boolean_local_synthesis_round_trips_and_scales_with_local_population() {
 }
 
 #[test]
-fn pointer_spelling_skips_cyclic_offsets_and_tries_the_next_local() {
+fn pointer_spelling_probes_its_derivation_without_trying_other_locals() {
     std::thread::Builder::new()
         .stack_size(1792 * 1024)
         .spawn(|| {
@@ -119,6 +119,9 @@ fn pointer_spelling_skips_cyclic_offsets_and_tries_the_next_local() {
                     crate::kernel::AddressBase::ExternalArgument,
                     AddressOffset::constant(0),
                 );
+                // Locals into the same block whose offsets the pointer does
+                // not contain: none is its derivation, and raising one's
+                // displacement would recurse through the pointer itself.
                 let cyclic = pointer.with_offset(AddressOffset::scaled_int32_node(
                     OldMachineTerm::integer_address(pointer.clone()),
                     4,
@@ -141,22 +144,75 @@ fn pointer_spelling_skips_cyclic_offsets_and_tries_the_next_local() {
                 let (missing, work) =
                     crate::instrumentation::measure_deterministic_work(|| synthesize(&state));
                 assert!(missing.is_none());
-                assert!(work >= size && work <= 4 * size + 64, "{size}: {work}");
+                assert!(work <= 64, "{size}: {work}");
                 state = state.with_local(
                     "z_pointer",
                     ProgramValue::typed_pointer(pointer.clone(), ProgramType::Int32Pointer),
                 );
-                for _ in 0..2 {
-                    let (found, work) =
-                        crate::instrumentation::measure_deterministic_work(|| synthesize(&state));
-                    assert_eq!(found, Some(ProgramExpression::Variable("z_pointer".into())));
-                    assert!(work >= size && work <= 4 * size + 64, "{size}: {work}");
-                }
+                let (found, work) =
+                    crate::instrumentation::measure_deterministic_work(|| synthesize(&state));
+                assert_eq!(found, Some(ProgramExpression::Variable("z_pointer".into())));
+                assert!(work <= 64, "{size}: {work}");
             }
         })
         .unwrap()
         .join()
         .unwrap();
+}
+
+#[test]
+fn pointer_spelling_names_the_local_it_was_derived_from() {
+    let mut samples = Vec::new();
+    for size in [1usize, 8, 32, 128] {
+        let block = Address::symbolic(Variable(985_000));
+        let index = OldMachineTerm::var(Variable(985_001));
+        // `z = a + i`, then the pointer `z + 1`.
+        let derived = block.with_offset(AddressOffset::scaled_int32_node(index.clone(), 4));
+        let pointer = derived.with_offset(AddressOffset::add(
+            derived.offset.clone(),
+            AddressOffset::constant(4),
+        ));
+        let mut state = ExecutionState::new()
+            .with_local("i", ProgramValue::Int32(index))
+            .with_local(
+                "a",
+                ProgramValue::typed_pointer(block.clone(), ProgramType::Int32Pointer),
+            )
+            .with_local(
+                "z",
+                ProgramValue::typed_pointer(derived.clone(), ProgramType::Int32Pointer),
+            );
+        // Other locals into the block, all before `z` in name order.
+        for other in 0..size {
+            state = state.with_local(
+                format!("a_{other:04}"),
+                ProgramValue::typed_pointer(
+                    block.offset_by_bytes(4 * (other as u32 + 1)),
+                    ProgramType::Int32Pointer,
+                ),
+            );
+        }
+        let (expression, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_surface_pointer(
+                &pointer,
+                ParameterBinding::default(),
+                &state,
+                &BTreeMap::new(),
+            )
+        });
+        assert_eq!(
+            expression,
+            Some(ProgramExpression::Add(
+                Box::new(ProgramExpression::Variable("z".into())),
+                Box::new(ProgramExpression::value(int32(1))),
+            ))
+        );
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
 }
 
 #[test]
@@ -882,7 +938,7 @@ fn shared_overflow_spelling_does_not_export_growing_operands() {
 
 #[test]
 fn pointer_comparison_spelling_does_not_export_bounds_payloads() {
-    use crate::kernel::{KernelTermExport, KernelTermImport, Pointer, SubobjectBounds};
+    use crate::kernel::{KernelTermExport, Pointer, SubobjectBounds};
     for size in [8, 32, 128] {
         let _session = crate::kernel::VerificationSession::enter();
         let pointer = Address::symbolic(Variable(999990));
@@ -1135,4 +1191,111 @@ fn scaled_index_depth_checks_both_cast_arms_once_per_shared_word() {
             assert!(!word.has_boxed_operand());
         }
     }
+}
+
+#[test]
+fn static_struct_field_spelling_ignores_unrelated_static_fields() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let field_pointer = |object: usize| {
+        SymbolicMemory::global_pointer(crate::kernel::BindingName::from(format!("s{object}")))
+            .offset_by_bytes(8)
+    };
+    let selected = field_pointer(0);
+    let work = [4, 64, 1024].map(|count| {
+        let mut owners = SynthesisStructOwners::default();
+        for object in 0..count {
+            owners.storage_fields.insert(
+                field_pointer(object),
+                StorageField {
+                    object: crate::kernel::BindingName::from(format!("s{object}")),
+                    field: "value".into(),
+                    offset: crate::kernel::LayoutOffset::Bytes(8),
+                    ty: ProgramType::UInt64,
+                },
+            );
+        }
+        let _scope = LocalStructLayoutScope(
+            SYNTHESIS_STRUCT_OWNERS.with(|slot| slot.replace(Some(std::sync::Arc::new(owners)))),
+        );
+        let state = ExecutionState::new();
+        let (place, work) = crate::instrumentation::measure_deterministic_work(|| {
+            synthesize_cell_place(
+                &selected,
+                ProgramType::UInt64,
+                ParameterBinding::new(&[], &[]),
+                &state,
+                &BTreeMap::new(),
+            )
+        });
+        let (place, ty) = place.expect("the field names the read");
+        assert_eq!(ty, ProgramType::UInt64);
+        assert!(
+            matches!(&place, SyntaxTerm::Field { field, .. } if field == "value"),
+            "{place:?}"
+        );
+        work
+    });
+    assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
+}
+
+/// The work of the `have` whose `rewrite` carries a read through a cited pointer
+/// equality, in a function with `unrelated` further pointer and integer
+/// parameters. Presenting the rewritten goal spells the read's field
+/// through its parameter and names the stored word: both select their
+/// parameter from the naming index, so unrelated parameters add nothing.
+fn rewrite_work_with_unrelated_parameters(unrelated: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let c_parameters = (0..unrelated)
+        .map(|index| format!(", struct node *o{index}, unsigned long k{index}"))
+        .collect::<String>();
+    let click_parameters = (0..unrelated)
+        .map(|index| format!(", struct node *o{index}, uint64 k{index}"))
+        .collect::<String>();
+    let c_source = format!(
+        "struct node {{ unsigned long pc; }};\n\
+         void put(struct node *parent, struct node *id, unsigned long v{c_parameters}) {{\n\
+         \x20   id->pc = v;\n}}\n"
+    );
+    let click_source = format!(
+        r#"verifying "probe.c";
+void put(struct node *parent, struct node *id, uint64 v{click_parameters}) {{
+    owns id->pc;
+    requires parent == id;
+    ensures 1 == 1;
+}} by {{
+    step();
+    have parent->pc == v by {{ rewrite(parent, id); close(); }}
+    step_until(function.exit);
+    close();
+}}
+"#
+    );
+    let (verified, events) =
+        collect(|| crate::surface::verify_c_sources(&click_source, &[("probe.c", &c_source)]));
+    verified.unwrap_or_else(|error| panic!("size {unrelated}: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "have" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .max()
+        .expect("the `have` ran")
+}
+
+#[test]
+fn rewritten_field_read_names_its_parameter_without_scanning_parameters() {
+    let sizes = [2, 8, 32, 128];
+    let work = sizes.map(rewrite_work_with_unrelated_parameters);
+    // Index lookups grow with the logarithm of the parameter count; a scan
+    // grew by about five units per unrelated pair.
+    assert!(
+        work.iter().all(|&units| units <= work[0] + 48),
+        "rewrite work at {sizes:?} unrelated parameter pairs: {work:?}"
+    );
 }

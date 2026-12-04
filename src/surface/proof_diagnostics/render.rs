@@ -28,6 +28,7 @@ mod legend;
 mod range_collisions;
 mod surface;
 pub(in crate::surface) use surface::source_application_count;
+pub(in crate::surface) use surface::source_click_call;
 pub(in crate::surface) use surface::source_stored_value;
 mod trace_facts;
 
@@ -617,6 +618,26 @@ impl MemoryStateLabels {
         )
     }
 
+    fn source_read_context(
+        &self,
+        point: &crate::kernel::ProgramPoint,
+    ) -> Option<(Option<String>, Option<std::sync::Arc<NamingTables>>)> {
+        let id = point.read_version_id()?;
+        if self.current_point == Some(id) {
+            return Some((None, self.naming.clone()));
+        }
+        if let Some((name, tables)) = self.source_points.get(&id) {
+            return Some((Some(name.clone()), Some(tables.get().clone())));
+        }
+        let (selector, state) = self.recorded_states.as_ref()?.point_naming_read(point)?;
+        Some((
+            Some(crate::surface::diagnostics::describe_program_point_selector(selector)),
+            Some(std::sync::Arc::new(
+                self.declared_local_naming_tables(state),
+            )),
+        ))
+    }
+
     /// The naming tables of the current state, for a value read at no state.
     fn current_naming(&self) -> Option<&NamingTables> {
         self.source_memories
@@ -1086,6 +1107,13 @@ impl MemoryStateLabels {
             |index| format!("state#{index}"),
         )
     }
+
+    pub(crate) fn read_state_name(&mut self, point: &crate::kernel::ProgramPoint) -> String {
+        self.read_label(point).map_or_else(
+            || "state<untracked>".to_owned(),
+            |index| format!("state#{index}"),
+        )
+    }
 }
 
 /// How the legend tells apart labels over one memory that reads name
@@ -1269,7 +1297,8 @@ pub(crate) fn render_memory_history_check(
     let written_bytes = history.written_bytes?;
     let written = render_cell_address(written, labels);
     let read = render_cell_address(read, labels);
-    let memory = at.seen_memory().memory();
+    let seen_memory = at.seen_memory();
+    let memory = seen_memory.memory();
     let retained_state = if typed_notation() {
         labels.memory_state_name(memory)
     } else {
@@ -1285,6 +1314,7 @@ pub(crate) fn render_memory_history_check(
                     &miss.statement,
                     miss.cell.as_deref(),
                     &miss.fact,
+                    miss.known_here,
                 )
             )
         })
@@ -2915,7 +2945,7 @@ impl Renderer<'_> {
                 if index > 0 {
                     self.push(", ");
                 }
-                self.push(&arm.variant);
+                self.push(arm.variant);
                 self.push(" => ");
                 self.bitvector_operand(arm.body);
             }
@@ -3088,7 +3118,7 @@ impl Renderer<'_> {
             let name = self.labels.pointer_value_name(p);
             self.push(&name);
             self.push("=");
-            self.bitvector(&definition);
+            self.bitvector_operand(MachineOperandView::Shared(&definition));
             return;
         }
         if let Some(expression) = self
@@ -3809,7 +3839,7 @@ mod tests {
                 CompareRelation::GreaterThan,
                 [left, right].map(MachineOperandView::Old),
             );
-            let root = condition.root().unwrap().clone();
+            let _root = condition.root().unwrap().clone();
 
             let fact = Proposition::condition_is(condition.clone(), false);
             assert!(!pointer_comparison_needs_source(&fact));
@@ -3948,7 +3978,7 @@ mod tests {
         };
         assert_eq!(
             crate::surface::diagnostics::describe_bitvector(&word),
-            "(if guard(<typed Click arguments>) { false } else { true }) == (guard(<typed Click arguments>))"
+            "(if guard() { false } else { true }) == (guard())"
         );
     }
 
@@ -4016,6 +4046,7 @@ mod tests {
                     minted_by: crate::kernel::model_fields::ModelMint::CallReturn {
                         callee: "increment".into(),
                     },
+                    minted_at: None,
                 },
             );
         }

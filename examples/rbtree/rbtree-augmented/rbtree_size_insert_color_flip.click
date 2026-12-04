@@ -160,6 +160,10 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             have (x->__rb_parent_color & 1) == color_bit(Color::Black) by { unfold(color_bit(Color::Black)); close(); }
                             let focus = fold(sized_at(x), { model: SizedTree::Node(x, 0, Color::Black, 4, SizedTree::Node(y, x, Color::Black, 2, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)), metadata: g_size, left: p_tree, right: u_tree });
                             let state = fold(sized_flip_at(old(node),root), { phase: SizedFlipPhase::Done(x, y, z), model: SizedTree::Node(x, 0, Color::Black, 4, SizedTree::Node(y, x, Color::Black, 2, SizedTree::Node(old(node), y, Color::Red, 1, SizedTree::Empty, SizedTree::Empty), SizedTree::Empty), SizedTree::Node(z, x, Color::Black, 1, SizedTree::Empty, SizedTree::Empty)), context: SizedContext::Top, focus: focus, path: path });
+                            have state.phase == sized_flip_finish(old(state.phase)) by {
+                                rewrite(state.phase, SizedFlipPhase::Done(x, y, z));
+                                close();
+                            }
                             step();
                         },
                         SizedFlipPhase::Before(x, y, z) => {
@@ -208,6 +212,18 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                             });
                             step_until(call(rb_set_parent_color, 2).entry);
                             step();
+                            have parent->__rb_parent_color == (address(gparent) | 1u64) by close();
+                            have (parent->__rb_parent_color & 1u64) == 1u64 by {
+                                rewrite(parent->__rb_parent_color, address(gparent) | 1u64);
+                                have ((address(gparent) | 1u64) & 1u64) == 1u64 by close();
+                                close();
+                            }
+                            have parent->__rb_parent_color == address(gparent) + (parent->__rb_parent_color & 1u64) by {
+                                rewrite(parent->__rb_parent_color, address(gparent) | 1u64);
+                                rewrite((address(gparent) | 1u64), address(gparent) + 1u64);
+                                rewrite((parent->__rb_parent_color & 1u64), 1u64);
+                                close();
+                            }
                             let black_parent_word = fold(sized_context_flip_black_word(parent, gparent), {
                                 word: parent->__rb_parent_color
                             });
@@ -277,6 +293,36 @@ void __rb_insert(struct rb_node* node, struct rb_root* root,
                         },
                     }
                 }
+            }
+            have sized_flip_finish(state.phase) == sized_flip_finish(old(state.phase)) by close();
+            match state.phase {
+                SizedFlipPhase::Before(x, y, z) => {
+                    have sized_flip_running(state.phase) == 1 by {
+                        rewrite(state.phase, SizedFlipPhase::Before(x, y, z));
+                        unfold(sized_flip_running(SizedFlipPhase::Before(x, y, z)));
+                        close();
+                    }
+                    close();
+                },
+                SizedFlipPhase::After(x, y, z) => {
+                    have sized_flip_running(state.phase) == 1 by {
+                        rewrite(state.phase, SizedFlipPhase::After(x, y, z));
+                        unfold(sized_flip_running(SizedFlipPhase::After(x, y, z)));
+                        close();
+                    }
+                    close();
+                },
+                SizedFlipPhase::Done(x, y, z) => {
+                    have state.phase == sized_flip_finish(state.phase) by {
+                        rewrite(state.phase, SizedFlipPhase::Done(x, y, z));
+                        unfold(sized_flip_finish(SizedFlipPhase::Done(x, y, z)));
+                        close();
+                    }
+                    have state.phase == sized_flip_finish(old(state.phase)) by {
+                        rewrite(sized_flip_finish(old(state.phase)), sized_flip_finish(state.phase));
+                        close();
+                    }
+                },
             }
             step_until(function.exit);
         },

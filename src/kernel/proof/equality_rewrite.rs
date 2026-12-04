@@ -2,7 +2,7 @@
 
 #[cfg(test)]
 mod closed_word32_tests;
-mod shared;
+pub(in crate::kernel::proof) mod shared;
 pub(in crate::kernel) use shared::canonical_index as canonical_pointer_index;
 
 /// Only a selected native leaf needs the written pattern and replacement.
@@ -322,7 +322,6 @@ pub(crate) fn reverse_equality(equality: &Proposition) -> Option<Proposition> {
                         true,
                     ))
                 }
-                _ => None,
             };
         }
     }
@@ -389,8 +388,21 @@ pub(crate) fn rewrite_proposition_by_exact_equality(
 /// uses it to skip a rewrite that cannot apply; it has no proof authority,
 /// and the checked `rewrite` step decides.
 pub(crate) fn equality_rewrite_applies(goal: &Proposition, equality: &Proposition) -> bool {
-    !equality_is_vacuous(equality)
-        && rewrite_with_admitted_equality(goal, equality).is_ok_and(|rewritten| rewritten != *goal)
+    equality_rewrite_result(goal, equality).is_some()
+}
+
+/// The goal that `equality` rewrites `goal` to, when it replaces some
+/// occurrence. Like `equality_rewrite_applies`, it has no proof authority.
+pub(crate) fn equality_rewrite_result(
+    goal: &Proposition,
+    equality: &Proposition,
+) -> Option<Proposition> {
+    if equality_is_vacuous(equality) {
+        return None;
+    }
+    rewrite_with_admitted_equality(goal, equality)
+        .ok()
+        .filter(|rewritten| rewritten != goal)
 }
 
 /// Rewrite `goal` by an admitted equality. A native comparison goal is the
@@ -826,9 +838,7 @@ fn rewrite_through_load_variable(
     term: &OldMachineTerm,
     rewrite_pointer: &impl Fn(&Address) -> Address,
 ) -> Option<OldMachineTerm> {
-    let Some(variable) = term.written_variable() else {
-        return None;
-    };
+    let variable = term.written_variable()?;
     if !crate::kernel::is_load_variable(variable) {
         return None;
     }
@@ -1027,6 +1037,14 @@ fn same_address_observation(left: MachineOperandView<'_>, right: MachineOperandV
     fn pointer(term: MachineOperandView<'_>) -> Option<&Address> {
         match term {
             MachineOperandView::Old(term) => term.address_pointer(),
+            MachineOperandView::Shared(term)
+                if matches!(
+                    term.node(),
+                    KernelTermNode::BoolCast { .. } | KernelTermNode::IntegerToMachine { .. }
+                ) =>
+            {
+                None
+            }
             MachineOperandView::Shared(term) => term.machine_conversion_leaf()?.address_pointer(),
         }
     }
@@ -1106,7 +1124,7 @@ fn rewrite_term(
     // matching, checked 32-to-64-bit cast of the cited constant; the
     // replacement keeps that cast, including its signedness. Never
     // identify a full-width literal by truncating it to 32 bits.
-    if let Some(_) = from.written_word32_bits() {
+    if from.written_word32_bits().is_some() {
         let casts: &[fn(OldMachineTerm) -> OldMachineTerm] = match term {
             literal_word
                 if let Some((crate::kernel::MachineIntegerType::Int64, _)) =
@@ -1493,7 +1511,12 @@ fn rewrite_atomic_proposition_by_exact_equality(
         && (condition.operand_view().pointer_addresses().is_some()
             || condition.operand_view().pointer_values().is_some())
         && let Some((
-            MachineIntegerType::Int32 | MachineIntegerType::UInt32 | MachineIntegerType::Int64,
+            // A complete 64-bit word can also be the numeric address of a
+            // pointer. Rewriting it retains the pointer's provenance.
+            MachineIntegerType::Int32
+            | MachineIntegerType::UInt32
+            | MachineIntegerType::Int64
+            | MachineIntegerType::UInt64,
             CompareRelation::Equal,
             [left, right],
             true,
@@ -2310,6 +2333,15 @@ fn rewrite_atomic_proposition_by_exact_equality(
                     ),
                 )
             }
+            // A closed truth value, such as a disjunct whose comparison
+            // folded when its operands became constants, names no term: the
+            // equality is absent from it, and a compound goal may still
+            // rewrite in another part.
+            Proposition::ConditionIs(condition, _)
+                if condition.producer_view().constant().is_some() =>
+            {
+                goal.clone()
+            }
             _ => {
                 return pointer_congruence_rewrite(goal, left, right)
                     .ok_or_else(|| "`rewrite` pointer equality expects a condition goal".into());
@@ -3024,7 +3056,7 @@ mod tests {
             true,
         );
         let facts = PureFactStore::default().with_fact(cited.clone());
-        let point = crate::kernel::ProgramPoint::starting_at((&memory).memory());
+        let point = crate::kernel::ProgramPoint::starting_at(memory.memory());
         let read = |address: &Address| {
             Address::symbolic(crate::kernel::eval::load_variable_for_exact_cell(
                 &point,
@@ -5017,6 +5049,45 @@ mod numeric_address_annotation_tests {
             Address::from_integer_address(OldMachineTerm::var(Variable(998_823))),
             Address::from_integer_address(OldMachineTerm::var(Variable(998_824))),
         );
+    }
+}
+
+#[cfg(test)]
+mod numeric_pointer_rewrite_tests {
+    use super::*;
+
+    #[test]
+    fn unsigned_word_equality_rewrites_a_pointer_goal() {
+        let _session = VerificationSession::enter();
+        let source = OldMachineTerm::var(Variable(998_830));
+        let replacement = OldMachineTerm::var(Variable(998_831));
+        let masked = |word| {
+            Address::from_integer_address(OldMachineTerm::uint64_bitwise_and(
+                word,
+                OldMachineTerm::uint64_constant(!3),
+            ))
+        };
+        let left = Pointer::new(masked(source.clone()), ProgramType::Int32Pointer)
+            .with_provenance(Address::symbolic(Variable(998_833)));
+        let right = Pointer::new(
+            Address::symbolic(Variable(998_832)),
+            ProgramType::Int32Pointer,
+        );
+        let goal = Proposition::condition_is(
+            StoredConditionTerm::written_pointer_equal(&left, &right),
+            false,
+        );
+        let equality = Proposition::condition_is(
+            StoredConditionTerm::uint64_equal(source, replacement.clone()),
+            true,
+        );
+        let rewritten = rewrite_atomic_proposition_by_exact_equality(&goal, &equality).unwrap();
+        let ([actual, other], false) = rewritten.written_pointer_equality().unwrap() else {
+            panic!("the pointer goal must keep its false polarity");
+        };
+        assert_eq!(actual.address(), &masked(replacement));
+        assert_eq!(actual.provenance(), left.provenance());
+        assert_eq!(other, right);
     }
 }
 

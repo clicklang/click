@@ -214,7 +214,16 @@ fn typed_equality_certificate_steps_ignore_unrelated_parameters() {
         crate::instrumentation::collect_tactic_work(|| verify_c_sources(&source, &[]));
     result.unwrap();
     let work = [4, 16, 64, 256].map(|count| {
-        let label = format!("chain_{count}.ensures_0");
+        let label = crate::surface::claim_labels::claim(
+            &source,
+            &[],
+            &format!(
+                "unused{}: uint64) {{\n    requires to_integer(adler) == to_integer(seed);\n    \
+                 requires to_integer(adler) == to_integer(value);\n    \
+                 requires specification == to_integer(seed);\n    ‸ensures",
+                count - 1
+            ),
+        );
         samples
             .iter()
             .find(|sample| sample.tactic.claim == label && sample.tactic.tactic_name == "close")

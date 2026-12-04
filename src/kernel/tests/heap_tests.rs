@@ -187,10 +187,7 @@ fn heap_allocate_has_null_or_fresh_uninitialized_outcomes() {
     .expect("heap read should execute");
     assert!(matches!(
         read.as_slice(),
-        [ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead),
-            ..
-        }]
+        [path] if owes_initialized_read(path)
     ));
 
     let StatementOutcome::Normal(pending) = &paths[0].outcome else {
@@ -300,10 +297,7 @@ fn naming_an_uninitialized_heap_cell_does_not_initialize_it() {
     .expect("heap read should execute");
     assert!(matches!(
         read.as_slice(),
-        [ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead),
-            ..
-        }]
+        [path] if owes_initialized_read(path)
     ));
 }
 
@@ -621,10 +615,7 @@ fn realloc_preserves_zeroed_prefix_and_leaves_growth_uninitialized() {
     .expect("uninitialized realloc tail read should execute");
     assert!(matches!(
         tail_read.as_slice(),
-        [ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead),
-            ..
-        }]
+        [path] if owes_initialized_read(path)
     ));
 }
 
@@ -2305,10 +2296,7 @@ fn logical_heap_value_does_not_initialize_a_c_read() {
     .expect("C evaluation should report the invalid read");
     assert!(matches!(
         reads.as_slice(),
-        [ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead),
-            ..
-        }]
+        [path] if owes_initialized_read(path)
     ));
 }
 
@@ -2543,10 +2531,7 @@ fn naming_an_uninitialized_local_cell_does_not_initialize_it() {
     .unwrap();
     assert!(matches!(
         reads.as_slice(),
-        [ExpressionPath {
-            outcome: ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead),
-            ..
-        }]
+        [path] if owes_initialized_read(path)
     ));
 }
 
@@ -2605,10 +2590,11 @@ fn an_unplaced_heap_store_keeps_the_elements_it_may_alias_initialized() {
         "an initialized element whose value is forgotten reads as a value: {first:?}"
     );
     assert!(
-        read(2).iter().any(|path| matches!(
-            path.outcome,
-            ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
-        )),
+        first.iter().all(|path| !owes_initialized_read(path)),
+        "an element the store may alias stays initialized: {first:?}"
+    );
+    assert!(
+        read(2).iter().any(owes_initialized_read),
         "a never-written element stays uninitialized"
     );
 }

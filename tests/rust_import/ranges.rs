@@ -169,16 +169,21 @@ fn charon_nested_range_grid_verifies_symbolically() {
 #[ignore = "nightly: expand and replay both range iterator forms"]
 fn charon_range_bounds_expand_and_replay() {
     for (fixture, sidecar, claim) in [
-        ("ranges", SIDECAR, "count_to.contract"),
+        (
+            "ranges",
+            SIDECAR,
+            "fn count_to(n: u32) -> u32 {\n    ensures result == n;\n} ‸by {",
+        ),
         (
             "inclusive-ranges",
             include_str!("../../design/charon-trial/inclusive-ranges/inclusive.click"),
-            "count_through.contract",
+            "ensures result == n + 1;\n} ‸by {",
         ),
     ] {
         let p = Project::from_fixture(&format!("design/charon-trial/{fixture}"));
         fs::write(p.root.join("borrow.click"), sidecar).unwrap();
         let prepared = p.prepared().unwrap();
+        let claim = &claims::claim_prepared(sidecar, &prepared, claim);
         let expanded = click::surface::expand_program_prepared_claim_source_by_label(
             sidecar, &prepared, claim,
         )

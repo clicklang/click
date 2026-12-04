@@ -515,7 +515,11 @@ successor exactly as a `while` loop's guard-false exit does
 (`mdtests/do_while_break_exit_join.md`). Without it the loop exported no exit
 at all and every claim after it held vacuously, which is why both
 `mdtests/do_while_break_exit_vacuous_rejected.md` and
-`mdtests/do_while_no_exit_state_rejected.md` are negatives.
+`mdtests/do_while_no_exit_state_rejected.md` are negatives. Facts the body
+states about its own match binders are not exported, because the proof after
+the loop cannot name them. Restate them about the loop's binders in an
+`otherwise` block, which runs at that exit
+(`mdtests/do_while_otherwise_restates_exit_facts.md`).
 
 ### Exits that reach different states
 
@@ -1280,10 +1284,12 @@ by why the rest did not run:
   reached.
 
 ```text
-`walk.contract` stopped inside the loop body: the frontier is at statement 5,
-`i = (i - 1)`, after tactic 1 `step`; still ahead on this path: the body's end.
-Already complete: 1 at a `break`. Every path a `maintain` opens must end at the
-body's end, a `continue`, or a `break`
+`loop_preserve_frontier_report.md:48:3 (in walk)` stopped inside the loop
+body: the frontier is at statement 5, `i = (i - 1)`, after tactic 1 `step`;
+still ahead on this path: the body's end. Already complete: 1 at a `break`.
+Every path a `maintain` opens must end at the body's end, a `continue`, a
+`break`, or the loop's test when it is false; the rest of the body did not run
+from there
 ```
 
 `mdtests/loop_preserve_frontier_report.md` is that case, and

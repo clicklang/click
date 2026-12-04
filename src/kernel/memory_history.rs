@@ -737,7 +737,7 @@ fn origin_load_width(term: &OldMachineTerm) -> Option<u32> {
 }
 
 impl OriginLoadEndpoint {
-    fn memory(&self) -> &SharedMemory {
+    fn memory(&self) -> SharedMemory {
         self.point.seen_memory()
     }
 
@@ -971,13 +971,13 @@ fn call_havoc_version(
     pointer: &Address,
     kind: LoadKind,
 ) -> Option<SharedMemory> {
-    let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     let version = point.unchanged_since(pointer, bytes)?;
     matches!(
         version.seen_memory().derivation().as_deref(),
         Some(MemoryDerivation::CallHavoc { .. })
     )
-    .then(|| version.seen_memory().clone())
+    .then(|| version.seen_memory())
 }
 
 fn checked_call_load_equality_evidence(
@@ -1133,7 +1133,11 @@ impl CheckedLoadEquality {
                     && left.kind == right.kind
                     && left.pointer.base == right.pointer.base
                     && offset.checks(&left.pointer.offset, &right.pointer.offset, assumptions)
-                    && memories_match_for_pointer_load(left.memory(), right.memory(), &left.pointer)
+                    && memories_match_for_pointer_load(
+                        &left.memory(),
+                        &right.memory(),
+                        &left.pointer,
+                    )
             }
             CheckedLoadEqualityEvidence::OriginMemoryDag {
                 left,
@@ -1178,7 +1182,7 @@ impl CheckedLoadEquality {
                                     || pointer.as_ref() == &right.pointer)
                                 && equality.right
                                     == OldMachineTerm::read_named(
-                                        ProgramPoint::unplaced(right.memory()),
+                                        ProgramPoint::unplaced(&right.memory()),
                                         pointer.clone(),
                                         right.kind,
                                     )
@@ -1398,8 +1402,8 @@ pub(crate) fn checked_origin_load_equality(
         )
         .filter(|_| {
             memories_match_for_pointer_load(
-                left_endpoint.memory(),
-                right_endpoint.memory(),
+                &left_endpoint.memory(),
+                &right_endpoint.memory(),
                 &left_endpoint.pointer,
             )
         })
@@ -1457,17 +1461,14 @@ pub(crate) enum AddressOffsetEqualityEvidence {
 pub(super) fn address_offset_equality_evidence(
     left: &AddressOffset,
     right: &AddressOffset,
-    assumptions: &PureFactContext,
 ) -> Option<AddressOffsetEqualityEvidence> {
     if left == right {
         return Some(AddressOffsetEqualityEvidence::Exact);
     }
     match (left.view(), right.view()) {
         (OffsetView::Add(left_a, left_b), OffsetView::Add(right_a, right_b)) => {
-            if let Some((first, second)) =
-                address_offset_equality_evidence(left_a, right_a, assumptions).zip(
-                    address_offset_equality_evidence(left_b, right_b, assumptions),
-                )
+            if let Some((first, second)) = address_offset_equality_evidence(left_a, right_a)
+                .zip(address_offset_equality_evidence(left_b, right_b))
             {
                 return Some(AddressOffsetEqualityEvidence::Add {
                     first: Box::new(first),
@@ -1475,10 +1476,8 @@ pub(super) fn address_offset_equality_evidence(
                     swapped: false,
                 });
             }
-            let (first, second) =
-                address_offset_equality_evidence(left_a, right_b, assumptions).zip(
-                    address_offset_equality_evidence(left_b, right_a, assumptions),
-                )?;
+            let (first, second) = address_offset_equality_evidence(left_a, right_b)
+                .zip(address_offset_equality_evidence(left_b, right_a))?;
             Some(AddressOffsetEqualityEvidence::Add {
                 first: Box::new(first),
                 second: Box::new(second),
@@ -1510,12 +1509,7 @@ pub(super) fn address_offset_equality_evidence(
 }
 
 impl AddressOffsetEqualityEvidence {
-    pub(super) fn checks(
-        &self,
-        left: &AddressOffset,
-        right: &AddressOffset,
-        assumptions: &PureFactContext,
-    ) -> bool {
+    pub(super) fn checks(&self, left: &AddressOffset, right: &AddressOffset) -> bool {
         match self {
             Self::Exact => left == right,
             Self::Add {
@@ -1533,8 +1527,7 @@ impl AddressOffsetEqualityEvidence {
                 } else {
                     (right_a, right_b)
                 };
-                first.checks(left_a, right_first, assumptions)
-                    && second.checks(left_b, right_second, assumptions)
+                first.checks(left_a, right_first) && second.checks(left_b, right_second)
             }
             Self::Int32Scaled { byte_width, values } => {
                 let (
@@ -1631,7 +1624,7 @@ fn version_is_state(
     kind: LoadKind,
 ) -> bool {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     point
         .unchanged_since(pointer, bytes)
         .is_some_and(|version| version.seen_memory() == other.seen_memory())
@@ -1645,7 +1638,7 @@ fn read_cell_version(
     kind: LoadKind,
 ) -> Option<crate::kernel::program_point::ProgramPointId> {
     crate::instrumentation::record_deterministic_work(1);
-    let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+    let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
     point.unchanged_since(pointer, bytes)?.id()
 }
 
@@ -2618,9 +2611,9 @@ fn pointer_reads_share_recorded_cell(
         let cell = crate::kernel::equality_graph::logical_pointer_read_cell(value)?;
         let (point, address) = cell.parts();
         let address = address.written().ok()?;
-        (crate::kernel::load_term_access_width_at(&point, address, LoadKind::Int32)
+        (crate::kernel::load_term_access_width_at(point, address, LoadKind::Int32)
             == crate::kernel::C_POINTER_BYTE_WIDTH)
-            .then(|| (point.seen_memory().clone(), address.clone()))
+            .then(|| (point.seen_memory(), address.clone()))
     };
     let (Some((left_memory, left_address)), Some((right_memory, right_address))) =
         (read(left), read(right))
@@ -2685,7 +2678,7 @@ pub(in crate::kernel) fn pointer_read_stored_value(
     let (point, address) = read.parts();
     let address = address.written().ok()?;
     let kind = LoadKind::Int32;
-    let bytes = crate::kernel::load_term_access_width_at(&point, address, kind);
+    let bytes = crate::kernel::load_term_access_width_at(point, address, kind);
     if bytes != crate::kernel::C_POINTER_BYTE_WIDTH {
         return None;
     }
@@ -2916,7 +2909,7 @@ pub(in crate::kernel) fn touch_load_equality(
         }
     }
     let shown = |point: &ProgramPoint| {
-        let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+        let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
         crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
             .and_then(|value| kind.read_cell(&value.native()))
     };
@@ -2958,7 +2951,7 @@ pub(in crate::kernel) fn explicit_atomic_equality_from_memory_derivations_views(
             let Some((point, pointer, kind)) = load.read_point() else {
                 return false;
             };
-            let bytes = crate::kernel::load_term_access_width_at(&point, pointer, kind);
+            let bytes = crate::kernel::load_term_access_width_at(point, pointer, kind);
             matches!(
                 crate::kernel::eval::memory_shown_cell_value(point, pointer, bytes)
                     .and_then(|value| kind.read_cell(&value.native())),
@@ -3903,17 +3896,15 @@ fn wide_read_observations_have_value(
             right_pointer,
             assumptions,
         )
-    {
-        if left_memory.point() == right_memory.point()
+        && (left_memory.point() == right_memory.point()
             || wide_reads_share_a_version(
                 left_memory.point(),
                 left_pointer,
                 right_memory.point(),
                 right_pointer,
-            )
-        {
-            return true;
-        }
+            ))
+    {
+        return true;
     }
     let stored_value_matches = |read: Option<&OldMachineTerm>, other: &OldMachineTerm| {
         let Some(OldMachineTerm::MemoryLoad(memory, pointer, LoadKind::Bits64)) = read else {
@@ -3940,8 +3931,8 @@ fn wide_read_observations_have_value(
                 let reason = touch_version_reason(version.as_ref(), 8);
                 diagnostics.push(ReadResolutionDiagnostic {
                     read: read.unwrap().clone(),
-                    producer: memory.seen_memory().clone(),
-                    version: version.map(|version| version.seen_memory().clone()),
+                    producer: memory.seen_memory(),
+                    version: version.map(|version| version.seen_memory()),
                     reason,
                     recovered: value,
                     expected: other.clone(),
@@ -4725,7 +4716,7 @@ pub(super) fn store_value_equation_at(
             value.program_type(),
         );
         return Some(Proposition::condition_is(
-            StoredConditionTerm::reduced_pointer_equal(&read, &value),
+            StoredConditionTerm::reduced_pointer_equal(&read, value),
             true,
         ));
     }
@@ -5501,8 +5492,8 @@ mod shared_pointer_transport;
 pub(in crate::kernel) use shared_index_transport::{
     index_syntax_equal as pointer_index_syntax_equal, map_index as map_shared_pointer_index,
     map_index_with_descent as map_shared_pointer_index_with_descent,
-    map_index_with_fold as map_shared_pointer_index_with_fold,
-    map_index_with_fold_and_cache as map_shared_machine_substitution_with_cache,
+    map_index_with_selected_roots as map_shared_pointer_index_with_selected_roots,
+    map_index_with_selected_roots_and_cache as map_shared_machine_substitution_with_cache,
     normalize_exact_index as normalize_exact_machine_operand,
     transported_scaled_index as rebuild_scaled_pointer_index,
 };
@@ -5546,7 +5537,7 @@ fn transport_framed_atomic_bitvector(
                     memory.seen_memory().memory(),
                     after.seen_memory().memory(),
                     pointer,
-                    crate::kernel::load_term_access_width_at(&memory, &pointer, kind),
+                    crate::kernel::load_term_access_width_at(memory, pointer, kind),
                     facts,
                 )
             } else {
@@ -7597,21 +7588,19 @@ mod retained_offset_evidence_tests {
             with_extended_dag_bridging(|| address_offset_equality_evidence(
                 &a,
                 &offset(&load(&right), 8),
-                &facts
             ))
             .is_none()
         );
         let changed = right.store(read.clone(), ProgramValue::Int32(7u32.into()));
         let changed = offset(&load(&changed), 4);
         assert!(
-            with_extended_dag_bridging(|| address_offset_equality_evidence(&a, &changed, &facts))
-                .is_none()
+            with_extended_dag_bridging(|| address_offset_equality_evidence(&a, &changed)).is_none()
         );
         let arithmetic = offset(
             &OldMachineTerm::add(OldMachineTerm::var(Variable(1018813)), 1u32.into()),
             4,
         );
-        assert!(address_offset_equality_evidence(&a, &arithmetic, &facts).is_none());
+        assert!(address_offset_equality_evidence(&a, &arithmetic).is_none());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
@@ -7675,7 +7664,7 @@ mod retained_boolean_dependency_tests {
         let memories = |points: &[ProgramPoint]| {
             points
                 .iter()
-                .map(|point| point.seen_memory().clone())
+                .map(|point| point.seen_memory())
                 .collect::<Vec<_>>()
         };
         assert_eq!(memories(&native), vec![first, second]);
@@ -7797,8 +7786,7 @@ mod common_boolean_transport_tests {
                     ProgramType::Int32Pointer,
                 ),
                 &Pointer::new(Address::null(), ProgramType::Int32Pointer),
-            )
-            .into(),
+            ),
             StoredConditionTerm::written_address_equal(
                 &Address::new(
                     AddressBase::Symbolic(Variable(972_003)),
@@ -7812,8 +7800,7 @@ mod common_boolean_transport_tests {
                     ),
                 ),
                 &Address::null(),
-            )
-            .into(),
+            ),
             StoredConditionTerm::written_offset_equal(
                 &AddressOffset::raw_add(
                     AddressOffset::constant(0),
@@ -7827,8 +7814,7 @@ mod common_boolean_transport_tests {
                     ),
                 ),
                 &AddressOffset::scaled_int64_node(OldMachineTerm::var(Variable(972_002)), 8, true),
-            )
-            .into(),
+            ),
             crate::kernel::StoredConditionTerm::from_written_machine_comparison(
                 MachineIntegerType::Int32,
                 CompareRelation::Equal,
@@ -7889,11 +7875,11 @@ mod common_boolean_transport_tests {
         );
         assert_eq!(
             transport_framed_atomic_condition(
-                &source.clone().into(),
+                &source.clone(),
                 &crate::kernel::ProgramPoint::of_memory(&SymbolicMemory::new()),
                 None
             ),
-            Some(source.into())
+            Some(source)
         );
     }
 
@@ -7929,8 +7915,8 @@ mod common_boolean_transport_tests {
         );
         let source = StoredConditionTerm::written_pointer_equal(&slice.clone(), &other);
         assert_eq!(
-            transport_framed_atomic_condition(&source.clone().into(), &after, None),
-            Some(source.into())
+            transport_framed_atomic_condition(&source.clone(), &after, None),
+            Some(source)
         );
         assert_eq!(
             crate::kernel::KernelTermExport::machine_export_count(),
@@ -8028,7 +8014,7 @@ mod common_boolean_read_tests {
         assert_eq!(
             actual
                 .iter()
-                .map(|point| point.seen_memory().clone())
+                .map(|point| point.seen_memory())
                 .collect::<Vec<_>>(),
             vec![new]
         );

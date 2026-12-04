@@ -1886,12 +1886,16 @@ fn walk_pure_function_argument<S: VariableSubstitution + ?Sized>(
             PureFunctionArgument::Integer(s.integer(value.as_ref()).into())
         }
         PureFunctionArgument::SharedMachine(value) => PureFunctionArgument::SharedMachine(
-            crate::kernel::memory_history::map_shared_pointer_index_with_fold(
+            crate::kernel::memory_history::map_shared_pointer_index_with_selected_roots(
                 value,
                 |leaf| Some(s.bitvector(leaf)),
                 crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
                 |_| true,
                 |root| {
+                    if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+                        let word = StoredMachineTerm::from_root(root.clone()).ok_or(())?;
+                        return Ok(s.stored_word(&word).root().cloned());
+                    }
                     let result = s.expression_value(&ExecutionValue::Shared(root.clone()));
                     let (format, view) = result.machine().ok_or(())?;
                     Ok(Some(KernelTerm::retained_machine_operand(format, view)))
@@ -3584,7 +3588,7 @@ pub(in crate::kernel) fn collect_execution_state_bound_variables(
             collect_expression_value_bound_variables(value, variables);
         }
     }
-    collect_memory_bound_variables(&state.memory(), variables);
+    collect_memory_bound_variables(state.memory(), variables);
     for fact in state.resources.facts() {
         collect_resource_bound_variables(fact.resource(), variables);
     }
@@ -4143,9 +4147,7 @@ fn collect_written_call_bound_variables(
                 for slot in call.parts().1 {
                     match slot {
                         ApplicationSlot::Scalar { producer, .. } => {
-                            if let Some(root) = producer.root()
-                                && matches!(root.node(), KernelTermNode::Match(_))
-                            {
+                            if let Some(root) = slot.retained_compound_machine_argument() {
                                 collect_shared_bound_variables(root, variables);
                             } else {
                                 collect_program_value_bound_variables(
@@ -4178,10 +4180,12 @@ fn collect_written_call_bound_variables(
                             collect_algebraic_bound_variables(scrutinee.old_form(), variables);
                             for declaration in declarations {
                                 for binding in &declaration.bindings {
-                                    collect_algebraic_value_bound_variables(
-                                        &binding.written(),
-                                        variables,
-                                    );
+                                    if binding.machine_variable().is_none() {
+                                        collect_algebraic_value_bound_variables(
+                                            &binding.written(),
+                                            variables,
+                                        );
+                                    }
                                 }
                             }
                         }
@@ -4590,6 +4594,7 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_word<'a>(
     BitvectorSubstitution::from_operand(from, to.into()).stored_word(word)
 }
 
+#[cfg(test)]
 pub(in crate::kernel) fn substitute_bitvector_variable_in_term<'a>(
     term: &Term,
     from: Variable,
@@ -6568,9 +6573,8 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition<'a>(
     let mut retained_rewrite = None;
     let mut machine_results = std::collections::HashMap::new();
     let mut map_machine = |argument: &KernelTerm, format: MachineIntegerType| {
-        // Opening a binder with a written leaf substitutes through the state of
-        // a read as well as its address. The checked expression rewrite keeps
-        // the state opaque, so use the state-aware traversal for those leaves.
+        // The selected-root traversal handles written leaves and keeps each
+        // read at its original program point when rewriting the address.
         if matches!(replacement, MachineOperandView::Shared(_))
             && replacement.written_leaf().is_none()
         {
@@ -6594,6 +6598,9 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_common_condition<'a>(
             crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
             |_| true,
             |root| {
+                if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+                    return Ok(Some(substitute_shared_read(root, from, replacement)));
+                }
                 let mut rewrite =
                     crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, replacement);
                 rewrite.enable_registered_load_resolution();
@@ -6896,37 +6903,45 @@ fn substitute_read<'r>(
         )
     };
     let rewritten_pointer = substitute_bitvector_variable_in_pointer(pointer, from, to);
-    let same_producer = rewritten_pointer
+    if rewritten_pointer
         .shared()
-        .same_written_producer(pointer.shared());
+        .same_written_producer(pointer.shared())
+    {
+        return None;
+    }
     // A certified exact read fixes its program point. Substitute in
     // the address expression at that point.
     if memory.is_exact_read() && memory.has_certified_read_view() {
-        if same_producer {
-            return None;
-        }
         let bytes = crate::kernel::eval::observed_scalar_read_width(memory, pointer, kind)
             .unwrap_or_else(|| kind.byte_width());
         return Some(exact(memory, &rewritten_pointer, kind, bytes));
     }
     if let Some(entry) = memory.entry_version_after_rewrite(&rewritten_pointer, kind) {
-        if same_producer {
-            return None;
-        }
         // The selected entry is empty, so only the address changes.
         return Some(exact(&entry, &rewritten_pointer, kind, kind.byte_width()));
     }
-    // A read's point is a place, not a term: substitution never changes
-    // it, so an unchanged address is an unchanged read
-    // (`design/point-named-reads.md`, 4g).
-    if same_producer {
-        return None;
-    }
-    // The substitution changes the read's address; it is still made at its
-    // original site.
+    // Select the rewritten cell's version at the original read site.
     let read = crate::kernel::eval::scalar_read_observation(operand).expect("structural read");
     let point = memory.reread_at_site(&rewritten_pointer, Some(read.bytes));
     Some(exact(&point, &rewritten_pointer, kind, read.bytes))
+}
+
+fn substitute_shared_read(
+    root: &KernelTerm,
+    from: Variable,
+    to: MachineOperandView<'_>,
+) -> KernelTerm {
+    let KernelType::Program(ty) = root.ty() else {
+        unreachable!("scalar read type");
+    };
+    let format = MachineIntegerType::from_program_type(*ty).expect("machine read format");
+    substitute_read(MachineOperandView::Shared(root), from, to)
+        .map_or_else(|| root.clone(), |read| read.operand(format))
+}
+
+#[cfg(test)]
+mod read_substitution_scaling_tests {
+    include!("../../scaling_tests/kernel/reasoning/substitution/read_substitution.rs");
 }
 
 pub(crate) fn substitute_bitvector_variable<'a>(
@@ -7108,12 +7123,15 @@ fn substitute_in_scaled_pointer_index(
     to: MachineOperandView<'_>,
 ) -> Option<AddressOffset> {
     let substitution = BitvectorSubstitution::from_operand(from, to);
-    let rewritten = crate::kernel::memory_history::map_shared_pointer_index_with_fold(
+    let rewritten = crate::kernel::memory_history::map_shared_pointer_index_with_selected_roots(
         value,
         |leaf| Some(substitution.bitvector(leaf)),
         crate::kernel::proof::equality_rewrite::rebuild_normalized_machine_node,
         |_| true,
         |root| {
+            if matches!(root.node(), KernelTermNode::MemoryLoad { .. }) {
+                return Ok(Some(substitute_shared_read(root, from, to)));
+            }
             let source = OldMachineTerm::var(from);
             let mut rewrite =
                 crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to);
@@ -7180,21 +7198,25 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer<'r>(
     let to = to.into();
     if matches!(pointer.base, AddressBase::PureFunctionApplication(_)) {
         let source = OldMachineTerm::var(from);
-        let term = Term::ProgramValue(ProgramValue::pointer(pointer.clone()).into());
-        let Some(ProgramValue::Pointer(result)) =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to)
-                .term(&term)
-                .into_program_value_native()
-        else {
-            unreachable!()
-        };
-        return result.into_pointer();
+        return crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to)
+            .address(pointer);
     }
-    pointer.with_offset(substitute_bitvector_variable_in_pointer_offset(
-        &pointer.offset,
-        from,
-        to,
-    ))
+    let offset = substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to);
+    if matches!(pointer.base, AddressBase::Load(_)) {
+        // The load defines the base. Its subsequent displacement still uses
+        // the ordinary substitution policy for folding scaled literals.
+        let source = OldMachineTerm::var(from);
+        let base = pointer.with_offset(AddressOffset::constant(0));
+        let rewritten =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to).address(&base);
+        if rewritten != base {
+            return rewritten.with_offset(offset.into_owned());
+        }
+    }
+    match offset {
+        std::borrow::Cow::Borrowed(_) => pointer.clone(),
+        std::borrow::Cow::Owned(offset) => pointer.with_offset(offset),
+    }
 }
 
 thread_local! {
@@ -7893,15 +7915,8 @@ fn substitute_pointer_variable_in_pointer(
     to: &Address,
 ) -> Address {
     if matches!(&pointer.base, AddressBase::PureFunctionApplication(_)) {
-        let term = Term::ProgramValue(ProgramValue::pointer(pointer.clone()).into());
-        let Some(ProgramValue::Pointer(result)) =
-            crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
-                .term(&term)
-                .into_program_value_native()
-        else {
-            unreachable!()
-        };
-        return result.into_pointer();
+        return crate::kernel::proof::term_rewrite::TermRewrite::for_pointer_variable(from, to)
+            .address(pointer);
     }
     if matches!(pointer.base, AddressBase::ExternalObject(variable) if variable == from) {
         let identity = to.object_identity();
@@ -9574,6 +9589,78 @@ mod integer_match_substitution_scope_tests {
     }
 
     #[test]
+    fn unsized_match_arguments_keep_wide_declarations_retained_during_scope_walks() {
+        use crate::kernel::proof::term_rewrite::IntegerSubstitutionVariableCollector;
+        use crate::kernel::{
+            AlgebraicBitvectorMatchArm, AlgebraicValueType, KernelMatch, KernelTermExport,
+            VerificationSession,
+        };
+
+        let _session = VerificationSession::enter();
+        let formats = [MachineIntegerType::Int128, MachineIntegerType::UInt128];
+        let scrutinee = KernelMatch::test_scrutinee(
+            formats
+                .map(|format| AlgebraicValueType::Program(format.program_type()))
+                .to_vec(),
+        );
+        let AlgebraicTermNode::Variable(selector) = scrutinee.node else {
+            panic!("symbolic scrutinee");
+        };
+        let signed = Variable(996_478);
+        let unsigned = Variable(996_479);
+        let bindings = formats
+            .into_iter()
+            .zip([signed, unsigned])
+            .map(|(format, variable)| AlgebraicValue::Program(format.symbolic_value(variable)))
+            .collect();
+        let matched = OldMachineTerm::AlgebraicMatch {
+            scrutinee: Box::new(scrutinee),
+            arms: vec![AlgebraicBitvectorMatchArm {
+                variant: "Arm".into(),
+                bindings,
+                body: OldMachineTerm::var(unsigned),
+                binding_names: BindingNames::written(&["signed".into(), "unsigned".into()]),
+            }],
+        };
+        let format = MachineIntegerType::Int32;
+        let root =
+            KernelTerm::written_word_call(format, "selected".into(), [matched.clone().into()]);
+        let literal = KernelTerm::int32_literal(0);
+        let comparison = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+            format,
+            CompareRelation::Equal,
+            [&root, &literal].map(MachineOperandView::Shared),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let mut binders = BTreeSet::new();
+        collect_shared_bound_variables(&root, &mut binders);
+        assert_eq!(binders, BTreeSet::from([selector]));
+        let mut collector = IntegerSubstitutionVariableCollector::checked();
+        collector.collect(&Proposition::condition_is(comparison, true));
+        let mut carriers = BTreeSet::new();
+        collector.extend_into(&mut carriers);
+        assert_eq!(carriers, BTreeSet::from([selector, signed, unsigned]));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.node().written_call_has_native_output());
+        let written = KernelTermExport::machine(&root).unwrap();
+        let OldMachineTerm::PureFunctionApplication { arguments, .. } = &written else {
+            panic!("written outer call");
+        };
+        let [OldMachineTerm::AlgebraicMatch { arms, .. }] = arguments.as_slice() else {
+            panic!("written match argument");
+        };
+        assert_eq!(arms[0].binding_names.get(0), Some("signed"));
+        assert_eq!(arms[0].binding_names.get(1), Some("unsigned"));
+        assert_eq!(
+            written,
+            OldMachineTerm::PureFunctionApplication {
+                name: "selected".into(),
+                arguments: vec![matched],
+            }
+        );
+    }
+
+    #[test]
     fn call_binder_lookup_keeps_nested_match_arguments_unexported() {
         use crate::kernel::{KernelMatch, KernelTermExport, SharedMachineIntegerTerm};
 
@@ -9618,19 +9705,26 @@ mod integer_match_substitution_scope_tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
 
-        let mixed = OldMachineTerm::ClickFunctionApplication {
+        let mixed = |word| OldMachineTerm::ClickFunctionApplication {
             name: "inner".into(),
             arguments: vec![
-                PureFunctionArgument::Value(ProgramValue::Int32(matched)),
+                PureFunctionArgument::Value(ProgramValue::Int32(word)),
                 PureFunctionArgument::Integer(IntegerTerm::constant_i64(13).into()),
             ],
         };
+        let wrap = |word| OldMachineTerm::PureFunctionApplication {
+            name: "outer".into(),
+            arguments: vec![word],
+        };
+        let boxed = OldMachineTerm::PureFunctionApplication {
+            name: "boxed_word".into(),
+            arguments: vec![matched.clone()],
+        };
         for written in [
-            mixed.clone(),
-            OldMachineTerm::PureFunctionApplication {
-                name: "outer".into(),
-                arguments: vec![mixed.clone()],
-            },
+            mixed(matched.clone()),
+            wrap(mixed(matched)),
+            mixed(boxed.clone()),
+            wrap(mixed(boxed)),
         ] {
             let mut written_binders = BTreeSet::new();
             collect_bitvector_bound_variables(&written, &mut written_binders);
@@ -9646,6 +9740,7 @@ mod integer_match_substitution_scope_tests {
             assert!(!root.node().written_call_has_native_output());
             if let Some(application) = application {
                 assert!(!application.has_native_call_output());
+                assert!(!application.has_written_scalar_argument_output(0));
             }
             assert_eq!(KernelTermExport::machine_export_count(), exports);
             assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
@@ -10037,7 +10132,7 @@ mod integer_mixed_quantifier_tests {
         // free in the replacement even though the load itself is opaque.
         let free_index = Variable(9_101);
         let load = crate::kernel::eval::load_variable_for_exact_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &Address::new(
                 AddressBase::Concrete("integer-witness-capture".into()),
                 AddressOffset::scaled_int32_node(
@@ -10755,7 +10850,7 @@ mod integer_range_fold_substitution_tests {
             AddressOffset::scaled_int32_node(OldMachineTerm::var(item), 4),
         );
         let load_variable = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
         );
@@ -10786,7 +10881,7 @@ mod integer_range_fold_substitution_tests {
         );
         // A new address retains the producer's live memory, rather than
         // reusing the original address's empty version point.
-        assert_eq!(retained_state, &memory);
+        assert_eq!(&retained_state, &memory);
         assert_eq!(pointer.offset, AddressOffset::constant(0));
     }
 
@@ -10802,7 +10897,7 @@ mod integer_range_fold_substitution_tests {
             ),
         );
         let load_variable = crate::kernel::eval::load_variable_for_cell(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer,
             crate::kernel::LoadKind::Int32,
         );
@@ -10833,7 +10928,7 @@ mod integer_range_fold_substitution_tests {
         );
         // A new address retains the producer's live memory, rather than
         // reusing the original address's empty version point.
-        assert_eq!(retained_state, &memory);
+        assert_eq!(&retained_state, &memory);
         assert_eq!(pointer.offset, AddressOffset::constant(4));
     }
 

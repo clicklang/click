@@ -208,12 +208,9 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                     loop_invariants_hold_at_entry(&context.state, invariant_checks, &assumptions)
                         .map_err(|message| {
                         ClickError::new(format!(
-                            "`{}`: {message}",
-                            crate::surface::claim_labels::loop_phase_claim_label(
-                                environment.function_block.signature().name(),
-                                loop_index,
-                                "initialize",
-                            )
+                            "{}, `initialize` phase: {message}{}",
+                            environment.frontier_loop_source.loop_place(),
+                            crate::surface::diagnostics::describe_execution_statement_site()
                         ))
                     })?;
                 }
@@ -234,12 +231,8 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                 )
                 .map_err(|refusal| {
                     let diagnostic = ClickError::new(format!(
-                        "`{}`: {}{}",
-                        crate::surface::claim_labels::loop_phase_claim_label(
-                            environment.function_block.signature().name(),
-                            loop_index,
-                            "maintain",
-                        ),
+                        "{}, `maintain` phase: {}{}",
+                        environment.frontier_loop_source.loop_place(),
                         crate::surface::diagnostics::describe_loop_head_refusal(&refusal),
                         crate::surface::diagnostics::describe_execution_statement_site()
                     ));
@@ -405,7 +398,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
                         case_offsets: None,
                         certificate: entry_branches.certificate(
                             &entry_certificates,
-                            &environment.frontier_loop_source.claim_label,
+                            environment.frontier_loop_source.claim_label.as_str(),
                         )?,
                     });
                 }
@@ -426,7 +419,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
             let source = environment.frontier_loop_source;
             if initialization_proof.is_some() {
                 let initialization_certificate = merge_path_aligned_certificates(
-                    &source.claim_label,
+                    source.claim_label.printed(),
                     initialization_path_certificates,
                 )?;
                 environment
@@ -458,7 +451,7 @@ pub(in crate::surface::proof) fn verify_execution_proofs_forward(
             }
             if !preservation_path_certificates.is_empty() {
                 let preservation_certificate = merge_path_aligned_certificates(
-                    &source.claim_label,
+                    source.claim_label.printed(),
                     preservation_path_certificates,
                 )?;
                 environment.frontier_loop_certificates.borrow_mut().preserve =
@@ -914,6 +907,17 @@ fn advance_execution_proof_statement(
                         region: CodeRegionRef::Loop(loop_index),
                         kind: ProgramPointKind::Exit,
                     };
+                    // The head goes first, so a name the exit shares with
+                    // it stays the exit's.
+                    if let Some(head) = &transition.loop_head {
+                        record_loop_program_state(
+                            &mut recorded_states,
+                            environment.function_block,
+                            loop_index,
+                            ProgramPointKind::Head,
+                            head.clone(),
+                        );
+                    }
                     recorded_states.insert(exit_point.clone(), *exit_state.clone());
                     // A loop that leaves on one path names that pass's
                     // points after it: its calls, its test, its body's
@@ -1041,7 +1045,7 @@ fn advance_execution_proof_statement(
             .frontier_loop_certificates
             .borrow_mut()
             .otherwise = Some(merge_path_aligned_certificates(
-            &environment.frontier_loop_source.claim_label,
+            environment.frontier_loop_source.claim_label.printed(),
             otherwise_certificates,
         )?);
     }

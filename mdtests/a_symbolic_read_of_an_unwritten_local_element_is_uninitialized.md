@@ -28,5 +28,5 @@ int32 inside(int32 x) {
 ```
 
 ```expect
-fail: requires proof excluding read of uninitialized storage
+fail: is missing prerequisite (undefined behavior: read of uninitialized storage)
 ```

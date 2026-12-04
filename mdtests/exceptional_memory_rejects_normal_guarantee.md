@@ -22,5 +22,5 @@ void relay(int32* value) throws int32 {
 ```
 
 ```expect
-fail: relay.exceptional_ensures_0
+fail: 11:1 (in relay)
 ```

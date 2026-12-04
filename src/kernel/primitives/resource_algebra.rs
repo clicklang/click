@@ -9014,6 +9014,15 @@ impl ResourceContext {
                 candidates.extend(remaining);
             }
         }
+        // The block bucket is keyed by the element base's raw term. A clause
+        // whose base is another term the e-graph proves equal sits in that
+        // term's class: one class lookup, no scan of the held clauses.
+        if matches!(fact.resource(), Resource::Iterated(_))
+            && let Some(class) = self.class_shape_candidates(fact, assumptions)
+        {
+            let known = candidates.iter().copied().collect::<BTreeSet<_>>();
+            candidates.extend(class.iter().copied().filter(|entry| !known.contains(entry)));
+        }
         let merge_candidates = fact.is_own().then(|| candidates.clone());
         if self.consume_fact_from_candidates(fact, assumptions, candidates) {
             return true;
@@ -10875,8 +10884,25 @@ pub(in crate::kernel) fn quantity_comparison_holds(
     left: &OldMachineTerm,
     right: &OldMachineTerm,
 ) -> bool {
+    quantity_comparison_holds_views(
+        assumptions,
+        format,
+        relation,
+        [left, right].map(MachineOperandView::Old),
+    )
+}
+
+pub(in crate::kernel) fn quantity_comparison_holds_views(
+    assumptions: &PureFactContext,
+    format: MachineIntegerType,
+    relation: CompareRelation,
+    operands: [MachineOperandView<'_>; 2],
+) -> bool {
     let mut import = KernelTermImport::for_exact_field_inputs();
-    let operands = [left, right].map(|operand| import.machine(format, operand));
+    let operands = operands.map(|operand| match operand {
+        MachineOperandView::Shared(root) => root.clone(),
+        MachineOperandView::Old(word) => import.machine(format, word),
+    });
     let root = KernelTerm::boolean_comparison_raw(format, relation, operands);
     quantity_condition_holds(
         assumptions,

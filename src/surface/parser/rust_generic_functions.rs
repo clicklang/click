@@ -416,6 +416,84 @@ fn impl_instance(
     tokens
 }
 
+/// The values an instance moves in or out at a box type argument: each
+/// by-value parameter `x: T` and a result `-> T` whose `T` is a box, with the
+/// access its contract takes, `consumes` or `produces`, the box's type and
+/// the value's name in the instance. A generic contract that writes `T(x)`
+/// itself has it substituted and needs none.
+fn moved_boxes(
+    source: &[Spanned],
+    block: &Block,
+    substitution: &BTreeMap<&String, &String>,
+    parameters: &[String],
+) -> Vec<(&'static str, String, String)> {
+    let boxed = |name: &str| {
+        substitution
+            .iter()
+            .find(|(parameter, _)| parameter.as_str() == name)
+            .map(|(_, argument)| {
+                crate::languages::rust::names::display_rust_names(argument).into_owned()
+            })
+            .filter(|spelled| spelled.starts_with("Box<"))
+    };
+    let clauses = &source[block.parameters.1 + 1..=block.clauses_end];
+    // `T(value)` written in the generic contract.
+    let written = |parameter: &str, value: &str| {
+        clauses.windows(4).any(|window| {
+            matches!(window, [(Token::Ident(t), _), (Token::LParen, _), (Token::Ident(v), _), (Token::RParen, _)]
+                if t == parameter && v == value)
+        })
+    };
+    let mut moved = Vec::new();
+    let open = block.parameters.1 + 1;
+    let Some(close) = matching(source, open) else {
+        return moved;
+    };
+    let mut position = 0usize;
+    let mut start = open + 1;
+    let mut depth = 0i32;
+    for at in open + 1..=close {
+        match source[at].0 {
+            Token::LParen | Token::LBracket | Token::LessThan => depth += 1,
+            Token::RParen | Token::RBracket | Token::GreaterThan if at < close => depth -= 1,
+            Token::ShiftRight => depth -= 2,
+            _ => {}
+        }
+        if at == close || (depth == 0 && source[at].0 == Token::Comma) {
+            let first = start + usize::from(is_ident(source.get(start), "mut"));
+            if let Some(
+                [
+                    (Token::Ident(name), _),
+                    (Token::Colon, _),
+                    (Token::Ident(ty), _),
+                ],
+            ) = source.get(first..first + 3)
+                && first + 3 == at
+                && let Some(spelled) = boxed(ty)
+                && !written(ty, name)
+            {
+                let value = parameters
+                    .get(position)
+                    .cloned()
+                    .unwrap_or_else(|| name.clone());
+                moved.push(("consumes", spelled, value));
+            }
+            if start < at {
+                position += 1;
+            }
+            start = at + 1;
+        }
+    }
+    if let Some([(Token::Arrow, _), (Token::Ident(ty), _), (Token::LBrace, _)]) =
+        source.get(close + 1..close + 4)
+        && let Some(spelled) = boxed(ty)
+        && !written(ty, "result")
+    {
+        moved.push(("produces", spelled, "result".to_string()));
+    }
+    moved
+}
+
 /// The instance block of the generic `fn` block at `start` at `arguments`:
 /// `extern fn path<i32>(...) -> ... { ... }`, its signature and clauses with
 /// each type parameter read as its argument and each parameter renamed to
@@ -463,8 +541,26 @@ fn instance(
         }
         tokens.push((Token::Ident(argument.clone()), position.clone()));
     }
-    tokens.push((Token::GreaterThan, position));
+    tokens.push((Token::GreaterThan, position.clone()));
+    let moved = moved_boxes(source, block, &substitution, parameters);
     for at in block.parameters.1 + 1..=block.clauses_end {
+        // What a value moved in or out owns, `T(x)`, which a generic
+        // function's contract leaves unwritten, is written at a box argument
+        // as that box's type resource, `consumes Box<u32>(x);`.
+        if at == block.clauses_end {
+            for (access, boxed, value) in &moved {
+                let (spelled, _) =
+                    tokenizer::tokenize(&format!("{access} {boxed}({value});"), None).map_err(
+                        |_| {
+                            error_at(
+                                &position,
+                                format!("type argument `{boxed}` is no Rust type"),
+                            )
+                        },
+                    )?;
+                tokens.extend(spelled.into_iter().map(|token| (token, position.clone())));
+            }
+        }
         let (token, position) = &source[at];
         // A field or path segment of a parameter's spelling is not the
         // parameter.

@@ -6,6 +6,26 @@ use crate::kernel::{CompareRelation, MachineIntegerType};
 use crate::kernel::{LoweringIntroduction, MachineOperandView, StoredConditionTerm};
 use crate::kernel::{constant_i64, constant_u32, constant_u64};
 
+/// Shift the existing aliases for this one name by one lexical level.
+fn shift_intro_outer_bindings<T: Clone>(
+    bindings: &mut PersistentBinderMap<T>,
+    aliases: &[String],
+    previous: Option<T>,
+) {
+    for pair in aliases.windows(2).rev() {
+        if let Some(value) = bindings.get(&pair[0]).cloned() {
+            bindings.insert(&pair[1], value);
+        } else {
+            bindings.remove(&pair[1]);
+        }
+    }
+    if let Some(value) = previous {
+        bindings.insert(&aliases[0], value);
+    } else {
+        bindings.remove(&aliases[0]);
+    }
+}
+
 fn is_positive_predecessor_goal(proposition: &crate::kernel::Proposition) -> bool {
     let Some((
         crate::kernel::MachineIntegerType::Int32,
@@ -321,7 +341,7 @@ impl<'a> Proof<'a> {
                 spelled,
                 "fact",
                 &census::kind(fact),
-                self.claim_label(),
+                self.claim_label().as_str(),
                 tactic,
                 written,
                 &next.render_kernel_proposition(fact),
@@ -332,7 +352,7 @@ impl<'a> Proof<'a> {
                 next.surface_goal().is_some(),
                 "goal",
                 &census::kind(goal),
-                self.claim_label(),
+                self.claim_label().as_str(),
                 tactic,
                 written,
                 &next.render_kernel_proposition(goal),
@@ -389,12 +409,23 @@ impl<'a> Proof<'a> {
                 // points and its entry state, so `at(point, ..)`, `old(..)`
                 // and `<call>.result` forms are available.
                 let Some(surface) = self.structural_proposition_candidate(original) else {
+                    audit::note_unspelled_reason();
                     return (RoundTrip::Unraised, String::new(), String::new());
                 };
                 let raised = crate::surface::printing::source_click_proposition(&surface);
                 let lowered = self.lower_proposition_spelling(&surface);
                 match lowered {
-                    Err(_) => (RoundTrip::Unlowered, raised, String::new()),
+                    Err(error) => {
+                        // The lowering error's first line, the step and its
+                        // cause, says which part of the raised form does not
+                        // lower; the lines after it place the step.
+                        audit::note_reason(|| {
+                            let message = error.message();
+                            let cause = message.lines().next().unwrap_or(message);
+                            format!("lowering: {cause}")
+                        });
+                        (RoundTrip::Unlowered, raised, String::new())
+                    }
                     Ok(lowered) => match audit::classify(original, &lowered) {
                         RoundTrip::Differs => (
                             RoundTrip::Differs,
@@ -438,7 +469,7 @@ impl<'a> Proof<'a> {
                     &execution.core.state,
                     context.function,
                     context.arguments,
-                    context.claim_label,
+                    context.claim_label.printed(),
                     context.tactic_index,
                     "step",
                 )
@@ -568,7 +599,7 @@ impl<'a> Proof<'a> {
                                 &before.core.state,
                                 context.function,
                                 context.arguments,
-                                context.claim_label,
+                                context.claim_label.printed(),
                                 context.tactic_index,
                                 "step",
                             )
@@ -897,8 +928,119 @@ impl<'a> Proof<'a> {
         }
     }
 
+    /// The value that a scoped introduction hides under a written name.
+    fn intro_outer_surface_value(&self, name: &str) -> Option<SyntaxTerm> {
+        if let Some(value) = self.local_binding(name) {
+            return Some(value.clone());
+        }
+        let argument = match self.context.as_ref() {
+            ProofContext::Pure(context) => {
+                return context
+                    .theorem_context
+                    .values
+                    .get(name)
+                    .cloned()
+                    .map(ProgramExpression::value)
+                    .map(SyntaxTerm::ProgramExpression)
+                    .or_else(|| {
+                        let mut binding = context
+                            .theorem_context
+                            .declaration_bindings
+                            .get(name)?
+                            .clone();
+                        if let SyntaxTerm::AlgebraicVariable { name, .. } = &mut binding {
+                            // Keep the declaration's binder index. Its source
+                            // spelling would select the new algebraic local.
+                            *name = SurfaceBinder::fresh();
+                        }
+                        Some(binding)
+                    });
+            }
+            ProofContext::FixedState(context) => {
+                if let Some(value) = context.fixed_state.state.locals().get(name) {
+                    return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        value.native().as_ref().clone(),
+                    )));
+                }
+                context
+                    .parameter_binding
+                    .parameters
+                    .iter()
+                    .zip(context.parameter_binding.arguments)
+                    .find(|(parameter, _)| parameter.name() == name)
+                    .map(|(_, argument)| argument.clone())
+            }
+            ProofContext::Execution(context) => {
+                if let Some(value) = self
+                    .execution()
+                    .and_then(|execution| execution.core.state.locals().get(name))
+                {
+                    return Some(SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                        value.native().as_ref().clone(),
+                    )));
+                }
+                context
+                    .parsed_function
+                    .parameters()
+                    .iter()
+                    .zip(context.arguments)
+                    .find(|(parameter, _)| parameter.name() == name)
+                    .map(|(_, argument)| argument.clone())
+            }
+        };
+        argument.map(SyntaxTerm::ProgramExpression)
+    }
+
+    /// Keep a hidden value and its older aliases in the same sorts they
+    /// had before the introduction, even if the new binder has another sort.
+    fn retain_intro_outer_bindings(
+        &self,
+        name: &str,
+        locals: &mut ProofLocals,
+        surface_bindings: &mut PersistentBinderMap<SyntaxTerm>,
+    ) {
+        let algebraic = locals.algebraic_values.get(name).cloned();
+        let mut integer = locals.integer_values.get(name).cloned();
+        let surface = if algebraic.is_none() && integer.is_none() {
+            surface_bindings
+                .get(name)
+                .cloned()
+                .or_else(|| self.intro_outer_surface_value(name))
+        } else {
+            None
+        };
+        if algebraic.is_none()
+            && integer.is_none()
+            && surface.is_none()
+            && let ProofContext::Pure(context) = self.context.as_ref()
+        {
+            integer = context.theorem_context.integer_values.get(name).cloned();
+        }
+        if surface.is_none() && integer.is_none() && algebraic.is_none() {
+            return;
+        }
+        let mut aliases = vec![format!("outer.{name}")];
+        while let Some(alias) = aliases.last()
+            && (surface_bindings.contains_key(alias)
+                || locals.integer_values.contains_key(alias)
+                || locals.algebraic_values.contains_key(alias))
+        {
+            aliases.push(format!("outer.{alias}"));
+        }
+        shift_intro_outer_bindings(surface_bindings, &aliases, surface);
+        surface_bindings.remove(name);
+        let mut integers = locals.integer_values.without_key(name);
+        shift_intro_outer_bindings(&mut integers, &aliases, integer);
+        locals.set_integer_values(integers);
+        let mut algebraics = locals.algebraic_values.without_key(name);
+        shift_intro_outer_bindings(&mut algebraics, &aliases, algebraic);
+        locals.set_algebraic_values(algebraics);
+        locals.set_values(locals.values.without_key(name));
+    }
+
     /// The focused universal goal with its binder respelled `name`, for
-    /// a named introduction. The name must be new.
+    /// a named introduction. Keep free occurrences of the chosen name
+    /// bound to the previous value through its outer alias.
     fn universal_goal_renamed_for_intro(
         &self,
         name: &SurfaceBinder,
@@ -940,46 +1082,63 @@ impl<'a> Proof<'a> {
                 )));
             }
         }
-        if binder == name {
-            return Ok(self.surface_goal().expect("matched above").clone());
+        let mut shadowing = BTreeMap::new();
+        if let Some(name) = name.written() {
+            let mut referenced = BinderSet::new();
+            crate::surface::lowering::collect_click_proposition_referenced_binders(
+                self.surface_goal().expect("matched above"),
+                &mut referenced,
+            );
+            for reference in referenced {
+                let Some(written) = reference.written() else {
+                    continue;
+                };
+                let mut base = written;
+                while let Some(outer) = base.strip_prefix("outer.") {
+                    base = outer;
+                }
+                if base == name {
+                    shadowing.insert(
+                        reference.clone(),
+                        SyntaxTerm::Binding(format!("outer.{written}")),
+                    );
+                }
+            }
         }
-        let mut referenced = BinderSet::new();
-        crate::surface::lowering::collect_click_proposition_referenced_binders(
-            body,
-            &mut referenced,
-        );
-        let (names, _) = self.diagnostic_naming_tables();
-        let locals = self.state.locals();
-        let in_scope = referenced.contains(name)
-            || names.iter().any(|parameter| parameter.name() == name)
-            || locals.integer_values.get(name).is_some()
-            || locals.algebraic_values.get(name).is_some()
-            || self
-                .focused_obligation()
-                .is_some_and(|obligation| match obligation {
-                    Obligation::Proposition(goal) => goal.surface_bindings.get(name).is_some(),
-                    _ => false,
-                });
-        if in_scope {
-            return Err(self.step_error(format!(
-                "`intro({name})`: `{name}` is already in scope here; choose a name that is not"
-            )));
-        }
-        let replacement = match (c_typed, name.written()) {
-            (true, Some(name)) => SyntaxTerm::ProgramBinding(name.into()),
-            _ => name.reference(),
+        let range_bounds = match self.surface_goal() {
+            Some(SyntaxProposition::RangeAll { start, end, .. }) => Some((
+                crate::surface::lowering::substitute_contract_expression(start, &shadowing)
+                    .map_err(|message| self.step_error(message))?,
+                crate::surface::lowering::substitute_contract_expression(end, &shadowing)
+                    .map_err(|message| self.step_error(message))?,
+            )),
+            _ => None,
         };
-        let renaming = BTreeMap::from([(binder.clone(), replacement)]);
-        let body = crate::surface::lowering::substitute_click_proposition(body, &renaming)
+        if binder != name {
+            let replacement = match (c_typed, name.written()) {
+                (true, Some(name)) => {
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Variable(name.into()))
+                }
+                _ => name.reference(),
+            };
+            shadowing.insert(binder.clone(), replacement);
+        } else {
+            // A range endpoint can use the outer spelling of its own binder.
+            shadowing.remove(binder);
+        }
+        let body = crate::surface::lowering::substitute_click_proposition(body, &shadowing)
             .map_err(|message| self.step_error(message))?;
         Ok(match self.surface_goal() {
-            Some(SyntaxProposition::RangeAll { start, end, .. }) => SyntaxProposition::RangeAll {
-                start: start.clone(),
-                end: end.clone(),
-                item: name.clone(),
-                written_item: None,
-                body: Box::new(body),
-            },
+            Some(SyntaxProposition::RangeAll { .. }) => {
+                let (start, end) = range_bounds.expect("matched range bounds");
+                SyntaxProposition::RangeAll {
+                    start,
+                    end,
+                    item: name.clone(),
+                    written_item: None,
+                    body: Box::new(body),
+                }
+            }
             Some(SyntaxProposition::ForAll { click_type, .. }) => SyntaxProposition::ForAll {
                 click_type: click_type.clone(),
                 name: name.clone(),
@@ -1000,10 +1159,43 @@ impl<'a> Proof<'a> {
         // A named introduction respells the universal goal's binder before the
         // ordinary introduction runs, so every binding below is made under
         // the chosen name and the remaining goal is written in terms of it.
-        let renamed_surface = rename
-            .as_ref()
+        let inherited_name = if rename.is_none()
+            && matches!(self.goal(), Some(Proposition::ForAll { .. }))
+        {
+            match self.surface_goal() {
+                Some(SyntaxProposition::ForAll {
+                    name, written_name, ..
+                })
+                | Some(SyntaxProposition::RangeAll {
+                    item: name,
+                    written_item: written_name,
+                    ..
+                }) => {
+                    if let Some(written) = written_name {
+                        // A capture-avoiding substitution may have freshened this
+                        // binder while preserving the name the author wrote.
+                        Some(SurfaceBinder::from(written))
+                    } else {
+                        name.written().filter(|written| {
+                            self.proposition_obligation().is_some_and(|goal| goal.surface_bindings.contains_key(name))
+                                || self.state.locals().integer_values.contains_key(name)
+                                || self.state.locals().algebraic_values.contains_key(name)
+                                || matches!(self.context.as_ref(), ProofContext::Pure(context) if context.theorem_context.integer_values.contains_key(name))
+                                || self.intro_outer_surface_value(written).is_some()
+                        }).map(SurfaceBinder::from)
+                    }
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        let surface_name = rename.as_ref().or(inherited_name.as_ref());
+        let renamed_surface = surface_name
             .map(|name| self.universal_goal_renamed_for_intro(name))
             .transpose()?;
+        let mut locals = self.state.locals().clone();
+        let mut shadowed = false;
         let mut integer_binding = None;
         let mut machine_binding = None;
         let mut algebraic_binding = None;
@@ -1013,7 +1205,7 @@ impl<'a> Proof<'a> {
             .apply_intro(|current, introduction, introduced| {
                 let mut surface_bindings = current.surface_bindings.clone();
                 let mut introduced_antecedents = current.introduced_antecedents.clone();
-                let renamed_recorded = match (rename.as_ref(), current.introductions.head()) {
+                let renamed_recorded = match (surface_name, current.introductions.head()) {
                     (
                         Some(name),
                         Some(LoweringIntroduction::WrittenUniversal {
@@ -1064,42 +1256,9 @@ impl<'a> Proof<'a> {
                             machine_binding = Some((name.clone(), *variable, value));
                         }
                     }
-                    let previous = current.surface_bindings.get(&name).cloned().or_else(|| {
-                        let value = match self.context.as_ref() {
-                            ProofContext::Pure(context) => {
-                                name.written().and_then(|name|context.theorem_context.values.get(name)).cloned().map(ProgramExpression::value)
-                            }
-                            ProofContext::FixedState(context) => context
-                                .parameter_binding.parameters
-                                .iter()
-                                .zip(context.parameter_binding.arguments)
-                                .find(|(parameter, _)| parameter.name() == name)
-                                .map(|(_, argument)| argument.clone()),
-                            ProofContext::Execution(context) => context
-                                .parsed_function
-                                .parameters()
-                                .iter()
-                                .zip(context.arguments)
-                                .find(|(parameter, _)| parameter.name() == name)
-                                .map(|(_, argument)| argument.clone()),
-                        };
-                        value.map(SyntaxTerm::ProgramExpression)
-                    });
-                    if let Some(previous) = previous {
-                        let mut depth = 1;
-                        loop {
-                            let alias = format!("{}{}", "outer.".repeat(depth), name);
-                            let Some(older) = current.surface_bindings.get(&alias) else {
-                                break;
-                            };
-                            surface_bindings = surface_bindings.with_inserted(
-                                format!("{}{}", "outer.".repeat(depth + 1), name),
-                                older.clone(),
-                            );
-                            depth += 1;
-                        }
-                        surface_bindings =
-                            surface_bindings.with_inserted(format!("outer.{name}"), previous);
+                    if let Some(name) = name.written() {
+                        self.retain_intro_outer_bindings(name, &mut locals, &mut surface_bindings);
+                        shadowed = true;
                     }
                 }
                 let surface = match (recorded, introduction, current_surface) {
@@ -1313,14 +1472,14 @@ impl<'a> Proof<'a> {
                 ),
                 _ => unreachable!("kernel returned an unrelated intro error"),
             })?;
-        if algebraic_binding.is_none()
+        if !shadowed
+            && algebraic_binding.is_none()
             && integer_binding.is_none()
             && antecedent_spelling.is_none()
             && machine_binding.is_none()
         {
             return Ok(state);
         }
-        let mut locals = state.locals().clone();
         if let Some((name, variable, algebraic_type)) = algebraic_binding {
             locals.set_algebraic_values(locals.algebraic_values.with_inserted(
                 name,

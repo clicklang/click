@@ -7,6 +7,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 mod program_values;
 use crate::kernel::InstanceId;
+#[cfg(test)]
+use crate::kernel::StoredConditionTerm;
 use crate::kernel::{RetainedProgramValue, ScalarStorageKey, StoredProgramValue};
 use program_values::ProgramValueBindings;
 use std::fmt;
@@ -27,9 +29,9 @@ use crate::kernel::{
     PureFactContext, Resource, ResourceAccessMode as KernelResourceAccessMode, ResourceContext,
     ResourceContextValidityError, ResourceFact, ResourceFamily, ResourceSpec, ResourceStateSource,
     ResourceTransferRole, Sort, SpecAlgebraicExpression, SpecExpression, SpecPoint,
-    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, StoredConditionTerm,
-    SymbolicExecution, SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback,
-    Variable, VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
+    SpecPredicateArgument, SpecProposition, SpecResource, StatementOutcome, SymbolicExecution,
+    SymbolicMemory, Term, TerminationRefusal, Theorem, UnsuitableCallback, Variable,
+    VerifiedLoopRule, VerifiedPureTheorem as KernelVerifiedPureTheorem, int32,
     loop_invariants_hold_at_entry, program_assign, program_declare,
     program_do_while_with_invariant_and_effect_checks, program_function,
     program_function_contract_refinement_arguments, program_function_entry_state,
@@ -64,8 +66,10 @@ fn contract_expression_function_address(expression: &SyntaxTerm) -> Option<&str>
 }
 
 mod checking;
-mod claim_labels;
-pub use claim_labels::ClaimId;
+pub(crate) mod claim_labels;
+pub use claim_labels::{ClaimId, strip_printed_owner};
+#[cfg(test)]
+pub(crate) use claim_labels::{claim_in_project, claim_prepared, claim_with_inputs};
 mod diagnostics;
 mod expansion;
 mod generics;
@@ -78,7 +82,7 @@ mod modules;
 mod names;
 mod parser;
 mod pointer_result_types;
-pub use crate::languages::{claim_label_matches, display_source_names, source_display_name};
+pub use crate::languages::{display_source_names, source_display_name};
 pub(crate) mod planning;
 pub(crate) mod proof_diagnostics;
 mod source_registry;
@@ -111,9 +115,9 @@ pub use expansion::{
     ClaimExpansion, ClaimLocationError, ClaimLocationScope, ClickImportSite, ContractProofClaim,
     ProofSourceIndex, SelectedTacticExpansion, SmartTacticCandidate, SmartTacticSelectionError,
     SmartTacticSourceSite, SourceClaim, SourcePosition, c_select_smart_tactic,
-    c_smart_tactic_source_sites, c_tactic_source_position, claim_at,
-    click_declaration_source_position, click_import_sites, expand_c_claim_source,
-    expand_c_claim_source_by_label, expand_c_prepared_claim_source_by_label,
+    c_smart_tactic_source_sites, c_tactic_source_position, claim_at, claim_ids,
+    claim_in_rewritten_source, claim_owners, click_declaration_source_position, click_import_sites,
+    expand_c_claim_source, expand_c_claim_source_by_label, expand_c_prepared_claim_source_by_label,
     expand_c_prepared_tactic_source_at, expand_c_tactic_source_at, expand_c_tactics_source_at,
     expand_claim_by_label, expand_program_prepared_claim_source_by_label,
     expand_program_prepared_tactic_source_at, expand_project_claim_source_by_label,
@@ -1441,10 +1445,9 @@ pub struct TheoremDefinition {
     executes: Option<TheoremExecution>,
     requires: Vec<Requirement>,
     ensures: Vec<EnsureClause>,
-    /// For each entry of `ensures`, the written clause it names in claim
-    /// labels: its kind and its position among the theorem's clauses of
-    /// that kind. Empty when the theorem was built without a source.
-    ensure_claim_ids: Vec<claim_labels::ClaimClauseId>,
+    /// For each entry of `ensures`, the written clause it came from. Empty
+    /// when the theorem was built without a source.
+    ensure_source_clauses: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1871,12 +1874,6 @@ pub struct FunctionBlock {
     exceptional_ensures: Vec<EnsureClause>,
     /// As `requirement_source_clauses`, for `ensures`.
     ensure_source_clauses: Vec<usize>,
-    /// For each entry of `ensures`, the written clause it names in claim
-    /// labels: its kind (`ensures`, `owns`, or `produces`) and its position
-    /// among the block's clauses of that kind. Members of a flattened
-    /// aggregate clause share their clause's id. Empty when the block was
-    /// built without a source; labels then read the kind off each clause.
-    ensure_claim_ids: Vec<claim_labels::ClaimClauseId>,
     /// Shared: every frontier `loop` binds its clause into a copy of this
     /// block, and the grouped proof is the whole claim's script.
     grouped_proof: Option<std::sync::Arc<SourceProof>>,
@@ -3056,7 +3053,7 @@ pub(crate) fn clone_theorem_definition_iteratively(
             .iter()
             .map(clone_ensure_clause_iteratively)
             .collect(),
-        ensure_claim_ids: theorem.ensure_claim_ids.clone(),
+        ensure_source_clauses: theorem.ensure_source_clauses.clone(),
     }
 }
 
@@ -4019,12 +4016,6 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
-    /// Names for reads only: a point no recording names, by the recorded
-    /// point the path reached from it keeping the same program bytes
-    /// ([`Self::name_same_bytes_predecessors`]). A read made there is read at
-    /// that recorded point; nothing else about the two points is the same.
-    read_point_names:
-        imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4142,7 +4133,6 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
-            read_point_names: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
@@ -5186,6 +5176,18 @@ impl RecordedStates {
         })
     }
 
+    /// The declared type of the recorded call result that names `term`:
+    /// the value the call returned retains the type its callee declared.
+    pub(crate) fn call_result_type_naming_integer(
+        &self,
+        term: crate::kernel::MachineOperandView<'_>,
+    ) -> Option<ProgramType> {
+        let CodeRegionRef::Region(index) = self.call_result_naming_integer(term)? else {
+            return None;
+        };
+        Some(self.call_results.get(&index)?.value().program_type())
+    }
+
     fn call_result_naming_integer(
         &self,
         term: crate::kernel::MachineOperandView<'_>,
@@ -5378,45 +5380,43 @@ impl RecordedStates {
         .then_some(exit)
     }
 
-    /// Name, with `selector`, the unnamed points the path stood at just
-    /// before `point` with the same program bytes: a read made there is read
-    /// at `point` too (`ProgramPoint::same_bytes_predecessor`). A point
-    /// another recording names keeps its name, and the walk stops there.
-    fn name_same_bytes_predecessors(
-        &mut self,
-        point: &crate::kernel::ProgramPoint,
-        selector: &ProgramPointSelector,
-    ) {
-        let mut point = point.clone();
-        while let Some(before) = point.same_bytes_predecessor() {
-            let Some(id) = before.id() else {
-                return;
-            };
-            if self.point_names.contains_key(&id) || self.read_point_names.contains_key(&id) {
-                return;
+    /// Where a resource instance is spelled by the mint that introduced it,
+    /// `at(P, b)`: a call's mint at the exit of the region entered at its
+    /// recorded point; a loop's or a join's at the recorded point itself. `None` when
+    /// the instance records no point, the point has no recorded name, or
+    /// the named state does not hold this very instance under its identity.
+    pub(in crate::surface) fn introduced_instance_point(
+        &self,
+        instance: &crate::kernel::ResourceInstance,
+    ) -> Option<ProgramPointSelector> {
+        use crate::kernel::model_fields::ModelMint;
+        let introduced = instance.introduction()?;
+        let named = self.point_names.get(&introduced.point)?;
+        let selector = match &introduced.minted_by {
+            ModelMint::CallReturn { .. } | ModelMint::Produced { .. } => {
+                let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region,
+                    kind: ProgramPointKind::Entry,
+                }) = named
+                else {
+                    return None;
+                };
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: region.clone(),
+                    kind: ProgramPointKind::Exit,
+                })
             }
-            self.read_point_names.insert(id, selector.clone());
-            point = before;
-        }
-    }
-
-    /// Undo [`Self::name_same_bytes_predecessors`] for a removed recording.
-    fn unname_same_bytes_predecessors(
-        &mut self,
-        point: &crate::kernel::ProgramPoint,
-        selector: &ProgramPointSelector,
-    ) {
-        let mut point = point.clone();
-        while let Some(before) = point.same_bytes_predecessor() {
-            let Some(id) = before.id() else {
-                return;
-            };
-            if self.read_point_names.get(&id) != Some(selector) {
-                return;
-            }
-            self.read_point_names.remove(&id);
-            point = before;
-        }
+            ModelMint::LoopHead | ModelMint::Join => named.clone(),
+            // The entry's point is shared by the first statement's entry, which
+            // is recorded after any proof steps before it, such as an unfold:
+            // a contract-entry instance is spelled at the function's entry,
+            // by its kind of mint, not by its point.
+            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
+        };
+        self.get(&selector)?
+            .resource_instance_at_path(instance.identity(), &[])
+            .is_some_and(|held| held.is_same_value(instance))
+            .then_some(selector)
     }
 
     /// The name of the recorded point a path reached, by that point's
@@ -5427,18 +5427,6 @@ impl RecordedStates {
         id: crate::kernel::program_point::ProgramPointId,
     ) -> Option<&ProgramPointSelector> {
         self.point_names.get(&id)
-    }
-
-    /// The name a read made at a point is spelled at: the point's own
-    /// recorded name, or the recorded point reached from it with the same
-    /// program bytes.
-    fn read_point_name(
-        &self,
-        id: crate::kernel::program_point::ProgramPointId,
-    ) -> Option<&ProgramPointSelector> {
-        self.point_names
-            .get(&id)
-            .or_else(|| self.read_point_names.get(&id))
     }
 
     fn get_exact<K: RecordedStateKey + ?Sized>(&self, key: &K) -> Option<&ExecutionState> {
@@ -5477,7 +5465,7 @@ impl RecordedStates {
         point: &crate::kernel::ProgramPoint,
     ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
         crate::instrumentation::record_deterministic_work(1);
-        let selector = self.read_point_name(point.id()?)?;
+        let selector = self.point_name(point.id()?)?;
         let state = self.get_exact(selector)?;
         state
             .program_point()
@@ -5601,16 +5589,14 @@ impl RecordedStates {
             }
         }
         self.last_resources = Some(state.resources().clone());
-        for term in state
+        for fingerprint in state
             .memory()
-            .changed_cell_integers(self.last_memory.as_ref())
+            .changed_cell_integer_fingerprints(self.last_memory.as_ref())
         {
             crate::instrumentation::record_deterministic_work(1);
             let newest_first = usize::MAX - self.cell_points.len();
-            self.cell_points.insert(
-                (crate::kernel::held_term_fingerprint(term), newest_first),
-                selector.clone(),
-            );
+            self.cell_points
+                .insert((fingerprint, newest_first), selector.clone());
         }
         self.last_memory = Some(state.memory().clone());
     }
@@ -5800,7 +5786,6 @@ impl RecordedStates {
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
-            self.name_same_bytes_predecessors(&state.program_point(), &selector);
         }
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
@@ -5902,9 +5887,6 @@ impl RecordedStates {
             && self.point_names.get(&id) == Some(&selector)
         {
             self.point_names.remove(&id);
-        }
-        if let Some(prior) = &prior {
-            self.unname_same_bytes_predecessors(&prior.program_point(), &selector);
         }
         if let Some(memory) = prior
             .as_ref()
@@ -6526,7 +6508,10 @@ enum ContractSegmentSurface {
         /// bytes are padding: the value is this many bytes at its start.
         value_bytes: Option<u32>,
     },
-    Object(String),
+    /// One whole struct object, with the layout its struct declares: a
+    /// pointer's object is laid out by its pointee's declaration, however
+    /// the pointer was reached (a parameter, a field load, a cast).
+    Object(std::sync::Arc<StructRangeLayout>),
     ObjectPlace {
         name: crate::kernel::BindingName,
         layout: std::sync::Arc<StructRangeLayout>,
@@ -6708,6 +6693,8 @@ pub struct CertifiedStatementTransition {
     /// The loop head's pass count the facts state over, recorded so a proof
     /// past the loop spells it `loop(i).iterations`.
     pub(crate) loop_iterations: Option<crate::kernel::KernelTerm>,
+    /// The loop head state a loop rule's exit path left from: `loop(i).head`.
+    pub(crate) loop_head: Option<crate::kernel::ExecutionState>,
     pub(crate) prerequisite_derivations: Vec<PropositionDerivation>,
     /// Exact entry-state facts consumed while planning this
     /// transition. Kept outside the kernel theorem so collecting certificate
@@ -8236,6 +8223,9 @@ pub enum ProgramPointKind {
     /// `call(f, j).effect`. A migration measure: reads are named at it until
     /// they are named by the write that made their value.
     Effect,
+    /// The head of an arbitrary pass of a loop proved by its rule: the state
+    /// its invariants describe, before its test: `loop(i).head`.
+    Head,
 }
 
 /// A destination for forward execution. A loop back edge selects the
@@ -8585,9 +8575,17 @@ pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
+    /// Pointer arguments by block and sorted symbolic offset summands, in
+    /// parameter order: the arguments a pointer can be a constant distance
+    /// from.
+    pointer_roots: BTreeMap<(AddressBase, Vec<AddressOffset>), Vec<usize>>,
     slice_data_sources: BTreeMap<AddressBase, Vec<usize>>,
     machine_sources: BTreeMap<(ProgramType, ScalarStorageKey), Vec<usize>>,
     machine_producers: BTreeMap<(ProgramType, u64), usize>,
+    /// Machine-word arguments by their written operand's scalar key, in
+    /// parameter order, admitted by the guard the parameter naming of a
+    /// word applies.
+    predicate_sources: BTreeMap<ScalarStorageKey, Vec<usize>>,
     float_sources: BTreeMap<(ProgramType, Variable), usize>,
 }
 
@@ -8598,6 +8596,22 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
+        let mut pointer_roots = BTreeMap::<_, Vec<_>>::new();
+        let mut predicate_sources = BTreeMap::<_, Vec<_>>::new();
+        for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
+            if let ProgramExpression::Value(value) = argument
+                && value.program_type() == parameter.interface_type().to_kernel_type()
+                && let Some(format) =
+                    crate::kernel::MachineIntegerType::from_program_type(value.program_type())
+                && format.format().bits() <= 64
+                && let Some((_, word)) = value.retained().numeric_value().value().written_machine()
+            {
+                predicate_sources
+                    .entry(word.written_input_view().written_scalar_key())
+                    .or_default()
+                    .push(index);
+            }
+        }
         let mut slice_data_sources = BTreeMap::<_, Vec<_>>::new();
         let mut machine_sources = BTreeMap::<_, Vec<_>>::new();
         let mut machine_producers = BTreeMap::new();
@@ -8626,6 +8640,12 @@ impl ParameterNaming {
                     pointer_sources
                         .entry(pointer.address().clone())
                         .or_insert(index);
+                    if let Some(summands) = pointer.address().symbolic_offset_summands() {
+                        pointer_roots
+                            .entry((pointer.address().base.clone(), summands))
+                            .or_default()
+                            .push(index);
+                    }
                     if pointer.is_wide()
                         && parameters.get(index).is_some_and(|parameter| {
                             matches!(parameter.interface_type(), InterfaceType::Slice(_))
@@ -8652,9 +8672,11 @@ impl ParameterNaming {
             parameters: parameters.into(),
             arguments: arguments.into(),
             pointer_sources,
+            pointer_roots,
             slice_data_sources,
             machine_sources,
             machine_producers,
+            predicate_sources,
             float_sources,
         }
     }
@@ -8691,6 +8713,26 @@ impl ParameterNaming {
         Some(self.parameters[*index].name())
     }
 
+    /// Machine-word arguments whose written operand has `word`'s scalar key,
+    /// in parameter order. Equal operands have equal keys, so these are the
+    /// only arguments a same-operand test can accept.
+    pub(crate) fn predicate_sources(
+        &self,
+        word: crate::kernel::MachineOperandView<'_>,
+    ) -> impl Iterator<
+        Item = (
+            &crate::languages::interface::ImportedParameter,
+            &ProgramExpression,
+        ),
+    > {
+        crate::instrumentation::record_deterministic_work(1);
+        self.predicate_sources
+            .get(&word.written_scalar_key())
+            .into_iter()
+            .flatten()
+            .map(|&index| (&self.parameters[index], &self.arguments[index]))
+    }
+
     pub(crate) fn float_source(
         &self,
         ty: ProgramType,
@@ -8717,6 +8759,27 @@ impl ParameterNaming {
         crate::instrumentation::record_deterministic_work(1);
         self.slice_data_sources
             .get(base)
+            .into_iter()
+            .flatten()
+            .map(|&index| (&self.parameters[index], &self.arguments[index]))
+    }
+
+    /// Pointer arguments in `pointer`'s block with its symbolic offset
+    /// summands, in parameter order: the only arguments `pointer` can be a
+    /// constant number of elements from.
+    pub(crate) fn pointer_roots(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<
+        Item = (
+            &crate::languages::interface::ImportedParameter,
+            &ProgramExpression,
+        ),
+    > {
+        crate::instrumentation::record_deterministic_work(1);
+        pointer
+            .symbolic_offset_summands()
+            .and_then(|summands| self.pointer_roots.get(&(pointer.base.clone(), summands)))
             .into_iter()
             .flatten()
             .map(|&index| (&self.parameters[index], &self.arguments[index]))
@@ -8784,13 +8847,40 @@ impl PointerElement {
             _ => Self::Pointee(pointer.program_type().pointee_type()),
         }
     }
+
+    /// What a pointer read through `name` steps by, decided by the kind of
+    /// name it is. C pointer arithmetic uses the static type, so a C
+    /// declaration (a local, parameter or static) steps by its declared
+    /// type, its struct included, whatever its value was made from, such as
+    /// an integer cast to the pointer type. `declared_type` gives that type
+    /// where the name does not carry it. A Click binder or an instantiated
+    /// value has no C declaration and steps by what its value, which
+    /// `value` reads, steps by.
+    /// `None` for a declaration that is not a pointer, such as an array.
+    fn of_name(
+        name: &crate::kernel::BindingName,
+        declared_type: impl FnOnce() -> Option<ProgramType>,
+        value: impl FnOnce() -> Option<Self>,
+    ) -> Option<Self> {
+        if name.local_id().is_none() && name.static_id().is_none() {
+            return value();
+        }
+        let ty = name
+            .program_type()
+            .or_else(declared_type)
+            .filter(|ty| ty.is_pointer())?;
+        Some(match name.struct_name() {
+            Some(tag) => Self::Struct(tag.to_owned()),
+            None => Self::Pointee(ty.pointee_type()),
+        })
+    }
 }
 
-/// The pure definitions a specification is lowered against: its predicates
-/// and its Click functions.
+/// The pure definitions a specification is lowered against: its predicates,
+/// its Click functions, and the sizes of the C structs its pointers step over.
 #[derive(Clone, Copy)]
 struct SpecDefinitions<'a> {
-    struct_sizes: Option<&'a BTreeMap<String, u32>>,
+    struct_sizes: &'a BTreeMap<String, u32>,
     termination_scope: Option<&'a std::sync::Arc<crate::kernel::OrdinaryTerminationScope>>,
     termination_tactics: Option<&'a BTreeSet<String>>,
     termination_source_names: Option<&'a proof::program_termination::TerminationSourceNames>,
@@ -8798,12 +8888,44 @@ struct SpecDefinitions<'a> {
     functions: &'a ClickFunctionEnvironment,
 }
 
+/// The struct sizes of a context that declares no C structs.
+static NO_STRUCT_SIZES: BTreeMap<String, u32> = BTreeMap::new();
+
 impl<'a> SpecDefinitions<'a> {
+    /// Definitions for a file whose C structs have `struct_sizes`. Every
+    /// construction names its layouts, so a pointer to a struct always steps
+    /// by its struct's size; derive narrower definitions from these ones
+    /// ([`Self::without_termination`]) rather than rebuilding them.
+    fn of_file(
+        predicates: &'a PredicateEnvironment,
+        functions: &'a ClickFunctionEnvironment,
+        struct_sizes: &'a BTreeMap<String, u32>,
+    ) -> Self {
+        Self {
+            predicates,
+            functions,
+            struct_sizes,
+            termination_scope: None,
+            termination_tactics: None,
+            termination_source_names: None,
+        }
+    }
+
+    /// Definitions for a context with no C structs: the standard library
+    /// and pure Click checks.
+    fn without_structs(
+        predicates: &'a PredicateEnvironment,
+        functions: &'a ClickFunctionEnvironment,
+    ) -> Self {
+        Self::of_file(predicates, functions, &NO_STRUCT_SIZES)
+    }
+
+    #[cfg(test)]
     fn new(predicates: &'a PredicateEnvironment, functions: &'a ClickFunctionEnvironment) -> Self {
         Self {
             predicates,
             functions,
-            struct_sizes: None,
+            struct_sizes: &NO_STRUCT_SIZES,
             termination_scope: None,
             termination_tactics: None,
             termination_source_names: None,
@@ -8827,9 +8949,11 @@ impl<'a> SpecDefinitions<'a> {
             .map_or(Ok(written), |names| names.resolve(written))
     }
 
-    fn with_struct_sizes(mut self, sizes: &'a BTreeMap<String, u32>) -> Self {
-        self.struct_sizes = Some(sizes);
-        self
+    /// These definitions without the termination scope, for lowering that
+    /// checks no calls. Struct layouts stay: C pointer arithmetic steps a
+    /// struct pointer by its struct's size wherever it lowers.
+    fn without_termination(self) -> Self {
+        Self::of_file(self.predicates, self.functions, self.struct_sizes)
     }
 
     fn pointer_element_width(&self, pointer: &crate::kernel::Pointer) -> Result<u32, String> {
@@ -8841,7 +8965,7 @@ impl<'a> SpecDefinitions<'a> {
         match element {
             PointerElement::Struct(tag) => self
                 .struct_sizes
-                .and_then(|sizes| sizes.get(tag))
+                .get(tag)
                 .copied()
                 .ok_or_else(|| format!("struct `{tag}` has no known layout")),
             PointerElement::Pointee(pointee) => pointee
@@ -9666,6 +9790,9 @@ struct ReportDetail {
     /// The step a proof search planned that the checker refused, as
     /// `click expand` writes it.
     planned_step: Option<proof::PlannedStep>,
+    /// A selected source location names no proof: a mistake in the
+    /// command, not a verifier failure.
+    location_selection: bool,
 }
 
 impl ReportDetail {
@@ -10307,65 +10434,26 @@ impl TheoremDefinition {
         &self.ensures
     }
 
-    /// The label of ensure `index`: `T.name` when the author named it,
-    /// otherwise its clause kind and position among the theorem's clauses
-    /// of that kind, `T.ensures_0` or `T.owns_0`.
+    /// The claim of ensure `index`: the keyword of the clause it was
+    /// written as. Members of a flattened aggregate clause share it.
     pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
-        let id = self
-            .ensure_claim_ids
+        let clause = self
+            .ensure_source_clauses
             .get(index)
             .copied()
-            .unwrap_or_else(|| fallback_claim_id(&self.ensures, index, |index| index));
-        claim_labels::claim_label(
+            .unwrap_or(index);
+        ClaimId::at_named(
             &self.name,
             self.ensures.get(index).and_then(EnsureClause::name),
-            id,
+            self.body.clauses.get(clause).and_then(Option::as_ref),
         )
     }
 
     /// The ensure `label` names, by [`Self::ensure_claim_label`]. A
     /// flattened aggregate clause's members share a label; this is the
-    /// first of them. An execution theorem's whole-contract label names
-    /// its single postcondition too.
+    /// first of them.
     pub fn ensure_index_by_label(&self, label: &str) -> Option<usize> {
-        if self.executes.is_some()
-            && label == claim_labels::contract_claim_label(&self.name).as_str()
-        {
-            return (!self.ensures.is_empty()).then_some(0);
-        }
-        label.strip_prefix(self.name.as_str())?.strip_prefix('.')?;
         (0..self.ensures.len()).find(|index| self.ensure_claim_label(*index).as_str() == label)
-    }
-}
-
-/// The claim id of ensure `index` read off the clauses themselves, for a
-/// block or theorem built without a source: its kind, and how many earlier
-/// written clauses (by `source_clause`) have that kind. An index past the
-/// clauses is an `ensures` at that position, as the implicit body-safety
-/// claim is.
-fn fallback_claim_id(
-    ensures: &[EnsureClause],
-    index: usize,
-    source_clause: impl Fn(usize) -> usize,
-) -> claim_labels::ClaimClauseId {
-    let Some(clause) = ensures.get(index) else {
-        return claim_labels::ClaimClauseId {
-            kind: claim_labels::ClaimClauseKind::Ensures,
-            index,
-        };
-    };
-    let kind = claim_labels::ClaimClauseKind::of_ensure(clause);
-    let source = source_clause(index);
-    let mut written = BTreeSet::new();
-    for (earlier, ensure) in ensures[..index].iter().enumerate() {
-        let earlier = source_clause(earlier);
-        if earlier != source && claim_labels::ClaimClauseKind::of_ensure(ensure) == kind {
-            written.insert(earlier);
-        }
-    }
-    claim_labels::ClaimClauseId {
-        kind,
-        index: written.len(),
     }
 }
 
@@ -10662,53 +10750,58 @@ impl FunctionBlock {
             .unwrap_or(index)
     }
 
-    /// The label of ensure `index`: `f.name` when the author named it,
-    /// otherwise the kind of clause it was written as and its position
-    /// among the block's clauses of that kind (`f.ensures_0`, `f.owns_0`,
-    /// `f.produces_0`). An index past the ensures (the implicit body-safety
-    /// claim of a contract without any) is `f.ensures_<index>`.
+    /// The claim of ensure `index`: the keyword of the clause it was
+    /// written as, which members of a flattened aggregate clause share. A
+    /// refinement clause is proved by the contract's grouped proof. An
+    /// index past the ensures is the implicit body-safety claim of a
+    /// contract without any.
     pub fn ensure_claim_label(&self, index: usize) -> ClaimId {
-        if self
-            .ensures
-            .get(index)
-            .is_some_and(|clause| clause.refinement.is_some())
-        {
+        let Some(clause) = self.ensures.get(index) else {
+            return self.body_safety_claim_label();
+        };
+        if clause.refinement.is_some() {
             return self.contract_claim_label();
         }
-        let id = self
-            .ensure_claim_ids
-            .get(index)
-            .copied()
-            .unwrap_or_else(|| {
-                fallback_claim_id(&self.ensures, index, |index| {
-                    self.ensure_source_clause(index)
-                })
-            });
-        claim_labels::claim_label(
+        ClaimId::at_named(
             self.signature.name(),
-            self.ensures.get(index).and_then(EnsureClause::name),
-            id,
+            clause.name(),
+            self.body
+                .clauses
+                .get(self.ensure_source_clause(index))
+                .and_then(Option::as_ref),
         )
     }
 
-    /// The label of exceptional ensure `index`: `f.name` or
-    /// `f.exceptional_ensures_<index>`.
+    /// The claim of exceptional ensure `index`: its `exceptional` keyword.
     pub fn exceptional_ensure_claim_label(&self, index: usize) -> ClaimId {
-        claim_labels::claim_label(
+        ClaimId::at_named(
             self.signature.name(),
             self.exceptional_ensures
                 .get(index)
                 .and_then(EnsureClause::name),
-            claim_labels::ClaimClauseId {
-                kind: claim_labels::ClaimClauseKind::ExceptionalEnsures,
-                index,
-            },
+            self.body
+                .exceptional_clauses
+                .get(index)
+                .and_then(Option::as_ref),
         )
     }
 
-    /// The label of the block's grouped proof, `f.contract`.
+    /// The claim of the block's grouped proof: its `by`, or the brace that
+    /// closes the clauses when refinement clauses are proved without one.
     pub fn contract_claim_label(&self) -> ClaimId {
-        claim_labels::contract_claim_label(self.signature.name())
+        ClaimId::at(
+            self.signature.name(),
+            self.body
+                .grouped_proof
+                .as_ref()
+                .or(self.body.close.as_ref()),
+        )
+    }
+
+    /// The claim that the body is safe, proved when the contract states no
+    /// claim: the function's name.
+    pub fn body_safety_claim_label(&self) -> ClaimId {
+        ClaimId::at(self.signature.name(), self.body.name.as_ref())
     }
 
     /// The label of `claim`.
@@ -10730,10 +10823,6 @@ impl FunctionBlock {
         &self,
         label: &str,
     ) -> Option<expansion::ContractProofClaim> {
-        // Every label of this block starts with its name and a dot.
-        label
-            .strip_prefix(self.signature.name())?
-            .strip_prefix('.')?;
         if label == self.contract_claim_label().as_str() && self.covering_proof().is_some() {
             return Some(expansion::ContractProofClaim::Grouped);
         }
@@ -10805,12 +10894,6 @@ impl FunctionBlock {
         }
         (!self.external && !self.tactic_procedure && self.claims_need_covering_proof())
             .then_some(&IMPLICIT_SOLVE)
-    }
-
-    pub(in crate::surface) fn has_refinement_claims(&self) -> bool {
-        self.ensures
-            .iter()
-            .any(|clause| clause.refinement.is_some())
     }
 
     /// Whether `claim_proof`, a claim's own `by` clause, leaves that claim to
@@ -12214,6 +12297,21 @@ impl ClickError {
         }
     }
 
+    /// Whether a selected source location names no proof the verifier can
+    /// select. The command line reports it as its own mistake, at the
+    /// location as written.
+    pub fn is_location_selection(&self) -> bool {
+        self.report_detail
+            .as_ref()
+            .is_some_and(|detail| detail.location_selection)
+    }
+
+    pub(crate) fn into_location_selection(mut self) -> Self {
+        std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).location_selection =
+            true;
+        self
+    }
+
     /// Whether this error came from a budget or crash-containment stop.
     pub fn verification_stopped(&self) -> bool {
         self.verification_stop.is_some()
@@ -12393,11 +12491,11 @@ impl ClickError {
 
     /// The step a proof search planned that the checker refused, if this
     /// failure is that refusal.
-    pub(crate) fn planned_step(&self) -> Option<&proof::PlannedStep> {
+    pub(in crate::surface) fn planned_step(&self) -> Option<&proof::PlannedStep> {
         self.report_detail.as_ref()?.planned_step.as_ref()
     }
 
-    pub(crate) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
+    pub(in crate::surface) fn with_planned_step(mut self, step: proof::PlannedStep) -> Self {
         std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).planned_step =
             Some(step);
         self.rendered = std::sync::OnceLock::new();

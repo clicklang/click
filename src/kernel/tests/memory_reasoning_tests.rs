@@ -1034,7 +1034,7 @@ fn direct_composite_resource_match_checks_pointer_load_across_block_declaration(
                         ),
                     ),
                     ProgramType::Int32Pointer,
-                    point.seen_memory(),
+                    &point.seen_memory(),
                     &field,
                 ))
                 .into(),
@@ -1686,7 +1686,7 @@ fn overflow_transport_keeps_exact_target_authority_and_written_operands() {
     assert!(
         prove_program_condition_fact_target_transport(&source, &reversed_fact, &context).is_none()
     );
-    for (description, condition) in [
+    for (_description, _condition) in [
         ("source", guard),
         ("reversed target", reversed),
         ("subtraction target", subtract),
@@ -4156,27 +4156,27 @@ fn load_variable_registry_fails_loudly_at_capacity_instead_of_clearing() {
     );
     crate::kernel::with_load_variable_registry_capacity(2, || {
         let first = load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer("local:a"),
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer("local:b"),
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         // Re-registering an identity the registry already knows is not growth
         // and must keep returning the same variable.
         let again = load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer("local:a"),
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
         assert_eq!(first, again);
         assert_eq!(crate::kernel::load_variable_registry_len(), 2);
@@ -4184,11 +4184,11 @@ fn load_variable_registry_fails_loudly_at_capacity_instead_of_clearing() {
         // fail loudly here rather than forget the entries that guard against
         // id collisions.
         load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
             &pointer("local:c"),
             crate::kernel::LoadKind::Int32,
             4,
-            &crate::kernel::ProgramPoint::starting_at((&memory).memory()),
+            &crate::kernel::ProgramPoint::starting_at(memory.memory()),
         );
     });
 }
@@ -5658,7 +5658,7 @@ fn memory_resolution_requires_the_loaded_cell_width() {
     }
     let retained_state = crate::kernel::intern_memory(memory);
     let narrow = crate::kernel::eval::load_variable_for_exact_cell(
-        &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
+        &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         &stored,
         crate::kernel::LoadKind::UInt16,
         2,
@@ -5673,7 +5673,7 @@ fn memory_resolution_requires_the_loaded_cell_width() {
     // The shared load name conservatively widens when another access is
     // recorded; it can no longer resolve through the narrow stored cell.
     let wide = crate::kernel::eval::load_variable_for_exact_cell(
-        &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
+        &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         &stored,
         crate::kernel::LoadKind::Int32,
         4,

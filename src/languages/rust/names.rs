@@ -637,7 +637,6 @@ pub fn display_rust_names(text: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::languages::claim_label_matches;
 
     #[test]
     fn resource_instances_at_rust_types_read_as_written() {
@@ -804,10 +803,11 @@ mod tests {
         ];
         for (name, display) in cases {
             assert_eq!(rust_display_name(&name).as_deref(), Some(display), "{name}");
-            let label = format!("{name}.contract");
-            assert_eq!(display_rust_names(&label), format!("{display}.contract"));
-            assert!(claim_label_matches(&label, &format!("{display}.contract")));
-            assert!(claim_label_matches(&label, &label));
+            let label = format!("`lib.click:3:1 (in {name})`");
+            assert_eq!(
+                display_rust_names(&label),
+                format!("`lib.click:3:1 (in {display})`")
+            );
         }
         for (method, trait_name) in OPERATOR_METHODS {
             assert_eq!(
@@ -829,25 +829,13 @@ mod tests {
     fn a_message_prints_paths_for_importer_names() {
         assert_eq!(
             display_rust_names(
-                "`__rust_q_I4_quad_I4_walk.contract` path 0: x___rust_q_I4_quad_I4_walk stays"
+                "`walk.click:3:1 (in __rust_q_I4_quad_I4_walk)` path 0: x___rust_q_I4_quad_I4_walk stays"
             ),
-            "`quad::walk.contract` path 0: x___rust_q_I4_quad_I4_walk stays"
+            "`walk.click:3:1 (in quad::walk)` path 0: x___rust_q_I4_quad_I4_walk stays"
         );
         assert!(matches!(
             display_rust_names("plain"),
             Cow::Borrowed("plain")
-        ));
-        assert!(claim_label_matches(
-            "__rust_q_I4_quad_I4_walk.contract",
-            "quad::walk.contract"
-        ));
-        assert!(claim_label_matches(
-            "__rust_q_I4_quad_I4_walk.contract",
-            "__rust_q_I4_quad_I4_walk.contract"
-        ));
-        assert!(!claim_label_matches(
-            "__rust_q_I4_quad_I4_walk.contract",
-            "quad::other.contract"
         ));
     }
 }

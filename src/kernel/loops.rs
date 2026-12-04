@@ -929,11 +929,31 @@ fn execute_modeled_pthread_mutex_paths(
                         1,
                     );
                     let identity = budget.allocate_kernel_variable()?;
-                    let memory = next.memory().clone().with_storage_memory_havoc(
-                        identity,
-                        &[storage_range],
-                        &current,
-                    );
+                    let memory = if function_name == binding.mutex_destroy_name {
+                        // Successful destruction consumed the live authority for
+                        // this complete mutex object. Record its storage as the
+                        // exact bound on the runtime representation write.
+                        let storage_bound = MemoryRange::new_with_element_width(
+                            mutex.address().clone(),
+                            0u32.into(),
+                            binding.mutex_storage_bytes.into(),
+                            1,
+                        )
+                        .with_typed_carrier()
+                        .with_bounds_owner(None, true);
+                        next.memory().clone().with_bounded_storage_memory_havoc(
+                            identity,
+                            &[storage_range],
+                            &current,
+                            std::sync::Arc::new(Resource::Memory(storage_bound)),
+                        )
+                    } else {
+                        next.memory().clone().with_storage_memory_havoc(
+                            identity,
+                            &[storage_range],
+                            &current,
+                        )
+                    };
                     next.set_memory(memory);
                     if let Some(error) = target.and_then(|target| {
                         assign_call_result(
@@ -1828,7 +1848,7 @@ fn loop_condition_feasibility(
 ) -> ExecutionResult<LoopConditionFeasibility> {
     let mut budget = ExecutionBudget::beside_live_state().with_program_expression_cost(condition);
     let expression_paths =
-        evaluate_program_condition_paths(state, condition, assumptions, &mut budget)?;
+        evaluate_retained_condition_paths(state, condition, assumptions, &mut budget)?;
     let mut may_continue = false;
     let mut may_exit = false;
     for path in expression_paths {
@@ -1837,9 +1857,12 @@ fn loop_condition_feasibility(
                 if condition_path_is_ruled_out(&path.facts, assumptions) {
                     continue;
                 }
-                for path in
-                    program_truthiness_paths(value, path.facts, path.obligations, assumptions)
-                {
+                for path in retained_program_truthiness_paths(
+                    value,
+                    path.facts,
+                    path.obligations,
+                    assumptions,
+                ) {
                     if path.is_true {
                         may_continue = true;
                     } else {
@@ -2677,6 +2700,7 @@ fn retained_loop_invariant_correspondence(
     LoopInvariantCorrespondence {
         invariants: (!correspondence.is_empty()).then(|| correspondence.into()),
         iterations: None,
+        head: None,
         finishes_guard_proof: false,
     }
 }
@@ -3030,7 +3054,7 @@ fn indexed_loop_exit_load_equality(
             .exact_stored_condition_value(&condition)
             .map(|answer| answer == expected);
     };
-    if let Some(answer) = context.exact_condition_value(&native) {
+    if let Some(answer) = context.exact_condition_value(native) {
         return Some(answer == expected);
     }
     let [left, right] = native.operand_view().written_address_operands()?;
@@ -3325,6 +3349,13 @@ fn abstract_loop_exit_binders(
                 binder.name
             ));
         };
+        // The join mints the exit's model: the instance is held from the
+        // loop's exit point on.
+        let joined_at = successor.program_point().id();
+        let joined = joined.introduced(crate::kernel::InstanceIntroduction::at(
+            joined_at,
+            &crate::kernel::model_fields::ModelMint::Join,
+        ));
         // Joined fields are fresh values just as call-return fields are.
         // Retain their declared names at the mint so explicit branch proofs
         // can cite the exported disjunction through this binder.
@@ -3346,6 +3377,7 @@ fn abstract_loop_exit_binders(
                         field: std::sync::Arc::from(name.as_str()),
                         field_index,
                         minted_by: crate::kernel::model_fields::ModelMint::Join,
+                        minted_at: joined_at,
                     },
                 );
             }
@@ -5016,10 +5048,12 @@ fn execute_program_loop_exit_paths(
         );
         iterations.push((head_point, writes.map(std::sync::Arc::new)));
     }
+    let head_state = std::sync::Arc::new(head.top.clone());
     for path in &mut paths {
         path.obligations
             .extend(head.borrow_requirements.iter().cloned());
         path.loop_invariant_correspondence.iterations = Some(head.iterations.clone());
+        path.loop_invariant_correspondence.head = Some(head_state.clone());
         if let Some(state) = path.outcome.state_mut() {
             for (head_point, writes) in &iterations {
                 state.record_point_writes(
@@ -6495,7 +6529,7 @@ pub(super) fn prepare_loop_top_state(
             assumptions.ranges_proven_disjoint_from_pointer(mutable_ranges, pointer)
         }) || kept_by_function(
             pointer,
-            crate::kernel::reasoning::cell_access_byte_width(value.native()),
+            crate::kernel::reasoning::nonzero_cell_access_width(value.physical_cell_width()),
         );
         if is_stable {
             std::sync::Arc::make_mut(&mut framed_memory.cells)
@@ -7735,12 +7769,17 @@ fn havoc_loop_binder_instance_fields(
             Some((_, arguments)) => arguments,
             None => instance.arguments.clone(),
         };
+        // The loop head mints the model the body starts from, held at the
+        // head's point.
+        let site = crate::kernel::functions::ModelFieldMintSite {
+            identity,
+            minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
+            minted_at: state.program_point().id(),
+        };
+        let introduction = site.introduction();
         let fields = crate::kernel::functions::fresh_resource_instance_fields(
             &instance.schema,
-            crate::kernel::functions::ModelFieldMintSite {
-                identity,
-                minted_by: &crate::kernel::model_fields::ModelMint::LoopHead,
-            },
+            site,
             variables,
             budget,
         )?;
@@ -7762,9 +7801,9 @@ fn havoc_loop_binder_instance_fields(
         else {
             continue;
         };
-        state = state.with_resource_context(
-            resources.unchecked_with_fact(ResourceFact::own(Resource::Instance(havoced))),
-        );
+        state = state.with_resource_context(resources.unchecked_with_fact(ResourceFact::own(
+            Resource::Instance(havoced.introduced(introduction)),
+        )));
     }
     Ok(state)
 }
@@ -8881,7 +8920,7 @@ fn assume_condition_branches_at_state(
         assumptions_with_path_context(assumptions, prefix_facts, prefix_obligations);
     let mut contexts = Vec::new();
     for condition_path in
-        evaluate_program_condition_paths(state, condition, &effective_assumptions, budget)?
+        evaluate_retained_condition_paths(state, condition, &effective_assumptions, budget)?
     {
         if matches!(condition_path.outcome, ExpressionOutcome::Value(_))
             && condition_path_is_ruled_out(&condition_path.facts, &effective_assumptions)
@@ -8921,7 +8960,9 @@ fn assume_condition_branches_at_state(
                 continue;
             }
         };
-        for truthiness_path in program_truthiness_paths(value, facts, obligations, assumptions) {
+        for truthiness_path in
+            retained_program_truthiness_paths(value, facts, obligations, assumptions)
+        {
             contexts.push(ConditionAssumption {
                 branch: ConditionBranch::Decided(truthiness_path.is_true),
                 facts: truthiness_path.facts,

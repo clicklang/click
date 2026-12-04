@@ -2272,6 +2272,7 @@ impl ResourceContext {
         register_input: bool,
         query: Option<MemoryQuery<'_>>,
     ) -> std::sync::Arc<PairedMemoryIndex> {
+        let source = source.for_resource_index();
         let key = source.input_key();
         let mut cache = self
             .memory_equalities

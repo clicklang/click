@@ -1161,6 +1161,22 @@ impl<'a> Proof<'a> {
         }
     }
 
+    pub(in crate::surface::proof) fn finish_refuted_execution_match(
+        &self,
+        plan: &ExecutionMatchPlan,
+    ) -> Result<Self, ClickError> {
+        let view = self.execution_view()?;
+        let state = self
+            .state
+            .finish_refuted_frontier(
+                Some(&plan.partition),
+                view.context.function,
+                view.context.arguments,
+            )
+            .map_err(|message| self.step_error(message))?;
+        Ok(self.with_kernel_state(state))
+    }
+
     pub(in crate::surface::proof) fn finish_execution_match(
         &self,
         marker: &ProofCheckpoint<'a>,
@@ -1266,11 +1282,24 @@ impl<'a> Proof<'a> {
             .execution
             .clone()
             .ok_or_else(|| self.step_error("match requires execution state"))?;
+        let route = new_terminal_execution_route()?;
+        let presentations = [true, false].map(|value| {
+            let mut presentation = execution.presentation.clone();
+            presentation.branch_decisions.record_route(route, value);
+            presentation
+        });
         let (state, split, ids, path_facts) = self
             .state
-            .split_frontier_match_group()
+            .split_frontier_match_group(presentations)
             .map_err(|_| self.step_error("match requires an execution frontier"))?
             .into_parts_with_facts();
+        let base_executions = ids.map(|id| {
+            state
+                .open_branches()
+                .get(id)
+                .and_then(|branch| branch.state.execution.clone())
+                .expect("a match group split retains each arm's execution")
+        });
         let successor = Self {
             site: self.site.clone(),
             context: self.context.clone(),
@@ -1279,11 +1308,12 @@ impl<'a> Proof<'a> {
         };
         let record = Box::new(ExecutionProofCaseSplitData {
             marker: successor.checkpoint(),
+            route,
             split,
             arm_branches: ids,
             case_condition: ProofCaseCondition::If(condition),
             base_facts: [branch.state.facts.clone(), branch.state.facts.clone()],
-            base_executions: [execution.clone(), execution.clone()],
+            base_executions,
             path_facts,
             common_facts: branch.state.facts.clone(),
             parent_locals: self.state.locals().clone(),

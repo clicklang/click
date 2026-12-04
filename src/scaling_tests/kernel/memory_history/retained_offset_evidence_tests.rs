@@ -18,10 +18,9 @@ fn typed_offset_evidence_refuses_cold_arithmetic_without_exports() {
             AddressOffset::int32_scaled(MachineOperandView::Shared(root).retain(ty), 4)
         };
         let (left, right) = (offset(&left), offset(&right));
-        let facts = PureFactContext::new();
         let exports = KernelTermExport::machine_export_count();
         let (answer, work) = crate::instrumentation::measure_deterministic_work(|| {
-            address_offset_equality_evidence(&left.clone(), &right.clone(), &facts)
+            address_offset_equality_evidence(&left.clone(), &right.clone())
         });
         assert!(answer.is_none());
         assert_eq!(KernelTermExport::machine_export_count(), exports);

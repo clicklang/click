@@ -17,7 +17,11 @@ pub fn check(root: &Path, import: &PreparedCppImport) {
     fs::write(&path, PROOF).unwrap();
     let mut project = read_click_project(&path, PROOF).unwrap();
     let inputs = ProgramInputs::program(import);
-    for label in ["is_empty.contract", "probe.contract"] {
+    for contract in [
+        "ensures old(state.count) != 0u64 implies not result;\n} ‸by",
+        "ensures input.count != 0u64 implies not result;\n} ‸by",
+    ] {
+        let label = &super::claims::claim_in_project(&project, &inputs, contract);
         let expanded = expand_project_claim_source_by_label(&project, &inputs, label)
             .unwrap_or_else(|error| panic!("{}", error.report()));
         for layout_access in [

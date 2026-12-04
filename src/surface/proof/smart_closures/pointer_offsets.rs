@@ -107,9 +107,7 @@ fn scalar_pointer(value: &StoredProgramValue) -> bool {
 }
 
 fn pointee_name(value: &StoredProgramValue) -> Option<&'static str> {
-    let Some(p) = value.pointer() else {
-        return None;
-    };
+    let p = value.pointer()?;
     Some(match p.program_type() {
         ProgramType::UInt8Pointer => "uint8",
         ProgramType::Int8Pointer => "int8",
@@ -529,8 +527,12 @@ mod tests {
         expand_c_claim_source_by_label, verify_c_sources, without_implicit_solve,
     };
     fn replay(source: &str) {
-        let expanded = expand_c_claim_source_by_label(source, &[], "translated.ensures_0")
-            .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "‸ensures"),
+        )
+        .unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
         assert!(!expanded.contains("normalize("), "{source}\n{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         without_implicit_solve(|| verify_c_sources(&expanded, &[]))

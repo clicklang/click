@@ -191,6 +191,8 @@ int32 probe() {{ owns g[0..256]; ensures result == 0; }} by {{
 "#
         );
         let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+        let claim_probe_contract =
+            crate::surface::claim_labels::claim(&source, &[("probe.c", &c)], "ensures result == 0");
         verified
             .unwrap_or_else(|error| panic!("{calls} calls, {reads} reads: {}", error.message()));
 
@@ -200,12 +202,12 @@ int32 probe() {{ owns g[0..256]; ensures result == 0; }} by {{
         for event in events {
             match event {
                 VerificationEvent::TacticStarted(tactic)
-                    if tactic.claim == "probe.contract" && tactic.tactic_name == "step" =>
+                    if tactic.claim == claim_probe_contract && tactic.tactic_name == "step" =>
                 {
                     steps = tactic.tactic_index;
                 }
                 VerificationEvent::TacticFinished { tactic, work, .. }
-                    if tactic.claim == "probe.contract"
+                    if tactic.claim == claim_probe_contract
                         && tactic.tactic_name == "step"
                         && (calls + 1..=calls + reads).contains(&steps) =>
                 {
@@ -354,9 +356,13 @@ int32 probe(int32* p) {{
                 expand_c_tactic_source_at(&source, &sources, position.line, position.column)
                     .expect("the selected constructor guard expands");
             assert!(!expanded.contains("solve();"), "{expanded}");
-            crate::surface::without_implicit_solve_for_claim("probe.contract", || {
-                verify_c_sources(&expanded, &sources).map_err(|error| error.message().to_owned())
-            })
+            crate::surface::without_implicit_solve_for_claim(
+                &crate::surface::claim_labels::claim(&expanded, &sources, "ensures result == 1"),
+                || {
+                    verify_c_sources(&expanded, &sources)
+                        .map_err(|error| error.message().to_owned())
+                },
+            )
             .expect("the explicit guard refutation cold-replays");
             // The opposite guard holds for this nonempty constructor, while
             // the returned value is 1. Reject it with and without the certificate.
@@ -370,7 +376,14 @@ int32 probe(int32* p) {{
                     verify_c_sources(&invalid, &sources).map_err(|error| error.message().to_owned())
                 };
                 let result = if explicit {
-                    crate::surface::without_implicit_solve_for_claim("probe.contract", verify)
+                    crate::surface::without_implicit_solve_for_claim(
+                        &crate::surface::claim_labels::claim(
+                            &invalid,
+                            &sources,
+                            "ensures result == 1",
+                        ),
+                        verify,
+                    )
                 } else {
                     verify()
                 };
@@ -576,10 +589,10 @@ fn refusing_a_false_literal_result_after_calls_scales_with_the_true_result() {
 #[ignore = "nightly: 1.8s in the parallel gate"]
 fn expanded_loop_claims_preserve_the_audit_work_bound() {
     for (fixture, claim) in [
-        ("c_decreases_recursive_in_loop", "recursive_loop.contract"),
-        ("later_loop_preserve", "later_loop_preserve.contract"),
-        ("loop_exit_program_point", "count_from_to.contract"),
-        ("nested_loop_preserve", "nested_loop_preserve.contract"),
+        ("c_decreases_recursive_in_loop", "loop {"),
+        ("later_loop_preserve", "decreases 1 - i;"),
+        ("loop_exit_program_point", "decreases n - i;"),
+        ("nested_loop_preserve", "decreases 1 - i;"),
     ] {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{fixture}.md"));
@@ -591,11 +604,20 @@ fn expanded_loop_claims_preserve_the_audit_work_bound() {
             .iter()
             .map(|(name, source)| (name.as_str(), source.as_str()))
             .collect::<Vec<_>>();
-        let expanded =
-            crate::surface::expand_c_claim_source_by_label(source, &sources, claim).unwrap();
+        let expanded = crate::surface::expand_c_claim_source_by_label(
+            source,
+            &sources,
+            &crate::surface::claim_labels::claim(source, &sources, claim),
+        )
+        .unwrap();
         let samples = [source, expanded.as_str()].map(|source| {
-            let position =
-                crate::surface::c_tactic_source_position(source, &sources, claim, 0).unwrap();
+            let position = crate::surface::c_tactic_source_position(
+                source,
+                &sources,
+                &crate::surface::claim_labels::claim(source, &sources, claim),
+                0,
+            )
+            .unwrap();
             let (result, sample) = scaling_sample(0, || {
                 crate::surface::verify_c_sources_at(
                     source,
@@ -747,7 +769,7 @@ int32 unit() {{ owns m: marker(); ensures result == 0; }} by {{ {body} }}"
                 samples.push(sample);
                 if depth == 8 {
                     let expanded =
-                        expand_checked_function_claim(&source, &verified, "unit.contract")
+                        expand_checked_function_claim(&source, &c, &verified, "ensures result == 0")
                             .expect("the nested claim expands");
                     without_implicit_solve(|| verify_c_sources(&expanded, &c))
                         .expect("the nested expansion verifies independently");
@@ -794,9 +816,13 @@ int32 unit() {{ owns m: marker(); ensures result == 0; }} by {{ {body} }}"
                     samples.push(sample);
                 }
                 if depth == 10 {
-                    let expanded =
-                        expand_checked_function_claim(&source, &verified, "unit.contract")
-                            .expect("the nested claim expands");
+                    let expanded = expand_checked_function_claim(
+                        &source,
+                        &c,
+                        &verified,
+                        "ensures result == 0",
+                    )
+                    .expect("the nested claim expands");
                     without_implicit_solve(|| verify_c_sources(&expanded, &c))
                         .expect("the nested expansion verifies independently");
                     let invalid = source.replace("ensures result == 0", "ensures result == 1");
@@ -4576,12 +4602,17 @@ struct holder {
                 error.message()
             )
         });
+        let one = crate::surface::claim_labels::claim(
+            &click_source,
+            &[("order.c", &c_source)],
+            "let { len: l } = unfold(st);",
+        );
         events
             .into_iter()
             .filter_map(|event| match event {
                 crate::instrumentation::VerificationEvent::TacticFinished {
                     tactic, work, ..
-                } if tactic.claim.starts_with("one.") => Some(work),
+                } if tactic.claim == one => Some(work),
                 _ => None,
             })
             .sum::<usize>()
@@ -6353,10 +6384,15 @@ fn signed_store_order_expansion_reuses_bounds() {
             let (c_source, click_source) = chain_ordered_index_stores_in(stores, descending, false);
             let click_source = click_source.replace("ensures a[c0] == 0;", "ensures 1 == 1;");
             let program = [("mark.c", c_source.as_str())];
-            let label = "mark.contract";
-            let expanded =
-                crate::surface::expand_c_claim_source_by_label(&click_source, &program, label)
-                    .unwrap_or_else(|error| panic!("{stores} stores: {}", error.report()));
+            let label = "} ‸by";
+            let selected_claim =
+                crate::surface::claim_labels::claim(&click_source, &program, label);
+            let expanded = crate::surface::expand_c_claim_source_by_label(
+                &click_source,
+                &program,
+                &selected_claim,
+            )
+            .unwrap_or_else(|error| panic!("{stores} stores: {}", error.report()));
             let applications = expanded
                 .matches("apply(click::integer::int32_less_")
                 .count();
@@ -6364,7 +6400,7 @@ fn signed_store_order_expansion_reuses_bounds() {
                 (stores..=5 * stores).contains(&applications),
                 "{stores} stores, descending = {descending}, generated {applications} applications:\n{expanded}"
             );
-            crate::surface::without_implicit_solve_for_claim(label, || {
+            crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
                 verify_c_sources(&expanded, &program).map_err(|error| error.report())
             })
             .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
@@ -9183,12 +9219,14 @@ fn unrelated_call_work_stays_flat_with_kept_pointer_aliases() {
             verify_c_sources(&source, &[("aliases.c", c.as_str())])
         });
         verified.unwrap_or_else(|error| panic!("{size} aliases: {}", error.message()));
+        let claim_caller_contract =
+            crate::surface::claim_labels::claim(&source, &[("aliases.c", c.as_str())], "} ‸by {");
         let call = events
             .iter()
             .filter_map(|event| match event {
                 crate::instrumentation::VerificationEvent::TacticFinished {
                     tactic, work, ..
-                } if tactic.claim == "caller.contract"
+                } if tactic.claim == claim_caller_contract
                     && tactic.tactic_name == "step"
                     && tactic.source_index == 2 =>
                 {
@@ -10641,6 +10679,7 @@ fn recorded_algebraic_field_names_use_changed_instances_and_direct_lookups() {
                     minted_by: ModelMint::CallReturn {
                         callee: "update".into(),
                     },
+                    minted_at: None,
                 },
             );
             let instance = crate::kernel::ResourceInstance::new(
@@ -10752,7 +10791,12 @@ fn multi_statement_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "keep.contract").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
+        )
+        .unwrap();
         assert_eq!(expanded.matches("preserve(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -10803,7 +10847,12 @@ fn inequality_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "keep.contract").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
+        )
+        .unwrap();
         assert_eq!(expanded.matches("preserve(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -10854,7 +10903,12 @@ fn known_value_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "keep.contract").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
+        )
+        .unwrap();
         assert_eq!(expanded.matches("preserve(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -10905,7 +10959,12 @@ fn state_comparison_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "keep.contract").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
+        )
+        .unwrap();
         assert_eq!(expanded.matches("preserve(").count(), size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -10978,7 +11037,12 @@ fn two_read_transport_replay_cost(indexed: bool) {
             source
         };
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "keep.contract").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
+        )
+        .unwrap();
         assert_eq!(expanded.matches("preserve(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11035,7 +11099,12 @@ fn conjunction_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "keep.contract").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
+        )
+        .unwrap();
         assert_eq!(expanded.matches("preserve(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11120,7 +11189,11 @@ fn nested_conjunction_transport_scaling(balanced: bool) {
         );
         let files = [("nested.c", c.as_str())];
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
-            expand_c_claim_source_by_label(&source, &files, "keep.contract")
+            expand_c_claim_source_by_label(
+                &source,
+                &files,
+                &crate::surface::claim_labels::claim(&source, &files, "} ‸by"),
+            )
         });
         let expanded = expanded.unwrap();
         planning.push(work);
@@ -11189,7 +11262,11 @@ fn conjunction_projection_transport_scales_with_written_source() {
         );
         let files = [("projection.c", "void keep(int *p, int *q) { *p = 0; }")];
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
-            expand_c_claim_source_by_label(&source, &files, "keep.contract")
+            expand_c_claim_source_by_label(
+                &source,
+                &files,
+                &crate::surface::claim_labels::claim(&source, &files, "} ‸by"),
+            )
         });
         let expanded = expanded.unwrap();
         expansion.push(work);
@@ -11266,7 +11343,11 @@ fn conjunction_selection_transport_scales_with_sources_targets_and_premises() {
         );
         let files = [("selection.c", c.as_str())];
         let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
-            expand_c_claim_source_by_label(&source, &files, "keep.contract")
+            expand_c_claim_source_by_label(
+                &source,
+                &files,
+                &crate::surface::claim_labels::claim(&source, &files, "} ‸by"),
+            )
         });
         let expanded = expanded.unwrap();
         expansion.push(work);
@@ -11325,7 +11406,12 @@ fn implication_transport_replay_scales_with_explicit_links() {
         "#
         );
         let sources = [("chain.c", c.as_str())];
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "keep.contract").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by"),
+        )
+        .unwrap();
         assert_eq!(expanded.matches("preserve(").count(), 2 * size);
         assert!(!expanded.contains("transport("));
         assert!(!expanded.contains("transport_certificate"));
@@ -11421,7 +11507,11 @@ fn compound_implication_transport_scales_with_reads_and_logical_depth() {
             );
             let files = [("compound.c", c.as_str())];
             let (expanded, work) = crate::instrumentation::measure_deterministic_work(|| {
-                expand_c_claim_source_by_label(&source, &files, "keep.contract")
+                expand_c_claim_source_by_label(
+                    &source,
+                    &files,
+                    &crate::surface::claim_labels::claim(&source, &files, "} ‸by"),
+                )
             });
             let expanded = expanded.unwrap();
             expansion.push(work);
@@ -11995,12 +12085,13 @@ int32 probe() {{
 "#
         );
         let (verified, events) = collect(|| verify_c_sources(&source, &[("probe.c", &c)]));
+        let claim_probe_contract = crate::surface::claim_labels::claim(&source, &[("probe.c", &c)], "} ‸by");
         verified.unwrap_or_else(|error| panic!("after {calls} calls: {}", error.message()));
         let work = events
             .into_iter()
             .filter_map(|event| match event {
                 VerificationEvent::TacticFinished { tactic, work, .. }
-                    if tactic.tactic_name == "have" && tactic.claim == "probe.contract" =>
+                    if tactic.tactic_name == "have" && tactic.claim == claim_probe_contract =>
                 {
                     Some(work)
                 }
@@ -12111,9 +12202,10 @@ fn struct_copy_field_equalities_expand_and_replay() {
                 ensures {claim};
             }}"#
         );
-        let expanded = expand_c_claim_source_by_label(&source, &sources, "copy_frame.contract")
+        let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "‸ensures");
+        let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
             .unwrap_or_else(|error| panic!("{claim}: {}", error.report()));
-        crate::surface::without_implicit_solve_for_claim("copy_frame.contract", || {
+        crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
             verify_c_sources(&expanded, &sources).map_err(|error| error.report())
         })
         .unwrap_or_else(|error| panic!("{claim}: {error}"));

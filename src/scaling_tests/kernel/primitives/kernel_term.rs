@@ -31,7 +31,42 @@ fn interner_cleanup_drains_replaced_terms() {
             assert_eq!(intern(0), sentinel);
         }
         assert_eq!(interner.terms.len(), 1, "rounds={rounds}");
+        assert_eq!(
+            interner.terms.values().flatten().count(),
+            1,
+            "rounds={rounds}"
+        );
         assert_eq!(interner.cleanup.len(), 1, "rounds={rounds}");
+    }
+}
+
+#[test]
+fn a_dead_term_releases_its_children_before_any_cleanup() {
+    // A later verification run must not meet a term, or the readings cached
+    // on it, that only a dead entry of an earlier run retains.
+    for width in [8, 64, 512] {
+        let mut interner = Interner::default();
+        let mut intern = |node| interner.intern(NodeKey::new(KernelType::Integer, node));
+        let children: Vec<_> = (0..width)
+            .map(|value: usize| intern(KernelTermNode::IntegerLiteral((value + 1_000_000).into())))
+            .collect();
+        let weak: Vec<_> = children.iter().map(KernelTerm::downgrade).collect();
+        let parents: Vec<_> = children
+            .iter()
+            .map(|child| {
+                intern(KernelTermNode::IntegerOperation {
+                    operator: KernelIntegerOperator::Negate,
+                    arguments: vec![child.clone()],
+                })
+            })
+            .collect();
+        drop(children);
+        assert!(weak.iter().all(|child| child.upgrade().is_some()));
+        drop(parents);
+        assert!(
+            weak.iter().all(|child| child.upgrade().is_none()),
+            "width={width}"
+        );
     }
 }
 
@@ -1350,4 +1385,52 @@ fn boolean_transport_keeps_shared_arithmetic_operands() {
         samples.windows(2).all(|p| p[1] <= p[0] * 5 + 100),
         "{samples:?}"
     );
+}
+
+/// Words a value's `Hash` writes.
+#[derive(Default)]
+struct CountingHasher(usize);
+
+impl std::hash::Hasher for CountingHasher {
+    fn finish(&self) -> u64 {
+        0
+    }
+    fn write(&mut self, bytes: &[u8]) {
+        self.0 += bytes.len().div_ceil(8).max(1);
+    }
+}
+
+#[test]
+fn term_fingerprints_cost_one_node_at_any_depth() {
+    // A term's fingerprint is computed when its key is built, from the node
+    // and its children's stored fingerprints, and its hash writes that one
+    // word. Neither walks the children, so both stay flat as a chain deepens.
+    let mut costs = Vec::new();
+    for depth in [8, 64, 512] {
+        let mut interner = Interner::default();
+        let mut top = interner.intern(NodeKey::new(
+            KernelType::Integer,
+            KernelTermNode::IntegerLiteral(2_000_000.into()),
+        ));
+        for _ in 0..depth {
+            top = interner.intern(NodeKey::new(
+                KernelType::Integer,
+                KernelTermNode::IntegerOperation {
+                    operator: KernelIntegerOperator::Negate,
+                    arguments: vec![top],
+                },
+            ));
+        }
+        let parent = KernelTermNode::IntegerOperation {
+            operator: KernelIntegerOperator::Negate,
+            arguments: vec![top.clone()],
+        };
+        let mut key_words = CountingHasher::default();
+        std::hash::Hash::hash(&parent, &mut key_words);
+        let mut term_words = CountingHasher::default();
+        std::hash::Hash::hash(&top, &mut term_words);
+        assert_eq!(term_words.0, 1, "depth={depth}");
+        costs.push(key_words.0);
+    }
+    assert!(costs.windows(2).all(|pair| pair[0] == pair[1]), "{costs:?}");
 }

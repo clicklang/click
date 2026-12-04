@@ -115,6 +115,7 @@ that every current implementation meets the checking-cost contract.
 | Establish arithmetic | [Ordinary arithmetic proofs](../reference/tactics/index.md#ordinary-arithmetic-proofs) | Named laws, cited premises, and explicit intermediate facts |
 | Execute one program statement | [Single statements](../reference/tactics/index.md#single-statements), [one statement obligation](../reference/tactics/index.md#one-statement-obligation) | The statement, its preconditions, and resulting state/effect |
 | Preserve a fact across a state transition | [Preservation](../reference/tactics/index.md#preservation) | The source fact, before/after states, checked effect, and separation or other frame premises |
+| Separate a recorded footprint from a resource | [Preservation](../reference/tactics/index.md#preservation), [available facts](../reference/tactics/index.md#available-facts) | Either the published `contains(R, region.footprint)` with `separation::separate_restrict` and a separation from `R`, or one exact separation from `B` for each recorded member of one transition's footprint. No simple tactic takes the member route; `close()`'s direct check applies it, and `click verify --checked-only` runs that check without search |
 | Establish current live storage | [Observing resources](../reference/tactics/index.md#observing-resources) | One exact held memory range, named by `observe(p[lo..hi])`; this establishes liveness, not initialization or a stored value |
 | Manipulate ownership or open a resource definition | [Scoped resource opening](../reference/tactics/index.md#scoped-resource-opening), [tactic reference](../reference/tactics/index.md) | The selected resource instance, its definition, and required ownership quantities |
 
@@ -363,19 +364,19 @@ that the addition does not overflow. It ends with the goal and how to prove it
 
 ```text
 unsuccessful search:
-  `frame.ensures_0` tactic 0
-  `step()` produced undefined behavior
-  signed overflow
+  `tracing_a_nonlinear_bound_is_the_refused_goal.md:31:5 (in frame)` tactic 0
+  `step()` requires proof excluding signed overflow
   ...
   `return inner + 1;`
 
 tactic: step
   ...
-goal: inner <= 2147483646
+goal: to_integer(inner) + 1 <= 2147483647 and to_integer(inner) + 1 >= -2147483648
 help: to prove the goal explicitly, step to this statement and prove it there with `have <goal> by { ... }`
 ```
 
-1. **Goal.** `inner <= 2147483646` before `return inner + 1;`. The trace's
+1. **Goal.** `to_integer(inner) + 1 <= 2147483647` (the upper half) before
+   `return inner + 1;`. The trace's
    proof refusal lists the bounds on `w` and `h`, and the call step added
    `inner == w * h`.
 2. **True?** Yes: `w * h` is at most `1000 * 1000`.
@@ -422,7 +423,11 @@ generated addresses and memory labels, including immutable proof names, pointer-
 constructions, pure pointer calls with their typed arguments, byte offsets,
 and memory constructions with their inputs. Pure-call arguments retain model
 identities and read memory labels; nested pointer arguments have their own legend
-definitions. These constructions explain labels and add no proof evidence. An
+definitions. An address label with an exact Click spelling leads its definition
+with it, then the construction: `value#1 = old(pp[0]); pointer read at state#1,
+address value#2, plus 0 bytes`. A pure call's result keeps the call's own
+spelling, and an address with no exact spelling shows only its construction.
+These constructions explain labels and add no proof evidence. An
 initial empty memory is an explicit root. Other memory labels describe a recorded
 transition or an internal transformation, such as projecting a source memory
 for a particular pointer read, substituting a variable, or joining branch
@@ -493,7 +498,10 @@ intervening statement.
 When the implicit tail's store search could not prove that disequality, a
 refusal whose goal reads the dropped cell adds a line naming the statement
 and the fact as the search stated it (in a trace, a `store search:` line
-under the memory-history check). A proof `if` is recorded at its own line, so
+under the memory-history check). Where the refusal's own facts already hold
+that fact, a case split learned it after the statement; the line then says it
+holds here but was not known before the statement, and asks for the split
+before it or a `preserve` across it. A proof `if` is recorded at its own line, so
 `--trace-to` a tactic in either arm selects that arm.
 
 A step that a search produced says which one. A step that smart work checked

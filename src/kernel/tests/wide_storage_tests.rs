@@ -194,10 +194,10 @@ fn wide_storage_symbolic_load_requires_full_span_and_local_initialization() {
     let pointer = Address::new("local:wide-storage".into(), AddressOffset::constant(0));
     let memory = SymbolicMemory::new().with_block("local:wide-storage", 16);
     let state = ExecutionState::new().with_memory(memory);
-    assert_eq!(
-        paths(&state, &load(pointer, ProgramType::Int128))[0].outcome,
-        ExpressionOutcome::UndefinedBehavior(UndefinedBehavior::UninitializedRead)
-    );
+    assert!(matches!(
+        paths(&state, &load(pointer, ProgramType::Int128)).as_slice(),
+        [path] if owes_initialized_read(path)
+    ));
 }
 
 #[test]

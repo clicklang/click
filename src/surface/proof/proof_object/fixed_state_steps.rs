@@ -409,7 +409,7 @@ fn partition_outcome_cases(
         (Some(position), _) => Some(
             outcome_evidence
                 .branch_decisions
-                .value_for_route(position, node.condition)?,
+                .value_for_route(position)?,
         ),
         (None, None) => outcome_evidence
             .branch_decisions
@@ -719,24 +719,17 @@ impl<'a> Proof<'a> {
             )
     }
 
-    /// A selected application's premises were checked separately. Check that
-    /// a bare replay can reconstruct the same conclusions from the ambient
-    /// fact index, including any obligations for evaluating the arguments.
-    pub(in crate::surface::proof) fn planned_theorem_replays_bare(
+    /// Whether a requirement a bare replay would record is already met
+    /// here, by the rule [`Self::theorem_obligation_available`] applies.
+    pub(in crate::surface::proof) fn theorem_requirement_available(
         &self,
-        application: &TheoremApplication,
-        conclusions: &[Proposition],
+        requirement: &Proposition,
     ) -> bool {
-        crate::instrumentation::with_certificate_presentation_work(|| {
-            self.prepare_theorem_application(application)
-                .is_ok_and(|prepared| {
-                    prepared.conclusions == conclusions
-                        && prepared
-                            .obligations
-                            .iter()
-                            .all(|requirement| self.theorem_obligation_available(requirement))
-                })
-        })
+        self.facts().pure_known_available(requirement)
+            || matches!(
+                normalize_proposition(requirement),
+                NormalizedProposition::True
+            )
     }
 
     pub(in crate::surface::proof) fn finish_prepared_theorem_application(
@@ -868,7 +861,7 @@ impl<'a> Proof<'a> {
         let applied = instantiate_theorem_application_with_assumptions(
             context.theorem_environment,
             application,
-            context.claim_label,
+            context.claim_label.printed(),
             None,
             self.node.depth,
             &explicit_premises,
@@ -965,7 +958,7 @@ impl<'a> Proof<'a> {
             context.theorem_environment,
             application,
             surface_premises,
-            context.claim_label,
+            context.claim_label.printed(),
             context.tactic_index,
             self.facts(),
             context.parameter_binding(),
@@ -1929,7 +1922,7 @@ impl<'a> Proof<'a> {
         let proposition = apply_witness_tactic(
             value,
             goal,
-            self.claim_label(),
+            self.claim_label().printed(),
             0,
             self.certificate().steps().len(),
         )
@@ -2435,7 +2428,7 @@ impl<'a> Proof<'a> {
             &argument,
             &self.local_integer_values(),
             self.facts().assumptions(),
-            ContractEnvironment::new(&values, &array_refs),
+            ContractEnvironment::new(&values, &array_refs).with_parameters(view.parameter_binding),
             view.fixed_state,
             view.spec_definitions,
         )
@@ -2640,8 +2633,10 @@ impl<'a> Proof<'a> {
             self.proposition_goal("`rewrite` requires a proposition goal")?
                 .clone(),
         );
-        let equality =
-            Box::new(self.lower_surface_proposition(surface_equality, "`rewrite` equality")?);
+        // The equality's direction is the order the tactic wrote it in.
+        let equality = Box::new(crate::kernel::KernelTerm::with_written_address_order(
+            || self.lower_surface_proposition(surface_equality, "`rewrite` equality"),
+        )?);
         self.finish_rewrite(goal, equality, surface_equality, || {
             self.diagnostic_naming_tables()
         })
@@ -2751,14 +2746,17 @@ impl<'a> Proof<'a> {
             .flatten();
             match recorded {
                 Some(equality) => equality,
+                // The equality's direction is the order the tactic wrote it in.
                 None => Box::new(
-                    lower_fixed_state_proposition_with_assumptions(
-                        &normalized,
-                        self.facts().assumptions(),
-                        view.parameter_binding,
-                        view.fixed_state,
-                        view.spec_definitions,
-                    )
+                    crate::kernel::KernelTerm::with_written_address_order(|| {
+                        lower_fixed_state_proposition_with_assumptions(
+                            &normalized,
+                            self.facts().assumptions(),
+                            view.parameter_binding,
+                            view.fixed_state,
+                            view.spec_definitions,
+                        )
+                    })
                     .map_err(|message| {
                         let source =
                             crate::surface::printing::source_click_proposition(surface_equality);
@@ -2976,22 +2974,23 @@ impl<'a> Proof<'a> {
             return None;
         };
         let execution = self.focused_branch()?.state.execution.as_deref()?;
+        let fixed_state = FixedStateFrame::new(
+            context.old_reference_state(&execution.core.frontier, &execution.core.state),
+            &execution.core.state,
+            None,
+            &execution.presentation.recorded_states,
+        );
         Some(FixedStateOperationView {
-            claim_label: context.claim_label,
+            claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
             effect_facts: &execution.core.effect_facts,
             parameter_binding: context.parameter_binding(),
-            fixed_state: FixedStateFrame::new(
-                context.old_reference_state(&execution.core.frontier, &execution.core.state),
-                &execution.core.state,
-                None,
-                &execution.presentation.recorded_states,
-            ),
+            fixed_state: match frontier_returned_value(&execution.core.frontier) {
+                Some(value) => fixed_state.with_retained_result(value),
+                None => fixed_state,
+            },
             surface_propositions: &execution.presentation.surface_propositions,
-            spec_definitions: SpecDefinitions::new(
-                context.spec_definitions.predicates,
-                context.spec_definitions.functions,
-            ),
+            spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
             original_requirements: context.function_block.requires(),
             requirement_facts: FixedStateFacts::List(&context.constants.execution_start_facts),
@@ -3080,7 +3079,7 @@ impl<'a> Proof<'a> {
             .focused_outcome_data()
             .expect("a focused outcome judgment resolves its proof data");
         if let Some(position) = execution_route {
-            return data.branch_decisions.value_for_route(position, condition);
+            return data.branch_decisions.value_for_route(position);
         }
         let mut recorded_value = None;
         for decision in data.branch_decisions.iter() {
@@ -3157,7 +3156,7 @@ impl<'a> Proof<'a> {
             .focused_outcome_data()
             .expect("a focused outcome judgment resolves its proof data");
         if let Some(position) = execution_route {
-            return data.branch_decisions.value_for_route(position, disjunction);
+            return data.branch_decisions.value_for_route(position);
         }
         let (left, right) =
             crate::surface::split_case_disjunction(disjunction).ok_or_else(|| {
@@ -3263,7 +3262,7 @@ impl<'a> Proof<'a> {
         let data = self.focused_outcome_data()?;
         let execution = self.focused_branch()?.state.execution.as_deref()?;
         Some(FixedStateOperationView {
-            claim_label: context.claim_label,
+            claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
             effect_facts: match effects {
                 OutcomeEffectContext::Path => data.core.effect_facts.as_ref(),
@@ -3278,10 +3277,7 @@ impl<'a> Proof<'a> {
             )
             .with_retained_result(&data.core.result),
             surface_propositions: &data.surface_propositions,
-            spec_definitions: SpecDefinitions::new(
-                context.spec_definitions.predicates,
-                context.spec_definitions.functions,
-            ),
+            spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
             original_requirements: context.function_block.requires(),
             requirement_facts: FixedStateFacts::List(&context.constants.execution_start_facts),
@@ -3344,6 +3340,26 @@ impl<'a> Proof<'a> {
     }
 }
 
+/// The value a completed execution returned, while its single return path
+/// is still unfocused: a step that runs the body to its `return` leaves the
+/// frontier at the function exit, and `result` names that path's value
+/// there, as it does once the outcome is focused. Several paths, or a throw,
+/// leave `result` unbound until a path is focused.
+pub(in crate::surface::proof) fn frontier_returned_value(
+    frontier: &ExecutionFrontier,
+) -> Option<&crate::kernel::StoredExecutionValue> {
+    let FrontierPosition::FunctionExit { execution } = &frontier.position else {
+        return None;
+    };
+    if execution.path_count() != 1 {
+        return None;
+    }
+    match execution.candidate_at(0)?.outcome() {
+        FunctionOutcome::Return { value, .. } => Some(value),
+        _ => None,
+    }
+}
+
 #[cfg(test)]
 mod outcome_case_tests {
     use super::*;
@@ -3352,10 +3368,6 @@ mod outcome_case_tests {
     fn repeated_execution_decisions_keep_exact_routes_with_logarithmic_lookup() {
         let condition = SyntaxProposition::PredicateCall {
             name: "repeated_guard".to_string(),
-            arguments: Vec::new(),
-        };
-        let wrong = SyntaxProposition::PredicateCall {
-            name: "other_guard".to_string(),
             arguments: Vec::new(),
         };
         for size in [8usize, 32, 128, 512] {
@@ -3367,27 +3379,18 @@ mod outcome_case_tests {
                     condition: condition.clone(),
                     value: position % 2 == 0,
                 });
-                decisions.record_route(
-                    position,
-                    Arc::new(ExecutionBranchDecision {
-                        disjunction_arm: None,
-                        fingerprint: std::sync::OnceLock::new(),
-                        condition: condition.clone(),
-                        value: position % 2 == 0,
-                    }),
-                );
+                decisions.record_route(position, position % 2 == 0);
             }
             let mut comparisons = 0;
             for position in 0..size {
                 assert_eq!(
-                    decisions.value_for_route(position, &condition).unwrap(),
+                    decisions.value_for_route(position).unwrap(),
                     position % 2 == 0
                 );
                 comparisons += decisions.by_route.lookup_comparisons(&position);
             }
             assert!(comparisons <= size * (2 * size.ilog2() as usize + 1));
-            assert!(decisions.value_for_route(size, &condition).is_err());
-            assert!(decisions.value_for_route(0, &wrong).is_err());
+            assert!(decisions.value_for_route(size).is_err());
             assert!(
                 decisions.value(&condition).is_err(),
                 "an unspecified occurrence stays ambiguous"

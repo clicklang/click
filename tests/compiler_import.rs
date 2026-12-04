@@ -7,6 +7,8 @@ use click::surface::ProgramInputs;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
+#[path = "support/claims.rs"]
+mod claims;
 
 use click::languages::c::compiler_import::PreparedCImport;
 use click::surface::{
@@ -1064,11 +1066,16 @@ fn adler_c_rust_correspondence_expands_with_checked_dependencies() {
     click::surface::verify_click_theorems(&source)
         .expect("result correspondence and every shared-specification dependency body");
     let mut expanded = source.clone();
-    for label in [
-        "adler_result_widen.ensures_0",
-        "adler_c_rust_results.ensures_0",
-        "adler_c_rust_reset.ensures_0",
+    for clause in [
+        "‸ensures to_integer(word",
+        "‸ensures c_result == rust_result",
+        "‸ensures c_result == (",
     ] {
+        let label = &claims::claim(
+            &expanded,
+            &click::surface::ProgramInputs::Bundle(vec![]),
+            clause,
+        );
         expanded = click::surface::expand_c_claim_source_by_label(&expanded, &[], label)
             .expect("checked C/Rust correspondence expansion");
     }
@@ -1230,7 +1237,7 @@ fn pinned_zlib_repeated_blocks_match_checked_shared_specification_offline() {
     let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n} ‸by"),
     )
     .expect("checked complete repeated-block certificate expansion");
     verify_c_prepared_sources(&expanded, &imports)
@@ -1310,7 +1317,7 @@ fn pinned_zlib_nmax_batch_matches_checked_shared_specification_offline() {
     let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n } ‸by"),
     )
     .expect("checked complete NMAX batch certificate expansion");
     verify_c_prepared_sources(&expanded, &imports)
@@ -1428,37 +1435,42 @@ fn pinned_zlib_seeded_batch_lemmas_have_checked_bodies() {
     click::surface::verify_click_theorems(&source)
         .expect("seeded native recurrence, reductions, prefix composition, and all dependencies");
     let mut expanded = source.clone();
-    for label in [
-        "zlib_seeded_component_step.ensures_0",
-        "zlib_seeded_reduced_components.ensures_0",
-        "zlib_seeded_reduced_components.ensures_1",
-        "zlib_seeded_reduced_components.ensures_2",
-        "zlib_seeded_batch_concat.ensures_0",
-        "zlib_seeded_batch_concat.ensures_1",
-        "zlib_stream_batch_read_bound.ensures_0",
-        "zlib_stream_batch_read_bound.ensures_1",
-        "zlib_stream_batch_read_bound.ensures_2",
-        "zlib_stream_batch_read_bound.ensures_3",
-        "zlib_stream_batch_read_bound.ensures_4",
-        "zlib_native_cursor_join.ensures_0",
-        "zlib_stream_batch_lane_bound.ensures_0",
-        "zlib_stream_remaining_step.ensures_0",
-        "zlib_stream_remaining_step.ensures_1",
-        "zlib_stream_remaining_step.ensures_2",
-        "zlib_stream_remaining_step.ensures_3",
-        "zlib_stream_prefix_step.ensures_0",
-        "zlib_stream_capacity_step.ensures_0",
-        "zlib_stream_tail_read_bound.ensures_0",
-        "zlib_stream_tail_read_bound.ensures_1",
-        "zlib_scalar_seeded_component_step.ensures_0",
-        "zlib_stream_split_count.ensures_0",
-        "zlib_raw_seeded_batch_concat.ensures_0",
-        "zlib_raw_seeded_batch_concat.ensures_1",
-        "zlib_components_pack.ensures_0",
-        "zlib_stream_scalar_read_bound.ensures_0",
-        "zlib_stream_scalar_read_bound.ensures_1",
-        "zlib_stream_concat_bound.ensures_0",
+    for clause in [
+        "requires to_integer(b) <= 65520 + 1481280 * to_integer(n);\n ‸ensures",
+        "‸ensures to_integer(a % 65521u64) == adler_spec_a(bytes, length",
+        "‸ensures to_integer(b % 65521u64) == adler_spec_b(bytes, length",
+        "‸ensures a ",
+        "requires to_integer(b0) == adler_spec_b(bytes, prefix, 1, 0);\n requires to_integer(a) == to_integer(a0) + adler_byte_sum(bytes + prefix, length);\n requires to_integer(b) == to_integer(b0) + to_integer(length) * to_integer(a0) + adler_weighted_sum(bytes + prefix, length, length);\n ‸ensures",
+        "adler_spec_a(bytes, prefix + length, 1) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1))\n  );\n }\n ‸ensures",
+        "‸ensures remaining",
+        "‸ensures to_integer(5552u64)",
+        "‸ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) <=",
+        "‸ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n))) < ",
+        "‸ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + 16u64",
+        "‸ensures base + first",
+        "‸ensures to_integer((total - remaining - 5552u64) + (5552u64 - zlib_batch_remaining(n)) + lane",
+        "theorem zlib_stream_remaining_step(total: uint64, remaining: uint64, amount: uint64) {\n requires remaining <= total;\n requires total <= 22208u64;\n requires amount <= remaining;\n ‸ensures",
+        "‸ensures to_integer(total - (remaining - amount)) <= to_integer(22208u64",
+        "apply(zlib_uint64_difference_bound(total, remaining - amount, 22208u64));\n }\n ‸ensures",
+        "}\n ensures to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount) by {\n  have to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount); close();\n }\n ‸ensures",
+        "‸ensures to_integer(zlib_prefix_count(total, remaining - amount)) == to_integer(zlib_prefix_count(total, remaining) ",
+        "‸ensures to_integer(16u64 * n as uint64 ",
+        "‸ensures to_integer(total - remaining) <= to_integer(22192u64",
+        "‸ensures to_integer(total - remaining + lane) < to_integer(total) by deduce(remaining <= total, total <= 22208u64",
+        "requires to_integer(b) <= 10000000000 + 1504080 * to_integer(n);\n ‸ensures",
+        "‸ensures to_integer(zlib_prefix_count(total, remaining)) == to_integer(zlib_prefix_count",
+        "requires to_integer(b0 % 65521u64) == adler_spec_b(bytes, prefix, 1, 0);\n requires to_integer(a) == to_integer(a0) + adler_byte_sum(bytes + prefix, length);\n requires to_integer(b) == to_integer(b0) + to_integer(length) * to_integer(a0) + adler_weighted_sum(bytes + prefix, length, length);\n ‸ensures",
+        "deduce(to_integer(a % 65521u64) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)), adler_spec_a(bytes, prefix + length, 1) == adler_spec_a(bytes + prefix, length, adler_spec_a(bytes, prefix, 1)));\n }\n ‸ensures",
+        "requires to_integer(b % 65521u64) == adler_spec_b(bytes, length, 1, 0);\n ‸ensures",
+        "‸ensures to_integer(total - remaining) < ",
+        "‸ensures to_integer(total - remaining) <= to_integer(22207u64",
+        "‸ensures to_integer(prefix",
     ] {
+        let label = &claims::claim(
+            &expanded,
+            &click::surface::ProgramInputs::Bundle(vec![]),
+            clause,
+        );
         expanded = click::surface::expand_c_claim_source_by_label(&expanded, &[], label)
             .expect("checked seeded batch certificate expansion");
     }
@@ -1846,7 +1858,7 @@ fn pinned_zlib_stream_matches_checked_shared_specification_offline() {
     let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n } ‸by"),
     )
     .expect("checked complete multi-batch and tail certificate expansion");
     verify_c_prepared_sources(&expanded, &imports)
@@ -1948,7 +1960,7 @@ fn pinned_zlib_full_stream_matches_checked_shared_specification_offline() {
     let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n  } ‸by"),
     )
     .expect("checked complete full-range certificate expansion");
     verify_c_prepared_sources(&expanded, &imports)
@@ -2022,22 +2034,27 @@ fn pinned_zlib_full_stream_lemmas_have_checked_bodies() {
     click::surface::verify_click_theorems(&source)
         .expect("full-range helpers and every dependency body");
     let mut expanded = source.clone();
-    for label in [
-        "zlib_full_prefix_observation.ensures_0",
-        "zlib_full_prefix_observation.ensures_1",
-        "zlib_full_prefix_pointer.ensures_0",
-        "zlib_full_stream_remaining_step.ensures_0",
-        "zlib_full_stream_remaining_step.ensures_1",
-        "zlib_full_stream_remaining_step.ensures_2",
-        "zlib_full_stream_remaining_step.ensures_3",
-        "zlib_full_stream_prefix_step.ensures_0",
-        "zlib_full_stream_split_count.ensures_0",
-        "zlib_full_stream_scalar_read_bound.ensures_0",
-        "zlib_full_stream_scalar_read_bound.ensures_1",
-        "zlib_full_concat_bound.ensures_0",
-        "zlib_full_chunk_bound.ensures_0",
-        "zlib_full_pack_order.ensures_0",
+    for clause in [
+        "theorem zlib_full_prefix_observation(total: uint64, remaining: uint64) {\n requires to_integer(total - remaining) <= to_integer(2147483647u64);\n ‸ensures",
+        "‸ensures 0 <= zlib_prefix_count(total, remaining) and zlib_prefix_count(total, remaining) <= 2147483647",
+        "theorem zlib_full_prefix_pointer(base: const uint8*, total: uint64, remaining: uint64) {\n requires to_integer(total - remaining) <= to_integer(2147483647u64);\n ‸ensures",
+        "theorem zlib_full_stream_remaining_step(total: uint64, remaining: uint64, amount: uint64) {\n requires remaining <= total;\n requires total <= 2147483647u64;\n requires amount <= remaining;\n ‸ensures",
+        "‸ensures to_integer(total - (remaining - amount)) <= to_integer(2147483647u64",
+        "apply(zlib_uint64_difference_bound(total, remaining - amount, 2147483647u64));\n }\n ‸ensures",
+        "apply(zlib_uint64_difference_bound(total, remaining - amount, 2147483647u64));\n }\n ensures to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount) by {\n  have to_integer(remaining - amount) == to_integer(remaining) - to_integer(amount); close();\n }\n ‸ensures",
+        "theorem zlib_full_stream_prefix_step(total: uint64, remaining: uint64, amount: uint64) {\n requires remaining <= total;\n requires total <= 2147483647u64;\n requires amount <= remaining;\n ‸ensures",
+        "requires middle <= total;\n requires total <= 2147483647u64;\n ‸ensures",
+        "‸ensures to_integer(total - remaining) < to_integer(total) by deduce(1u64 <= remaining, remaining <= total, total <= 2147483647u64",
+        "‸ensures to_integer(total - remaining) <= to_integer(2147483646u64",
+        "‸ensures defined(2147483647 - zlib_prefix_count",
+        "‸ensures defined(2147483647 - amount",
+        "‸ensures value +",
     ] {
+        let label = &claims::claim(
+            &expanded,
+            &click::surface::ProgramInputs::Bundle(vec![]),
+            clause,
+        );
         expanded = click::surface::expand_c_claim_source_by_label(&expanded, &[], label)
             .expect("checked full-range helper certificate expansion");
     }
@@ -2140,7 +2157,7 @@ fn pinned_zlib_canonical_seed_matches_checked_shared_specification_offline() {
     let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "adler32_z.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n } ‸by"),
     )
     .expect("checked complete canonical-seed full-range certificate expansion");
     verify_c_prepared_sources(&expanded, &imports)
@@ -2218,19 +2235,24 @@ fn pinned_zlib_canonical_seed_lemmas_have_checked_bodies() {
     click::surface::verify_click_theorems(&source)
         .expect("full-range helpers and every dependency body");
     let mut expanded = source.clone();
-    for label in [
-        "zlib_general_raw_seeded_batch_concat.ensures_0",
-        "zlib_general_raw_seeded_batch_concat.ensures_1",
-        "zlib_general_components_pack.ensures_0",
-        "zlib_reduce_once_below.ensures_0",
-        "zlib_reduce_once_above.ensures_0",
-        "zlib_seed_bounds.ensures_0",
-        "zlib_one_seeded_components.ensures_0",
-        "zlib_short_count_limit.ensures_0",
-        "zlib_canonical_pack.ensures_0",
-        "zlib_canonical_pack.ensures_1",
-        "zlib_packed_integer_seed.ensures_0",
+    for clause in [
+        "‸ensures to_integer(a % 65521u64) == adler_spec_a(bytes, prefix + length, initial_a",
+        "‸ensures to_integer(b % 65521u64) == adler_spec_b(bytes, prefix + length, initial_a",
+        "‸ensures to_integer((a % 65521u64) | ((b % 65521u64) << 16)) == adler_spec_checksum(bytes, length, initial_a",
+        "‸ensures value <",
+        "‸ensures to_integer(value -",
+        "‸ensures 0 <= to_integer(zlib_seed_a",
+        "‸ensures to_integer(a | (b",
+        "‸ensures n",
+        "‸ensures zlib_seed_a(a | (b << 16)) =",
+        "‸ensures zlib_seed_a(a | (b << 16)) <",
+        "requires to_integer(word) == a + 65536 * b;\n ‸ensures",
     ] {
+        let label = &claims::claim(
+            &expanded,
+            &click::surface::ProgramInputs::Bundle(vec![]),
+            clause,
+        );
         expanded = click::surface::expand_c_claim_source_by_label(&expanded, &[], label)
             .expect("checked full-range helper certificate expansion");
     }
@@ -2338,7 +2360,7 @@ fn pinned_zlib_incremental_c_matches_checked_shared_specification_offline() {
     let expanded = click::surface::expand_c_prepared_claim_source_by_label(
         &proof,
         &imports,
-        "click_zlib_incremental.contract",
+        &claims::claim(&proof, &click::surface::ProgramInputs::Prepared(&imports), "ensures forall (k: uint64) { k < old(len) implies old(buf)[k] == old(buf[k]) };\n} ‸by"),
     )
     .expect("checked complete canonical-seed full-range certificate expansion");
     verify_c_prepared_sources(&expanded, &imports)

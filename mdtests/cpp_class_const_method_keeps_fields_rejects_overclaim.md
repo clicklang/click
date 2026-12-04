@@ -68,5 +68,5 @@ int caller(int32& out, int scale) {
 ```
 
 ```expect
-fail: `ensures out == 4` failed for `caller.ensures_1`
+fail: `ensures out == 4` failed for `cpp_class_const_method_keeps_fields_rejects_overclaim.md:61:5 (in caller)`
 ```

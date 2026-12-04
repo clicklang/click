@@ -783,12 +783,9 @@ fn verification_error_report(
     {
         // No tactic of the proof could be shown. A failure that knows its
         // declaration, or at least its claim, shows where that is written.
-        let declaration = error.proof_declaration().or_else(|| {
-            error
-                .proof_claim_label()
-                .and_then(|claim| claim.split_once('.'))
-                .map(|(declaration, _)| declaration)
-        });
+        let declaration = error
+            .proof_declaration()
+            .or_else(|| error.proof_claim().map(click::surface::ClaimId::owner));
         if matches!(
             error.kind(),
             ClickErrorKind::Proof | ClickErrorKind::Type | ClickErrorKind::Unsupported
@@ -897,11 +894,11 @@ fn verification_error_report(
     if matches!(
         error.kind(),
         ClickErrorKind::Proof | ClickErrorKind::Unsupported | ClickErrorKind::Internal
-    ) && let Some(declaration) = error.proof_claim_label().and_then(|claim| {
-        if claim == "program.termination" {
-            Some(claim)
+    ) && let Some(declaration) = error.proof_claim().map(|claim| {
+        if claim.is_program_termination() {
+            claim.as_str()
         } else {
-            claim.split_once('.').map(|(declaration, _)| declaration)
+            claim.owner()
         }
     }) && let Ok(unit) = trace_unit(declaration, project, inputs)
     {
@@ -1768,6 +1765,7 @@ fn verify_location_within_limits(
         load_target_inputs_for_verify(click_path, Some(&project_root), locked)?
     };
     let line_offset = target.line_offset();
+    let written = format!("{}:{line}:{column}", click_path.display());
     // An mdtest location names a line of the markdown file; the verifier
     // selects by lines of the extracted Click block.
     let line = match &target.mdtest {
@@ -1790,6 +1788,10 @@ fn verify_location_within_limits(
     let verify = || {
         let result = verify_project_at(&project, &inputs.program_inputs(), line, column);
         result.map_err(|error| {
+            // A location that selects no proof is the command's mistake.
+            if error.is_location_selection() {
+                return format!("`{written}`: {}", error.message());
+            }
             verification_error_report(
                 error.verification_diagnostic(),
                 click_path,
@@ -1811,7 +1813,7 @@ fn verify_location_within_limits(
             click::surface::ClaimLocationScope::ProofUnit,
         )
         .map_err(|error| error.reason)?;
-        click::surface::without_proof_search_for_claim(&selected.label, verify)?
+        click::surface::without_proof_search_for_claim(selected.label.as_str(), verify)?
     } else {
         verify()?
     };

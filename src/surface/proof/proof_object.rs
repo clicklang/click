@@ -146,6 +146,9 @@ pub(super) type ExecutionSplit<'a> = Arc<ExecutionSplitData<'a>>;
 /// prevents every nested execution driver from reserving them on its stack.
 pub(super) struct ExecutionSplitData<'a> {
     marker: ProofCheckpoint<'a>,
+    /// The private terminal route of a C branch, recorded in each arm when
+    /// it opens; a call-outcome split has none.
+    route: Option<usize>,
     split: SplitId,
     arm_branches: [Option<BranchId>; 2],
     condition_theorems: [Option<Theorem>; 2],
@@ -252,6 +255,8 @@ pub(super) type ExecutionProofCaseSplit<'a> = Box<ExecutionProofCaseSplitData<'a
 /// retain only its handle, just as they do for a checked C split.
 pub(super) struct ExecutionProofCaseSplitData<'a> {
     marker: ProofCheckpoint<'a>,
+    /// The private terminal route, recorded in each arm when it opens.
+    route: usize,
     split: SplitId,
     arm_branches: [BranchId; 2],
     case_condition: ProofCaseCondition,
@@ -599,6 +604,10 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
         PersistentSequence<crate::surface::proof::resources::ResourceClausePresentation>,
     /// Case assumptions introduced on this path by proof-level splits.
     pub(in crate::surface::proof) case_assumptions: PersistentSequence<CaseAssumption>,
+    /// The case assumptions as the path's last checked statement listed
+    /// them. A statement lists only the cases opened since: earlier ones
+    /// are already in the path's facts and presentation.
+    pub(in crate::surface::proof) listed_case_assumptions: PersistentSequence<CaseAssumption>,
     /// The C `if` conditions this path took, in the order it took them, each
     /// spelled at the branching statement's entry state and carrying the
     /// polarity of the arm the path entered. A C branch the body took is as
@@ -716,6 +725,9 @@ pub(in crate::surface::proof) struct StoreSeparationMiss {
     pub(in crate::surface::proof) store: crate::kernel::Address,
     /// The spelled disequality the search tried at the statement's pre-state.
     pub(in crate::surface::proof) fact: SyntaxProposition,
+    /// That disequality as the store-time check reads it, so a later
+    /// refusal can tell whether its own facts hold it.
+    pub(in crate::surface::proof) indices_differ: Proposition,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -899,6 +911,7 @@ impl ExecutionProofState {
                 surface_propositions,
                 resource_body_clauses: PersistentSequence::default(),
                 case_assumptions: PersistentSequence::default(),
+                listed_case_assumptions: PersistentSequence::default(),
                 path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
                 finished_by_loop_guard: false,
@@ -1058,7 +1071,9 @@ fn new_terminal_execution_route() -> Result<usize, ClickError> {
 #[derive(Clone, Default)]
 struct ExecutionBranchDecisions {
     ordered: PersistentSequence<ExecutionBranchDecision>,
-    by_route: PersistentMap<usize, Arc<ExecutionBranchDecision>>,
+    /// The arm each terminal route's split took, recorded when the arm
+    /// opens so every path the arm completes shares it.
+    by_route: PersistentMap<usize, bool>,
     by_condition: PersistentMap<u64, Vec<Arc<ExecutionBranchDecision>>>,
 }
 
@@ -1129,25 +1144,15 @@ impl ExecutionBranchDecisions {
         self.ordered.iter()
     }
 
-    fn record_route(&mut self, route: usize, decision: Arc<ExecutionBranchDecision>) {
-        self.by_route = self.by_route.with_inserted(route, decision);
+    fn record_route(&mut self, route: usize, value: bool) {
+        self.by_route = self.by_route.with_inserted(route, value);
     }
 
-    fn value_for_route(
-        &self,
-        route: usize,
-        condition: &SyntaxProposition,
-    ) -> Result<bool, ClickError> {
-        let decision = self
-            .by_route
+    fn value_for_route(&self, route: usize) -> Result<bool, ClickError> {
+        self.by_route
             .get(&route)
-            .ok_or_else(|| ClickError::new("terminal cursor lost its checked execution route"))?;
-        if &decision.condition != condition {
-            return Err(ClickError::new(
-                "terminal cursor names a different checked execution condition",
-            ));
-        }
-        Ok(decision.value)
+            .copied()
+            .ok_or_else(|| ClickError::new("terminal cursor lost its checked execution route"))
     }
 
     #[cfg(test)]
@@ -1567,10 +1572,13 @@ impl Proof<'_> {
                 crate::kernel::arithmetic_c_value!(OldMachineTerm::RetainedVariable(variable)) => {
                     Some(*variable.variable())
                 }
+                // Only the variable's own pointer: a read at its address keeps
+                // the read's provenance, and the binding's name lowers to it.
                 ProgramValue::Pointer(pointer) => {
                     match (&pointer.address().base, &pointer.address().offset) {
                         (crate::kernel::AddressBase::Symbolic(variable), offset)
-                            if matches!(offset.view(), OffsetView::Constant(0)) =>
+                            if matches!(offset.view(), OffsetView::Constant(0))
+                                && pointer.provenance() == pointer.address() =>
                         {
                             Some(*variable)
                         }
@@ -2691,6 +2699,10 @@ impl Proof<'_> {
             })
             .map(|(miss, explanation)| {
                 let miss = miss.map(|miss| crate::surface::proof_diagnostics::StoreSearchMiss {
+                    known_here: crate::surface::proof::smart_closures::store_separation_fact_known(
+                        &miss,
+                        self.facts(),
+                    ),
                     statement: miss.statement,
                     cell: miss.cell_text,
                     fact: crate::surface::printing::source_click_proposition(&miss.fact),
@@ -2776,16 +2788,13 @@ impl<'p> FixedStateOperationView<'p> {
         fixed_state: FixedStateFrame<'p>,
     ) -> Self {
         Self {
-            claim_label: context.claim_label,
+            claim_label: context.claim_label.printed(),
             tactic_index: context.tactic_index,
             effect_facts: &context.effect_facts,
             parameter_binding: context.parameter_binding,
             fixed_state,
             surface_propositions: context.surface_propositions,
-            spec_definitions: SpecDefinitions::new(
-                context.spec_definitions.predicates,
-                context.spec_definitions.functions,
-            ),
+            spec_definitions: context.spec_definitions.without_termination(),
             theorem_environment: context.theorem_environment,
             original_requirements: context.original_requirements,
             requirement_facts: context.requirement_facts,
@@ -3313,6 +3322,13 @@ impl<'a> Proof<'a> {
         name: &Q,
     ) -> Option<&SyntaxTerm> {
         self.state().locals().values.get(name)
+    }
+
+    pub(super) fn has_proof_local_binding(&self, name: &SurfaceBinder) -> bool {
+        let locals = self.state().locals();
+        locals.values.contains_key(name)
+            || locals.integer_values.contains_key(name)
+            || locals.algebraic_values.contains_key(name)
     }
 
     /// Every proof local in scope at this point, by name: a proof `match`
@@ -4021,7 +4037,7 @@ impl<'a> Proof<'a> {
     /// fact, execution state, or lineage node changes.
     pub(in crate::surface::proof) fn at_source_tactic(&self, index: usize) -> Self {
         if index != usize::MAX {
-            crate::surface::note_ambient_source_tactic(self.context.claim_label(), index);
+            crate::surface::note_ambient_source_tactic(self.context.claim_label().as_str(), index);
         }
         if self.site.addresses_source_tactic(index) {
             return self.clone();
@@ -4261,6 +4277,7 @@ pub(in crate::surface::proof) use execution_statements::implicit_solve_disabled;
 pub use execution_statements::without_implicit_solve;
 mod fact_index;
 mod fixed_state_steps;
+pub(in crate::surface::proof) use fixed_state_steps::frontier_returned_value;
 mod lineage;
 mod outcomes_and_focus;
 pub(in crate::surface::proof) use lineage::ProofCheckpoint;

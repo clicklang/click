@@ -123,7 +123,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
 }
 "#;
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(source, &[])).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "rounded.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures x <= 2 by {"),
+        )
+        .unwrap();
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
     }
 
@@ -254,8 +259,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                     }}");
                     verify_c_sources(&source, &[])
                         .unwrap_or_else(|error| panic!("{source}\n{}", error.message()));
-                    let expanded =
-                        expand_c_claim_source_by_label(&source, &[], "interval.ensures_0").unwrap();
+                    let expanded = expand_c_claim_source_by_label(
+                        &source,
+                        &[],
+                        &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                    )
+                    .unwrap();
                     assert!(!expanded.contains("normalize("), "{expanded}");
                     crate::surface::proof::without_implicit_solve(|| {
                         verify_c_sources(&expanded, &[])
@@ -288,8 +297,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 }}"
                 );
                 verify_c_sources(&source, &[]).unwrap();
-                let expanded =
-                    expand_c_claim_source_by_label(&source, &[], "order.ensures_0").unwrap();
+                let expanded = expand_c_claim_source_by_label(
+                    &source,
+                    &[],
+                    &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                )
+                .unwrap();
                 assert!(!expanded.contains("normalize("), "{expanded}");
                 assert!(expanded.contains("::multiply_order_non"), "{expanded}");
                 crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[]))
@@ -368,8 +381,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 }}"
                 );
                 verify_c_sources(&source, &[]).unwrap();
-                let expanded =
-                    expand_c_claim_source_by_label(&source, &[], "bound.ensures_0").unwrap();
+                let expanded = expand_c_claim_source_by_label(
+                    &source,
+                    &[],
+                    &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                )
+                .unwrap();
                 assert!(
                     expanded.contains(if lower {
                         "::product_lower_bound("
@@ -460,7 +477,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     #[ignore = "nightly: 0.6s in the parallel gate"]
     fn selected_integer_sum_expands_to_an_ordinary_law_application() {
         let source = "theorem sum(a: Integer, b: Integer, c: Integer, d: Integer) { requires a <= b; requires c <= d; ensures a + c <= b + d by { deduce(a <= b, c <= d); } }";
-        let expanded = expand_c_claim_source_by_label(source, &[], "sum.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         assert!(expanded.contains("integer::add_le"), "{expanded}");
         assert!(!expanded.contains("solve("), "{expanded}");
         crate::surface::proof::without_implicit_solve(|| verify_c_sources(&expanded, &[])).unwrap();
@@ -561,7 +583,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn int32_remainder_bridge_requires_definedness_and_expands() {
         let source = "import click::integer; theorem remainder(a: int32, b: int32) { requires defined(a % b); requires to_integer(b) != 0; ensures to_integer(a % b) == truncating_remainder(to_integer(a), to_integer(b)) by { apply(integer::int32_remainder_to_integer(a, b)); } }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "remainder.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         assert!(verify_c_sources(&source.replace("requires defined(a % b);", ""), &[]).is_err());
         // `defined(a % b)` states `b != 0`, which is the one form of
@@ -583,7 +610,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn uint32_product_bound_guard_expands_and_rejects_wrapped_or_signed_bounds() {
         let source = "import click::integer; theorem bounded(a: uint32, b: uint32) { requires to_integer(a) * to_integer(b) <= 4294967295; ensures b == 0u32 or a <= 4294967295u32 / b by { apply(integer::uint32_multiply_guard_by_integer_bound(a, b)); } }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "bounded.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         for requirement in [
             "to_integer(a * b) <= 4294967295",
@@ -607,8 +639,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         let c = "int32 read(const uint8* p) { return (int32)p[0]; }";
         let source = "verifying \"read.c\"; int32 read(const uint8* p) { views p[0..1]; ensures defined(p[0] as int32); }";
         verify_c_sources(source, &[("read.c", c)]).unwrap();
-        let expanded =
-            expand_c_claim_source_by_label(source, &[("read.c", c)], "read.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[("read.c", c)],
+            &crate::surface::claim_labels::claim(source, &[("read.c", c)], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[("read.c", c)]).unwrap();
         assert!(
             verify_c_sources(
@@ -637,8 +673,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             let bounded = source.replace("{ ensures", "{ requires defined(x + 1); ensures");
             verify_c_sources(&bounded, &[])
                 .unwrap_or_else(|e| panic!("{}\n{bounded}", e.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&bounded, &[], "wrapped.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &bounded,
+                &[],
+                &crate::surface::claim_labels::claim(&bounded, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
     }
@@ -661,8 +701,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "import click::integer; theorem round_trip(z: Integer) {{ requires z >= {lower}; requires z <= {upper}; ensures to_integer(to_{target}(z)) == z by {{ apply(integer::to_{target}_round_trip(z)); }} }}"
             );
             verify_c_sources(&source, &[]).unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "round_trip.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             for missing in [
                 format!("requires z >= {lower};"),
@@ -691,8 +735,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "theorem round_trip(z: Integer) {{ requires z >= {lower}; requires z <= {upper}; ensures to_integer(to_{target}(z)) == z by {{ close(); }} }}"
             );
             verify_c_sources(&source, &[]).unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "round_trip.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             assert!(!expanded.contains("integer_cast_identity"), "{expanded}");
             assert!(!expanded.contains("normalize("), "{expanded}");
             assert!(expanded.contains("close();"), "{expanded}");
@@ -809,8 +857,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             verify_c_sources(&bounded, &[])
                 .unwrap_or_else(|error| panic!("{}\n{bounded}", error.message()));
             if proof == "close()" {
-                let expanded =
-                    expand_c_claim_source_by_label(&bounded, &[], "forward.ensures_0").unwrap();
+                let expanded = expand_c_claim_source_by_label(
+                    &bounded,
+                    &[],
+                    &crate::surface::claim_labels::claim(&bounded, &[], "ensures"),
+                )
+                .unwrap();
                 verify_c_sources(&expanded, &[]).unwrap();
             }
         }
@@ -827,7 +879,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn integer_bounds_establish_c_add_definedness_without_circular_assumptions() {
         let source = "import click::integer; theorem safety(a: int32, b: int32) { requires to_integer(a) + to_integer(b) >= -2147483648; requires to_integer(a) + to_integer(b) <= 2147483647; ensures defined(a + b) by { apply(integer::int32_add_defined_by_integer_bounds(a, b)); } }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "safety.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         for missing in [
             "requires to_integer(a) + to_integer(b) >= -2147483648;",
@@ -850,8 +907,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "import click::integer; theorem bridge(a: int32, b: int32) {{ requires defined(a {operator} b); ensures to_integer(a {operator} b) == to_integer(a) {operator} to_integer(b) by {{ apply({name}(a, b)); }} }}"
             );
             verify_c_sources(&source, &[]).unwrap_or_else(|e| panic!("{}\n{source}", e.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "bridge.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             let invalid = source.replace(&format!("requires defined(a {operator} b);"), "");
             assert!(verify_c_sources(&invalid, &[]).is_err(), "{invalid}");
@@ -864,7 +925,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn uint32_small_remainder_expands_and_requires_strict_unsigned_evidence() {
         let source = "import click::integer; theorem lane(value: uint32, divisor: uint32) { requires value < divisor; ensures value % divisor == value by { apply(integer::uint32_less_than_divisor_implies_remainder_is_value(value, divisor)); } }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "lane.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         for invalid in [
             source.replace("requires value < divisor;", ""),
@@ -889,7 +955,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn uint32_remainder_bound_expands_and_requires_a_nonzero_divisor() {
         let source = "import click::integer; theorem bridge(value: uint32, divisor: uint32) { requires divisor != 0u32; ensures to_integer(value % divisor) < to_integer(divisor) by { apply(integer::uint32_remainder_less_than_divisor(value, divisor)); } }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "bridge.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         for invalid in [
             source.replace("requires divisor != 0u32;", ""),
@@ -946,8 +1017,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "import click::integer; theorem bridge(left: uint32, right: uint32) {{ requires {premise}; ensures {conclusion} by {{ apply({name}(left, right)); }} }}"
             );
             verify_c_sources(&source, &[]).unwrap();
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "bridge.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             let mut invalid = vec![
                 source.replace(&format!("requires {premise};"), ""),
@@ -973,7 +1048,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn integer_order_observation_requires_the_c_guard_and_rechecks_expansion() {
         let source = "import click::integer; theorem bridge(left: int32, right: int32) { requires left <= right; ensures to_integer(left) <= to_integer(right) by { apply(integer::int32_less_equal_to_integer(left, right)); } }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "bridge.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
 
         for invalid in [
@@ -992,7 +1072,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         let source = "spec enum Box<T> { Empty, Wrapped(T), }\n            function project(value: Box<Integer>) -> Integer { match value { Box::Empty => to_integer(0), Box::Wrapped(inner) => inner, } }\n\
             theorem symbolic(value: Box<Integer>) { ensures project(value) == project(value) by close(); }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "symbolic.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
     }
 
@@ -1006,8 +1091,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             theorem constructor_is_known() { ensures project(Box::Wrapped(to_integer(7))) == to_integer(7) by close(); }
         "#;
         verify_c_sources(source, &[]).unwrap();
-        let expanded =
-            expand_c_claim_source_by_label(source, &[], "constructor_is_known.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
     }
 
@@ -1021,7 +1110,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
 
         let guarded = unguarded.replace("{ ensures", "{ requires defined(x + 1); ensures");
         verify_c_sources(&guarded, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(&guarded, &[], "call.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &guarded,
+            &[],
+            &crate::surface::claim_labels::claim(&guarded, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
 
         let mixed = "function mix(left: int32, right: int32) -> Integer { to_integer(left) }\n\
@@ -1049,7 +1143,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             assert!(verify_c_sources(&division, &[]).is_err(), "{division}");
             let guarded = division.replace("{ ensures", "{ requires x != -1; ensures");
             verify_c_sources(&guarded, &[]).unwrap();
-            let expanded = expand_c_claim_source_by_label(&guarded, &[], "call.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &guarded,
+                &[],
+                &crate::surface::claim_labels::claim(&guarded, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
 
             let branch = format!(
@@ -1062,7 +1161,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "{ requires defined(if c == 0 { x + 1 } else { y + 1 }); ensures",
             );
             verify_c_sources(&guarded, &[]).unwrap();
-            let expanded = expand_c_claim_source_by_label(&guarded, &[], "call.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &guarded,
+                &[],
+                &crate::surface::claim_labels::claim(&guarded, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
     }
@@ -1076,7 +1180,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         assert!(verify_c_sources(source, &[]).is_err());
         let guarded = source.replace("{ ensures", "{ requires defined(x + 1); ensures");
         verify_c_sources(&guarded, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(&guarded, &[], "call.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &guarded,
+            &[],
+            &crate::surface::claim_labels::claim(&guarded, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
     }
 
@@ -1087,8 +1196,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             "theorem conversion() { ensures to_integer(to_uint64(18446744073709551615)) == 18446744073709551615 by close(); }",
         ] {
             verify_c_sources(source, &[]).unwrap();
-            let expanded =
-                expand_c_claim_source_by_label(source, &[], "conversion.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[])
                 .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
             assert!(!expanded.contains("by close()"), "{expanded}");
@@ -1108,8 +1221,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         ] {
             verify_c_sources(source, &[])
                 .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
-            let expanded =
-                expand_c_claim_source_by_label(source, &[], "observe.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[])
                 .unwrap_or_else(|error| panic!("{}\n{expanded}", error.message()));
         }
@@ -1243,7 +1360,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn wrapped_symbolic_conversions_keep_bounds_through_proofs_and_expansion() {
         let bounded = "theorem wrapped(z: Integer) { requires z >= -2147483648; requires z <= 2147483647; ensures to_int32(z) + 0 == to_int32(z) by close(); }";
         verify_c_sources(bounded, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(bounded, &[], "wrapped.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            bounded,
+            &[],
+            &crate::surface::claim_labels::claim(bounded, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
 
         for missing in ["requires z >= -2147483648;", "requires z <= 2147483647;"] {
@@ -1290,7 +1412,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn uint32_subtract_bridge_rechecks_guards_and_expansion() {
         let source = "import click::integer; theorem exact(left: uint32, right: uint32) { requires right <= left; ensures to_integer(left - right) == to_integer(left) - to_integer(right) by { apply(integer::uint32_subtract_to_integer(left, right)); } }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "exact.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         for invalid in [
             source.replace("requires right <= left;", ""),
@@ -1326,9 +1453,16 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
         let c = "unsigned int difference(unsigned int left, unsigned int right) { return left - right; }";
         let source = "import click::integer; verifying \"difference.c\"; uint32 difference(uint32 left, uint32 right) { requires right <= left; ensures to_integer(result) == to_integer(left) - to_integer(right); } by { step_until(function.exit); apply(integer::uint32_subtract_to_integer(left, right)); close(); }";
         verify_c_sources(source, &[("difference.c", c)]).unwrap();
-        let expanded =
-            expand_c_claim_source_by_label(source, &[("difference.c", c)], "difference.contract")
-                .unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[("difference.c", c)],
+            &crate::surface::claim_labels::claim(
+                source,
+                &[("difference.c", c)],
+                "by { step_until(function.exit",
+            ),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[("difference.c", c)]).unwrap();
         for invalid in [
             source.replace("requires right <= left;", ""),
@@ -1385,8 +1519,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "import click::integer; theorem bridge(left: uint64, right: uint64) {{ requires {guard}; ensures {goal} by {{ apply({name}(left, right)); }} }}"
             );
             verify_c_sources(&source, &[]).unwrap_or_else(|e| panic!("{name}: {}", e.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "bridge.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             for invalid in [
                 source.replace(&format!("requires {guard};"), ""),
@@ -1433,8 +1571,16 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             );
             verify_c_sources(&source, &[("op.c", &c)])
                 .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[("op.c", &c)], "op.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[("op.c", &c)],
+                &crate::surface::claim_labels::claim(
+                    &source,
+                    &[("op.c", &c)],
+                    &format!("uint32 op(uint32 left, uint32 right) {{ requires {guard}; ‸ensures"),
+                ),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[("op.c", &c)]).unwrap();
             // `to_integer(right) != 0` and `right != 0` are one fact, so
             // either premise alone suffices and only dropping both fails.
@@ -1554,8 +1700,16 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             );
             verify_c_sources(&source, &[("op.c", &c)])
                 .unwrap_or_else(|e| panic!("{name}: {}", e.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[("op.c", &c)], "op.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[("op.c", &c)],
+                &crate::surface::claim_labels::claim(
+                    &source,
+                    &[("op.c", &c)],
+                    &format!("uint64 op(uint64 left, uint64 right) {{ requires {guard}; ‸ensures"),
+                ),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[("op.c", &c)]).unwrap();
             assert!(
                 verify_c_sources(
@@ -1589,8 +1743,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "import click::integer; theorem bridge(left: {ty}, right: {ty}) {{ requires {guard}; ensures {goal} by {{ apply({name}(left, right)); }} }}"
             );
             verify_c_sources(&source, &[]).unwrap();
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "bridge.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             for invalid in [
                 source.replace(&format!("requires {guard};"), ""),
@@ -1610,12 +1768,21 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "theorem cast(x: {ty}) {{ ensures x as {ty} == x by {{ have x as {ty} == x by close(); close(); }} }}"
             );
             verify_c_sources(&source, &[]).unwrap();
-            let expanded = expand_c_claim_source_by_label(&source, &[], "cast.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             let historical = source.replace(&format!("x as {ty}"), &format!("old(x) as {ty}"));
             verify_c_sources(&historical, &[]).unwrap();
-            let expanded =
-                expand_c_claim_source_by_label(&historical, &[], "cast.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &historical,
+                &[],
+                &crate::surface::claim_labels::claim(&historical, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             for invalid in [
                 source.replace(&format!("x as {ty}"), &format!("x as ({ty} *)")),
@@ -1635,7 +1802,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             "import click::integer; theorem exact(left: int64, right: int64) {{ requires defined(left {op} right); ensures to_integer(left {op} right) == to_integer(left) {op} to_integer(right) by {{ apply({name}(left, right)); }} }}"
         );
         verify_c_sources(&source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(&source, &[], "exact.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            &source,
+            &[],
+            &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         for invalid in [
             source.replace(&format!("requires defined(left {op} right);"), ""),
@@ -1658,12 +1830,17 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             .unwrap();
         verify_c_sources(source, &[]).unwrap();
         for label in [
-            "derived_floor_from_remainder.ensures_0",
-            "derived_floor_from_remainder.ensures_1",
-            "derived_ceiling_from_remainder.ensures_0",
-            "derived_ceiling_from_remainder.ensures_1",
+            "ensures value * d <= n by {",
+            "ensures n < (value + 1) * d by {",
+            "ensures n <= value * d by {",
+            "ensures (value + -1) * d < n by {",
         ] {
-            let expanded = expand_c_claim_source_by_label(source, &[], label).unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], label),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
     }
@@ -1677,7 +1854,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             crate::surface::proof::without_implicit_solve(|| verify_c_sources(source, &[]))
         };
         verify_explicit(source).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "distribute.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_explicit(&expanded).unwrap();
         for invalid in [
             source.replace("a * c + b * c", "a * c + b"),
@@ -1732,7 +1914,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                 "import click::integer; theorem law(n: Integer, d: Integer) {{ {requires}ensures {goal} by {{ apply({name}(n, d)); }} }}"
             );
             verify_c_sources(&source, &[]).unwrap();
-            let expanded = expand_c_claim_source_by_label(&source, &[], "law.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
             for guard in requirements {
                 let invalid = source.replace(&format!("requires {guard};"), "");
@@ -1762,16 +1949,21 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             .unwrap();
         verify_c_sources(source, &[]).unwrap();
         for label in [
-            "checked_integer_multiply_order_nonnegative.ensures_0",
-            "checked_integer_multiply_order_nonpositive.ensures_0",
-            "checked_integer_scaled_product_bounds.ensures_0",
-            "checked_integer_scaled_product_bounds.ensures_1",
-            "fee_caller_division_bounds.ensures_0",
-            "fee_caller_division_bounds.ensures_1",
-            "fee_caller_division_bounds.ensures_2",
-            "fee_caller_division_bounds.ensures_3",
+            "ensures a * factor <= b * factor",
+            "ensures b * factor <= a * factor",
+            "ensures lower * size <= value * amount",
+            "ensures value * amount <= upper * size",
+            "ensures -9223372036854775808 * size <= fee * at_size",
+            "ensures fee * at_size <= 9223372036854775807 * size",
+            "ensures -9223372036854775808 <= truncating_quotient(fee * at_size, size)",
+            "ensures truncating_quotient(fee * at_size, size) <= 9223372036854775807",
         ] {
-            let expanded = expand_c_claim_source_by_label(source, &[], label).unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], label),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
         let guarded = "import click::integer; theorem use_order(a: Integer, b: Integer, c: Integer) { requires a <= b; requires 0 <= c; ensures a * c <= b * c by { apply(integer::multiply_order_nonnegative(a,b,c)); } }";
@@ -1811,12 +2003,17 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             .unwrap();
         verify_c_sources(source, &[]).unwrap();
         for label in [
-            "checked_quotient_lower.ensures_0",
-            "checked_quotient_upper.ensures_0",
-            "use_scaled_quotient.ensures_0",
-            "use_scaled_quotient.ensures_1",
+            "ensures bound <= truncating_quotient(n, d) by {",
+            "ensures truncating_quotient(n, d) <= bound by {",
+            "ensures bound <= truncating_quotient(n, d) by apply(integer::positive_divisor_quotient_lower(n, d, bound));",
+            "ensures truncating_quotient(n, d) <= bound by apply(integer::positive_divisor_quotient_upper(n, d, bound));",
         ] {
-            let expanded = expand_c_claim_source_by_label(source, &[], label).unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], label),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
         let guarded = "import click::integer; theorem lower(x: int64, d: Integer) { requires defined(x + 1i64); requires d != 0; requires 1 <= d; requires -100 * d <= to_integer(x) + 1; ensures -100 <= truncating_quotient(to_integer(x + 1i64), d) by { have to_integer(x + 1i64) == to_integer(x) + 1; have -100 * d <= to_integer(x + 1i64) by { rewrite(to_integer(x + 1i64), to_integer(x) + 1); close(); } apply(integer::positive_divisor_quotient_lower(to_integer(x + 1i64), d, -100)); } }";
@@ -1851,8 +2048,13 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             .next()
             .unwrap();
         verify_c_sources(source, &[]).unwrap();
-        for label in ["negated_lower.ensures_0", "negated_upper.ensures_0"] {
-            let expanded = expand_c_claim_source_by_label(source, &[], label).unwrap();
+        for label in ["ensures 0 <= n", "ensures n <= 0"] {
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], label),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
         for bad in [
@@ -1877,16 +2079,21 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             .unwrap();
         verify_c_sources(source, &[]).unwrap();
         for label in [
-            "checked_strict_lower.ensures_0",
-            "checked_strict_upper.ensures_0",
-            "use_strict_lower.ensures_0",
-            "use_strict_upper.ensures_0",
-            "fee_floor_quotient_fit.ensures_0",
-            "fee_floor_quotient_fit.ensures_1",
-            "fee_ceiling_quotient_fit.ensures_0",
-            "fee_ceiling_quotient_fit.ensures_1",
+            "ensures bound < truncating_quotient(n, d) by {",
+            "ensures truncating_quotient(n, d) < bound by {",
+            "ensures bound < truncating_quotient(n, d) by apply(integer::positive_divisor_quotient_strict_lower(n, d, bound));",
+            "ensures truncating_quotient(n, d) < bound by apply(integer::positive_divisor_quotient_strict_upper(n, d, bound));",
+            "apply(integer::positive_divisor_quotient_lower(n, d, -9223372036854775808));",
+            "apply(integer::positive_divisor_quotient_strict_upper(n, d, 9223372036854775808));",
+            "apply(integer::positive_divisor_quotient_strict_lower(n, d, -9223372036854775809));",
+            "apply(integer::positive_divisor_quotient_upper(n, d, 9223372036854775807));",
         ] {
-            let expanded = expand_c_claim_source_by_label(source, &[], label).unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], label),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
         let uses = source.split("theorem use_strict_lower").nth(1).unwrap();
@@ -1927,12 +2134,17 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
             .unwrap();
         verify_c_sources(source, &[]).unwrap();
         for label in [
-            "derived_lower_correction_bound.ensures_0",
-            "derived_upper_correction_bound.ensures_0",
-            "use_lower_correction_bound.ensures_0",
-            "use_upper_correction_bound.ensures_0",
+            "ensures lower + 1 <= q",
+            "ensures q <= upper + -1",
+            "ensures bound + 1 <= q",
+            "ensures q <= bound + -1",
         ] {
-            let expanded = expand_c_claim_source_by_label(source, &[], label).unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], label),
+            )
+            .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();
         }
         for (which, bound, scaled, sign, goal) in [
@@ -1990,8 +2202,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
                     .replace(';', ",")
             );
             verify_c_sources(&source, &[]).unwrap_or_else(|error| panic!("{}", error.message()));
-            let expanded =
-                expand_c_claim_source_by_label(&source, &[], "pinned.ensures_0").unwrap();
+            let expanded = expand_c_claim_source_by_label(
+                &source,
+                &[],
+                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+            )
+            .unwrap();
             assert!(
                 expanded.contains("click::integer::le_antisymmetric"),
                 "{expanded}"
@@ -2015,7 +2231,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn signed_int64_minimum_literal_preserves_type_and_round_trips() {
         let source = "theorem minimum() { ensures to_integer(-9223372036854775808i64) == -9223372036854775808 by { close(); } }";
         verify_c_sources(source, &[]).unwrap();
-        let expanded = expand_c_claim_source_by_label(source, &[], "minimum.ensures_0").unwrap();
+        let expanded = expand_c_claim_source_by_label(
+            source,
+            &[],
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
+        )
+        .unwrap();
         verify_c_sources(&expanded, &[]).unwrap();
         for literal in [
             "9223372036854775808i64",
@@ -2083,8 +2304,12 @@ theorem refuted(a: Integer, b: Integer, c: Integer, d: Integer) {
     fn machine_observation_bridges_expand_without_normalize() {
         fn check_replay(source: &str) -> Result<(), String> {
             verify_c_sources(source, &[]).map_err(|e| format!("{source}\n{}", e.message()))?;
-            let expanded = expand_c_claim_source_by_label(source, &[], "bridge.ensures_0")
-                .map_err(|e| format!("{source}\n{}", e.message()))?;
+            let expanded = expand_c_claim_source_by_label(
+                source,
+                &[],
+                &crate::surface::claim_labels::claim(source, &[], "ensures"),
+            )
+            .map_err(|e| format!("{source}\n{}", e.message()))?;
             if expanded.contains("normalize(") {
                 return Err(format!("{source}\n{expanded}"));
             }

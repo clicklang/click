@@ -123,7 +123,6 @@ pub(crate) use memory_loads::canonical_condition;
 pub(crate) use memory_loads::canonical_condition_fact;
 #[cfg(test)]
 pub(crate) use memory_loads::canonical_form_of_load;
-pub(in crate::kernel) use memory_loads::canonical_scalar_read;
 pub(crate) use memory_loads::canonical_term;
 pub(crate) use memory_loads::canonicalized_offset_index_term;
 pub(crate) use memory_loads::check_canonical_at_creation;
@@ -210,9 +209,7 @@ pub(crate) use memory_loads::{latest_pointer_read_observation, latest_wide_load_
 #[cfg(test)]
 pub(super) use memory_loads::{load_substitution_term_visits, reset_load_substitution_term_visits};
 #[cfg(test)]
-pub(crate) use memory_loads::{
-    load_variable_registry_len, with_load_variable_range, with_load_variable_registry_capacity,
-};
+pub(crate) use memory_loads::{load_variable_registry_len, with_load_variable_registry_capacity};
 pub(crate) use memory_loads::{
     loaded_pointer_read_heap_identities, loaded_pointer_read_predates_block,
     record_pointer_load_source, typed_pointer_read_variable,
@@ -242,7 +239,8 @@ pub(super) use statements::{
 pub(super) use statements::{sync_retained_stack_local, sync_stack_local};
 
 pub(crate) use memory_loads::{
-    pointer_read_over_immediate_store, pointer_read_over_write_program_value, stored_slice_of_load,
+    call_kept_pointer_read_source, call_kept_scalar_read_source, pointer_read_over_immediate_store,
+    pointer_read_over_write_program_value, stored_slice_of_load,
 };
 
 #[cfg(test)]

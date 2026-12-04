@@ -311,7 +311,7 @@ pub(super) fn origin_for_cell(
         // the arena add no execution history for framing.
         let same_entry =
             point.is_entry_read() && point.memory_point_id() == record.origin.memory_point_id();
-        (record.epoch == epoch && !same_entry).then(|| record.origin.seen_memory().clone())
+        (record.epoch == epoch && !same_entry).then(|| record.origin.seen_memory())
     })
 }
 
@@ -555,8 +555,8 @@ mod tests {
         let OldMachineTerm::MemoryLoad(selected, address, kind) = &untyped else {
             unreachable!()
         };
-        record(selected.seen_memory(), address, *kind, &memory, 8);
-        record(selected.seen_memory(), address, *kind, &memory, 4);
+        record(&selected.seen_memory(), address, *kind, &memory, 8);
+        record(&selected.seen_memory(), address, *kind, &memory, 4);
         assert_eq!(
             for_operand(MachineOperandView::Old(&untyped))
                 .unwrap()
@@ -581,7 +581,7 @@ mod tests {
         );
         assert!(
             existing_at(
-                &MachineOperandView::Old(&read).read_point().unwrap().0,
+                MachineOperandView::Old(&read).read_point().unwrap().0,
                 &pointer,
                 LoadKind::Int32
             )
@@ -782,11 +782,7 @@ mod tests {
             };
             assert_eq!(address.as_ref(), &pointer);
             assert_eq!(
-                canonical_form_of_load(
-                    retained_state.seen_memory().clone(),
-                    pointer.clone(),
-                    *kind
-                ),
+                canonical_form_of_load(retained_state.seen_memory(), pointer.clone(), *kind),
                 read
             );
             assert!(facts.is_empty());

@@ -1628,11 +1628,11 @@ fn an_indexed_read_supplier_does_not_resolve_its_pointer_history() {
         }
         let retained_state = crate::kernel::intern_memory_ref(&memory);
         let variable = crate::kernel::load_variable_for_cell_with_origin(
-            &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
+            &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
             &field,
             LoadKind::of_type(ProgramType::Int32Pointer).unwrap(),
             C_POINTER_BYTE_WIDTH,
-            &crate::kernel::ProgramPoint::starting_at((&retained_state).memory()),
+            &crate::kernel::ProgramPoint::starting_at(retained_state.memory()),
         );
         let pointer = Address::loaded(&OldMachineTerm::var(variable)).unwrap();
         let context = PureFactContext::new();
@@ -1733,28 +1733,36 @@ fn opening_checkpoints_scale_with_selected_exchanges() {
 fn query_read_definition_merges_scale_with_changed_suppliers() {
     fn work(count: u32, unrelated_count: u32, register_query: bool) -> usize {
         let _session = crate::kernel::VerificationSession::enter();
-        let name = |memory: &SharedMemory, address: &Address| {
-            Address::canonical_loaded_value(&ProgramPoint::starting_at(memory.memory()), address)
+        let name = |point: &ProgramPoint, address: &Address| {
+            Address::canonical_loaded_value(point, address)
         };
-        let unrelated = Address::new(AddressBase::Heap(989_810), AddressOffset::constant(0));
+        let unrelated = Address::new(AddressBase::Temporary(989_810), AddressOffset::constant(0));
         let first = crate::kernel::intern_memory(
             SymbolicMemory::new().store(unrelated.clone(), ProgramValue::UInt32(1u32.into())),
         );
-        let later = crate::kernel::intern_memory(
-            first
+        let first_state = crate::kernel::ExecutionState::new()
+            .with_memory(first.memory().clone())
+            .begin_function_entry_memory();
+        let later_state = first_state.clone().with_memory(
+            first_state
                 .memory()
                 .clone()
                 .store(unrelated, ProgramValue::UInt32(2u32.into())),
         );
+        let first_point = first_state.program_point();
+        let later_point = later_state.program_point();
         let mut resources = ResourceContext::new();
         let mut pairs = Vec::new();
+        let facts = PureFactContext::new();
         for n in 0..count {
             let cell = Address::new(
                 AddressBase::ExternalArgument,
                 AddressOffset::constant(i64::from(n) * 16),
             );
-            let named = name(&first, &cell);
-            let read = Address::loaded_value(&later, &cell);
+            let named = name(&first_point, &cell);
+            let read = Address::symbolic(Variable(989_900 + u64::from(n)));
+            facts.register_pointer_read_at(&read, &later_point, &cell);
+            assert_ne!(named, read, "the read-definition merge must be nontrivial");
             let own = |base, start, end| {
                 ResourceFact::own_memory(MemoryRange::new_with_element_width(base, start, end, 8))
             };
@@ -1777,12 +1785,11 @@ fn query_read_definition_merges_scale_with_changed_suppliers() {
                 8,
             ));
         }
-        let facts = PureFactContext::new();
         resources.synchronize_memory_equalities(&facts);
         let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
             for (cell, named, read, left, right, extra) in pairs {
                 let paired = resources.pair_memory_equalities(&facts, false, None);
-                assert_eq!(named, name(&later, &cell));
+                assert_eq!(named, name(&later_point, &cell));
                 if register_query {
                     assert!(paired.graph.are_equal(&named, &read));
                 }

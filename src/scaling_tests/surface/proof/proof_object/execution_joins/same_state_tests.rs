@@ -42,7 +42,7 @@ fn branch_join_compares_equal_writes_beside_untouched_memory() {
             &file.function_blocks()[0],
             &function,
             &arguments,
-            "same-state branch join",
+            crate::surface::ClaimId::test("same-state branch join"),
             0,
             "proof entry",
         )

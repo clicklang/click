@@ -24,5 +24,5 @@ void copy_x(struct pair* dst, const struct pair* src) {
 ```
 
 ```expect
-fail: did not retain a complete proof for `copy_x.ensures_0`
+fail: did not retain a complete proof for `7:5 (in copy_x)`
 ```

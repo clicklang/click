@@ -264,9 +264,9 @@ fn switch_match_reaches_case_comparison_without_export() {
 
 #[test]
 fn a_symbolic_switch_match_with_an_unrelated_premise_reaches_both_paths() {
-    assert_unresolved_switch_match_stays_retained(crate::kernel::KernelMatch::test_scrutinee(
-        vec![],
-    ));
+    assert_unresolved_switch_match_stays_retained(|| {
+        crate::kernel::KernelMatch::test_scrutinee(vec![])
+    });
 }
 
 #[test]
@@ -278,27 +278,29 @@ fn a_switch_match_on_an_opaque_algebraic_call_reaches_both_paths_without_export(
         name: "opaque_switch_scrutinee".into(),
         arguments: Vec::new(),
     };
-    assert_unresolved_switch_match_stays_retained(scrutinee);
+    assert_unresolved_switch_match_stays_retained(|| scrutinee);
 }
 
 #[test]
 fn a_switch_match_on_an_unresolved_algebraic_read_reaches_both_paths_without_export() {
     use crate::kernel::{AlgebraicTermNode, KernelMatch};
 
-    let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
-    let point = ExecutionState::new()
-        .begin_function_entry_memory()
-        .program_point()
-        .for_exact_read();
-    scrutinee.node = AlgebraicTermNode::MemoryLoad {
-        point,
-        pointer: Box::new(Address::symbolic(Variable(996_036))),
-    };
-    assert_unresolved_switch_match_stays_retained(scrutinee);
+    assert_unresolved_switch_match_stays_retained(|| {
+        let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        scrutinee.node = AlgebraicTermNode::MemoryLoad {
+            point,
+            pointer: Box::new(Address::symbolic(Variable(996_036))),
+        };
+        scrutinee
+    });
 }
 
 #[test]
-fn a_switch_match_on_a_stored_constructor_selects_its_written_payload() {
+fn a_switch_match_on_a_known_constructor_selects_its_written_payload() {
     use crate::kernel::{
         AlgebraicTermNode, AlgebraicValue, AlgebraicValueType, KernelMatch, KernelMatchArm,
         KernelTermExport, KernelTermImport,
@@ -320,45 +322,47 @@ fn a_switch_match_on_a_stored_constructor_selects_its_written_payload() {
     );
     let state = state.with_memory(memory);
     let point = state.program_point().for_exact_read();
-    let mut scrutinee = stored;
+    let mut scrutinee = stored.clone();
     scrutinee.node = AlgebraicTermNode::MemoryLoad {
         point,
         pointer: Box::new(cell),
     };
-    let binding = KernelTerm::variable(ty.clone(), Variable(996_038));
-    let matched = KernelMatch::new(
-        ty,
-        KernelTermImport::default().algebraic(&scrutinee),
-        vec![(
-            KernelMatchArm {
-                variant: "Arm".into(),
-                bindings: vec![binding.clone()],
-                binding_names: Default::default(),
-            },
-            binding,
-        )],
-    )
-    .unwrap()
-    .into_term();
-    let statement = crate::kernel::program_switch(
-        ProgramExpression::value(ExecutionValue::Shared(matched)),
-        vec![returning_case(Some(7), 1), returning_case(None, 0)],
-    );
-    let exports = KernelTermExport::machine_export_count();
-    let arm_outputs = KernelMatch::scalar_output_count();
-    let paths = execute_execution_statement_paths(
-        &state,
-        &statement,
-        &PureFactContext::new(),
-        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
-        &mut ExecutionBudget::for_new_execution(),
-    )
-    .unwrap();
-    assert!(matches!(&paths[..], [path] if
-        matches!(&path.outcome, StatementOutcome::Return { value, .. }
-            if value.matches_native(&int32(1)))));
-    assert_eq!(KernelTermExport::machine_export_count(), exports);
-    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    for (state, scrutinee) in [(state, scrutinee), (ExecutionState::new(), stored)] {
+        let binding = KernelTerm::variable(ty.clone(), Variable(996_038));
+        let matched = KernelMatch::new(
+            ty.clone(),
+            KernelTermImport::default().algebraic(&scrutinee),
+            vec![(
+                KernelMatchArm {
+                    variant: "Arm".into(),
+                    bindings: vec![binding.clone()],
+                    binding_names: Default::default(),
+                },
+                binding,
+            )],
+        )
+        .unwrap()
+        .into_term();
+        let statement = crate::kernel::program_switch(
+            ProgramExpression::value(ExecutionValue::Shared(matched)),
+            vec![returning_case(Some(7), 1), returning_case(None, 0)],
+        );
+        let exports = KernelTermExport::machine_export_count();
+        let arm_outputs = KernelMatch::scalar_output_count();
+        let paths = execute_execution_statement_paths(
+            &state,
+            &statement,
+            &PureFactContext::new(),
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+            &mut ExecutionBudget::for_new_execution(),
+        )
+        .unwrap();
+        assert!(matches!(&paths[..], [path] if
+            matches!(&path.outcome, StatementOutcome::Return { value, .. }
+                if value.matches_native(&int32(1)))));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+    }
 }
 
 #[test]
@@ -374,7 +378,7 @@ fn a_switch_match_on_a_symbolic_algebraic_conditional_keeps_both_paths_cold() {
         then_term: Box::new(then_term),
         else_term: Box::new(else_term),
     };
-    assert_unresolved_switch_match_stays_retained(scrutinee);
+    assert_unresolved_switch_match_stays_retained(|| scrutinee);
 }
 
 #[test]
@@ -394,15 +398,36 @@ fn a_switch_match_on_a_symbolic_algebraic_match_keeps_both_paths_cold() {
             binding_names: Default::default(),
         }],
     };
-    assert_unresolved_switch_match_stays_retained(scrutinee);
+    assert_unresolved_switch_match_stays_retained(|| scrutinee);
 }
 
-fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::AlgebraicTerm) {
+fn assert_unresolved_switch_match_stays_retained(
+    scrutinee: impl FnOnce() -> crate::kernel::AlgebraicTerm,
+) {
+    assert_unresolved_switch_match_at_format(scrutinee, MachineIntegerType::Int32, 7);
+}
+
+#[test]
+fn a_symbolic_unsigned_switch_match_retains_a_bound_above_the_sign_bit() {
+    assert_unresolved_switch_match_at_format(
+        || crate::kernel::KernelMatch::test_scrutinee(vec![]),
+        MachineIntegerType::UInt32,
+        0x8000_0007,
+    );
+}
+
+/// `scrutinee` is built inside the session the check runs in: a read in it
+/// names a point of that session.
+fn assert_unresolved_switch_match_at_format(
+    scrutinee: impl FnOnce() -> crate::kernel::AlgebraicTerm,
+    format: MachineIntegerType,
+    label: u32,
+) {
     use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport, KernelTermImport};
 
     let _session = crate::kernel::VerificationSession::enter();
-    let ty = KernelType::Program(ProgramType::Int32);
-    let scrutinee = KernelTermImport::default().algebraic(&scrutinee);
+    let ty = KernelType::Program(format.program_type());
+    let scrutinee = KernelTermImport::default().algebraic(&scrutinee());
     let matched = KernelMatch::new(
         ty.clone(),
         scrutinee,
@@ -419,7 +444,7 @@ fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::Algeb
     .into_term();
     let statement = crate::kernel::program_switch(
         ProgramExpression::value(ExecutionValue::Shared(matched.clone())),
-        vec![returning_case(Some(7), 1), returning_case(None, 0)],
+        vec![returning_case(Some(label), 1), returning_case(None, 0)],
     );
     let assumptions = PureFactContext::new().assume_condition_field(
         StoredConditionTerm::int32_equal(
@@ -448,25 +473,30 @@ fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::Algeb
     assert_eq!(KernelTermExport::machine_export_count(), exports);
     assert_eq!(KernelMatch::scalar_output_count(), outputs);
 
-    let upper = OldMachineTerm::constant(7);
-    let order = StoredConditionTerm::machine_compare_views(
-        MachineIntegerType::Int32,
-        CompareRelation::LessThan,
-        [
-            MachineOperandView::Shared(&matched),
-            MachineOperandView::Old(&upper),
-        ],
-    );
-    let limited = assumptions.assume_condition_field(order, true);
-    let paths = execute_execution_statement_paths(
-        &ExecutionState::new(),
-        &statement,
-        &limited,
-        ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
-        &mut ExecutionBudget::for_new_execution(),
-    )
-    .unwrap();
-    assert!(matches!(&paths[..], [path] if
-        matches!(&path.outcome, StatementOutcome::Return { value, .. }
-            if value.matches_native(&int32(0)))));
+    let upper = KernelTerm::written_machine_literal(format, label.into());
+    let operands = [&matched, &upper].map(MachineOperandView::Shared);
+    for (relation, operands, truth) in [
+        (CompareRelation::LessThan, operands, true),
+        (
+            CompareRelation::LessEqual,
+            [operands[1], operands[0]],
+            false,
+        ),
+    ] {
+        let order = StoredConditionTerm::machine_compare_views(format, relation, operands);
+        let limited = assumptions.clone().assume_condition_field(order, truth);
+        let paths = execute_execution_statement_paths(
+            &ExecutionState::new(),
+            &statement,
+            &limited,
+            ExecutionContext::verify_loops(&ExecutionEnvironment::new()),
+            &mut ExecutionBudget::for_new_execution(),
+        )
+        .unwrap();
+        assert!(matches!(&paths[..], [path] if
+            matches!(&path.outcome, StatementOutcome::Return { value, .. }
+                if value.matches_native(&int32(0)))));
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert_eq!(KernelMatch::scalar_output_count(), outputs);
+    }
 }
