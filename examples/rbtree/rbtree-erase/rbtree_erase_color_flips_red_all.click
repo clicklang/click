@@ -904,6 +904,11 @@ theorem aligned_parent_color_bit(p: void*, color: Color) {
     }
 }
 
+theorem aligned_or_black_tag(p: void*) {
+    requires aligned(p, 8);
+    ensures (address(p) | 1) == address(p) + 1 by deduce(aligned(p, 8));
+}
+
 theorem aligned_parent_black_tag(p: void*) {
     requires aligned(p, 8);
     ensures integer::uint64_wrapping_add(address(p), 1u64) == address(p) + 1 by {
@@ -1598,7 +1603,25 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have (id->__rb_parent_color & ~3) == address(above) by {
                                                         rewrite(id->__rb_parent_color, address(above) + 1); close();
                                                     }
-                                                    have ((id->__rb_parent_color & ~3) as (struct rb_node *)) == above by close();
+                                                    // The word under the mask is unchanged since `red_flip`, so its cast is too.
+                                                    have (at(red_flip, id->__rb_parent_color) & ~3) == address(above) by {
+                                                        rewrite(at(red_flip, id->__rb_parent_color), at(red_flip, parent->__rb_parent_color));
+                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(above)); deduce(aligned(above, 8));
+                                                    }
+                                                    have (id->__rb_parent_color & ~3) == (at(red_flip, id->__rb_parent_color) & ~3) by close();
+                                                    have (parent->__rb_parent_color & ~3) == (at(red_flip, parent->__rb_parent_color) & ~3) by close();
+                                                    have (((at(red_flip, parent->__rb_parent_color) + 1u64) as uint64) & ~3) == (at(red_flip, id->__rb_parent_color) & ~3) by {
+                                                        rewrite(at(red_flip, parent->__rb_parent_color), address(above)); close();
+                                                    }
+                                                    have (at(red_flip, parent->__rb_parent_color) & 1) == 0 by { rewrite(at(red_flip, parent->__rb_parent_color), address(above)); deduce(aligned(above, 8)); }
+                                                    have (at(red_flip, id->__rb_parent_color) & 1) == 0 by { rewrite(at(red_flip, id->__rb_parent_color), at(red_flip, parent->__rb_parent_color)); close(); }
+                                                    have (((at(red_flip, id->__rb_parent_color) + 1u64) as uint64) & ~3) == (at(red_flip, parent->__rb_parent_color) & ~3) by { rewrite(at(red_flip, id->__rb_parent_color), at(red_flip, parent->__rb_parent_color)); rewrite(at(red_flip, parent->__rb_parent_color), address(above)); close(); }
+                                                    have ((parent->__rb_parent_color & ~3) as (struct rb_node *)) == at(red_flip, ((parent->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                                    have ((id->__rb_parent_color & ~3) as (struct rb_node *)) == at(red_flip, ((id->__rb_parent_color & ~3) as (struct rb_node *))) by close();
+                                                    have at(red_flip, ((id->__rb_parent_color & ~3) as (struct rb_node *))) == above by close();
+                                                    have ((id->__rb_parent_color & ~3) as (struct rb_node *)) == above by {
+                                                        rewrite(((id->__rb_parent_color & ~3) as (struct rb_node *)), at(red_flip, ((id->__rb_parent_color & ~3) as (struct rb_node *)))); close();
+                                                    }
                                                     let nc = fold(ctx_at(node, root), { model: Context::Right(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, srm, slm), um), sibling: sn, up: u });
                                                     have plug(nc.model, nt.model) == plug(um, RbTree::Node(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, srm, slm), nt.model)) by { rewrite(nc.model, Context::Right(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, srm, slm), um)); unfold(plug(Context::Right(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, srm, slm), um), nt.model)); close(); }
                                                     have is_rb_root(plug(nc.model, nt.model)) == 1 by { rewrite(plug(nc.model, nt.model), plug(um, RbTree::Node(id, above, Color::Black, RbTree::Node(sid, id, Color::Red, srm, slm), nt.model))); close(); }
@@ -1901,7 +1924,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
 
                                                             have tmp1->__rb_parent_color == (address(sibling) | 1) by close();
                                                             have cid->__rb_parent_color == (address(sid) | 1) by { deduce(tmp1->__rb_parent_color == (address(sibling) | 1), tmp1 == cid, sibling == sid); }
-                                                            have cid->__rb_parent_color == address(sid) + 1 by { rewrite(cid->__rb_parent_color, (address(sid) | 1)); deduce(aligned(sid, 8)); }
+                                                            have cid->__rb_parent_color == address(sid) + 1 by { apply(aligned_or_black_tag(sid)); rewrite(cid->__rb_parent_color, (address(sid) | 1)); close(); }
                                                             have (cid->__rb_parent_color & 1) == 1 by {
                                                                 have (address(sid) & 7u64) == 0u64 by { close(); }
                                                                 apply(click::integer::uint64_mask_subset(address(sid), 7u64, 1u64));
@@ -1970,7 +1993,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have id->rb_right == node by { deduce(parent->rb_right == node, parent == id); }
                                                     have aligned(iid, 8) by close();
                                                     have sid->__rb_parent_color == address(iid) + 1 by {
-                                                        rewrite(sid->__rb_parent_color, (address(iid) | 1)); deduce(aligned(iid, 8));
+                                                        apply(aligned_or_black_tag(iid)); rewrite(sid->__rb_parent_color, (address(iid) | 1)); close();
                                                     }
                                                     have (sid->__rb_parent_color & 1) == 1 by {
                                                         have (address(iid) & 7u64) == 0u64 by { close(); }
@@ -2202,6 +2225,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                 unfold(direct_far_left);
                                                 unfold(direct_far_right);
                                                 let far_tree = fold(rb_at(rid), { model: RbTree::Node(rid, sid, Color::Black, rlm, rrm), left: rl, right: rr });
+                                                have sid->rb_right == parent by deduce(sibling->rb_right == parent, sibling == sid);
                                                 let direct_sibling_right = fold(rb_saved_link(&sid->rb_right), { model: RbSavedLink::Link(parent) });
                                                 mark near_update;
                                                 match sl.model ensuring {
@@ -2446,7 +2470,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have tmp1 == zid by { close(); }
                                             have tmp1->__rb_parent_color == (address(parent) | 1) by deduce(tmp1->__rb_parent_color == (address(parent) | 1));
                                             have zid->__rb_parent_color == (address(id) | 1) by { deduce(tmp1->__rb_parent_color == (address(parent) | 1), tmp1 == zid, parent == id); }
-                                            have zid->__rb_parent_color == address(id) + 1 by { rewrite(zid->__rb_parent_color, (address(id) | 1)); deduce(aligned(id, 8)); }
+                                            have zid->__rb_parent_color == address(id) + 1 by { apply(aligned_or_black_tag(id)); rewrite(zid->__rb_parent_color, (address(id) | 1)); close(); }
                                             have (zid->__rb_parent_color & 1) == 1 by {
                                                 have (address(id) & 7u64) == 0u64 by { close(); }
                                                 apply(click::integer::uint64_mask_subset(address(id), 7u64, 1u64));
@@ -2873,7 +2897,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
 
                                                                     have tmp1->__rb_parent_color == (address(sibling) | 1) by close();
                                                                     have cid->__rb_parent_color == (address(zid) | 1) by { deduce(tmp1->__rb_parent_color == (address(sibling) | 1), tmp1 == cid, sibling == zid); }
-                                                                    have cid->__rb_parent_color == address(zid) + 1 by { rewrite(cid->__rb_parent_color, (address(zid) | 1)); deduce(aligned(zid, 8)); }
+                                                                    have cid->__rb_parent_color == address(zid) + 1 by { apply(aligned_or_black_tag(zid)); rewrite(cid->__rb_parent_color, (address(zid) | 1)); close(); }
                                                                     have (cid->__rb_parent_color & 1) == 1 by {
                                                                         have (address(zid) & 7u64) == 0u64 by { close(); }
                                                                         apply(click::integer::uint64_mask_subset(address(zid), 7u64, 1u64));
@@ -2944,7 +2968,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have id->rb_right == node by { deduce(parent->rb_right == node, parent == id); }
                                                             have aligned(iid, 8) by close();
                                                             have zid->__rb_parent_color == address(iid) + 1 by {
-                                                                rewrite(zid->__rb_parent_color, (address(iid) | 1)); deduce(aligned(iid, 8));
+                                                                apply(aligned_or_black_tag(iid)); rewrite(zid->__rb_parent_color, (address(iid) | 1)); close();
                                                             }
                                                             have (zid->__rb_parent_color & 1) == 1 by {
                                                                 have (address(iid) & 7u64) == 0u64 by { close(); }
@@ -3807,7 +3831,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
 
                                                             have tmp1->__rb_parent_color == (address(sibling) | 1) by close();
                                                             have cid->__rb_parent_color == (address(sid) | 1) by { deduce(tmp1->__rb_parent_color == (address(sibling) | 1), tmp1 == cid, sibling == sid); }
-                                                            have cid->__rb_parent_color == address(sid) + 1 by { rewrite(cid->__rb_parent_color, (address(sid) | 1)); deduce(aligned(sid, 8)); }
+                                                            have cid->__rb_parent_color == address(sid) + 1 by { apply(aligned_or_black_tag(sid)); rewrite(cid->__rb_parent_color, (address(sid) | 1)); close(); }
                                                             have (cid->__rb_parent_color & 1) == 1 by {
                                                                 have (address(sid) & 7u64) == 0u64 by { close(); }
                                                                 apply(click::integer::uint64_mask_subset(address(sid), 7u64, 1u64));
@@ -3876,7 +3900,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                     have id->rb_left == node by { deduce(parent->rb_left == node, parent == id); }
                                                     have aligned(iid, 8) by close();
                                                     have sid->__rb_parent_color == address(iid) + 1 by {
-                                                        rewrite(sid->__rb_parent_color, (address(iid) | 1)); deduce(aligned(iid, 8));
+                                                        apply(aligned_or_black_tag(iid)); rewrite(sid->__rb_parent_color, (address(iid) | 1)); close();
                                                     }
                                                     have (sid->__rb_parent_color & 1) == 1 by {
                                                         have (address(iid) & 7u64) == 0u64 by { close(); }
@@ -4350,7 +4374,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                             have tmp1 == zid by { close(); }
                                             have tmp1->__rb_parent_color == (address(parent) | 1) by deduce(tmp1->__rb_parent_color == (address(parent) | 1));
                                             have zid->__rb_parent_color == (address(id) | 1) by { deduce(tmp1->__rb_parent_color == (address(parent) | 1), tmp1 == zid, parent == id); }
-                                            have zid->__rb_parent_color == address(id) + 1 by { rewrite(zid->__rb_parent_color, (address(id) | 1)); deduce(aligned(id, 8)); }
+                                            have zid->__rb_parent_color == address(id) + 1 by { apply(aligned_or_black_tag(id)); rewrite(zid->__rb_parent_color, (address(id) | 1)); close(); }
                                             have (zid->__rb_parent_color & 1) == 1 by {
                                                 have (address(id) & 7u64) == 0u64 by { close(); }
                                                 apply(click::integer::uint64_mask_subset(address(id), 7u64, 1u64));
@@ -4776,7 +4800,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
 
                                                                     have tmp1->__rb_parent_color == (address(sibling) | 1) by close();
                                                                     have cid->__rb_parent_color == (address(zid) | 1) by { deduce(tmp1->__rb_parent_color == (address(sibling) | 1), tmp1 == cid, sibling == zid); }
-                                                                    have cid->__rb_parent_color == address(zid) + 1 by { rewrite(cid->__rb_parent_color, (address(zid) | 1)); deduce(aligned(zid, 8)); }
+                                                                    have cid->__rb_parent_color == address(zid) + 1 by { apply(aligned_or_black_tag(zid)); rewrite(cid->__rb_parent_color, (address(zid) | 1)); close(); }
                                                                     have (cid->__rb_parent_color & 1) == 1 by {
                                                                         have (address(zid) & 7u64) == 0u64 by { close(); }
                                                                         apply(click::integer::uint64_mask_subset(address(zid), 7u64, 1u64));
@@ -4847,7 +4871,7 @@ void (*augment_rotate)(struct rb_node* old, struct rb_node* new)) {
                                                             have id->rb_left == node by { deduce(parent->rb_left == node, parent == id); }
                                                             have aligned(iid, 8) by close();
                                                             have zid->__rb_parent_color == address(iid) + 1 by {
-                                                                rewrite(zid->__rb_parent_color, (address(iid) | 1)); deduce(aligned(iid, 8));
+                                                                apply(aligned_or_black_tag(iid)); rewrite(zid->__rb_parent_color, (address(iid) | 1)); close();
                                                             }
                                                             have (zid->__rb_parent_color & 1) == 1 by {
                                                                 have (address(iid) & 7u64) == 0u64 by { close(); }
