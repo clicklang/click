@@ -1751,6 +1751,39 @@ pub(super) fn unknown_function_message(name: &str) -> String {
     )
 }
 
+/// Describe the obligations a call left pending. `spell_goal` writes each
+/// obligation's goal line; a caller holding the execution's recorded states
+/// spells it in its authored Surface form.
+pub(super) fn describe_pending_call_obligations(
+    pending: &[crate::kernel::ProofObligation],
+    parameter_binding: ParameterBinding<'_>,
+    mut spell_goal: impl FnMut(
+        &crate::kernel::ProofObligation,
+        &mut crate::surface::proof_diagnostics::render::MemoryStateLabels,
+    ) -> String,
+) -> String {
+    use crate::surface::proof_diagnostics::render::MemoryStateLabels;
+    let mut labels = MemoryStateLabels::naming(parameter_binding);
+    let mut message = "call cannot finish with unresolved proof obligations:".to_string();
+    for obligation in pending {
+        if let Some(context) = describe_live_view_write_context(obligation)
+            .or_else(|| obligation.context().map(str::to_owned))
+        {
+            message.push_str(&format!("\n  context: {context}"));
+        }
+        if let Some(source) = obligation.call_requirement_site() {
+            message.push_str(&format!("\n  callee: {}", source.callee));
+            if let Some(ordinal) = source.source_requirement_ordinal {
+                message.push_str(&format!("; source contract input clause {}", ordinal + 1));
+            }
+        }
+        message.push_str("\n  ");
+        message.push_str(&spell_goal(obligation, &mut labels));
+    }
+    message.push_str(&labels.trace_legend());
+    message
+}
+
 pub(super) fn describe_runtime_error(
     error: &crate::kernel::RuntimeError,
     parameter_binding: ParameterBinding<'_>,
@@ -1930,25 +1963,10 @@ pub(super) fn describe_runtime_error(
             message
         }
         crate::kernel::RuntimeError::PendingCallObligations(pending) => {
-            use crate::surface::proof_diagnostics::render::{MemoryStateLabels, render_proposition_labeled};
-            let mut labels = MemoryStateLabels::naming(parameter_binding);
-            let mut message = "call cannot finish with unresolved proof obligations:".to_string();
-            for obligation in pending.iter() {
-                if let Some(context) = describe_live_view_write_context(obligation)
-                    .or_else(|| obligation.context().map(str::to_owned))
-                {
-                    message.push_str(&format!("\n  context: {context}"));
-                }
-                if let Some(source) = obligation.call_requirement_site() {
-                    message.push_str(&format!("\n  callee: {}", source.callee));
-                    if let Some(ordinal) = source.source_requirement_ordinal {
-                        message.push_str(&format!("; source contract input clause {}", ordinal + 1));
-                    }
-                }
-                message.push_str(&format!("\n  pending goal: {}", render_proposition_labeled(obligation.proposition(), &mut labels)));
-            }
-            message.push_str(&labels.trace_legend());
-            message
+            use crate::surface::proof_diagnostics::render::render_proposition_labeled;
+            describe_pending_call_obligations(pending, parameter_binding, |obligation, labels| {
+                format!("pending goal: {}", render_proposition_labeled(obligation.proposition(), labels))
+            })
         }
         crate::kernel::RuntimeError::UnboundedWriteWithLiveView { callee, effect_source, protected } => {
             let callee = super::proof::callback_source_name(callee).unwrap_or_else(|| callee.clone());
