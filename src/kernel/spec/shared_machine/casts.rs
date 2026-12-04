@@ -55,6 +55,34 @@ pub(in crate::kernel) fn execution_machine_cast(
     if destination.format().bits() > 64 {
         return None;
     }
+    if mode == IntegerCastMode::UInt64BitsToInt64 {
+        use MachineIntegerType as T;
+        let (T::UInt64, MachineOperandView::Shared(root)) = value.machine()? else {
+            return None;
+        };
+        if destination != T::Int64 || !root.is_shared_machine_operand() {
+            return None;
+        }
+        return match root.node() {
+            KernelTermNode::MachineCast {
+                encoding: E::UInt64FromInt64 | E::UInt64From32 | E::UInt64FromInt32,
+                ..
+            } => Some(cast_root(root, T::UInt64, T::Int64)),
+            KernelTermNode::MachineLiteral(_)
+            | KernelTermNode::Variable(_)
+            | KernelTermNode::MemoryLoad { .. } => {
+                Some(root.checking_machine_cast_preserving_sign_pairs(T::UInt64, T::Int64))
+            }
+            KernelTermNode::MachineIf { arguments }
+                if crate::kernel::BooleanOperandView::Shared(&arguments[0])
+                    .constant()
+                    .is_none() =>
+            {
+                Some(root.checking_machine_cast_preserving_sign_pairs(T::UInt64, T::Int64))
+            }
+            _ => None,
+        };
+    }
     let target = destination.program_type();
     if value.program_type() == ProgramType::Bool
         && matches!(
