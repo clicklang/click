@@ -3823,6 +3823,16 @@ fn keeps_placeholder_operand(lowered: &ProgramExpression) -> bool {
     )
 }
 
+/// How many member narrowings are stacked at the top of a pointer.
+fn subobject_depth(mut pointer: &ProgramExpression) -> usize {
+    let mut depth = 0;
+    while let ProgramExpression::Subobject { pointer: inner, .. } = pointer {
+        depth += 1;
+        pointer = inner;
+    }
+    depth
+}
+
 pub(in crate::surface) fn c_unary_with_operand(
     lowered: &ProgramExpression,
     operand: ProgramExpression,
@@ -3833,7 +3843,10 @@ pub(in crate::surface) fn c_unary_with_operand(
             let mut operand = operand;
             // A member address selects the field's own bounds. Rebuilding
             // its source operand must keep that selection around the new
-            // field pointer, including after a binding substitution.
+            // field pointer, including after a binding substitution. The
+            // rebuilt field load may already be narrowed to the member, as
+            // the parser's field pointer is; the address's own selection
+            // still stacks on it, as it does where the clause was parsed.
             if let (
                 ProgramExpression::TypedLoad {
                     pointer: original, ..
@@ -3844,7 +3857,7 @@ pub(in crate::surface) fn c_unary_with_operand(
                 },
             ) = (expression.as_ref(), &mut operand)
                 && let ProgramExpression::Subobject { width, .. } = original.as_ref()
-                && !matches!(replacement.as_ref(), ProgramExpression::Subobject { .. })
+                && subobject_depth(original) > subobject_depth(replacement)
             {
                 **replacement = ProgramExpression::Subobject {
                     pointer: Box::new((**replacement).clone()),

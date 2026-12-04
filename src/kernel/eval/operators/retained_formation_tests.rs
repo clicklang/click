@@ -1,6 +1,51 @@
 use super::*;
 use crate::kernel::{KernelTermExport, KernelType, MachineBinaryOp};
 
+#[test]
+fn symbolic_subobject_bounds_read_retained_layout_widths() {
+    use crate::kernel::{AccessExtent, SymbolicLayoutName, TypeParameterName};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let start = Address::symbolic(Variable(993125));
+    let parameter = TypeParameterName::intern("RetainedBoundParameter");
+    let other = TypeParameterName::intern("DifferentBoundParameter");
+    let layout = SymbolicLayoutName::intern(
+        "RetainedBoundLayout",
+        vec![("byte".into(), ProgramType::UInt8)],
+    );
+    let field = start.with_offset(AddressOffset::scale_int64(layout.offset_term(0), 1, true));
+    for (written, address, extent, accepted) in [
+        (
+            parameter.size_term(),
+            &start,
+            AccessExtent::Object(parameter),
+            true,
+        ),
+        (
+            other.size_term(),
+            &start,
+            AccessExtent::Object(parameter),
+            false,
+        ),
+        (layout.size_term(), &field, AccessExtent::Bytes(1), true),
+        (layout.offset_term(0), &field, AccessExtent::Bytes(1), false),
+    ] {
+        let (name, _) = MachineOperandView::Old(&written).word_call().unwrap();
+        let width = KernelTerm::machine_word_call(MachineIntegerType::UInt64, name.into(), vec![]);
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(
+            symbolic_field_within_bounds(
+                address,
+                &start,
+                MachineOperandView::Shared(&width),
+                extent
+            ),
+            accepted
+        );
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
 fn retained(ty: MachineIntegerType, term: &OldMachineTerm) -> SharedMachineIntegerTerm {
     MachineOperandView::Shared(&KernelTerm::retained_machine_operand(
         ty,
