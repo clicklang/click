@@ -2807,12 +2807,12 @@ impl<'a> TermRewrite<'a> {
         self.integer_exact.is_some()
             || (self.integer_variables.is_some()
                 && matches!(
-                    guard.written_comparison_operands(),
+                    guard.producer_view().comparison(),
                     Some((
                         MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                         CompareRelation::Equal,
                         [left, right],
-                    )) if left.as_const().is_some() && right.as_const().is_some()
+                    )) if left.word32_constant().is_some() && right.word32_constant().is_some()
                 ))
     }
 
