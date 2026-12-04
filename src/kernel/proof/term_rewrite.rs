@@ -7140,19 +7140,26 @@ impl<'a> TermRewrite<'a> {
         let view = field.producer_view();
         let (format, relation, operands) = view.comparison()?;
         let roots = self.retained_match_comparison_roots(format, operands);
-        let written = if roots.is_none() {
-            Some(field.written_comparison_operands()?.2)
-        } else {
-            None
-        };
-        let operands = written.map_or(operands, |pair| pair.map(MachineOperandView::Old));
         if !self.begin_condition_view_visit(view) {
             return Some(StoredConditionTerm::constant(false));
         }
         if let Some(value) = self
             .logical_conditions
             .and_then(|conditions| conditions.get(field).copied())
-            .or_else(|| self.cited_machine_comparison_value(format, relation, operands))
+            .or_else(|| {
+                if self.machine_citations.is_none() && self.cited_conditions.is_none() {
+                    return None;
+                }
+                let operands = if roots.is_some() {
+                    operands
+                } else {
+                    field
+                        .written_comparison_operands()?
+                        .2
+                        .map(MachineOperandView::Old)
+                };
+                self.cited_machine_comparison_value(format, relation, operands)
+            })
         {
             return Some(StoredConditionTerm::constant(value));
         }
@@ -7162,10 +7169,11 @@ impl<'a> TermRewrite<'a> {
             self.changed = true;
             return Some(to.stored_field());
         }
-        if let Some(operands) = written {
-            return Some(self.rewrite_machine_comparison(format, relation, operands));
+        if let Some(roots) = roots {
+            return Some(self.rewrite_retained_machine_comparison(format, relation, roots));
         }
-        Some(self.rewrite_retained_machine_comparison(format, relation, roots?))
+        let (_, _, operands) = field.written_comparison_operands()?;
+        Some(self.rewrite_machine_comparison(format, relation, operands))
     }
 
     fn retained_match_comparison_roots<'term>(
@@ -9047,6 +9055,38 @@ mod tests {
         assert!(!application.has_native_call_output());
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert_eq!(KernelMatch::scalar_output_count(), arms);
+    }
+
+    #[test]
+    fn replay_replaces_exact_predicate_without_exporting_its_machine_operands() {
+        let _session = VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let guard = StoredConditionTerm::variable(Variable(1007300));
+        let integer: SharedIntegerTerm = IntegerTerm::Variable(Variable(1007301)).into();
+        let yes = KernelTerm::integer_to_machine(format, integer.root().clone()).unwrap();
+        let no = KernelTerm::bool_cast(format, guard.kernel_operand()).unwrap();
+        let choice = KernelTerm::machine_if_shared(
+            format,
+            [guard.kernel_operand(), yes.clone(), no.clone()],
+        );
+        let zero = KernelTerm::int32_literal(0);
+        let predicate = StoredConditionTerm::written_machine_comparison(
+            format,
+            CompareRelation::Equal,
+            [&choice, &zero].map(MachineOperandView::Shared),
+        );
+        let replacement = StoredConditionTerm::variable(Variable(1007302));
+        let mut rewrite = TermRewrite::for_condition_operands(
+            predicate.operand_view(),
+            replacement.operand_view(),
+        );
+        let exports = KernelTermExport::machine_export_count();
+        assert_eq!(rewrite.rewrite_written_field(&predicate), replacement);
+        assert!(rewrite.changed);
+        assert!(!choice.has_cached_machine_leaf());
+        assert!(!yes.has_cached_machine_leaf());
+        assert!(!no.has_cached_machine_leaf());
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
     }
 
     #[test]

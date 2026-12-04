@@ -1040,6 +1040,14 @@ fn same_address_observation(left: MachineOperandView<'_>, right: MachineOperandV
     fn pointer(term: MachineOperandView<'_>) -> Option<&Address> {
         match term {
             MachineOperandView::Old(term) => term.address_pointer(),
+            MachineOperandView::Shared(term)
+                if matches!(
+                    term.node(),
+                    KernelTermNode::BoolCast { .. } | KernelTermNode::IntegerToMachine { .. }
+                ) =>
+            {
+                None
+            }
             MachineOperandView::Shared(term) => term.machine_conversion_leaf()?.address_pointer(),
         }
     }
