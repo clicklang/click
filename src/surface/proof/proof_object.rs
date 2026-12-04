@@ -3419,7 +3419,20 @@ impl<'a> Proof<'a> {
                 let _points = synthesis::SynthesisRecordedPointsScope::enter(
                     view.fixed_state.recorded_states,
                 );
-                let (bound_variable_names, binder_names) = self.binder_variable_names();
+                let (mut bound_variable_names, binder_names) = self.binder_variable_names();
+                // Once the callback returns, its retained result value is
+                // the one `result` lowers to: name that variable `result`.
+                if let Some(variable) = view
+                    .fixed_state
+                    .result
+                    .map(crate::surface::FixedStateResult::to_stored)
+                    .as_ref()
+                    .and_then(|value| diagnostic_result_variable(value))
+                {
+                    bound_variable_names
+                        .entry(variable)
+                        .or_insert_with(|| SurfaceBinder::from("result"));
+                }
                 synthesis::with_proof_binder_names(std::sync::Arc::new(binder_names), || {
                     synthesis::synthesize_surface_proposition_at_entry_post_with_bound_variable_names(
                         goal,
