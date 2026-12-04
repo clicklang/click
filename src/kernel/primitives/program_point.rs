@@ -334,12 +334,6 @@ pub(super) struct PointNode {
     point_writes: Option<PointWrites>,
 }
 
-impl PointNode {
-    pub(in crate::kernel::primitives) fn id(&self) -> ProgramPointId {
-        self.id
-    }
-}
-
 /// Writes made by steps on no path to the point holding them.
 pub(crate) struct PointWrites {
     /// For a loop's iterations, the head point whose step stands for them;

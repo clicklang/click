@@ -1352,7 +1352,7 @@ pub(in crate::surface) fn verification_target_at_file(
         ),
         None => "the location is not inside a theorem or a C function's contract or proof".into(),
     })
-    .as_location_selection())
+    .into_location_selection())
 }
 
 /// The diagnostic spellings `describe_pointer` falls back to when a kernel
@@ -5714,14 +5714,14 @@ fn parse_source_with_program_layouts_context(
 fn offset_at_position(source: &str, line: usize, column: usize) -> Result<usize, ClickError> {
     if line == 0 || column == 0 {
         return Err(
-            ClickError::new("source lines and columns are one-based").as_location_selection()
+            ClickError::new("source lines and columns are one-based").into_location_selection()
         );
     }
     let mut line_start = 0;
     for current_line in 1..line {
         let Some(newline) = source[line_start..].find('\n') else {
             return Err(
-                ClickError::new(format!("source has no line {line}")).as_location_selection()
+                ClickError::new(format!("source has no line {line}")).into_location_selection()
             );
         };
         line_start += newline + 1;
@@ -5742,7 +5742,7 @@ fn offset_at_position(source: &str, line: usize, column: usize) -> Result<usize,
             .map(|(offset, _)| offset)
             .ok_or_else(|| {
                 ClickError::new(format!("line {line} has no column {column}"))
-                    .as_location_selection()
+                    .into_location_selection()
             })?
     };
     Ok(line_start + byte_in_line)

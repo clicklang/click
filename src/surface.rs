@@ -12191,7 +12191,7 @@ impl ClickError {
             .is_some_and(|detail| detail.location_selection)
     }
 
-    pub(crate) fn as_location_selection(mut self) -> Self {
+    pub(crate) fn into_location_selection(mut self) -> Self {
         std::sync::Arc::make_mut(self.report_detail.get_or_insert_default()).location_selection =
             true;
         self
