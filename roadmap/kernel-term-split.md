@@ -1521,7 +1521,10 @@ operand keys. Both paths preserve ordering and hashing against written words
 without requesting the fold from the machine exporter. The call payload
 index selects possible call operands before asking for their written form.
 Comparisons of a fold with a literal skip that index's written operand
-reader.
+reader. Known-condition lookup passes fold operands into the existing
+observation and equality queries as retained views. Both the short and
+empty int32 range-fold fixtures pass with the machine exporter's fold arm
+disabled.
 
 ### Step 23 frontend and certificate boundaries
 
