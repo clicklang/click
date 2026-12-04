@@ -3892,12 +3892,14 @@ fn synthesize_surface_atomic_proposition(
             spell_signed_low_word_operand(MachineOperandView::Old(term), &mut expression);
         }
         // A bare arithmetic expression in a reparsed equality can become Integer arithmetic.
-        // Give the generated uint32 word expression an explicit machine context.
+        // Give the generated uint32 word of `int32` arithmetic an explicit
+        // machine context. Arithmetic at `uint32` itself raises with
+        // observations below.
         if unsigned_word_equality
             && matches!(
                 term,
                 OldMachineTerm::RetainedBinary {
-                    format: MachineIntegerType::Int32 | MachineIntegerType::UInt32,
+                    format: MachineIntegerType::Int32,
                     op: MachineBinaryOp::Add
                         | MachineBinaryOp::Subtract
                         | MachineBinaryOp::Multiply,
@@ -3933,7 +3935,11 @@ fn synthesize_surface_atomic_proposition(
                 relation,
                 CompareRelation::GreaterThan | CompareRelation::GreaterEqual
             )
-            && !bitvector_spells_uint32(term, parameter_binding, state, bound_variables)
+            // The `uint32` spelling test serves `int32` orders, where such an
+            // operand is written converted; at `uint32` it is the operand's
+            // own format.
+            && (format == MachineIntegerType::UInt32
+                || !bitvector_spells_uint32(term, parameter_binding, state, bound_variables))
         {
             observed.set(true);
             Some(SyntaxTerm::Call {
@@ -6224,6 +6230,53 @@ fn synthesize_unsigned_comparison(
                 Some((synthesize_uint32_operand(expression)?, None))
             }),
     };
+    // A `uint32` order over C arithmetic or a conversion at `uint32` lowers
+    // as an Integer comparison of observations, as at every other format, so
+    // it raises as one: `to_integer(x - 1u32) < to_integer(x)`. `>` and `>=`
+    // keep their spelling, whose Integer form lowers with its operands
+    // swapped.
+    if !matches!(
+        relation,
+        CompareRelation::GreaterThan | CompareRelation::GreaterEqual
+    ) && words.iter().any(|word| {
+        matches!(
+            word,
+            OldMachineTerm::RetainedBinary {
+                format: MachineIntegerType::UInt32,
+                op: MachineBinaryOp::Add
+                    | MachineBinaryOp::Subtract
+                    | MachineBinaryOp::Multiply
+                    | MachineBinaryOp::Divide,
+                ..
+            } | OldMachineTerm::Cast {
+                to: MachineIntegerType::UInt32,
+                ..
+            }
+        )
+    }) {
+        let observe = |term: &OldMachineTerm| -> Option<SyntaxTerm> {
+            let expression = if term.as_const().is_some() {
+                SyntaxTerm::ProgramExpression(ProgramExpression::value(ProgramValue::UInt32(
+                    term.clone(),
+                )))
+            } else {
+                synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?
+            };
+            Some(if is_integer_observation(&expression) {
+                expression
+            } else {
+                SyntaxTerm::Call {
+                    name: "to_integer".into(),
+                    arguments: vec![expression],
+                }
+            })
+        };
+        return Some(SyntaxProposition::Comparison {
+            left: observe(left)?,
+            operator,
+            right: observe(right)?,
+        });
+    }
     let (left, left_held) = operand(left)?;
     let (right, right_held) = operand(right)?;
     // A written comparison of a local holding computed arithmetic lowers to

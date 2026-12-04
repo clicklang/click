@@ -1501,12 +1501,14 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
-    fn a_uint32_comparison_over_a_computed_word_is_unraised_with_its_reason() {
+    fn a_uint32_comparison_over_a_computed_word_round_trips_as_observations() {
         // After `x--` the local `x` holds `x0 - 1u32`. A written `x < K`
         // lowers to the Integer comparison of `to_integer(x0 - 1u32)`, so the
-        // execution's machine comparison over that word has no spelling: it
-        // raised to `x < K`, which lowered to a different term. A comparison
-        // over leaves, such as `0u32 < at(entry, x)`, keeps its spelling.
+        // execution's machine comparison over that word does not raise
+        // through the name: it raises with observations,
+        // `to_integer(at(entry, x) - 1u32) < to_integer(K)`, as at every other
+        // format. A comparison over leaves, such as `0u32 < at(entry, x)`,
+        // keeps its spelling.
         let text = r#"
 ```c filename=drain.c
 int32 drain(uint32 x) {
@@ -1557,10 +1559,7 @@ int32 drain(uint32 x) {
             .collect::<Vec<_>>();
         assert!(!computed.is_empty(), "{uint32:#?}");
         assert!(
-            computed
-                .iter()
-                .all(|(outcome, reasons, _)| *outcome == "unraised"
-                    && reasons.contains("uint32 comparison unspelled")),
+            computed.iter().all(|(outcome, _, _)| *outcome == "same"),
             "{computed:#?}"
         );
         assert!(
@@ -2078,6 +2077,45 @@ pass
 "#;
         let lines = round_trips("widened_conversion_comparison.md", text);
         let fact = "x as uint8 as int32 == x";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines
+                .iter()
+                .all(|(result, original)| original != fact || result == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    /// A `uint32` equality over `uint32` arithmetic,
+    /// `to_integer(n + n) == to_integer(n + n)`, raises with observations as
+    /// at every other format. The arithmetic given an explicit `uint32` cast,
+    /// `((n + n) as uint32) == ((n + n) as uint32)`, lowers to an Integer
+    /// comparison instead.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.6s alone"]
+    fn a_uint32_arithmetic_equality_round_trips_as_observations() {
+        let text = r#"```c filename=twice.c
+unsigned int twice(unsigned int n) {
+    return n + n;
+}
+```
+```click
+verifying "twice.c";
+uint32 twice(uint32 n) {
+    requires n <= 1000u32;
+    ensures to_integer(result) == to_integer(n + n);
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("uint32_arithmetic_equality.md", text);
+        let fact = "to_integer(n + n) == to_integer(n + n)";
         assert!(
             lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"
