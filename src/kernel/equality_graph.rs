@@ -4665,13 +4665,14 @@ mod tests {
         };
         let named = Address::loaded_value(&memory, &address);
         let model = Address::symbolic(Variable(51_412));
+        // A typed four-byte `int` read, as its producer builds it.
         let read = |pointer: &Address| {
-            crate::kernel::eval::declare_load_access_width(pointer, 4);
-            crate::kernel::canonical_term(&crate::kernel::OldMachineTerm::read_named(
-                ProgramPoint::at(&memory),
-                pointer.clone(),
+            crate::kernel::eval::scalar_read_for_exact_cell_at(
+                &ProgramPoint::at(&memory),
+                pointer,
                 crate::kernel::LoadKind::Int32,
-            ))
+                4,
+            )
         };
         let source = read(&raw.address().offset_by_bytes(24));
         let target = read(&model.offset_by_bytes(24));

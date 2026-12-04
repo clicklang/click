@@ -1425,6 +1425,27 @@ pub(in crate::surface) struct CLibraryPointerNames(
     BTreeMap<Variable, (String, crate::kernel::ProgramType)>,
 );
 
+/// The library values' names in scope where a failure arose, kept with the
+/// failure: its report is rendered after verification returns, when the
+/// names are no longer entered, and must still spell `stdout` as `stdout`.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::surface) struct CapturedCLibraryPointers(
+    BTreeMap<Variable, (String, crate::kernel::ProgramType)>,
+);
+
+impl CapturedCLibraryPointers {
+    /// The names entered now, when there are any.
+    pub(in crate::surface) fn capture() -> Option<Self> {
+        let pointers = C_LIBRARY_POINTERS.with(|names| names.borrow().clone());
+        (!pointers.is_empty()).then_some(Self(pointers))
+    }
+
+    /// Enters the captured names until the returned guard drops.
+    pub(in crate::surface) fn enter(&self) -> CLibraryPointerNames {
+        CLibraryPointerNames(C_LIBRARY_POINTERS.replace(self.0.clone()))
+    }
+}
+
 impl CLibraryPointerNames {
     pub(in crate::surface) fn enter(file: &crate::surface::ClickFile) -> Self {
         let pointers = file

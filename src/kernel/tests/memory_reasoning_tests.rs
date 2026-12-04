@@ -747,7 +747,6 @@ fn byte_store_does_not_change_a_proven_distinct_byte_load() {
     let base = Address::new("byte-buffer".into(), AddressOffset::constant(0));
     let written = base.offset_by_elements(i.clone(), 1);
     let read = base.offset_by_elements(j.clone(), 1);
-    crate::kernel::eval::declare_load_access_width(&read, 1);
     let before = SymbolicMemory::new();
     let after = before.clone().store(written.clone(), uint8(7));
     let assumptions = PureFactContext::new().assume_condition_field(

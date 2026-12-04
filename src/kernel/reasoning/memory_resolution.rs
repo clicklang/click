@@ -2239,6 +2239,7 @@ fn bitvector_terms_equal_for_memory_resolution_unmemoized(
                     left_memory.seen_memory(),
                     right_memory.seen_memory(),
                     left_pointer,
+                    read_pair_access_width(left_memory, right_memory, left_pointer, *left_kind),
                     assumptions,
                 )
         }
@@ -2564,8 +2565,18 @@ pub(in crate::kernel) fn memories_proven_equal_for_memory_resolution(
                 }
                 (None, None) => true,
                 _ => {
-                    memory_has_materialized_load_from(left, right, pointer, assumptions)
-                        || memory_has_materialized_load_from(right, left, pointer, assumptions)
+                    // Cell by cell: the access compared is the materialized
+                    // four-byte cell itself; the bytes above it are other
+                    // cells this walk compares on their own.
+                    let cell_bytes = LoadKind::Int32.byte_width();
+                    memory_has_materialized_load_from(left, right, pointer, cell_bytes, assumptions)
+                        || memory_has_materialized_load_from(
+                            right,
+                            left,
+                            pointer,
+                            cell_bytes,
+                            assumptions,
+                        )
                 }
             }
         })
@@ -2619,6 +2630,7 @@ pub(in crate::kernel) fn memory_load_terms_equal_for_fact_transport(
             left_memory.seen_memory(),
             right_memory.seen_memory(),
             left_pointer,
+            read_pair_access_width(left_memory, right_memory, left_pointer, *left_kind),
             assumptions,
         )
 }
@@ -2677,10 +2689,26 @@ pub(in crate::kernel) fn load_equality_lacks_recorded_evidence(
         || loads_lack_recorded_equality(&left_memory, &right_memory, &left_pointer, left_kind)
 }
 
+/// How many bytes two reads of one kind at one address access: the wider of
+/// the widths their producers recorded, so the comparison covers both.
+pub(in crate::kernel) fn read_pair_access_width(
+    left: &ProgramPoint,
+    right: &ProgramPoint,
+    pointer: &Address,
+    kind: LoadKind,
+) -> u32 {
+    crate::kernel::load_term_access_width_at(left, pointer, kind).max(
+        crate::kernel::load_term_access_width_at(right, pointer, kind),
+    )
+}
+
+/// Whether the two states hold one value for the read of `load_bytes`
+/// bytes at `pointer`; the caller takes the width from the reads it compares.
 fn memory_states_match_for_resolution(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
+    load_bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
     if memories_match_for_pointer_load(left, right, pointer) {
@@ -2701,8 +2729,8 @@ fn memory_states_match_for_resolution(
     )) else {
         return false;
     };
-    if memory_has_materialized_load_from(left, right, pointer, assumptions)
-        || memory_has_materialized_load_from(right, left, pointer, assumptions)
+    if memory_has_materialized_load_from(left, right, pointer, load_bytes, assumptions)
+        || memory_has_materialized_load_from(right, left, pointer, load_bytes, assumptions)
     {
         return true;
     }
@@ -2714,7 +2742,6 @@ fn memory_states_match_for_resolution(
     // are other addresses by arithmetic, as for
     // `memories_match_for_pointer_load_under_assumptions`; spelling each of
     // them out would cost the run's whole length.
-    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     let differing = crate::instrumentation::measure_operation(
         "kernel",
         "resource context equality",
@@ -2914,19 +2941,40 @@ fn retirements_agree_for_load(
         })
 }
 
+/// Whether the two states agree at `pointer` for a question that names no
+/// read, such as loadability: the access there is taken at the widest scalar.
 pub(in crate::kernel) fn memory_states_proven_equal_at_pointer(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
     assumptions: &PureFactContext,
 ) -> bool {
-    memory_states_match_for_resolution(left, right, pointer, assumptions)
+    memory_states_proven_equal_for_read(
+        left,
+        right,
+        pointer,
+        crate::kernel::resource_tracker::widest_scalar_access_bytes(),
+        assumptions,
+    )
+}
+
+/// Whether the two states agree about the read of `load_bytes` bytes at
+/// `pointer`.
+pub(in crate::kernel) fn memory_states_proven_equal_for_read(
+    left: &SymbolicMemory,
+    right: &SymbolicMemory,
+    pointer: &Address,
+    load_bytes: u32,
+    assumptions: &PureFactContext,
+) -> bool {
+    memory_states_match_for_resolution(left, right, pointer, load_bytes, assumptions)
 }
 
 fn memory_has_materialized_load_from(
     source: &SymbolicMemory,
     materialized: &SymbolicMemory,
     pointer: &Address,
+    load_bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
     let Some(ProgramValue::Int32(OldMachineTerm::MemoryLoad(
@@ -2939,12 +2987,13 @@ fn memory_has_materialized_load_from(
     };
     // The cell holds four bytes of the source; it answers for the read at
     // this address only when the read is no wider.
-    crate::kernel::load_access_width_or_widest(pointer) <= 4
+    load_bytes <= 4
         && pointers_proven_equal_for_memory_resolution(&load_pointer, pointer, assumptions)
         && memory_states_match_for_resolution(
             source,
             retained_state.seen_memory().memory(),
             pointer,
+            load_bytes,
             assumptions,
         )
 }
@@ -5203,6 +5252,7 @@ pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
     left: &SymbolicMemory,
     right: &SymbolicMemory,
     pointer: &Address,
+    load_bytes: u32,
     assumptions: &PureFactContext,
 ) -> bool {
     if memories_match_for_pointer_load(left, right, pointer) {
@@ -5215,7 +5265,6 @@ pub(in crate::kernel) fn memories_match_for_pointer_load_under_assumptions(
         return false;
     }
 
-    let load_bytes = crate::kernel::load_access_width_or_widest(pointer);
     left.differing_cell_pointers_meeting_load(right, pointer, load_bytes)
         .into_iter()
         .filter(|cell_pointer| cell_is_observable_by_load(cell_pointer, pointer))
