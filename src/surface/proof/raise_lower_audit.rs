@@ -260,6 +260,28 @@ void touch(struct cell* p) {
     }
 
     #[test]
+    fn an_execution_theorem_reports_its_returned_value_as_result() {
+        let source = r#"contract int32 Raw(int32 x) { ensures result == x; }
+contract int32 Target(int32 x) { ensures result == x; }
+theorem lift(callback: int32 (*)(int32)) executes callback(int32 x) {
+    requires Raw(callback);
+    ensures Target(callback) by { step(Raw); have result == x; close(); }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[]).unwrap();
+        });
+        // After the callback returns, its retained value raises as
+        // `result`, which lowers back to that same value.
+        assert!(
+            lines.iter().any(|line| line.starts_with("same\t")
+                && line.contains("\thave\t")
+                && line.split('\t').nth(6) == Some("result == x")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }
