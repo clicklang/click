@@ -1508,7 +1508,11 @@ mod tests {
         ] {
             let (source, destination) = encoding.legacy_formats().unwrap();
             let operand = KernelTerm::machine_word(written, bits);
+            let original =
+                KernelTerm::machine_cast_shared(encoding, source, destination, operand.clone());
+            let transported = transport_node(&original, std::slice::from_ref(&operand)).unwrap();
             let result = cast(encoding, source, destination, operand);
+            assert_eq!(transported, result);
             assert_eq!(
                 result.ty(),
                 &KernelType::Program(destination.program_type())
