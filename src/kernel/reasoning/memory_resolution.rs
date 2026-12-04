@@ -2697,8 +2697,9 @@ pub(in crate::kernel) fn read_pair_access_width(
     pointer: &Address,
     kind: LoadKind,
 ) -> u32 {
-    crate::kernel::load_term_access_width_at(left, pointer, kind)
-        .max(crate::kernel::load_term_access_width_at(right, pointer, kind))
+    crate::kernel::load_term_access_width_at(left, pointer, kind).max(
+        crate::kernel::load_term_access_width_at(right, pointer, kind),
+    )
 }
 
 /// Whether the two states hold one value for the read of `load_bytes`

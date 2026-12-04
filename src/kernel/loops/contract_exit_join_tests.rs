@@ -249,12 +249,9 @@ fn numeric_float_equality_does_not_materialize_positive_zero_bits() {
         ExecutionState::new().with_memory(memory),
     ];
     // The second exit's own read of the cell.
-    let load = symbolic_storage_cell_value(
-        &states[1].program_point(),
-        &pointer,
-        ProgramType::Float32,
-    )
-    .unwrap();
+    let load =
+        symbolic_storage_cell_value(&states[1].program_point(), &pointer, ProgramType::Float32)
+            .unwrap();
     // This equation also permits a negative-zero representation. Filling
     // the cache with positive-zero bits would make a later bitwise read false.
     let facts = [ExecutionPureFact::new(
@@ -280,8 +277,7 @@ fn loop_exit_constant_comparison_reads_a_stored_literal_source() {
     let pointer = Address::new("exit-read".into(), AddressOffset::constant(0));
     let state = ExecutionState::new().with_memory(SymbolicMemory::new().with_block("exit-read", 4));
     let load =
-        symbolic_storage_cell_value(&state.program_point(), &pointer, ProgramType::Int32)
-            .unwrap();
+        symbolic_storage_cell_value(&state.program_point(), &pointer, ProgramType::Int32).unwrap();
     let ProgramValue::Int32(read) = &load else {
         panic!("expected a word read");
     };
@@ -322,18 +318,12 @@ fn joined_call_epochs_do_not_transport_uncached_loads_or_hide_real_blocks() {
         AddressBase::Concrete("unknown".into()),
         AddressOffset::constant(0),
     );
-    let old_load = symbolic_storage_cell_value(
-        &exits[0].program_point(),
-        &pointer,
-        ProgramType::Int32,
-    )
-    .unwrap();
-    let new_load = symbolic_storage_cell_value(
-        &successor.program_point(),
-        &pointer,
-        ProgramType::Int32,
-    )
-    .unwrap();
+    let old_load =
+        symbolic_storage_cell_value(&exits[0].program_point(), &pointer, ProgramType::Int32)
+            .unwrap();
+    let new_load =
+        symbolic_storage_cell_value(&successor.program_point(), &pointer, ProgramType::Int32)
+            .unwrap();
     let zero = int32(0);
     let old_fact =
         program_value_comparison_proposition(&old_load, ComparisonOperator::Equal, &zero).unwrap();

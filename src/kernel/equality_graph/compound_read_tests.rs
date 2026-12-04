@@ -38,7 +38,11 @@ fn compound_read_queries_require_explicit_equations() {
         let kind = LoadKind::of_value(&value).unwrap();
         // Reads built as a typed producer builds them, which records the
         // read's own width.
-        let read = crate::kernel::canonical_form_of_load_at(&ProgramPoint::at(&memory), slot.clone(), kind);
+        let read = crate::kernel::canonical_form_of_load_at(
+            &ProgramPoint::at(&memory),
+            slot.clone(),
+            kind,
+        );
         let expression = sum(format, read.clone(), number(format, 3));
         let expected = number(format, 10);
         let empty = PureFactContext::new();
@@ -63,7 +67,11 @@ fn compound_read_queries_require_explicit_equations() {
         let alias = Address::symbolic(Variable(989101));
         let through_alias = sum(
             format,
-            crate::kernel::canonical_form_of_load_at(&ProgramPoint::at(&memory), alias.clone(), kind),
+            crate::kernel::canonical_form_of_load_at(
+                &ProgramPoint::at(&memory),
+                alias.clone(),
+                kind,
+            ),
             number(format, 3),
         );
         assert!(!equal(
