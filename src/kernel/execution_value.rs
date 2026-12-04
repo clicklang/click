@@ -56,6 +56,22 @@ impl ExecutionValue {
             Self::Native(_) => None,
         }
     }
+    /// Test the selected complete word without assembling a retained scalar.
+    pub(in crate::kernel) fn is_pointer_integer(&self) -> bool {
+        match self {
+            Self::Native(value) => matches!(value, ProgramValue::PointerInteger(_)),
+            Self::Shared(root) => {
+                if let Some(slot) = root.written_scalar_slot() {
+                    return slot.is_pointer_integer();
+                }
+                matches!(
+                    root.written_argument(),
+                    Some(PureFunctionArgument::Value(ProgramValue::PointerInteger(_)))
+                )
+            }
+        }
+    }
+
     pub fn native_payload(&self) -> Option<&ProgramValue> {
         match self {
             Self::Native(value) => Some(value),
@@ -623,6 +639,18 @@ impl StoredMemoryValue {
     }
     pub(crate) fn byte_width(&self) -> u32 {
         self.program_type().byte_width()
+    }
+
+    /// Width of the cell's complete written representation, read from storage.
+    pub(in crate::kernel) fn physical_cell_width(&self) -> u32 {
+        match &self.0.value {
+            StoredProgramPayload::PointerInteger { .. } => crate::kernel::C_POINTER_BYTE_WIDTH,
+            StoredProgramPayload::Value(ExecutionValue::Native(value)) => value.byte_width(),
+            StoredProgramPayload::Value(value) if value.is_pointer_integer() => {
+                crate::kernel::C_POINTER_BYTE_WIDTH
+            }
+            _ => self.byte_width(),
+        }
     }
 }
 impl From<ProgramValue> for StoredMemoryValue {
