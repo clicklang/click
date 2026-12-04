@@ -1664,16 +1664,30 @@ mod tests {
 
     #[test]
     fn signed_and_unsigned_64_bit_matches_keep_their_truth_test_producer() {
-        use crate::kernel::{AlgebraicValueType, KernelMatch, KernelMatchArm, KernelTermExport};
+        use crate::kernel::{
+            AlgebraicTermNode, AlgebraicValueType, KernelMatch, KernelMatchArm, KernelTermExport,
+        };
 
-        for carrier in [MachineIntegerType::Int64, MachineIntegerType::UInt64] {
+        for (carrier, scrutinee_call) in [
+            (MachineIntegerType::Int64, None),
+            (MachineIntegerType::UInt64, None),
+            (MachineIntegerType::Int64, Some("signed_wide_match_source")),
+            (
+                MachineIntegerType::UInt64,
+                Some("unsigned_wide_match_source"),
+            ),
+        ] {
             let _session = crate::kernel::VerificationSession::enter();
             let field = carrier.program_type();
             let ty = KernelType::Program(field);
-            let scrutinee =
-                KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![
-                    AlgebraicValueType::Program(field),
-                ]));
+            let mut source = KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(field)]);
+            if let Some(name) = scrutinee_call {
+                source.node = AlgebraicTermNode::PureFunctionApplication {
+                    name: name.into(),
+                    arguments: Vec::new(),
+                };
+            }
+            let scrutinee = KernelTermImport::default().algebraic(&source);
             let binding = KernelTerm::variable(ty.clone(), Variable(996_037));
             let matched = KernelMatch::new(
                 ty,
