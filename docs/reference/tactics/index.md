@@ -2160,7 +2160,11 @@ See `mdtests/recursive_call_footprint_containment.md` and
 `mdtests/recursive_call_pair_footprint_containment.md`.
 
 For one checked transition, establish each affected member's exact separation
-from `B`, then close `separate(region.footprint, B)` with `close()`.
+from `B`, then close `separate(region.footprint, B)` with `close()`. No simple
+tactic takes this step: `close()`'s direct check applies it
+([available facts](#available-facts)), and `click verify --checked-only` runs
+that check without search. A refusal there, with each member's exact
+separation written, is not a search miss.
 Restrict parent separations or rewrite aliases in preceding proof steps.
 Spatial ranges use byte coordinates and retain their range-validity
 conditions. Empty memory ranges, distinct storage blocks, and token/memory
