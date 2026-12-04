@@ -275,7 +275,7 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                         deduce(at(before_inner_stores, gparent->rb_right) == parent);
                     }
                     have p->__rb_parent_color == address(node) by {
-                        deduce(parent == p, at(before_inner_stores, gparent->rb_right) == parent);
+                        deduce(parent == p, parent->__rb_parent_color == address(node));
                     }
                     have (address(node) & 7) == 0 by { close(); }
                     have (p->__rb_parent_color & 1) == 0 by {
