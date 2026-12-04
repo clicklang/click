@@ -1715,16 +1715,9 @@ pub(in crate::surface) fn synthesize_surface_value(
         ProgramValue::Pointer(pointer) if pointer.is_wide() => {
             slices::raise_slice(pointer, parameter_binding, state, &BTreeMap::new())
         }
-        ProgramValue::Pointer(pointer) => proof_binder_pointer(pointer, &BTreeMap::new())
-            .map(SyntaxTerm::ProgramExpression)
-            .or_else(|| {
-                synthesize_surface_pointer_expression(
-                    pointer.address(),
-                    parameter_binding,
-                    state,
-                    &BTreeMap::new(),
-                )
-            }),
+        ProgramValue::Pointer(pointer) => {
+            raise_whole_pointer(pointer, parameter_binding, state, &BTreeMap::new())
+        }
         crate::kernel::arithmetic_c_value!(word)
             if matches!(word, OldMachineTerm::AlgebraicMatch { .. }) =>
         {
@@ -5062,29 +5055,61 @@ fn raise_constructor_field(
     )
 }
 
-/// A pointer that is exactly a proof binder's own value, such as a match
-/// arm's payload: the binder's address with the binder as provenance. It is
-/// spelled by the binder, ahead of any C local holding a pointer into the
-/// binder's block. Such a local can share the binder's address while
-/// carrying the provenance of the read that produced it, so naming it would
-/// lower to a different pointer. A pointer with any other provenance keeps
-/// the address routes.
-fn proof_binder_pointer(
+/// A pointer at a proof binder's address, such as a match arm's payload,
+/// classified by its retained provenance.
+enum BinderAddressed {
+    /// The binder's own value: its address with the binder as provenance.
+    /// It is spelled by the binder, ahead of any C local holding a pointer
+    /// into the binder's block, which can share the address while carrying
+    /// the provenance of the read that produced it.
+    Own(ProgramExpression),
+    /// Another value at the binder's address, such as a read the binder's
+    /// address was recovered for. The binder's name would lower to the
+    /// binder's own pointer, so it is spelled from its retained form or not
+    /// at all.
+    Foreign,
+}
+
+fn binder_addressed_pointer(
     pointer: &crate::kernel::Pointer,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<ProgramExpression> {
+) -> Option<BinderAddressed> {
     let (AddressBase::Symbolic(variable), OffsetView::Constant(0)) =
         (&pointer.base, pointer.offset.view())
     else {
         return None;
     };
-    if pointer.provenance() != &**pointer {
-        return None;
-    }
     let name = folds::binder_name(false, *variable)
         .or_else(|| bound_variables.get(variable).cloned())
         .or_else(|| proof_binder_name(*variable))?;
-    Some(ProgramExpression::Variable(name.into()))
+    Some(if pointer.provenance() == &**pointer {
+        BinderAddressed::Own(ProgramExpression::Variable(name.into()))
+    } else {
+        BinderAddressed::Foreign
+    })
+}
+
+/// A whole pointer: a binder's own value by the binder, another value at a
+/// binder's address from its retained form, and any other pointer through
+/// the address routes.
+fn raise_whole_pointer(
+    pointer: &crate::kernel::Pointer,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    match binder_addressed_pointer(pointer, bound_variables) {
+        Some(BinderAddressed::Own(binder)) => Some(SyntaxTerm::ProgramExpression(binder)),
+        Some(BinderAddressed::Foreign) => {
+            synthesize_pointer_equality_operand(pointer, parameter_binding, state, bound_variables)
+        }
+        None => synthesize_surface_pointer_expression(
+            pointer,
+            parameter_binding,
+            state,
+            bound_variables,
+        ),
+    }
 }
 
 fn raise_constructor_pointer(
@@ -5093,16 +5118,7 @@ fn raise_constructor_pointer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    proof_binder_pointer(pointer, bound_variables)
-        .map(SyntaxTerm::ProgramExpression)
-        .or_else(|| {
-            synthesize_surface_pointer_expression(
-                pointer,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        })
+    raise_whole_pointer(pointer, parameter_binding, state, bound_variables)
         .or_else(|| synthesize_loaded_pointer_value(pointer, parameter_binding, state))
         .map(|expression| {
             // Constructors implicitly retag object pointers
@@ -6328,16 +6344,7 @@ fn synthesize_surface_resource_argument(
             slices::raise_slice(pointer, parameter_binding, state, bound_variables)
         }
         A::Program(ProgramValue::Pointer(pointer)) => {
-            proof_binder_pointer(pointer, bound_variables)
-                .map(SyntaxTerm::ProgramExpression)
-                .or_else(|| {
-                    synthesize_surface_pointer_expression(
-                        pointer,
-                        parameter_binding,
-                        state,
-                        bound_variables,
-                    )
-                })
+            raise_whole_pointer(pointer, parameter_binding, state, bound_variables)
         }
         A::Program(ProgramValue::Parameter(term)) => {
             synthesize_surface_algebraic(term, parameter_binding, state, bound_variables)
@@ -10485,8 +10492,25 @@ fn synthesize_pointer_equality_operand(
             name.into(),
         )));
     }
-    if let Some(binder) = proof_binder_pointer(value, bound_variables) {
-        return Some(SyntaxTerm::ProgramExpression(binder));
+    let binder_addressed = binder_addressed_pointer(value, bound_variables);
+    match binder_addressed {
+        Some(BinderAddressed::Own(binder)) => return Some(SyntaxTerm::ProgramExpression(binder)),
+        // A C local can hold exactly this value, such as the read a
+        // binder's address was recovered for.
+        Some(BinderAddressed::Foreign) => {
+            if let Some(local) = state
+                .locals()
+                .pointer_objects_in_block(&value.base)
+                .find_map(|(name, held)| {
+                    crate::instrumentation::record_deterministic_work(1);
+                    (held == value && has_surface_iterator_binding(name))
+                        .then(|| ProgramExpression::Variable(surface_local_name(name)))
+                })
+            {
+                return Some(SyntaxTerm::ProgramExpression(local));
+            }
+        }
+        None => {}
     }
     // A pointer converted from an integer word is the written conversion,
     // `(word) as (T *)`. The pointer keeps no struct tag, so the conversion
@@ -10604,6 +10628,15 @@ fn synthesize_pointer_equality_operand(
             state,
             bound_variables,
         );
+    }
+    // The address routes would name the binder, whose name lowers to the
+    // binder's own pointer.
+    if let Some(BinderAddressed::Foreign) = binder_addressed {
+        crate::surface::proof::raise_lower_audit::note_reason(|| {
+            "pointer at a proof binder's address with another provenance: no retained form spells it"
+                .into()
+        });
+        return None;
     }
     let mut expression = synthesize_pointer_equality_address(
         value.address(),
