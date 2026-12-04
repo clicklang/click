@@ -4783,7 +4783,8 @@ fn a_return_place_is_not_a_naming_entry() {
 
 /// A report is rendered after verification returns, when the library values'
 /// names are no longer entered; it must still spell `stdout`'s value as
-/// `stdout`, not as a report-local `<pointer A>`.
+/// `stdout`, not as a report-local `<pointer A>`. The false postcondition
+/// fails with the held `stream(stdout)` among the rendered resource facts.
 #[test]
 fn a_lazily_rendered_report_names_the_stdout_library_value() {
     const C: &[(&str, &str)] = &[(
@@ -4798,7 +4799,7 @@ fn a_lazily_rendered_report_names_the_stdout_library_value() {
             requires m <= 100u64;
             requires click::c::stdio::format_accepts(message as (uint8*), 0u64, m as int32, List<VarArg>::Nil, FormatState::Text);
             owns out: click::c::stdio::stream(stdout);
-            ensures true;
+            ensures false;
         }
     "#;
     let report = verify_c_sources(source, C).unwrap_err().report();
