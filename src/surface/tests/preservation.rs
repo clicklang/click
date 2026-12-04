@@ -824,11 +824,7 @@ fn inequality_transport_handles_multiple_statements_and_resource_fields() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("transport("), "{expanded}");
@@ -1006,11 +1002,7 @@ fn state_comparison_transport_handles_resource_fields_across_statements() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("transport("), "{expanded}");
@@ -1107,11 +1099,7 @@ fn two_read_transport_handles_resources_and_multiple_statements() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("transport("), "{expanded}");
@@ -1214,11 +1202,7 @@ fn conjunction_transport_handles_resources_and_multiple_statements() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &sources,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &sources,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("transport("), "{expanded}");
@@ -1264,11 +1248,7 @@ fn nested_conjunction_transport_expands_and_replays() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &files,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &files,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("transport("), "{expanded}");
@@ -1329,11 +1309,7 @@ fn conjunction_projection_transport_expands_only_the_selected_leaf() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &files,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &files,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("all {"), "{expanded}");
@@ -1434,11 +1410,7 @@ fn conjunction_selection_transport_expands_and_replays() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &files,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &files,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("transport("), "{expanded}");
@@ -1539,11 +1511,7 @@ fn implication_transport_expands_by_preserving_guard_and_conclusion() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &files,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &files,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("transport("), "{expanded}");
@@ -1693,11 +1661,7 @@ fn compound_implication_transport_expands_without_whole_goal_rewrites() {
         let expanded = expand_c_claim_source_by_label(
             &source,
             &files,
-            &crate::surface::claim_labels::claim(
-                &source,
-                &files,
-                "have separate(statement(0).footprint, memory(*q)) by {",
-            ),
+            &crate::surface::claim_labels::claim(&source, &files, "} ‸by {"),
         )
         .unwrap();
         assert!(!expanded.contains("rewrite("), "{expanded}");
@@ -1858,11 +1822,7 @@ fn indexed_read_transport_expansion_replays_without_search() {
     let expanded = expand_c_claim_source_by_label(
         &source,
         &sources,
-        &crate::surface::claim_labels::claim(
-            &source,
-            &sources,
-            "have separate(statement(0).footprint, memory(*q)) by {",
-        ),
+        &crate::surface::claim_labels::claim(&source, &sources, "} ‸by {"),
     )
     .unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
@@ -1922,9 +1882,16 @@ fn returned_byte_across_a_separated_write_expands_to_preserve() {
         "{expanded}"
     );
     assert!(!expanded.contains("transport("), "{expanded}");
-    check_audit_claim(&selected_claim, true, || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    check_audit_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        true,
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 
@@ -1940,8 +1907,10 @@ fn memory_observation_after_a_write_expands_and_replays() {
     let expanded = expand_function_proof_source(&source, &sources, "update").unwrap();
     assert!(expanded.contains("observe(p[0..n])"), "{expanded}");
     assert!(!expanded.contains("transport("), "{expanded}");
+    let claim =
+        crate::surface::claim_labels::claim(&source, &sources, "step_until(function.exit);");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "step_until(function.exit);"),
+        &crate::surface::claim_labels::claim_after_expansion(&source, &expanded, &sources, &claim),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .unwrap();
@@ -2123,11 +2092,11 @@ fn resource_scope_preservation_migrations_expand_and_replay() {
         ),
         (
             "mdtests/conditional_call_indexed_result_fact.md",
-            "have separate(memory(other[0..1]), memory(occ[0..n])) by { close(); }",
+            "ensures result == result;\n} ‸by {",
         ),
         (
             "mdtests/graph_view_survives_marked_summary_call.md",
-            "have separate(memory(other[0..1]), memory(occ[0..n])) by { close(); }",
+            "observe(graph(left, n));",
         ),
         (
             "mdtests/store_geometry_uses_explicit_order_and_transport.md",
@@ -2175,30 +2144,34 @@ fn resource_scope_preservation_migrations_expand_and_replay() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: saved-range observation expansion and cold replay"]
 fn saved_memory_observation_expands_and_replays() {
-    let (mut source, sources) = mdtest_sources("mdtests/observe_saved_pointer_memory_range.md");
+    let (original, sources) = mdtest_sources("mdtests/observe_saved_pointer_memory_range.md");
     let sources = sources
         .iter()
         .map(|(name, source)| (name.as_str(), source.as_str()))
         .collect::<Vec<_>>();
-    for claim in [
+    let claims = [
         "observe(at(function.entry, box->data)[0..2]);",
         "observe(old(box->data)[0..2]);",
-    ] {
+    ]
+    .map(|text| crate::surface::claim_labels::claim(&original, &sources, text));
+    let mut source = original.clone();
+    for claim in &claims {
         source = expand_c_claim_source_by_label(
             &source,
             &sources,
-            &crate::surface::claim_labels::claim(&source, &sources, claim),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &original, &source, &sources, claim,
+            ),
         )
         .unwrap();
     }
     assert!(source.contains("observe(at("), "{source}");
     assert!(!source.contains("transport("), "{source}");
-    for claim in [
-        "observe(at(function.entry, box->data)[0..2]);",
-        "observe(old(box->data)[0..2]);",
-    ] {
+    for claim in &claims {
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&source, &sources, claim),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &original, &source, &sources, claim,
+            ),
             || verify_c_sources(&source, &sources).map_err(|error| error.report()),
         )
         .unwrap();
@@ -2264,12 +2237,18 @@ fn sweep_prefix_preservation_migration_expands_and_replays() {
     )
     .unwrap();
     assert!(!expanded.contains("transport("), "{expanded}");
+    let claim =
+        crate::surface::claim_in_project(&project, &inputs.program_inputs(), "have 0 <= 0;");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_in_project(
-            &project.with_entry_source(expanded.clone()),
-            &crate::surface::ProgramInputs::Bundle((&sources).to_vec()),
-            "have 0 <= 0;",
-        ),
+        crate::surface::claim_in_rewritten_source(
+            Some(&project),
+            source,
+            &expanded,
+            &inputs.program_inputs(),
+            &claim,
+        )
+        .unwrap()
+        .as_str(),
         || {
             verify_c_project(&project.with_entry_source(expanded), &sources)
                 .map_err(|error| error.report())

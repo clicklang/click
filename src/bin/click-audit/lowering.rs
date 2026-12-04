@@ -437,11 +437,12 @@ fn headline(audit: LoweringAudit, counts: &Counts, records: &Path) -> String {
             records.display()
         ),
         LoweringAudit::FactStability => format!(
-            "fact-stability audit: {} failing of {} lowerings and reads checked ({}); {} refused without facts (tracked); program reads: {}; records: {}",
+            "fact-stability audit: {} failing of {} lowerings and reads checked ({}); {} refused without facts (tracked); {} refused but fact-chosen; program reads: {}; records: {}",
             counts.failing,
             counts.checked,
             percent(counts.failing, counts.checked),
             counts.tracked,
+            counts.outcomes.get("fact-chosen").copied().unwrap_or(0),
             PROGRAM_READ_CAUSES
                 .iter()
                 .map(|cause| format!(
@@ -584,11 +585,12 @@ fn fact_stability_counts(lines: &str, checked: usize) -> Counts {
             outcome
         };
         *outcomes.entry(outcome.to_string()).or_default() += 1;
-        if let Some(cause) = fields
-            .next()
-            .and_then(|site| site.strip_prefix("program read: "))
-        {
+        let site = fields.next().unwrap_or("");
+        if let Some(cause) = site.strip_prefix("program read: ") {
             *outcomes.entry(format!("read {cause}")).or_default() += 1;
+        }
+        if site.starts_with("fact-chosen (") {
+            *outcomes.entry("fact-chosen".to_string()).or_default() += 1;
         }
     }
     let count = |outcome: &str| outcomes.get(outcome).copied().unwrap_or(0);
@@ -842,12 +844,13 @@ mod tests {
         let lines = "differs\ts\ta\tb\tt\npaths:2\ts\ta\t\tt\nrefused\ts\ta\t\tt\n\
                      differs\tprogram read: prune\ta\tb\tt\n\
                      differs\tprogram read: version-alias\ta\tb\tt\n\
-                     differs\tprogram read: version-alias\tc\td\tt\n";
+                     differs\tprogram read: version-alias\tc\td\tt\n\
+                     differs\tfact-chosen (r): s\ta\t\tt\n";
         let counts = fact_stability_counts(lines, 40);
         let headline = headline(LoweringAudit::FactStability, &counts, Path::new("f.tsv"));
         assert!(
             headline.starts_with(
-                "fact-stability audit: 5 failing of 40 lowerings and reads checked (12.5%); 1 refused"
+                "fact-stability audit: 6 failing of 40 lowerings and reads checked (15.0%); 1 refused without facts (tracked); 1 refused but fact-chosen;"
             ),
             "{headline}"
         );

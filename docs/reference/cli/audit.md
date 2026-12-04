@@ -53,7 +53,11 @@ state cannot be raised there and is reported as not checkable. The fact-stabilit
 whose term facts changed (`differs`) or among whose paths facts chose
 (`paths`), and C program reads whose outcomes facts changed, which are
 `differs` lines at site `program read: <cause>`; `refused` lowerings are
-tracked. It then counts the failing program reads by cause: `prune` (facts
+tracked. A lowering refused without facts whose term under facts took a
+route where facts chose part of it (a rewrite through a recorded equality,
+say) is not merely refused: it is a `differs` line at site
+`fact-chosen (<routes>): <site>`, counted as `refused but fact-chosen`. It
+then counts the failing program reads by cause: `prune` (facts
 chose among the read's cases), `definedness` (facts decided that it is
 defined), `version-alias` (facts selected the cell or version it reads),
 `value-fold` (facts replaced it by another value) and `id-only` (equal but for
@@ -61,7 +65,7 @@ shared-term allocation ids; a shared term prints its content fingerprint). The c
 [fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable).
 
 ```text
-fact-stability audit: 420 failing of 625941 lowerings and reads checked (0.1%); 617 refused without facts (tracked); program reads: 212 prune, 0 definedness, 163 version-alias, 41 value-fold, 0 id-only; records: target/click-audit/fact-stability.tsv
+fact-stability audit: 418 failing of 570416 lowerings and reads checked (0.1%); 516 refused without facts (tracked); 0 refused but fact-chosen; program reads: 212 prune, 0 definedness, 161 version-alias, 41 value-fold, 0 id-only; records: target/click-audit/fact-stability.tsv
 ```
 
 ### Reading and reproducing failures

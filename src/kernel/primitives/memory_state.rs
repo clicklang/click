@@ -11308,11 +11308,7 @@ impl ExecutionState {
         stores_checked: bool,
     ) {
         self.replace_memory(memory, stores_checked);
-        let steps = self.state_at_mut().memory.pending_steps.take();
-        self.state_at_mut().point = self
-            .state_at()
-            .point
-            .after(super::intern_memory_ref(&self.state_at().memory), steps);
+        self.complete_staged_memory();
     }
 
     /// Take `source`'s memory, with [`Self::set_memory`]'s resource
@@ -11370,11 +11366,7 @@ impl ExecutionState {
     fn record_memory_continuation(&mut self, base: &super::ProgramPoint) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = if steps.is_none() && base.seen_memory() == shared {
-            base.path_link().clone()
-        } else {
-            base.path_link().after(shared, steps)
-        };
+        self.state_at_mut().point = base.continued(shared, steps);
     }
 
     /// [`Self::set_memory_continuing`], by value.
@@ -11492,14 +11484,8 @@ impl ExecutionState {
     pub(crate) fn complete_staged_memory(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        let point = &self.state_at().point;
         // A state whose observations folded into its point views it.
-        if steps.is_none()
-            && (point.memory().as_ref() == Some(&shared) || point.matches_indexed_view(&shared))
-        {
-            return;
-        }
-        self.state_at_mut().point = self.state_at().point.after(shared, steps);
+        self.state_at_mut().point = self.state_at().point.continued(shared, steps);
     }
 
     /// Ends the atomic region in progress at a new point, even when it

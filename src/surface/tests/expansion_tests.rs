@@ -30,11 +30,11 @@ fn field_copy_and_array_loop_expand_without_fact_transport() {
     for (fixture, claim) in [
         (
             "mdtests/a_struct_equality_compares_every_field.md",
-            "ensures *dst == *src;",
+            "    ensures *dst == *src;\n‸}",
         ),
         (
             "mdtests/fill3_array_loop.md",
-            "ensures writes_first: p[0] == 0;",
+            "    ensures returns_third: result == 2;\n} ‸by",
         ),
     ] {
         let (source, sources) = mdtest_sources(fixture);
@@ -46,9 +46,16 @@ fn field_copy_and_array_loop_expand_without_fact_transport() {
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(expanded.contains("preserve("), "{expanded}");
         assert!(!expanded.contains("transport("), "{expanded}");
-        crate::surface::check_audit_claim(&selected_claim, true, || {
-            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-        })
+        crate::surface::check_audit_claim(
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &selected_claim,
+            ),
+            true,
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
         .unwrap();
     }
 }
@@ -1169,19 +1176,19 @@ fn resource_prerequisites_span_proofs_expand_without_normalize() {
         ("separation_span_call", "ensures result >= 0;\n}"),
         (
             "padded_field_scalar_call_restores_ownership",
-            "owns state->size;",
+            "    ensures state->fee == old(state->fee);\n‸}",
         ),
         (
             "packed_parent_transport_across_aliased_metadata",
-            "owns state->size;",
+            "    ensures result == parent;\n} ‸by",
         ),
         (
             "loop_invariant_states_a_growing_viewable_prefix",
-            "decreases n - i;",
+            "    requires n <= 1073741823;\n} ‸by",
         ),
         (
             "loop_invariant_growing_viewable_prefix_bounded_by_its_views_clause",
-            "decreases n - i;",
+            "    requires 0 <= n;\n} ‸by",
         ),
     ] {
         let (source, c_sources) = mdtest_sources(&format!("mdtests/{fixture}.md"));
@@ -1216,9 +1223,18 @@ fn resource_body_and_population_proofs_expand_without_normalize() {
             "resource_verbs_composite_proofs",
             "owns initialized_cell(p) by {",
         ),
-        ("authority_symbolic_birth_composition", "fold(n of tok(o));"),
-        ("authority_symbolic_batch_retirement", "fold(n of tok(o));"),
-        ("loop_binder_counter_model_concise_proof", "loop {"),
+        (
+            "authority_symbolic_birth_composition",
+            "    ensures count(tok(o)) == n + m;\n} ‸by",
+        ),
+        (
+            "authority_symbolic_batch_retirement",
+            "    ensures count(tok(o)) == n + m;\n} ‸by",
+        ),
+        (
+            "loop_binder_counter_model_concise_proof",
+            "    ensures c.count == old(c.count) + n;\n} ‸by",
+        ),
     ] {
         let (source, c_sources) = mdtest_sources(&format!("mdtests/{fixture}.md"));
         let sources = crate::cli::source_refs(&c_sources);
@@ -1606,25 +1622,28 @@ fn iterated_owner_borrow_still_refuses_without_transport() {
     // omitted. The control keeps the original C and callee contracts.
     let (control, _) = source.split_once("\nint32 root(").unwrap();
     verify_c_sources(control, &sources).unwrap_or_else(|error| panic!("{}", error.report()));
-    let mut expanded = control.to_owned();
-    for label in [
+    let claims = [
         "unfold(cells(flags, data, n));",
         "have *b == old(*b) by { close(); }",
-    ] {
+    ]
+    .map(|text| crate::surface::claim_labels::claim(control, &sources, text));
+    let mut expanded = control.to_owned();
+    for claim in &claims {
         expanded = expand_c_claim_source_by_label(
             &expanded,
             &sources,
-            &crate::surface::claim_labels::claim(&expanded, &sources, label),
+            &crate::surface::claim_labels::claim_after_expansion(
+                control, &expanded, &sources, claim,
+            ),
         )
         .unwrap_or_else(|error| panic!("{}", error.report()));
     }
     assert!(!expanded.contains("transport("), "{expanded}");
-    for label in [
-        "unfold(cells(flags, data, n));",
-        "have *b == old(*b) by { close(); }",
-    ] {
+    for claim in &claims {
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, label),
+            &crate::surface::claim_labels::claim_after_expansion(
+                control, &expanded, &sources, claim,
+            ),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
@@ -1760,10 +1779,15 @@ fn stored_pointer_null_fact_expands_through_a_read_equality() {
     assert!(!expanded.contains("transport("), "{expanded}");
     assert!(expanded.contains("rewrite(r->next, at("), "{expanded}");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
             &expanded,
             &sources,
-            "step_until(call(helper, 0).entry);",
+            &crate::surface::claim_labels::claim(
+                &source,
+                &sources,
+                "step_until(call(helper, 0).entry);",
+            ),
         ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
@@ -2393,10 +2417,15 @@ fn tactic_argument_obligation_expands_and_replays_without_implicit_solve() {
         .collect::<Vec<_>>();
     let expanded = expand_function_proof_source(&source, &sources, "make").unwrap();
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
             &expanded,
             &sources,
-            "let { c: c } = create(n + 1) by { close(); }",
+            &crate::surface::claim_labels::claim(
+                &source,
+                &sources,
+                "let { c: c } = create(n + 1) by { close(); }",
+            ),
         ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
@@ -2413,9 +2442,16 @@ fn recursive_byte_unfolds_expand_within_the_parser_nesting_limit() {
     let claim = "WriteAttempt::Attempt(b\"hello, world\\n\", result), old(out.write_history));";
     let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
-    check_audit_claim(&selected_claim, true, || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    check_audit_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        true,
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 
@@ -2430,10 +2466,15 @@ fn fold_initializer_obligation_expands_and_replays_without_implicit_solve() {
         .collect::<Vec<_>>();
     let expanded = expand_function_proof_source(&source, &sources, "make").unwrap();
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
             &expanded,
             &sources,
-            "let c = fold(counter(), { next: n + 1 }) by { close(); }",
+            &crate::surface::claim_labels::claim(
+                &source,
+                &sources,
+                "let c = fold(counter(), { next: n + 1 }) by { close(); }",
+            ),
         ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
@@ -2490,10 +2531,15 @@ fn fold_constructor_pointer_obligations_expand_and_cold_replay() {
         .collect::<Vec<_>>();
     let expanded = expand_function_proof_source(&source, &sources, "parent_attach").unwrap();
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
             &expanded,
             &sources,
-            "let link = fold(parent(p), { link: ParentLink::Linked(kid) });",
+            &crate::surface::claim_labels::claim(
+                &source,
+                &sources,
+                "let link = fold(parent(p), { link: ParentLink::Linked(kid) });",
+            ),
         ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
@@ -2615,11 +2661,7 @@ fn mirrored_implication_consequents_expand_to_checked_extraction() {
             let expanded = expand_c_claim_source_by_label(
                 &source,
                 &[],
-                &crate::surface::claim_labels::claim(
-                    &source,
-                    &[],
-                    "ensures float64_from_bits(0x3ff0000000000000u64) <= x by close();",
-                ),
+                &crate::surface::claim_labels::claim(&source, &[], &format!("ensures {goal};")),
             )
             .unwrap();
             assert!(!expanded.contains("extract("), "{expanded}");
@@ -4066,7 +4108,12 @@ fn struct_pointer_field_scalar_read_expansion_keeps_its_width() {
         .expect("the scalar read should expand through a byte address");
     assert!(!expanded.contains("p->kid[1]"), "{expanded}");
     crate::surface::check_audit_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "step(put);"),
+        &crate::surface::claim_labels::claim_after_expansion(
+            source,
+            &expanded,
+            &sources,
+            &crate::surface::claim_labels::claim(source, &sources, "step(put);"),
+        ),
         true,
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
@@ -7820,17 +7867,21 @@ fn whole_claim_expansion_omits_a_call_steps_empty_input_map() {
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: cold replay of two default call binding proofs"]
 fn bare_step_call_result_bindings_expand_and_replay() {
-    for (fixture, binding) in [
-        ("mdtests/c_static_function.md", "let { result: r } = step()"),
+    for (fixture, binding, run) in [
+        (
+            "mdtests/c_static_function.md",
+            "let { result: r } = step()",
+            "    ensures to_integer(result) == to_integer(value + 2);\n} ‸by",
+        ),
         (
             "mdtests/step_binds_call_result_with_default_resource.md",
             "let { result: saved } = step()",
+            "    ensures result == 0;\n} ‸by",
         ),
     ] {
         let (source, owned_sources) = mdtest_sources(fixture);
         let sources = crate::cli::source_refs(&owned_sources);
-        let selected_claim =
-            crate::surface::claim_labels::claim(&source, &sources, "let { result: r } = step();");
+        let selected_claim = crate::surface::claim_labels::claim(&source, &sources, run);
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
             .unwrap_or_else(|error| panic!("{fixture}: {error}"));
         assert!(expanded.contains(binding), "{expanded}");
@@ -8674,6 +8725,25 @@ fn cpp_reference_cell_preservation_expands_and_replays() {
     }
 }
 
+/// The claim `text` selects in `original`, as `project`, whose entry
+/// module is an expansion of `original`, names it.
+#[cfg(not(feature = "fast-gate"))]
+#[track_caller]
+fn claim_in_expanded_project(
+    project: &crate::surface::ClickProject,
+    original: &str,
+    inputs: &crate::surface::ProgramInputs<'_>,
+    text: &str,
+) -> String {
+    let before = project.with_entry_source(original);
+    let claim = crate::surface::claim_in_project(&before, inputs, text);
+    let expanded = project.entry_source().expect("the project's entry module");
+    crate::surface::claim_in_rewritten_source(Some(&before), original, expanded, inputs, &claim)
+        .unwrap_or_else(|error| panic!("{claim}: {}", error.report()))
+        .as_str()
+        .to_string()
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
@@ -8686,7 +8756,7 @@ fn cpp_local_record_call_requirement_expands_and_replays() {
         panic!("expected a prepared C++ fixture");
     };
     let source = fixture.click_source.as_deref().unwrap();
-    let claim = "ensures result == 0;";
+    let claim = "    ensures out == 3;\n} ‸by";
     let expanded = expand_claim_by_label(
         None,
         source,
@@ -8704,9 +8774,10 @@ fn cpp_local_record_call_requirement_expands_and_replays() {
         )],
     );
     check_audit_claim(
-        &crate::surface::claim_in_project(
+        &claim_in_expanded_project(
             &project,
-            &crate::surface::ProgramInputs::Program((import).clone().into()),
+            source,
+            &crate::surface::ProgramInputs::Program(import.clone().into()),
             claim,
         ),
         true,
@@ -8730,7 +8801,7 @@ fn cpp_templated_method_call_branch_expands_and_replays() {
         panic!("expected a prepared C++ fixture");
     };
     let source = fixture.click_source.as_deref().unwrap();
-    let claim = "step();";
+    let claim = "    ensures result == 1 or result == 2;\n} ‸by";
     let expanded = expand_claim_by_label(
         None,
         source,
@@ -8749,9 +8820,10 @@ fn cpp_templated_method_call_branch_expands_and_replays() {
         )],
     );
     crate::surface::without_proof_search_for_claim(
-        &crate::surface::claim_in_project(
+        &claim_in_expanded_project(
             &project,
-            &crate::surface::ProgramInputs::Program((import).clone().into()),
+            source,
+            &crate::surface::ProgramInputs::Program(import.clone().into()),
             claim,
         ),
         || {
@@ -8773,7 +8845,7 @@ fn cpp_allocation_rewrites_expand_and_replay() {
     let program = inputs.program_inputs();
     let source = fixture.click_source.as_deref().unwrap();
     let function = "__cpp_q_X8_537461636b3c543e_I4_push";
-    let claim = "unfold(length(List::Cons(value, List<T>::Nil)));";
+    let claim = "void Stack<T>::push(T value) {\n} ‸by";
     let project = crate::surface::ClickProject::new(
         "proof.click",
         [crate::surface::ClickModuleSource::new(
@@ -8802,7 +8874,7 @@ fn cpp_allocation_rewrites_expand_and_replay() {
     );
     let project = project.with_entry_source(&expanded);
     check_audit_claim(
-        &crate::surface::claim_in_project(&project, &program, claim),
+        &claim_in_expanded_project(&project, source, &program, claim),
         true,
         || {
             crate::surface::verify_project_functions(&project, &program, [function.to_owned()])
@@ -9278,9 +9350,16 @@ fn callback_refinement_expansion_preserves_pointer_read_origins() {
     let claim = "ensures Propagate(&dummy_propagate";
     let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
-    check_audit_claim(&selected_claim, true, || {
-        verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-    })
+    check_audit_claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &selected_claim,
+        ),
+        true,
+        || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+    )
     .unwrap();
 }
 
@@ -10720,7 +10799,12 @@ fn marked_constant_store_expands_to_known_fact_lookup() {
         .expect("the complete marked proof should expand");
     assert!(!fully_expanded.contains("transport("), "{fully_expanded}");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&fully_expanded, &sources, "step();"),
+        &crate::surface::claim_labels::claim_after_expansion(
+            click_source,
+            &fully_expanded,
+            &sources,
+            &crate::surface::claim_labels::claim(click_source, &sources, "step();"),
+        ),
         || verify_c_sources(&fully_expanded, &sources).map_err(|error| error.report()),
     )
     .expect("the expanded marked proof should replay with implicit solving disabled");
@@ -13554,7 +13638,12 @@ fn literal_constructor_field_disequality_expands_to_known() {
     let symbolic = symbolic.replace(written, &written.replace("::Some(1)", "::Some(x)"));
     assert!(symbolic.contains("::Some(x) by close();"));
     let error = without_proof_search_for_claim(
-        &crate::surface::claim_labels::claim(&symbolic, &program, label),
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &symbolic,
+            &program,
+            &selected_claim,
+        ),
         || verify_c_sources(&symbolic, &program).map_err(|error| error.report()),
     )
     .expect_err("a symbolic field does not establish disequality");
@@ -14533,10 +14622,15 @@ fn deduce_expands_computed_subrange_to_ordinary_steps() {
     let fully_expanded = expand_function_proof_source(click_source, &sources, "read_at").unwrap();
     assert!(!fully_expanded.contains("transport("), "{fully_expanded}");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            click_source,
             &fully_expanded,
             &sources,
-            "have viewable(data[index..index + 1]) by {",
+            &crate::surface::claim_labels::claim(
+                click_source,
+                &sources,
+                "have viewable(data[index..index + 1]) by {",
+            ),
         ),
         || verify_c_sources(&fully_expanded, &sources).map_err(|error| error.report()),
     )
@@ -17233,13 +17327,9 @@ fn callback_status_proofs_expand_at_every_smart_site() {
         .collect::<Vec<_>>();
     verify_c_sources(source, &c_sources).expect("ordinary status proofs verify");
     for site in c_smart_tactic_source_sites(source, &c_sources).unwrap() {
-        let position = c_tactic_source_position(
-            source,
-            &c_sources,
-            &crate::surface::claim_labels::claim(source, &c_sources, &site.claim_label),
-            site.source_index,
-        )
-        .unwrap();
+        let position =
+            c_tactic_source_position(source, &c_sources, &site.claim_label, site.source_index)
+                .unwrap();
         let expanded =
             expand_c_tactic_source_at(source, &c_sources, position.line, position.column).unwrap();
         if let Err(error) = verify_c_sources(&expanded, &c_sources) {
@@ -17308,9 +17398,15 @@ fn nested_callback_status_cases_verify() {
         .collect::<Vec<_>>();
     verify_c_sources(&source, &c_sources).expect("nested status proofs verify");
     let sites = c_smart_tactic_source_sites(&source, &c_sources).unwrap();
+    let owners = crate::surface::claim_owners(
+        None,
+        &source,
+        &crate::surface::ProgramInputs::Bundle(c_sources.clone()),
+    )
+    .unwrap();
     let lift = sites
         .iter()
-        .filter(|site| site.claim_label.starts_with("lift."))
+        .filter(|site| owners.get(&site.claim_label).map(String::as_str) == Some("lift"))
         .map(|site| (site.source_index, site.tactic_name.clone()))
         .collect::<Vec<_>>();
     let expected = [
@@ -17404,13 +17500,9 @@ fn acquired_callback_ownership_expands_at_every_smart_site() {
     let sites = c_smart_tactic_source_sites(source, &c_sources).unwrap();
     assert!(!sites.is_empty());
     for site in sites {
-        let position = c_tactic_source_position(
-            source,
-            &c_sources,
-            &crate::surface::claim_labels::claim(source, &c_sources, &site.claim_label),
-            site.source_index,
-        )
-        .unwrap();
+        let position =
+            c_tactic_source_position(source, &c_sources, &site.claim_label, site.source_index)
+                .unwrap();
         let expanded =
             expand_c_tactic_source_at(source, &c_sources, position.line, position.column).unwrap();
         verify_c_sources(&expanded, &c_sources).unwrap_or_else(|error| {
@@ -17440,13 +17532,9 @@ fn callback_pool_cycle_expands_at_every_smart_site() {
     let sites = c_smart_tactic_source_sites(source, &c_sources).unwrap();
     assert!(!sites.is_empty());
     for site in sites {
-        let position = c_tactic_source_position(
-            source,
-            &c_sources,
-            &crate::surface::claim_labels::claim(source, &c_sources, &site.claim_label),
-            site.source_index,
-        )
-        .unwrap();
+        let position =
+            c_tactic_source_position(source, &c_sources, &site.claim_label, site.source_index)
+                .unwrap();
         let expanded =
             expand_c_tactic_source_at(source, &c_sources, position.line, position.column).unwrap();
         verify_c_sources(&expanded, &c_sources).unwrap_or_else(|error| {
@@ -17476,13 +17564,9 @@ fn callback_counter_refinement_expands_at_every_smart_site() {
     let sites = c_smart_tactic_source_sites(source, &c_sources).unwrap();
     assert!(!sites.is_empty());
     for site in sites {
-        let position = c_tactic_source_position(
-            source,
-            &c_sources,
-            &crate::surface::claim_labels::claim(source, &c_sources, &site.claim_label),
-            site.source_index,
-        )
-        .unwrap();
+        let position =
+            c_tactic_source_position(source, &c_sources, &site.claim_label, site.source_index)
+                .unwrap();
         let expanded =
             expand_c_tactic_source_at(source, &c_sources, position.line, position.column).unwrap();
         verify_c_sources(&expanded, &c_sources).unwrap_or_else(|error| {
@@ -17513,13 +17597,9 @@ fn const_callback_contract_expands_at_every_smart_site() {
     let sites = c_smart_tactic_source_sites(source, &c_sources).unwrap();
     assert!(!sites.is_empty());
     for site in sites {
-        let position = c_tactic_source_position(
-            source,
-            &c_sources,
-            &crate::surface::claim_labels::claim(source, &c_sources, &site.claim_label),
-            site.source_index,
-        )
-        .unwrap();
+        let position =
+            c_tactic_source_position(source, &c_sources, &site.claim_label, site.source_index)
+                .unwrap();
         let expanded =
             expand_c_tactic_source_at(source, &c_sources, position.line, position.column).unwrap();
         verify_c_sources(&expanded, &c_sources).unwrap();
@@ -19620,7 +19700,12 @@ fn quantified_old_equality_keeps_its_introduced_binder() {
         "{expanded}"
     );
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "decreases n - i;"),
+        &crate::surface::claim_labels::claim_after_expansion(
+            click_source,
+            &expanded,
+            &sources,
+            &crate::surface::claim_labels::claim(click_source, &sources, "ensures result == n;"),
+        ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .expect("the expanded indexed-read proof should check without implicit solving");
@@ -20112,7 +20197,12 @@ fn masked_64_bit_field_expands_through_explicit_store_preservation() {
         assert!(!expanded.contains("transport("), "{fixture}: {expanded}");
         assert!(expanded.contains("preserve("), "{fixture}: {expanded}");
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, "step();"),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &crate::surface::claim_labels::claim(&source, &sources, "step();"),
+            ),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap();
@@ -20708,10 +20798,15 @@ fn source_expander_derives_separation_from_call_postconditions() {
         .expect("the complete call-separation proof should expand");
     assert!(!fully_expanded.contains("transport("), "{fully_expanded}");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            click_source,
             &fully_expanded,
             &c_sources,
-            "step_until(region(2).entry);",
+            &crate::surface::claim_labels::claim(
+                click_source,
+                &c_sources,
+                "step_until(region(2).entry);",
+            ),
         ),
         || verify_c_sources(&fully_expanded, &c_sources).map_err(|error| error.report()),
     )
@@ -24351,8 +24446,11 @@ fn call_outcome_payload_bindings_expand_and_replay() {
     let (nested, nested_sources) =
         mdtest_sources("mdtests/outcomes_routes_a_throw_that_leaves_the_function.md");
     let nested_sources = crate::cli::source_refs(&nested_sources);
-    let selected_claim =
-        crate::surface::claim_labels::claim(&nested, &nested_sources, "ensures result == 0;");
+    let selected_claim = crate::surface::claim_labels::claim(
+        &nested,
+        &nested_sources,
+        "    exceptional ensures exception == 7;\n} ‸by",
+    );
     let expanded = expand_c_claim_source_by_label(&nested, &nested_sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{error}"));
     crate::surface::without_implicit_solve_for_claim(
@@ -24968,10 +25066,15 @@ int32 f(int32 n) {{
         expansion
             .with_checked_closers(|| {
                 without_implicit_solve_for_claim(
-                    &crate::surface::claim_labels::claim(
+                    &crate::surface::claim_labels::claim_after_expansion(
+                        &source,
                         expanded,
                         &sources,
-                        "ensures result == 0;",
+                        &crate::surface::claim_labels::claim(
+                            &source,
+                            &sources,
+                            &format!("ensures result == {count};"),
+                        ),
                     ),
                     || verify_c_sources(expanded, &sources).map_err(|error| error.report()),
                 )
@@ -25162,7 +25265,7 @@ fn whole_function_expansion_validates_against_imported_pure_declarations() {
         &crate::surface::claim_in_project(
             &project,
             &ProgramInputs::Bundle(sources.to_vec()),
-            "have x <= x by {",
+            "ensures result == spec(x);",
         ),
     )
     .unwrap();
@@ -25223,12 +25326,21 @@ fn fold_map_resolves_imported_fields_and_children_and_replays() {
         expanded.contains("value: held.value, child: held }"),
         "{expanded}"
     );
+    let claim = crate::surface::claim_in_project(
+        &project,
+        &ProgramInputs::Bundle(sources.to_vec()),
+        "step_until(function.exit);",
+    );
     without_implicit_solve_for_claim(
-        &crate::surface::claim_in_project(
-            &project.with_entry_source(&expanded),
-            &crate::surface::ProgramInputs::Bundle((&sources).to_vec()),
-            "step_until(function.exit);",
-        ),
+        crate::surface::claim_in_rewritten_source(
+            Some(&project),
+            source,
+            &expanded,
+            &ProgramInputs::Bundle(sources.to_vec()),
+            &claim,
+        )
+        .unwrap()
+        .as_str(),
         || {
             verify_c_project(&project.with_entry_source(&expanded), &sources)
                 .map_err(|error| error.report())
@@ -25588,7 +25700,7 @@ fn loop_otherwise_expands_without_by() {
     let expanded = expand_c_claim_source_by_label(
         &click,
         &sources,
-        &crate::surface::claim_labels::claim(&click, &sources, "count_down.loop(0).otherwise"),
+        &crate::surface::claim_labels::claim(&click, &sources, "loop ensuring { fact n == 0; } {\n        invariant n >= 0;\n        decreases n;\n        ‸otherwise {"),
     )
     .unwrap();
     let written = "otherwise {\n            have n == 0 by close();\n        }";
@@ -26980,7 +27092,7 @@ fn modular_buffer_ranges_rejoin_in_all_proof_modes() {
     let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let (source, sources) =
         mdtest_sources("mdtests/modular_buffer_ranges_rejoin_after_field_preserving_calls.md");
-    let mut cases = vec![(source, sources, "probe", "step(); step();")];
+    let mut cases = vec![(source, sources, "probe", "    owns buffers(owner);\n} ‸by")];
     for (project, sidecar, function, claim) in [
         (
             "owned-segmented-buffer",
@@ -27010,7 +27122,12 @@ fn modular_buffer_ranges_rejoin_in_all_proof_modes() {
         let position = expansion::c_tactic_source_position(
             &expanded,
             &sources,
-            &crate::surface::claim_labels::claim(&expanded, &sources, claim),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &crate::surface::claim_labels::claim(&source, &sources, claim),
+            ),
             0,
         )
         .unwrap();
@@ -27982,7 +28099,7 @@ fn store_ownership_frame_repairs_expand_without_search() {
         ("c_guarded_resource_disjoint_store.md", "unfold(child);"),
         (
             "c_guarded_resource_disjoint_store_branch.md",
-            "unfold(child);",
+            "    ensures root->base.left != 0 implies root->value == old(child.number);\n} ‸by",
         ),
         (
             "a_parent_word_frames_across_a_child_store_in_a_loop.md",
@@ -28381,14 +28498,26 @@ fn element_address_disequality_variants_expand_and_replay() {
     for (fixture, functions) in [
         (
             "solve_proves_element_addresses_distinct_from_their_indices",
-            &[("last", "have &q[m - 1] != &q[0]")][..],
+            &[(
+                "last",
+                "    requires 2 <= m and m <= 1000;\n    ensures result == 0;\n} ‸by",
+            )][..],
         ),
         (
             "solve_proves_element_addresses_distinct_at_each_index_type",
             &[
-                ("words", "have &q[j] != &q[0]"),
-                ("longs", "have &q[0] != &q[j]"),
-                ("last64", "have &q[n - 1] != &q[0]"),
+                (
+                    "words",
+                    "    requires 1u64 <= j;\n    ensures result == 0;\n} ‸by",
+                ),
+                (
+                    "longs",
+                    "    requires j < 0;\n    ensures result == 0;\n} ‸by",
+                ),
+                (
+                    "last64",
+                    "    requires 2u64 <= n and n <= 1000u64;\n    ensures result == 0;\n} ‸by",
+                ),
             ][..],
         ),
     ] {
@@ -28425,7 +28554,12 @@ fn element_address_disequality_replays(
         "{function}: {body}"
     );
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, sources, claim),
+        &crate::surface::claim_labels::claim_after_expansion(
+            source,
+            &expanded,
+            sources,
+            &crate::surface::claim_labels::claim(source, sources, claim),
+        ),
         || verify_c_sources(&expanded, sources).map_err(|error| error.report()),
     )
     .unwrap_or_else(|error| panic!("{function}: {error}\n{expanded}"));
@@ -28551,7 +28685,12 @@ fn atomic_store_scalar_framing_expands_and_replays() {
             .unwrap_or_else(|error| panic!("{}", error.report()));
         let expanded = expand_checked_grouped_claim(&source, &verified, function).unwrap();
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, claim),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &crate::surface::claim_labels::claim(&source, &sources, claim),
+            ),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap_or_else(|error| panic!("{fixture}: {error}\n{expanded}"));
@@ -28998,7 +29137,7 @@ fn field_viewability_expands_with_containment() {
     for tactic in ["close();", "deduce(viewable(p[0..1]));"] {
         let source = source.replace("CLOSE_VIEW", tactic);
         let selected_claim =
-            crate::surface::claim_labels::claim(&source, &sources, "with(cell(p)) {");
+            crate::surface::claim_labels::claim(&source, &sources, "ensures true;");
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
         assert!(
             expanded.contains("contains(memory(p[0..1]), memory(p->second))"),
@@ -29027,7 +29166,7 @@ fn field_viewability_expands_with_containment() {
     );
     let with_local = sources[0].1.replace("{}", "{ int local = 0; }");
     let sources = [("view.c", with_local.as_str())];
-    let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "with(cell(p)) {");
+    let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "ensures true;");
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim).unwrap();
     assert!(
         expanded.contains("preserve(memory(p[0..1]), region(0))"),
@@ -29067,7 +29206,7 @@ fn aliased_element_viewability_expands_with_containment() {
             step();
         }
     "#;
-    let selected_claim = crate::surface::claim_labels::claim(source, &sources, "with(cell(p)) {");
+    let selected_claim = crate::surface::claim_labels::claim(source, &sources, "ensures true;");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(expanded.contains("rewrite(q, p)"), "{expanded}");
     assert!(
@@ -29117,7 +29256,8 @@ fn entry_existential_view_expands_with_preservation() {
             step();
         }
     "#;
-    let selected_claim = crate::surface::claim_labels::claim(source, &sources, "with(cell(p)) {");
+    let selected_claim =
+        crate::surface::claim_labels::claim(source, &sources, "ensures result == 0;");
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
     assert!(expanded.contains("witness(n)"), "{expanded}");
     assert!(expanded.contains("preserve(memory(p["), "{expanded}");
@@ -29313,10 +29453,15 @@ void make(int32 x) { requires x > 0; produces p: positive(x); } by {
             );
             let expanded = expand_function_proof_source(&source, &sources, "make").unwrap();
             without_implicit_solve_for_claim(
-                &crate::surface::claim_labels::claim(
+                &crate::surface::claim_labels::claim_after_expansion(
+                    &source,
                     &expanded,
                     &sources,
-                    "let p = fold(positive(x), { value: x }) by { close(); }",
+                    &crate::surface::claim_labels::claim(
+                        &source,
+                        &sources,
+                        "produces p: positive(x);",
+                    ),
                 ),
                 || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
             )
@@ -29822,7 +29967,12 @@ fn returned_branch_closers_replay_from_retained_decisions() {
             .collect::<Vec<_>>();
         let expanded = expand_function_proof_source(&source, &sources, function).unwrap();
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, claim),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &crate::surface::claim_labels::claim(&source, &sources, claim),
+            ),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap_or_else(|error| panic!("{fixture}: {error}\n{expanded}"));
@@ -29998,7 +30148,12 @@ fn outcome_apply_obligations_retain_each_return_and_fold_evidence() {
             .unwrap_or_else(|error| panic!("{fixture}: {}", error.report()));
         let expanded = expand_function_proof_source(&source, &sources, function).unwrap();
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, claim),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &crate::surface::claim_labels::claim(&source, &sources, claim),
+            ),
             || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
         )
         .unwrap_or_else(|error| panic!("{fixture}: {error}\n{expanded}"));
@@ -30105,10 +30260,15 @@ fn explicit_partition_pointer_distinctness_expands_and_replays() {
         .collect::<Vec<_>>();
     let expanded = expand_function_proof_source(&source, &sources, "distinct").unwrap();
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
             &expanded,
             &sources,
-            "have separate(memory(*p), memory(*q)) by { close(); }",
+            &crate::surface::claim_labels::claim(
+                &source,
+                &sources,
+                "have separate(memory(*p), memory(*q)) by { close(); }",
+            ),
         ),
         || verify_c_sources(&expanded, &sources).map_err(|e| e.report()),
     )
@@ -30149,7 +30309,12 @@ fn write_borrow_obligations_expand_and_replay() {
         let expanded = expand_function_proof_source(&source, &sources, function)
             .unwrap_or_else(|error| panic!("{path}: {error}"));
         without_implicit_solve_for_claim(
-            &crate::surface::claim_labels::claim(&expanded, &sources, claim),
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &crate::surface::claim_labels::claim(&source, &sources, claim),
+            ),
             || verify_c_sources(&expanded, &sources).map_err(|e| e.report()),
         )
         .unwrap_or_else(|error| panic!("{path}: {error}"));
@@ -30594,7 +30759,12 @@ fn displaced_native_view_expands_to_rebase_and_restriction() {
         "{expanded}"
     );
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &sources, "step_until(function.exit);"),
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &sources,
+            &crate::surface::claim_labels::claim(&source, &sources, "step_until(function.exit);"),
+        ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
     .unwrap();
@@ -31053,10 +31223,15 @@ fn post_loop_pointer_read_equality_expands_and_replays() {
         .unwrap_or_else(|error| panic!("{}\n{expanded}", error.report()));
     drop(session);
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
             &expanded,
             &sources,
-            "step(); step(); step(); step(); step(); step();",
+            &crate::surface::claim_labels::claim(
+                &source,
+                &sources,
+                "step(); step(); step(); step(); step(); step();",
+            ),
         ),
         || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
     )
@@ -31470,7 +31645,7 @@ fn row_pointer_source_binding_expands_and_replays() {
             close();
         }}"
     );
-    let claim = "step_until(statement(3).entry);";
+    let claim = "step_until(statement(4).entry);";
     let selected_claim = crate::surface::claim_labels::claim(&source, &sources, claim);
     let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
         .unwrap_or_else(|error| panic!("{}", error.report()));
@@ -32366,7 +32541,12 @@ fn explicit_produced_view_release_expands_and_reverifies() {
         .expect("expand the caller's proof");
     assert!(expanded.contains("release_view("), "{expanded}");
     without_implicit_solve_for_claim(
-        &crate::surface::claim_labels::claim(&expanded, &c_sources, "release_view(*a);"),
+        &crate::surface::claim_labels::claim_after_expansion(
+            &source,
+            &expanded,
+            &c_sources,
+            &crate::surface::claim_labels::claim(&source, &c_sources, "release_view(*a);"),
+        ),
         || verify_c_sources(&expanded, &c_sources).map_err(|error| error.report()),
     )
     .expect("replay the explicit view release");
@@ -32576,4 +32756,32 @@ fn live_sessions_on_two_threads_verify_the_same_proof() {
         first.into_iter().chain(second).flatten().collect()
     });
     assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// `at(point, name.field)` with a name whose block has ended expands and
+/// replays: the expansion keeps the written name, which lowers again through
+/// the point's recorded scope.
+#[test]
+fn an_ended_instance_name_at_its_point_replays_after_expansion() {
+    let markdown =
+        include_str!("../../../mdtests/at_a_point_reads_an_instance_name_whose_block_has_ended.md");
+    let mdtest = crate::cli::parse_mdtest(std::path::Path::new("ended.md"), markdown).unwrap();
+    let source = mdtest.click_source.as_deref().unwrap();
+    let c_sources = mdtest
+        .c_sources
+        .iter()
+        .map(|(name, source)| (name.as_str(), source.as_str()))
+        .collect::<Vec<_>>();
+    verify_c_sources(source, &c_sources).expect("the written proof verifies");
+    for point in ["first", "second"] {
+        let have = source
+            .find(&format!("have at({point}, kk.v)"))
+            .expect("the proof reads the point");
+        let close = have + source[have..].find("close()").unwrap();
+        let at = expansion::position_at_offset(source, close);
+        let expanded = expand_c_tactic_source_at(source, &c_sources, at.line, at.column).unwrap();
+        if let Err(error) = verify_c_sources(&expanded, &c_sources) {
+            panic!("{point}: {}\n{expanded}", error.message());
+        }
+    }
 }

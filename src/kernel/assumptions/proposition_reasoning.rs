@@ -416,8 +416,36 @@ impl PureFactContext {
             Proposition::ResourceContains { parent, child } => {
                 self.proves_resource_contains(parent, child)
             }
+            Proposition::Predicate { arguments, .. }
+                if crate::kernel::object_types::is_checked_call_type_fact(proposition) =>
+            {
+                self.proves_object_type(proposition, arguments)
+            }
             _ => false,
         }
+    }
+
+    /// `is_a<T>(p)` for a call argument lowering retyped to `T`: the
+    /// indexed type evidence of `p`'s address, a recorded null equality,
+    /// or the stated fact itself. These are the sources the argument's
+    /// refinement reads; nothing is scanned.
+    fn proves_object_type(&self, proposition: &Proposition, arguments: &[Term]) -> bool {
+        let [argument] = arguments else {
+            return false;
+        };
+        let Some(ProgramValue::Pointer(pointer)) = argument.program_value_native() else {
+            return false;
+        };
+        let Some(evidence) = pointer.object_type_evidence() else {
+            return false;
+        };
+        self.equality_graph
+            .has_object_type(pointer.address(), &evidence.class)
+            || self.decide_boolean_operand(
+                StoredConditionTerm::address_equal(pointer.address(), &Address::null())
+                    .producer_view(),
+            ) == Some(true)
+            || self.equality_graph.knows_pointer_predicate(proposition)
     }
 
     // These are stack-budget boundaries, not alternative search strategies.

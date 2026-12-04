@@ -3593,6 +3593,27 @@ impl<'a> Proof<'a> {
         self.branch_execution().map(Arc::as_ref)
     }
 
+    /// This proof's state with its frontier's proof scope names returned to
+    /// `root`'s, as a block that began at `root` ends.
+    pub(in crate::surface::proof) fn state_with_scope_names_of(
+        &self,
+        root: Option<&ExecutionProofState>,
+    ) -> KernelProofHandle {
+        if let (Some(root), Some(execution)) = (root, self.execution())
+            && execution.presentation.recorded_states.scope_names()
+                != root.presentation.recorded_states.scope_names()
+        {
+            let mut presentation = execution.presentation.clone();
+            presentation
+                .recorded_states
+                .restore_scope_names(root.presentation.recorded_states.scope_names().clone());
+            if let Ok(state) = self.state.replace_frontier_presentation(presentation) {
+                return state;
+            }
+        }
+        self.state.clone()
+    }
+
     #[cfg(test)]
     fn branches_next_id(&self) -> u64 {
         self.state().open_branches().next_id_for_test()

@@ -48,6 +48,7 @@ fn negated_resource_fields_receive_their_declared_metadata() {
                 field: name.into(),
                 field_index: 0,
                 click_type: None,
+                point_scoped: false,
             }),
         ))));
         let result = expand_declared_resource_expression(expression, &scope);

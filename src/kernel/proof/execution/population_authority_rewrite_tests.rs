@@ -616,9 +616,10 @@ fn consuming_private_member_publishes_definedness_at_the_current_point() {
     let (member_state, _) = before
         .checked_population_member_exchange(&member, true, &definition, birth_facts.assumptions())
         .unwrap();
-    let consuming = member_state
-        .clone()
-        .with_memory(member_state.memory().clone());
+    // Setting unchanged memory writes nothing and keeps the point; reach a
+    // later point with the same memory as a contract call's exit does.
+    let mut consuming = member_state.clone();
+    consuming.complete_staged_memory_at_new_point();
     assert_ne!(
         consuming.observation_point_id(),
         before.observation_point_id()

@@ -1191,21 +1191,23 @@ fn consecutive_reallocating_calls_cost_the_same_each() {
             total += work;
             last = work;
         }
-        // The field is named at the last call's havoc, not at any earlier one.
+        // A call's havoc, retirement, and returned claim are recorded at one
+        // program point. The field must be named at that last call's point,
+        // rather than at any earlier call.
+        let last_call_point =
+            crate::kernel::resource_tracker::ProgramPoint::at(&intern_memory_ref(&memory));
         let named = crate::kernel::resource_tracker::last_same_version_point(
             crate::kernel::resource_tracker::TrackedResource::Cell {
                 pointer: &field,
                 bytes: crate::kernel::AccessExtent::from(4),
             },
-            &crate::kernel::resource_tracker::ProgramPoint::at(&intern_memory_ref(&memory)),
+            &last_call_point,
         )
         .expect("the walk has an answer");
-        assert!(
-            matches!(
-                named.seen_memory().derivation().as_deref(),
-                Some(MemoryDerivation::CallHavoc { .. })
-            ),
-            "the field is named at the last call's havoc"
+        assert_eq!(
+            named.memory_point_id(),
+            last_call_point.memory_point_id(),
+            "the field is named at the last call, not an earlier call"
         );
         last_call_samples.push((calls, last));
         total_samples.push((calls, total));

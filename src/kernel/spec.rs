@@ -639,12 +639,18 @@ pub(crate) fn capture_spec_algebraic_value(
     let [path] = paths.as_slice() else {
         return Err("algebraic initializer must denote one symbolic value".into());
     };
-    if path.facts.has_path_conditions()
-        || path
-            .obligations
-            .iter()
-            .any(|o| !assumptions.proves_exact(o.proposition()))
+    let unproved = path
+        .obligations
+        .iter()
+        .find(|o| !assumptions.proves_exact(o.proposition()));
+    if let Some(Proposition::Predicate { name, .. }) = unproved.map(|o| o.proposition())
+        && let Some(class) = crate::kernel::object_types::object_type_predicate_spelling(name)
     {
+        return Err(format!(
+            "algebraic initializer passes a pointer argument not shown to satisfy `is_a<{class}>`"
+        ));
+    }
+    if path.facts.has_path_conditions() || unproved.is_some() {
         return Err("algebraic initializer has unproved evaluation obligations".into());
     }
     Ok(path.value.clone().into_native_compat())
@@ -9185,19 +9191,31 @@ fn evaluate_spec_pure_function_argument_paths_in(
                         scope.state.memory(),
                         &context,
                     ) {
-                        if !budget.recover_resource_call_types
-                            || !matches!(value, ProgramValue::Pointer(pointer)
-                                if pointer.object_type_evidence().is_none())
+                        // Existing incompatible evidence is never retyped,
+                        // and a C cast never selects this domain.
+                        if !matches!(value, ProgramValue::Pointer(pointer)
+                            if pointer.object_type_evidence().is_none())
                         {
                             return None;
                         }
-                        // Only a held resource's selected body or an assumed
-                        // interface proposition can introduce this domain.
-                        // Existing incompatible evidence is never retyped, and
-                        // a C cast never selects this mode.
                         *value = value
                             .clone()
                             .with_pointer_object_class(Some(object_class.clone()));
+                        // A held resource's selected body or an assumed
+                        // interface proposition introduces the domain as a
+                        // fact below. Anywhere else the argument owes it:
+                        // the facts discharge `is_a<T>(p)` or leave it to
+                        // checking, but never decide whether the call exists.
+                        if !budget.recover_resource_call_types {
+                            add_proof_obligation(
+                                &mut path.obligations,
+                                &context,
+                                crate::kernel::object_types::checked_call_type_fact(
+                                    value,
+                                    object_class,
+                                ),
+                            )?;
+                        }
                     }
                     if budget.recover_resource_call_types {
                         path.facts.push(ExecutionPureFact::certified(
