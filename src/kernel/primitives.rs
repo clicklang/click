@@ -248,7 +248,7 @@ pub(in crate::kernel) use contracts::{
 };
 mod integer;
 pub(in crate::kernel) use integer::ApplicationSlot;
-pub(crate) use integer::clear_machine_observation_memo;
+pub(crate) use integer::{ApplicationArgumentView, clear_machine_observation_memo};
 mod kernel_term;
 pub(crate) use kernel_term::{
     BooleanOperandView, FloatOperandView, KernelConstructor, KernelFold, KernelFoldIndex,

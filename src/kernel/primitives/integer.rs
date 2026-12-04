@@ -163,6 +163,13 @@ enum ApplicationArguments {
     },
 }
 
+/// One argument from the selected application, in its original slot.
+/// Reading a slot never assembles the native argument or the complete call.
+pub(crate) enum ApplicationArgumentView<'a> {
+    Scalar(&'a crate::kernel::RetainedProgramValue),
+    Descriptor(&'a PureFunctionArgument),
+}
+
 #[derive(Debug)]
 pub(in crate::kernel) enum ApplicationSlot {
     Scalar {
@@ -651,6 +658,19 @@ impl SharedPureApplication {
             ApplicationArguments::Slots { slots, .. } => slots.len(),
             ApplicationArguments::Descriptors(arguments) => arguments.len(),
         }
+    }
+    pub(crate) fn argument_slot(&self, index: usize) -> Option<ApplicationArgumentView<'_>> {
+        Some(match &self.0.arguments {
+            ApplicationArguments::Descriptors(arguments) => {
+                ApplicationArgumentView::Descriptor(arguments.get(index)?)
+            }
+            ApplicationArguments::Slots { slots, .. } => match slots.get(index)? {
+                ApplicationSlot::Scalar { producer, .. } => {
+                    ApplicationArgumentView::Scalar(producer)
+                }
+                ApplicationSlot::Input(argument) => ApplicationArgumentView::Descriptor(argument),
+            },
+        })
     }
     pub(in crate::kernel) fn written_scalar_argument(
         &self,
@@ -3737,7 +3757,9 @@ mod tests {
         let call = root.captured_machine_application().unwrap();
         assert_eq!(call.name(), "selected_array");
         assert_eq!(call.arity(), 2);
-        let argument = call.argument(1);
+        let Some(ApplicationArgumentView::Descriptor(argument)) = call.argument_slot(1) else {
+            panic!("borrowed array slot");
+        };
         assert!(std::ptr::eq(argument, application.argument(1)));
         let PureFunctionArgument::ArrayRef {
             point: Some(at),
@@ -3751,7 +3773,9 @@ mod tests {
         assert_eq!(pointer.address(), &address);
         assert_eq!(pointer.object_class(), Some(class));
         assert!(at.written_read_key() == point.written_read_key());
-        let PureFunctionArgument::SharedMachine(word) = call.argument(0) else {
+        let Some(ApplicationArgumentView::Descriptor(PureFunctionArgument::SharedMachine(word))) =
+            call.argument_slot(0)
+        else {
             panic!("selected machine descriptor")
         };
         assert_eq!(word.ty(), MachineIntegerType::UInt16);

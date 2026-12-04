@@ -2167,24 +2167,31 @@ impl KernelTerm {
             application: application.clone(),
             index,
         };
-        let carrier = application
-            .written_scalar_argument(index)
-            .filter(|producer| !producer.is_pointer_integer())
-            .map(|producer| producer.program_type())
-            .or_else(|| KernelImportedScalar::call_input(&slot).map(|(carrier, _)| carrier));
-        if let Some(carrier) = carrier {
-            let node = KernelTermNode::ImportedScalar(KernelImportedScalar {
-                carrier,
-                machine_key: None,
-                source: ImportedScalarSource::Call {
-                    argument: slot,
-                    observed: false,
-                },
-            });
-            return Self::intern(KernelType::Program(carrier), node);
-        }
-        let ty = Self::native_argument_type(slot.value());
-        Self::intern(ty, KernelTermNode::CallArgument(slot))
+        let carrier = match application.argument_slot(index).expect("written call slot") {
+            ApplicationArgumentView::Scalar(producer) if producer.is_pointer_integer() => {
+                let ty = KernelType::Program(producer.program_type());
+                return Self::intern(ty, KernelTermNode::CallArgument(slot));
+            }
+            ApplicationArgumentView::Scalar(producer) => producer.program_type(),
+            ApplicationArgumentView::Descriptor(PureFunctionArgument::Value(
+                ProgramValue::Bool(_),
+            )) => ProgramType::Bool,
+            ApplicationArgumentView::Descriptor(argument) => {
+                return Self::intern(
+                    Self::native_argument_type(argument),
+                    KernelTermNode::CallArgument(slot),
+                );
+            }
+        };
+        let node = KernelTermNode::ImportedScalar(KernelImportedScalar {
+            carrier,
+            machine_key: None,
+            source: ImportedScalarSource::Call {
+                argument: slot,
+                observed: false,
+            },
+        });
+        Self::intern(KernelType::Program(carrier), node)
     }
 
     fn imported_scalar(ty: ProgramType, value: &OldMachineTerm) -> Self {
