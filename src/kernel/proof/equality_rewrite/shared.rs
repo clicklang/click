@@ -307,10 +307,21 @@ fn cast(
 ) -> KernelTerm {
     if encoding == MachineCastSpelling::Generic {
         operand.checking_machine_cast_preserving_sign_pairs(source, destination)
-    } else if let Some(value) = literal(&operand) {
-        // Legacy exact-rewrite constructors preserve their literal spelling,
-        // notably Word32 (not UInt32) for the low-word conversion.
-        let cast = OldMachineTerm::legacy_cast(encoding, Box::new(value));
+    } else if let Some(literal) = MachineOperandView::Shared(&operand).written_literal() {
+        if encoding.legacy_formats() == Some((source, destination)) {
+            if encoding == MachineCastSpelling::UInt32From64 {
+                if let Some(bits) = literal.signed64() {
+                    // The legacy low word is written as Word32.
+                    return KernelTerm::int32_literal(bits as u32);
+                }
+            } else if let Some(value) = literal.constant_at(source) {
+                let bits = value.convert_modulo(destination.format()).bits();
+                return KernelTerm::machine_word(destination, bits);
+            }
+        }
+        // Rewriting can insert a literal with a different written width.
+        // Keep the compatibility constructor for those inputs.
+        let cast = OldMachineTerm::legacy_cast(encoding, Box::new(literal.old_term()));
         let (operator, value) = cast.as_unary().expect("legacy cast");
         imported(destination, &operator.build(value.clone()))
     } else {
@@ -1432,6 +1443,56 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn replay_legacy_cast_literals_preserves_signedness_and_written_low_word() {
+        use MachineCastSpelling as S;
+
+        let _session = VerificationSession::enter();
+        for (encoding, written, bits, expected) in [
+            (
+                S::Int64From32,
+                T::UInt32,
+                u128::from(u32::MAX),
+                (T::Int64, u128::from(u64::MAX)),
+            ),
+            (
+                S::Int64FromUInt32,
+                T::Int32,
+                u128::from(u32::MAX),
+                (T::Int64, u128::from(u32::MAX)),
+            ),
+            (
+                S::UInt64From32,
+                T::UInt32,
+                u128::from(u32::MAX),
+                (T::UInt64, u128::from(u32::MAX)),
+            ),
+            (
+                S::UInt64FromInt32,
+                T::Int32,
+                u128::from(u32::MAX),
+                (T::UInt64, u128::from(u64::MAX)),
+            ),
+            (
+                S::UInt64FromInt64,
+                T::Int64,
+                u128::from(u64::MAX),
+                (T::UInt64, u128::from(u64::MAX)),
+            ),
+            (S::UInt32From64, T::UInt64, (1 << 63) | 7, (T::Int32, 7)),
+            (S::UInt32From64, T::Int64, (1 << 63) | 9, (T::Int32, 9)),
+        ] {
+            let (source, destination) = encoding.legacy_formats().unwrap();
+            let operand = KernelTerm::machine_word(written, bits);
+            let result = cast(encoding, source, destination, operand);
+            assert_eq!(
+                MachineOperandView::Shared(&result).written_literal_bits(),
+                Some(expected),
+                "{encoding:?}"
+            );
         }
     }
 
