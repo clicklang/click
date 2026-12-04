@@ -7197,7 +7197,6 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer<'r>(
     ))
 }
 
-
 thread_local! {
     /// Interned states a variable was found not to occur in. A quantified
     /// fact over `m[p + j]` names its binder only in the address, never in
