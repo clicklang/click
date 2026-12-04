@@ -360,6 +360,30 @@ pub(crate) fn logical_comparison_decision(
         .constant()
 }
 
+/// Whether specification lowering keeps a written `format` comparison whose
+/// operands lower to these words as the machine comparison itself, rather
+/// than the Integer comparison of their observations. This is the kind
+/// [`stored_logical_comparison`] gives them, as `SpecValue::comparison_in`
+/// reaches it outside a conditional guard: a computed operand such as
+/// `x - 1u32` lowers to an Integer comparison of `to_integer(x - 1u32)`, so a
+/// machine comparison over it has no written spelling.
+pub(crate) fn logical_comparison_keeps_machine_kind(
+    format: MachineIntegerType,
+    relation: crate::kernel::CompareRelation,
+    words: [&OldMachineTerm; 2],
+) -> bool {
+    let roots = words.map(|word| crate::kernel::KernelTermImport::default().machine(format, word));
+    stored_logical_comparison(
+        format,
+        relation,
+        roots.each_ref().map(MachineOperandView::Shared),
+        false,
+    )
+    .producer_view()
+    .comparison()
+    .is_some()
+}
+
 fn logical_comparison(
     format: MachineIntegerType,
     relation: crate::kernel::CompareRelation,

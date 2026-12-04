@@ -3595,6 +3595,28 @@ fn synthesize_surface_atomic_proposition(
         );
     }
     if format == MachineIntegerType::UInt32 && relation != CompareRelation::Equal {
+        // A written comparison over a computed word lowers to the Integer
+        // comparison of its observation, so this machine comparison has no
+        // spelling: any spelling of it would lower to a different term.
+        if !crate::kernel::machine_integer::comparison::logical_comparison_keeps_machine_kind(
+            format, relation, operands,
+        ) {
+            crate::surface::proof::raise_lower_audit::note_reason(|| {
+                let variant = |term: &OldMachineTerm| {
+                    format!("{term:?}")
+                        .split(|c: char| !c.is_alphanumeric())
+                        .next()
+                        .unwrap_or("")
+                        .to_string()
+                };
+                format!(
+                    "uint32 comparison unspelled: lowering compares operands {}, {} as Integers",
+                    variant(operands[0]),
+                    variant(operands[1])
+                )
+            });
+            return None;
+        }
         let comparison = synthesize_unsigned_comparison(
             operator,
             operands,
@@ -6001,9 +6023,9 @@ fn synthesize_observation_operand(
 /// The kernel's 32-bit words carry no signedness, so each operand is spelled
 /// so that it reads as `uint32`: constants and `uint32` locals keep their
 /// direct spellings, and computed operands and signed locals receive an
-/// explicit `uint32` cast. The comparison lowers back to the same `uint32`
-/// order. A comparison with a state-relative operand has no spelling
-/// here.
+/// explicit `uint32` cast; a state-relative operand is spelled in its state.
+/// The comparison lowers back to the same `uint32` order when lowering keeps
+/// its operands' machine comparison, which the caller establishes.
 fn synthesize_unsigned_comparison(
     operator: ComparisonOperator,
     [left, right]: [&OldMachineTerm; 2],
