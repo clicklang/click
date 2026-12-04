@@ -8,7 +8,6 @@
 //! Surface records the name of each point it records a state at
 //! (`RecordedStates::point_name`).
 
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 
 use crate::kernel::MachineIntegerType;
@@ -27,21 +26,58 @@ use crate::kernel::{OffsetTree, OffsetView};
 
 /// The identity of one point an execution path reached.
 ///
-/// Identities are unique within a process and carry no order: no decision
-/// may depend on comparing two of them other than for equality. Ordering is
-/// provided solely for exact fact keys.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
+/// The high word is the memory arena's token and the low word the point's
+/// sequence in that arena, counting from one: a fresh arena starts a new
+/// count and a restored capture continues the count it shares, so an id is
+/// unique within the process and never zero (an optional id is one word).
+///
+/// The token is an allocation counter that depends on how many sessions
+/// ran before; the sequence depends only on this session's own work.
+/// Hashing writes the sequence alone and ordering compares it first, so
+/// every hash and order over points (a load's content key among them) is
+/// the same in every run that reaches the point. Equality compares the
+/// whole id. No decision may depend on comparing two ids other than for
+/// equality; ordering is provided solely for exact fact keys.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct ProgramPointId(std::num::NonZeroU64);
-
-static NEXT_PROGRAM_POINT_ID: AtomicU64 = AtomicU64::new(1);
 
 impl ProgramPointId {
     fn fresh() -> Self {
-        // Ids start at one, so an optional id is one word.
+        let (token, sequence) = super::next_program_point_sequence();
         Self(
-            std::num::NonZeroU64::new(NEXT_PROGRAM_POINT_ID.fetch_add(1, Ordering::Relaxed))
-                .expect("program point identity exhausted"),
+            std::num::NonZeroU64::new(u64::from(token) << 32 | u64::from(sequence))
+                .expect("a point sequence counts from one"),
         )
+    }
+
+    /// The point's sequence within its arena.
+    fn sequence(self) -> u32 {
+        self.0.get() as u32
+    }
+
+    /// The arena token the point was made under.
+    fn token(self) -> u32 {
+        (self.0.get() >> 32) as u32
+    }
+}
+
+impl std::hash::Hash for ProgramPointId {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        state.write_u32(self.sequence());
+    }
+}
+
+impl PartialOrd for ProgramPointId {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for ProgramPointId {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.sequence()
+            .cmp(&other.sequence())
+            .then_with(|| self.token().cmp(&other.token()))
     }
 }
 
@@ -1904,12 +1940,28 @@ impl std::fmt::Debug for ProgramPoint {
 }
 
 /// Identity of a read, separate from the memory view retained for checking.
-#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub(in crate::kernel) enum ReadKey {
     Point(ProgramPointId),
     /// A rewritten or unverified view has no evidence it still names the
     /// recorded bytes. Keep its explicit view in the key.
     View(ProgramPointId, (u32, u32)),
+}
+
+/// A view's arena id is its arena token, an allocation counter, and its
+/// dense id within the arena. Hashing omits the token, as
+/// [`ProgramPointId`]'s does, so the hash is the same in every run.
+impl std::hash::Hash for ReadKey {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        std::mem::discriminant(self).hash(state);
+        match self {
+            Self::Point(id) => id.hash(state),
+            Self::View(id, (_, view)) => {
+                id.hash(state);
+                view.hash(state);
+            }
+        }
+    }
 }
 
 /// Identity of a point that selects no version: where it is on its path and
@@ -4061,5 +4113,50 @@ mod size_tests {
     fn a_placed_point_is_no_larger_than_an_unplaced_one() {
         assert!(std::mem::size_of::<super::ReadSelection>() <= 16);
         assert!(std::mem::size_of::<super::ProgramPoint>() <= 64);
+    }
+}
+
+#[cfg(test)]
+mod identity_tests {
+    use super::ProgramPointId;
+
+    fn hash_of(id: ProgramPointId) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut hasher);
+        hasher.finish()
+    }
+
+    /// A point's hash and order depend only on its session's own points,
+    /// however many sessions and points came before: load content hashes,
+    /// and so proof search order, are built from them.
+    #[test]
+    fn point_hashes_do_not_depend_on_earlier_sessions() {
+        let session_points = |earlier: usize| {
+            super::super::start_fresh_memory_arena();
+            for _ in 0..earlier {
+                ProgramPointId::fresh();
+            }
+            super::super::start_fresh_memory_arena();
+            [ProgramPointId::fresh(), ProgramPointId::fresh()]
+        };
+        let first = session_points(0);
+        let second = session_points(5);
+        assert_ne!(first, second);
+        assert_eq!(first.map(hash_of), second.map(hash_of));
+        assert_eq!(first[0].cmp(&first[1]), second[0].cmp(&second[1]));
+    }
+
+    /// Restoring a captured arena continues its count: an id handed out
+    /// after the capture is never handed out again.
+    #[test]
+    fn restoring_an_arena_never_reuses_a_point_id() {
+        super::super::start_fresh_memory_arena();
+        let captured = super::super::capture_memory_arena();
+        let before = ProgramPointId::fresh();
+        super::super::restore_memory_arena(&captured);
+        let after = ProgramPointId::fresh();
+        assert_ne!(before, after);
+        assert_eq!(before.token(), after.token());
     }
 }

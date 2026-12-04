@@ -460,6 +460,20 @@ pub(crate) fn interned_load_count() -> usize {
     LOAD_INTERNER.with(|interner| interner.borrow().len())
 }
 
+/// The content hashes and ids of the interned loads, in id order.
+#[cfg(test)]
+pub(crate) fn interned_load_contents() -> Vec<(u64, u64)> {
+    LOAD_INTERNER.with(|interner| {
+        let mut loads: Vec<_> = interner
+            .borrow()
+            .values()
+            .map(|load| (load.node.id, load.node.content))
+            .collect();
+        loads.sort_unstable();
+        loads
+    })
+}
+
 #[cfg(test)]
 mod scaling_tests {
     include!("../../scaling_tests/kernel/primitives/load.rs");
