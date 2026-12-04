@@ -5979,6 +5979,11 @@ mod scaling_tests {
     mod refuted_goal {
         include!("../../scaling_tests/surface/proof/smart_closures/refuted_goal_tests.rs");
     }
+    mod pointer_equality_rewrite {
+        include!(
+            "../../scaling_tests/surface/proof/smart_closures/pointer_equality_rewrite_tests.rs"
+        );
+    }
 }
 
 /// The sides of a native machine equality fact a smart `rewrite` can cite:

@@ -251,6 +251,60 @@ fn field_at_two_points<'a>(
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     /// Try a goal-local computation or a checked derivation over selected
     /// premises. A missing list permits only goal-local computation.
+    /// A read through one pointer of a cited pointer equality, where memory
+    /// records a store through the other. The checked `rewrite` names the
+    /// pointer the store used, so the read lowers to the stored value and
+    /// `CloseByFact` decides the rest. Each cited pointer equality is tried
+    /// in both orientations; no other premise or state is read. Expansion
+    /// writes `{ rewrite(p, q); close(); }`.
+    fn try_pointer_equality_rewrite_using(
+        input: &Proof<'a>,
+        cited: &Option<Vec<CitedPremise>>,
+    ) -> Result<Option<Proof<'a>>, ClickError> {
+        #[cfg(test)]
+        crate::kernel::search::record_discovery("try_pointer_equality_rewrite_using");
+        let Some(cited) = cited else {
+            return Ok(None);
+        };
+        for premise in cited {
+            let Proposition::ConditionIs(condition, true) = &premise.kernel else {
+                continue;
+            };
+            if condition.pointer_equality().is_none() {
+                continue;
+            }
+            let SyntaxProposition::Comparison {
+                left,
+                operator: ComparisonOperator::Equal,
+                right,
+            } = &premise.spelling
+            else {
+                continue;
+            };
+            for (from, to) in [(left, right), (right, left)] {
+                crate::instrumentation::record_deterministic_work(1);
+                let equality = SyntaxProposition::Comparison {
+                    left: from.clone(),
+                    operator: ComparisonOperator::Equal,
+                    right: to.clone(),
+                };
+                let Some(rewritten) = attempt::candidate_outcome(
+                    input.driver().apply_step(ProofStep::Rewrite(equality)),
+                )?
+                else {
+                    continue;
+                };
+                if let Some(closed) = attempt::candidate_outcome(
+                    rewritten.driver().apply_step(ProofStep::CloseByFact),
+                )? && closed.is_complete()
+                {
+                    return Ok(Some(closed));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     pub(in crate::surface::proof) fn try_local_checked_closure(
         search_input: &Proof<'a>,
         premises: Option<Vec<CitedPremise>>,
@@ -14539,6 +14593,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .filter(|(kernel, _)| !condition_polarity_forms(kernel).is_empty())
                 .map(|(kernel, _)| kernel.clone())
                 .collect::<Vec<_>>();
+            // A read through one side of a cited pointer equality may name a
+            // store through the other side. The checked `rewrite` decides.
+            if let Ok(Some(closed)) = Self::try_pointer_equality_rewrite_using(&proof, &cited) {
+                return Some(closed);
+            }
             // Use the selected-context reduction only to choose a checked strategy.
             if !conditions.is_empty()
                 && crate::kernel::proof::fact_reasoning::normalize_using_conditions(
