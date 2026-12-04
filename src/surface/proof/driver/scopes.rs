@@ -442,10 +442,7 @@ impl<'p, 'a> ProofDriver<'p, ProofScope<'a>> {
     ) -> Result<Option<ProofScope<'a>>, ClickError> {
         let driver_proof = self.proof;
         let Some((body, added_facts)) =
-            crate::kernel::search::ProofSearch::try_execute_until_descendant(
-                &(driver_proof.body),
-                point,
-            )?
+            crate::surface::proof::smart_execution::execute_until(&driver_proof.body, point)?
         else {
             return Ok(None);
         };
