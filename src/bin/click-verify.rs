@@ -622,12 +622,20 @@ fn imported_project_rebuild_reason(project: &ClickProject) -> Option<&'static st
 fn click_message(error: click::surface::ClickError) -> String {
     label_tactic_evidence(
         error.verification_diagnostic().outcome(),
+        error.goal_is_failed_requirement(),
         error.concise_report(),
     )
 }
 
-fn label_tactic_evidence(outcome: VerificationOutcome, report: String) -> String {
-    if outcome != VerificationOutcome::TacticError {
+/// A refused tactic's `goal:` line names the evidence it required, unless
+/// the step printed a different requirement under its own label; then the
+/// line is the enclosing goal and keeps its name.
+fn label_tactic_evidence(
+    outcome: VerificationOutcome,
+    goal_is_requirement: bool,
+    report: String,
+) -> String {
+    if outcome != VerificationOutcome::TacticError || !goal_is_requirement {
         return report;
     }
     let mut result = String::with_capacity(report.len());
@@ -706,7 +714,11 @@ fn located_click_message(
         report.push_str("\n\n");
         report.push_str(&excerpt);
     }
-    label_tactic_evidence(error.verification_diagnostic().outcome(), report)
+    label_tactic_evidence(
+        error.verification_diagnostic().outcome(),
+        error.goal_is_failed_requirement(),
+        report,
+    )
 }
 
 fn shell_word(value: &str) -> String {
@@ -887,7 +899,7 @@ fn verification_error_report(
                 "\n\nproof trace unavailable: no checked path was retained for this failure",
             );
         }
-        return label_tactic_evidence(outcome, report);
+        return label_tactic_evidence(outcome, error.goal_is_failed_requirement(), report);
     }
     // The hint is printed only for a command that `--trace-proof` accepts:
     // both resolve the name through `trace_unit`.
@@ -908,7 +920,11 @@ fn verification_error_report(
             shell_word(&sidecar.display().to_string())
         ));
     }
-    click::surface::bound_diagnostic_message(label_tactic_evidence(outcome, report))
+    click::surface::bound_diagnostic_message(label_tactic_evidence(
+        outcome,
+        error.goal_is_failed_requirement(),
+        report,
+    ))
 }
 
 /// What refused a proof step, by class, and the `click docs` entry that
