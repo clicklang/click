@@ -1105,26 +1105,75 @@ int32 short_sum(int32 seed) {
         assert_eq!(reason, "unspelled: proposition");
     }
 
+    /// A bare binder names the instance its state holds. Once a call
+    /// consumes that instance, a fact about it is raised at the point its
+    /// mint recorded: the contract's entry for the entry instance `b`, which
+    /// the recorded states name as the first statement's entry, and the exit
+    /// of the call that returned it for the first call's `c`.
     #[test]
-    fn a_consumed_resource_instance_is_not_raised_as_its_bare_binder() {
-        let lines = round_trip_reasons(
-            "a_consumed_resource_instance_is_named_at_a_mark.md",
-            include_str!("../../../mdtests/a_consumed_resource_instance_is_named_at_a_mark.md"),
-        );
-        let separations = lines
+    fn a_consumed_instance_is_raised_at_its_introduction() {
+        let c = "struct node { struct node *next; };\n\
+                 void touch(struct node *child) {}\n\
+                 void caller(struct node *child, int *slot) { touch(child); touch(child); }\n";
+        let source = r#"
+import click::separation;
+verifying "named.c";
+resource box(p: struct node*) {
+    field tag: int32;
+    owns p->next;
+}
+void touch(struct node* child) {
+    consumes b: box(child);
+    produces c: box(child);
+} by {
+    unfold(b);
+    let c = fold(box(child), { tag: 0 });
+}
+void caller(struct node* child, int32* slot) {
+    consumes b: box(child);
+    owns *slot;
+    produces c: box(child);
+} by {
+    have separate(b, memory(*slot)) by { close(); }
+    let { c: c } = step(touch, { b: b });
+    have separate(c, memory(*slot)) by { close(); }
+    let { c: c } = step(touch, { b: c });
+}
+"#;
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(source, &[("named.c", c)]);
+        });
+        let raised = lines
             .iter()
-            .filter(|(_, original, _)| original == "separate(box(child), memory(slot[0]))")
-            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .filter(|fields| fields[2] == "ResourceSeparate" || fields[2] == "ResourceContains")
+            .map(|fields| {
+                (
+                    fields[0].to_string(),
+                    fields[7].to_string(),
+                    fields[10].trim_end().to_string(),
+                )
+            })
             .collect::<Vec<_>>();
-        // Before the call `b` is held and spells the instance; after it the
-        // binder names nothing held, so the consumed instance stays unraised.
-        assert!(separations.contains(&("same", "")), "{lines:#?}");
         assert!(
-            separations.contains(&(
-                "unraised",
-                "resource instance: its binder names another instance here"
-            )),
-            "{lines:#?}"
+            raised
+                .iter()
+                .any(|(outcome, raised, _)| outcome == "same" && raised.contains("separate(b, ")),
+            "{raised:#?}"
+        );
+        assert!(
+            raised.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("at(statement(0).entry, b)")),
+            "{raised:#?}"
+        );
+        assert!(
+            raised.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("at(statement(0).exit, c)")),
+            "{raised:#?}"
+        );
+        assert!(
+            raised.iter().all(|(outcome, _, _)| outcome == "same"),
+            "{raised:#?}"
         );
     }
 
