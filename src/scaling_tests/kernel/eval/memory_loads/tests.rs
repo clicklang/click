@@ -2147,3 +2147,78 @@ fn symbolic_storage_reads_use_the_last_write_within_their_width() {
         "{samples:?}"
     );
 }
+
+/// A program read at a symbolic index splits into a case per cell of its
+/// block, decided without the facts, and the facts then refuse every case but
+/// the one they place the index on (`admit_program_read_cases`). The cases
+/// are one chain: each later case reads the first case's reduced memory
+/// without the cells split off since, and each comparison is refused once.
+/// So the work is linear in the cells of the read's block, and cells of
+/// other blocks cost nothing.
+#[test]
+fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
+    let index = Variable(992_101);
+    let work = |cells: u32, unrelated: u32| {
+        let _session = crate::kernel::VerificationSession::enter();
+        let block = AddressBase::from("global:refused_cases");
+        let mut memory = SymbolicMemory::new().with_block(block.clone(), cells * 4);
+        for cell in 0..cells {
+            memory = memory.store(
+                Address::new(block.clone(), AddressOffset::constant(i64::from(cell) * 4)),
+                int32(cell),
+            );
+        }
+        for other in 0..unrelated {
+            memory = memory.store(
+                Address::new(
+                    AddressBase::Concrete(format!("unrelated{other}")),
+                    AddressOffset::constant(0),
+                ),
+                int32(other),
+            );
+        }
+        let placed = cells - 1;
+        let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
+            StoredConditionTerm::int32_equal(
+                OldMachineTerm::var(index),
+                OldMachineTerm::constant(i64::from(placed)),
+            ),
+            true,
+        ));
+        let pointer = Address::new(block, AddressOffset::scale_int32(OldMachineTerm::var(index), 4));
+        let (outcomes, work) = crate::instrumentation::measure_deterministic_work(|| {
+            evaluate_memory_load_paths(
+                &memory,
+                pointer,
+                ProgramType::Int32,
+                Vec::new().into(),
+                Vec::new(),
+                &facts,
+                false,
+                false,
+                None,
+                None,
+            )
+            .into_iter()
+            .map(|path| path.outcome)
+            .collect::<Vec<_>>()
+        });
+        assert_eq!(
+            outcomes,
+            vec![ExpressionOutcome::Value(int32(placed))],
+            "cells={cells} unrelated={unrelated}"
+        );
+        work
+    };
+    let samples = [8, 32, 128].map(|cells| work(cells, 0));
+    eprintln!("refused cases: {samples:?}");
+    for pair in samples.windows(2) {
+        assert!(pair[1] <= 6 * pair[0], "{samples:?}");
+    }
+    let unrelated = [0, 64, 256].map(|unrelated| work(32, unrelated));
+    eprintln!("refused cases beside unrelated blocks: {unrelated:?}");
+    assert!(
+        unrelated.iter().all(|&work| work <= unrelated[0] + unrelated[0] / 10),
+        "{unrelated:?}"
+    );
+}
