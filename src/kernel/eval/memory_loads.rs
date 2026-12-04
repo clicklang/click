@@ -3785,12 +3785,20 @@ pub(crate) fn call_kept_pointer_read_source(read: &LoadedPointerView) -> Option<
         return None;
     };
     let before_memory = before.memory()?;
-    (before_memory.arena_id() == base.arena_id()).then(|| {
-        Address::loaded_value_at(
-            &ProgramPoint::of_fact(before_memory.memory(), before),
-            &read.defining_address,
-        )
-    })
+    let r = read.point
+        .path_link()
+        .call_starts_from(base, before_memory)
+        .then(|| {
+            Address::loaded_value_at(
+                &ProgramPoint::of_fact(before_memory.memory(), before),
+                &read.defining_address,
+            )
+        });
+    if std::env::var("CLICK_DBG_KEPT").is_ok() {
+        eprintln!("DBG src addr={:?} ok={} v={:?} point={:?}", read.defining_address, r.is_some(),
+            r.as_ref().and_then(|a| a.as_loaded_value()).and_then(|l| l.point.shared_memory().derivation().map(|d| d.kind_name())), read.point.id());
+    }
+    r
 }
 
 /// [`pointer_read_over_write_program_value`] for the decoding of the load at
