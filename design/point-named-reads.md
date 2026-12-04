@@ -223,6 +223,22 @@ split further.
    of that state (a substitution, a projection for one read) or a state the
    legacy walk found, decide what that information becomes, case by case:
    usually a fact, or a different point.
+
+   Status (2026-12-03): every constructor that builds a point for a version
+   selected at another node holds no memory (clicklang/click#5403,
+   clicklang/click#5414). What remains are the state points (`of_state`,
+   `of_fact`, `with_renamed_memory`) that carry a verified `Materialized`
+   view: function-entry setup views (about 278k on the gate mdtests) and
+   unfold views (about 3.5k). They wait for step 4's memory-free reads. An
+   entry view holds the cells setup seeded, and each seeded cell is a read
+   named at the entry point itself. Making the entry node's recorded state
+   the finished setup view (tried 2026-12-03) therefore puts reads named at a
+   node inside that node's own state. Any walk from a read into its point's
+   memory, such as variable collection, then recurses without end, and the
+   node and its state hold each other by `Arc`. Once a read term reaches no
+   memory through its point (step 4), the entry node can record its finished
+   setup state with no cycle. The unfold views' named cells then become facts
+   at the existing point.
 4. **Remove the memory from read terms.** When the accessor has no callers
    that need the term's own memory, delete the field. Every read is shape 3,
    and the legacy walk, which starts from that memory, goes with it. Then
@@ -351,12 +367,15 @@ the question stays open until step 3 removes the variant. A term that carries a 
 has the same problem as a snapshot: the tag has no Surface form, so it lasts
 only until 4f.
 
-`ReadSelection::IndexedWrite(Arc<MemoryDerivation>)` holds the version node's
-own last step (`indexed_version`, `indexed_whole_static_store`). It becomes a
-payload-free tag, and `indexed_write` reads the step from the node. A read
-term is then a point id, a selection tag, an address and a kind. The tag is
-part of the comparison key it already is (`written_read_key`) and holds no
-memory.
+`ReadSelection::IndexedWrite` held the selecting write's step
+(`indexed_version`, `indexed_whole_static_store`). Step 4d made it a tag
+holding only the write's position in its version node's own step log, counted
+from the newest step; `indexed_write` reads the step from the node. A node's
+log can be a batch, and every write in it is indexed with that node as its
+version, so the tag needs the position, not just "the node's last step". A
+read term is then a point id, a selection tag, an address and a kind. The tag
+is part of the comparison key it already is (`written_read_key`) and holds no
+memory. Finding the step walks at most the node's own batch.
 
 **Serialization and expansion replay.** No kernel term is serialized.
 `ProofCertificate` renders Surface tactics, and a point appears in them by

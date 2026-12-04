@@ -3918,7 +3918,7 @@ pub(super) fn describe_read_memory(
         return Some(name);
     }
     let (selector, state) =
-        recorded.and_then(|recorded| recorded.point_reading_load(&read.point, &read.pointer))?;
+        recorded.and_then(|recorded| recorded.point_naming_read(&read.point))?;
     if let Some(name) = named(state.observation_point_id()) {
         return Some(name);
     }

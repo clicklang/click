@@ -9005,10 +9005,11 @@ impl ProgramPoint {
         parameter: crate::kernel::TypeParameterName,
     ) -> ProgramValue {
         crate::kernel::AlgebraicTermNode::parameter_load_at(
-            AccessExtent::of_algebraic(&parameter.algebraic_type())
-                .bytes()
-                .and_then(|bytes| self.unchanged_since(pointer, bytes))
-                .unwrap_or_else(|| self.clone().for_exact_read()),
+            self.unchanged_since_extent(
+                pointer,
+                AccessExtent::of_algebraic(&parameter.algebraic_type()),
+            )
+            .unwrap_or_else(|| self.clone().for_exact_read()),
             pointer.clone(),
             parameter,
         )
