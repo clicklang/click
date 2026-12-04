@@ -3987,7 +3987,7 @@ struct RecordedStates {
     /// the two are the ones that transition made
     /// (`crate::kernel::MintLog`). Keyed by the mint, not by a point id, so
     /// points that share an id cannot take each other's mints.
-    mint_names: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
+    mint_transitions: imbl::HashMap<crate::kernel::model_fields::MintId, MintName>,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4116,7 +4116,7 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
-            mint_names: imbl::HashMap::new(),
+            mint_transitions: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
@@ -5385,7 +5385,7 @@ impl RecordedStates {
         &self,
         mint: crate::kernel::model_fields::MintId,
     ) -> Option<(ProgramPointSelector, &ExecutionState)> {
-        let selector = self.mint_names.get(&mint)?.selector.clone();
+        let selector = self.mint_transitions.get(&mint)?.selector.clone();
         let state = self.get(&selector)?;
         Some((selector, state))
     }
@@ -5425,11 +5425,11 @@ impl RecordedStates {
         for mint in mints {
             crate::instrumentation::record_deterministic_work(1);
             if self
-                .mint_names
+                .mint_transitions
                 .get(&mint)
                 .is_none_or(|named| rank < named.rank)
             {
-                self.mint_names.insert(
+                self.mint_transitions.insert(
                     mint,
                     MintName {
                         rank,
