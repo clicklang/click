@@ -139,9 +139,6 @@ struct Algebra<'p, 'a> {
     /// observations by their readings, so the bridge closes on its own but
     /// adds no equation under `+`. A parent's bridge rewrites through it.
     reading_bridges: std::collections::HashMap<Expr, SyntaxProposition>,
-    /// Equations already stated by an earlier step. A later use cites the
-    /// earlier `have` instead of proving it again.
-    stated: std::collections::HashSet<SyntaxProposition>,
 }
 impl<'p, 'a> Algebra<'p, 'a> {
     fn charge(&self, n: usize) -> Result<(), ClickError> {
@@ -163,16 +160,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
         if a == b {
             return Ok(eq(a, b));
         }
-        // A literal and its Integer context are one term: no step, and a
-        // rewrite citing the equation is dropped below.
-        let same_term = without_integer_context(&a) == without_integer_context(&b);
         let p = eq(a, b);
-        if same_term {
-            return Ok(p);
-        }
-        if self.stated.contains(&p) {
-            return Ok(p);
-        }
         let mut retained = Vec::new();
         for step in body {
             if let ProofStep::Rewrite(identity) = &step
@@ -187,7 +175,6 @@ impl<'p, 'a> Algebra<'p, 'a> {
             }
             retained.push(step);
         }
-        self.stated.insert(p.clone());
         self.steps.push(have(p.clone(), retained));
         Ok(p)
     }
@@ -881,14 +868,6 @@ impl<'p, 'a> Algebra<'p, 'a> {
         Ok(out)
     }
 }
-/// `e` without its outer Integer-context annotations.
-fn without_integer_context(mut e: &Expr) -> &Expr {
-    while let Expr::IntegerContext(inner) = e {
-        e = inner;
-    }
-    e
-}
-
 /// Look only through the exact arithmetic spine. A let inside an opaque
 /// call or read is part of that operand, not algebra for this planner.
 fn has_integer_let(expression: &Expr) -> bool {
@@ -1031,7 +1010,6 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             memo: std::collections::HashMap::new(),
             active_aliases: std::collections::HashSet::new(),
             reading_bridges: std::collections::HashMap::new(),
-            stated: std::collections::HashSet::new(),
             depth: 0,
         };
         let a = algebra.normalize(left)?;
