@@ -9620,11 +9620,26 @@ fn synthesize_parameter_field_load_matching(
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
 ) -> Option<SyntaxTerm> {
-    for (parameter, argument) in parameter_binding
-        .parameters
-        .iter()
-        .zip(parameter_binding.arguments)
-    {
+    // A field load is a constant number of elements from its parameter's
+    // argument, so the naming index selects, in order, the arguments with the
+    // load's block and symbolic offset; without it, every parameter is tried.
+    let candidates: Box<
+        dyn Iterator<
+            Item = (
+                &crate::languages::interface::ImportedParameter,
+                &ProgramExpression,
+            ),
+        >,
+    > = match parameter_binding.naming {
+        Some(naming) => Box::new(naming.pointer_roots(pointer)),
+        None => Box::new(
+            parameter_binding
+                .parameters
+                .iter()
+                .zip(parameter_binding.arguments),
+        ),
+    };
+    for (parameter, argument) in candidates {
         // Once the function reassigns the parameter, its bare name points
         // elsewhere: `p->field` would read through the new pointer.
         if !parameter_names_its_argument(

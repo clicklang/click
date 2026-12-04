@@ -8575,9 +8575,17 @@ pub(crate) struct ParameterNaming {
     pub(crate) parameters: std::sync::Arc<[crate::languages::interface::ImportedParameter]>,
     pub(crate) arguments: std::sync::Arc<[ProgramExpression]>,
     pointer_sources: BTreeMap<Address, usize>,
+    /// Pointer arguments by block and sorted symbolic offset summands, in
+    /// parameter order: the arguments a pointer can be a constant distance
+    /// from.
+    pointer_roots: BTreeMap<(AddressBase, Vec<AddressOffset>), Vec<usize>>,
     slice_data_sources: BTreeMap<AddressBase, Vec<usize>>,
     machine_sources: BTreeMap<(ProgramType, ScalarStorageKey), Vec<usize>>,
     machine_producers: BTreeMap<(ProgramType, u64), usize>,
+    /// Machine-word arguments by their written operand's scalar key, in
+    /// parameter order, admitted by the guard the parameter naming of a
+    /// word applies.
+    predicate_sources: BTreeMap<ScalarStorageKey, Vec<usize>>,
     float_sources: BTreeMap<(ProgramType, Variable), usize>,
 }
 
@@ -8588,6 +8596,22 @@ impl ParameterNaming {
     ) -> Self {
         crate::instrumentation::record_deterministic_work(parameters.len() + arguments.len());
         let mut pointer_sources = BTreeMap::new();
+        let mut pointer_roots = BTreeMap::<_, Vec<_>>::new();
+        let mut predicate_sources = BTreeMap::<_, Vec<_>>::new();
+        for (index, (parameter, argument)) in parameters.iter().zip(arguments).enumerate() {
+            if let ProgramExpression::Value(value) = argument
+                && value.program_type() == parameter.interface_type().to_kernel_type()
+                && let Some(format) =
+                    crate::kernel::MachineIntegerType::from_program_type(value.program_type())
+                && format.format().bits() <= 64
+                && let Some((_, word)) = value.retained().numeric_value().value().written_machine()
+            {
+                predicate_sources
+                    .entry(word.written_input_view().written_scalar_key())
+                    .or_default()
+                    .push(index);
+            }
+        }
         let mut slice_data_sources = BTreeMap::<_, Vec<_>>::new();
         let mut machine_sources = BTreeMap::<_, Vec<_>>::new();
         let mut machine_producers = BTreeMap::new();
@@ -8616,6 +8640,12 @@ impl ParameterNaming {
                     pointer_sources
                         .entry(pointer.address().clone())
                         .or_insert(index);
+                    if let Some(summands) = pointer.address().symbolic_offset_summands() {
+                        pointer_roots
+                            .entry((pointer.address().base.clone(), summands))
+                            .or_default()
+                            .push(index);
+                    }
                     if pointer.is_wide()
                         && parameters.get(index).is_some_and(|parameter| {
                             matches!(parameter.interface_type(), InterfaceType::Slice(_))
@@ -8642,9 +8672,11 @@ impl ParameterNaming {
             parameters: parameters.into(),
             arguments: arguments.into(),
             pointer_sources,
+            pointer_roots,
             slice_data_sources,
             machine_sources,
             machine_producers,
+            predicate_sources,
             float_sources,
         }
     }
@@ -8681,6 +8713,26 @@ impl ParameterNaming {
         Some(self.parameters[*index].name())
     }
 
+    /// Machine-word arguments whose written operand has `word`'s scalar key,
+    /// in parameter order. Equal operands have equal keys, so these are the
+    /// only arguments a same-operand test can accept.
+    pub(crate) fn predicate_sources(
+        &self,
+        word: crate::kernel::MachineOperandView<'_>,
+    ) -> impl Iterator<
+        Item = (
+            &crate::languages::interface::ImportedParameter,
+            &ProgramExpression,
+        ),
+    > {
+        crate::instrumentation::record_deterministic_work(1);
+        self.predicate_sources
+            .get(&word.written_scalar_key())
+            .into_iter()
+            .flatten()
+            .map(|&index| (&self.parameters[index], &self.arguments[index]))
+    }
+
     pub(crate) fn float_source(
         &self,
         ty: ProgramType,
@@ -8707,6 +8759,27 @@ impl ParameterNaming {
         crate::instrumentation::record_deterministic_work(1);
         self.slice_data_sources
             .get(base)
+            .into_iter()
+            .flatten()
+            .map(|&index| (&self.parameters[index], &self.arguments[index]))
+    }
+
+    /// Pointer arguments in `pointer`'s block with its symbolic offset
+    /// summands, in parameter order: the only arguments `pointer` can be a
+    /// constant number of elements from.
+    pub(crate) fn pointer_roots(
+        &self,
+        pointer: &Address,
+    ) -> impl Iterator<
+        Item = (
+            &crate::languages::interface::ImportedParameter,
+            &ProgramExpression,
+        ),
+    > {
+        crate::instrumentation::record_deterministic_work(1);
+        pointer
+            .symbolic_offset_summands()
+            .and_then(|summands| self.pointer_roots.get(&(pointer.base.clone(), summands)))
             .into_iter()
             .flatten()
             .map(|&index| (&self.parameters[index], &self.arguments[index]))
