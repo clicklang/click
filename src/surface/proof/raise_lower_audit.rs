@@ -1884,6 +1884,49 @@ pass
         );
     }
 
+    /// An unsigned comparison over `uint64` arithmetic, `lo <= hi - 1u64`,
+    /// raises with observations, `to_integer(lo) <= to_integer((hi - 1u64))`,
+    /// as a signed one does. A cast `(hi - 1u64) as uint64` or the bare
+    /// arithmetic lowers to an Integer comparison instead.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.1s in the parallel gate"]
+    fn unsigned_arithmetic_comparison_round_trips_as_observations() {
+        let text = r#"```click
+function tally(lo: uint64, hi: uint64) -> Integer {
+    (lo..hi).fold(0, |acc, k| { acc + 1 })
+}
+
+theorem tally_append(lo: uint64, hi: uint64) {
+    requires lo < hi;
+    ensures tally(lo, hi) == tally(lo, hi - 1u64) + 1 by {
+        unfold(tally(lo, hi));
+        close();
+    }
+}
+```
+```expect
+pass
+```
+"#;
+        let lines = round_trips("unsigned_arithmetic_comparison.md", text);
+        for fact in [
+            "lo <= to_integer(hi - 1u64)",
+            "to_integer(hi - 1u64) < 18446744073709551615u64",
+        ] {
+            assert!(
+                lines.contains(&("same".to_string(), fact.to_string())),
+                "{fact}: {lines:#?}"
+            );
+            assert!(
+                lines
+                    .iter()
+                    .all(|(result, original)| original != fact || result == "same"),
+                "{fact}: {lines:#?}"
+            );
+        }
+    }
+
     /// An Integer comparison over a C conditional raises with machine
     /// operands, `(if old(n[0]) == 0 { 0 } else { 1 }) == 1`: lowering keeps
     /// that comparison Integer, as the fact is. Explicit `to_integer`
