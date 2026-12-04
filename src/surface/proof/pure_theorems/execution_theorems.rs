@@ -383,6 +383,10 @@ pub(super) fn verify_execution_theorem(
                 .into_iter()
                 .collect(),
         );
+    // The target's binders, under the names the conclusion's `as` map gave
+    // them, are this proof's entry models: `old(k.revision)` names them as it
+    // names a verified function's own. One insert per field of each binder.
+    crate::surface::lowering::register_entry_model_fields(&block);
     let claims = function_claims(&block);
     let verified = prove_claims_by_grouped_script(
         None,

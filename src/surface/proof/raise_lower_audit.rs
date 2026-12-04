@@ -1674,6 +1674,28 @@ int32 keep(int32* p) {
     }
 
     #[test]
+    fn an_execution_theorem_names_its_target_binder_entry_model() {
+        // `lift` executes against `Progress`, whose `owns cell` the
+        // conclusion renames `k`. The entry model of `k` was minted with the
+        // contract's schema, and only the verified function's own binders
+        // were registered, so every fact over it raised to nothing. The
+        // theorem registers its target's binders where it builds its proof.
+        let lines = round_trips(
+            "c_contract_executes_counter.md",
+            include_str!("../../../mdtests/c_contract_executes_counter.md"),
+        );
+        let entry = lines
+            .iter()
+            .filter(|(_, original)| original.contains("old(k.revision)"))
+            .collect::<Vec<_>>();
+        assert!(!entry.is_empty(), "{lines:#?}");
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn a_uint32_comparison_over_a_computed_word_round_trips_as_observations() {
         // After `x--` the local `x` holds `x0 - 1u32`. A written `x < K`
         // lowers to the Integer comparison of `to_integer(x0 - 1u32)`, so the

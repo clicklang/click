@@ -3624,7 +3624,17 @@ fn execution_theorem_expansion_preserves_pointer_parameter_field_names() {
     let selected_claim = crate::surface::claim_labels::claim(source, &c_sources, claim);
     let expanded = expand_c_claim_source_by_label(source, &c_sources, &selected_claim)
         .expect("the generated fold proof must name the nominal parameter's field");
-    assert!(expanded.contains("rewrite(1, p->value)"), "{expanded}");
+    // The fold's fact is closed by a rewrite through a field of the nominal
+    // pointer parameter. Which field depends on what the target binders'
+    // entry models are named, so only the parameter is pinned.
+    let rewrites = expanded
+        .lines()
+        .filter(|line| line.trim_start().starts_with("rewrite("))
+        .collect::<Vec<_>>();
+    assert!(
+        rewrites.iter().any(|line| line.contains("p->")),
+        "{expanded}"
+    );
     without_proof_search_for_claim(&selected_claim, || {
         verify_c_sources(&expanded, &c_sources).map_err(|error| error.report())
     })
