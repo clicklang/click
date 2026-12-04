@@ -7648,6 +7648,51 @@ fn return_population_proofs_expand_without_effect_clauses() {
 
 #[test]
 #[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: imported C++ reference cells"]
+fn cpp_reference_cell_preservation_expands_and_replays() {
+    // A preserved cell behind an `int&` parameter is spelled by the
+    // reference, `memory(second_cell)`, never its carrier's address.
+    for (fixture_name, claim) in [
+        (
+            "cpp_guard_unwind_before_second.md",
+            "guarded_before_second.contract",
+        ),
+        ("cpp_two_guard_unwind.md", "guarded2.contract"),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("mdtests")
+            .join(fixture_name);
+        let fixture = crate::cli::read_mdtest(&path).unwrap();
+        let inputs = crate::cli::prepare_mdtest_inputs(&fixture).unwrap();
+        let crate::cli::VerificationInput::PreparedProgram(import) = &inputs else {
+            panic!("expected a prepared C++ fixture");
+        };
+        let source = fixture.click_source.as_deref().unwrap();
+        let expanded = expand_claim_by_label(None, source, &inputs.program_inputs(), claim, None)
+            .unwrap_or_else(|error| panic!("{fixture_name}: {}", error.report()))
+            .source;
+        assert!(
+            !expanded.contains("memory(&") && !expanded.contains("memory((&"),
+            "{fixture_name}: {expanded}"
+        );
+        let project = crate::surface::ClickProject::new(
+            "proof.click",
+            [crate::surface::ClickModuleSource::new(
+                "proof.click",
+                &expanded,
+                [],
+            )],
+        );
+        check_audit_claim(claim, true, || {
+            crate::surface::verify_program_prepared_project(&project, import)
+                .map_err(|error| error.report())
+        })
+        .unwrap_or_else(|error| panic!("{fixture_name}: {error}\n{expanded}"));
+    }
+}
+
+#[test]
+#[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: 2.1s in the parallel gate"]
 fn cpp_local_record_call_requirement_expands_and_replays() {
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
