@@ -2063,7 +2063,7 @@ fn bounded_term_hashes(roots: &[&OldMachineTerm]) -> Option<HashMap<usize, u64>>
                 }
                 OldMachineTerm::RetainedVariable(value) => value.variable().hash(&mut hasher),
                 OldMachineTerm::MemoryLoad(memory, pointer, kind) => {
-                    memory.shared_memory().arena_id().hash(&mut hasher);
+                    memory.seen_memory().arena_id().hash(&mut hasher);
                     kind.hash(&mut hasher);
                     pointer_identity_hash(pointer)?.hash(&mut hasher);
                 }

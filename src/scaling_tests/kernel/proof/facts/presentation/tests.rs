@@ -33,3 +33,33 @@ fn written_syntax_and_ordinal_queries_scale_with_input() {
         "{samples:?}"
     );
 }
+
+/// Presenting one more atomic fact writes one order index: the cost of one
+/// insertion into an ordered map of the same size. The unique view shares the
+/// occurrence map until an occurrence repeats, and an atomic fact's written
+/// membership is its location, so neither is written a second time.
+#[test]
+fn presenting_an_atomic_fact_writes_one_order_index() {
+    for size in [16_i128, 64, 256, 1024] {
+        let mut facts = FactPresentation::default();
+        let mut reference = crate::persistent::PersistentMap::<i128, Arc<Proposition>>::default();
+        for index in 0..size {
+            let fact = atom(&format!("unrelated_{index}"));
+            facts.append(fact.clone());
+            reference = reference.with_inserted(index, fact);
+        }
+        let before = crate::persistent::persistent_node_allocations();
+        let _ = reference.with_inserted(size, atom("next"));
+        let one_index = crate::persistent::persistent_node_allocations() - before;
+        let before = crate::persistent::persistent_node_allocations();
+        facts.append(atom("next"));
+        let presented = crate::persistent::persistent_node_allocations() - before;
+        assert!(
+            presented <= one_index,
+            "size {size}: presenting one atomic fact allocated {presented} nodes, \
+             one order index {one_index}"
+        );
+        assert!(facts.contains(&atom("next")) && facts.has_conjunct(&atom("next")));
+        assert_eq!(facts.unique_iter().count(), size as usize + 1);
+    }
+}

@@ -5897,6 +5897,15 @@ impl SwitchSelector {
         };
         let root = if let Some((source, operand)) = value.written_machine() {
             let root = KernelTerm::retained_machine_operand(source, operand);
+            let root = match root.node() {
+                KernelTermNode::Match(matched) => {
+                    crate::kernel::proof::term_rewrite::TermRewrite::reduce_constructor_match(
+                        matched,
+                    )
+                    .unwrap_or(root)
+                }
+                _ => root,
+            };
             if source == format {
                 root
             } else {

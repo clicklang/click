@@ -280,6 +280,28 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             .apply_step_without_outcome_wrapping(step)
     }
 
+    /// `deduce` on premises the caller already holds as checked facts. It is
+    /// observed and recorded as the written `deduce(...)` of their spellings,
+    /// which are not lowered again.
+    pub(in crate::surface::proof) fn apply_cited_arithmetic(
+        &self,
+        premises: &[crate::surface::proof::smart_closures::CitedPremise],
+    ) -> Result<Proof<'a>, ClickError> {
+        let step = ProofStep::ArithmeticUsing(
+            crate::surface::proof::smart_closures::CitedPremise::spellings(premises),
+        );
+        self.observe_step(step, false, |step| {
+            let driver_proof = self.proof;
+            if driver_proof.focused_discharged() {
+                return Err(driver_proof.step_error(format!(
+                    "the goal was already proved by the previous step, so this `{}` has nothing left to prove; you can delete this line",
+                    proof_step_source_name(&step)
+                )));
+            }
+            crate::kernel::search::ProofSearch::apply_cited_arithmetic(driver_proof, premises)
+        })
+    }
+
     /// Check a planner's selected step, then close its goal with the indexed closer.
     pub(in crate::surface::proof) fn apply_step_then_close(
         &self,
@@ -416,6 +438,15 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             });
         }
 
+        // A generated `using` application is presented bare when a bare
+        // replay would reconstruct it from ambient facts; the checked
+        // application notes what that replay would owe.
+        let presents_bare_candidate = match &step {
+            ProofStep::ApplyPlannedTheorem { .. } => true,
+            ProofStep::ApplyTheoremUsing { .. } => driver_proof.site().is_generated(),
+            _ => false,
+        };
+        let mut bare_replay_requirements = None;
         let mut transition = match &step {
             ProofStep::Induct {
                 parameter,
@@ -425,6 +456,21 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                 hypothesis,
                 arguments,
             } => driver_proof.apply_induction(hypothesis, arguments),
+            ProofStep::ApplyTheoremUsing {
+                application,
+                premises,
+            }
+            | ProofStep::ApplyPlannedTheorem {
+                application,
+                premises,
+            } if presents_bare_candidate => {
+                let (checked, requirements) =
+                    crate::surface::proof::theorem_application::with_bare_replay_requirements(
+                        || driver_proof.apply_theorem_using(application, premises),
+                    );
+                bare_replay_requirements = requirements;
+                checked
+            }
             ProofStep::ApplyTheoremUsing {
                 application,
                 premises,
@@ -483,17 +529,18 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
             transition.clear_existential_projection();
         }
 
+        let replays_bare = presents_bare_candidate
+            && bare_replay_requirements
+                .as_ref()
+                .is_some_and(|requirements| {
+                    requirements
+                        .iter()
+                        .all(|requirement| driver_proof.theorem_requirement_available(requirement))
+                });
         let step = match step {
             ProofStep::ApplyPlannedTheorem { application, .. }
-                if driver_proof
-                    .planned_theorem_replays_bare(&application, &transition.checked_facts) =>
-            {
-                ProofStep::ApplyTheorem(application)
-            }
-            ProofStep::ApplyTheoremUsing { application, .. }
-                if driver_proof.site().is_generated()
-                    && driver_proof
-                        .planned_theorem_replays_bare(&application, &transition.checked_facts) =>
+            | ProofStep::ApplyTheoremUsing { application, .. }
+                if replays_bare =>
             {
                 ProofStep::ApplyTheorem(application)
             }

@@ -836,3 +836,52 @@ fn an_unwritten_parameter_cell_keeps_its_entry_version_across_sibling_writes() {
         "{samples:?}"
     );
 }
+
+/// An observation names a cell the state already holds and changes no
+/// byte, so it reaches no new point: a state that observes many cells
+/// still stands at the node of its last write, and one more observation
+/// costs the same however many came before.
+#[test]
+fn observations_fold_into_the_point_they_observe() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let cell = |index: u32| {
+        Address::new(
+            AddressBase::ExternalArgument,
+            AddressOffset::constant(8 * i64::from(index)),
+        )
+    };
+    let state = ExecutionState::new();
+    let written = state.clone().with_memory(
+        state
+            .memory()
+            .clone()
+            .store(cell(0), ProgramValue::Int32(OldMachineTerm::constant(7))),
+    );
+    let point = written.program_point_id().expect("a store reaches a point");
+    let mut samples = Vec::new();
+    for count in [16_u32, 64, 256] {
+        let mut state = written.clone();
+        for index in 1..count {
+            let memory = state.memory().clone().materialize_named_cell(
+                cell(index),
+                ProgramValue::Int32(OldMachineTerm::constant(index)),
+            );
+            state = state.with_memory(memory);
+        }
+        assert_eq!(state.program_point_id(), Some(point));
+        let ((), work) = crate::instrumentation::measure_deterministic_work(|| {
+            let memory = state.memory().clone().materialize_named_cell(
+                cell(count),
+                ProgramValue::Int32(OldMachineTerm::constant(count)),
+            );
+            state = state.clone().with_memory(memory);
+        });
+        assert_eq!(state.program_point_id(), Some(point));
+        assert!(state.memory().cells.contains_key(&cell(count)));
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|&work| work == samples[0]),
+        "{samples:?}"
+    );
+}

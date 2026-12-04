@@ -925,6 +925,61 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A proof names `p[i]` for the `i` saved at a mark, after `i` has moved
+    /// on. That index is a call's result, so the element's memory is
+    /// `p[region(1).result]`, as a proof writes it, and lowers back.
+    #[test]
+    fn a_parameter_element_at_a_saved_index_raises_by_its_index_name() {
+        let text = "```c filename=pick.c\n\
+             int32 pick(void);\n\
+             void bump(int32 *p) { int32 i; i = pick(); p[i] = 5; i = i + 1; }\n\
+             ```\n\
+             ```click\n\
+             verifying \"pick.c\";\n\
+             extern int32 pick() { ensures result == 0; }\n\
+             void bump(int32 *p) {\n\
+             consumes p[0..2];\n\
+             } by {\n\
+             step(); step(); step(); step();\n\
+             mark stored;\n\
+             step();\n\
+             have at(stored, i) != i by close();\n\
+             have separate(memory(p[at(stored, i)]), memory(p[i])) by {\n\
+             apply(click::separation::separate_elements(p, at(stored, i), i));\n\
+             }\n\
+             }\n\
+             ```\n\
+             ```expect\npass\n```\n";
+        let fixture = crate::cli::parse_mdtest(std::path::Path::new("pick.md"), text).unwrap();
+        let sources = fixture
+            .c_sources
+            .iter()
+            .map(|(name, source)| (name.as_str(), source.as_str()))
+            .collect::<Vec<_>>();
+        // Each line's outcome and the text its fact raised to.
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(
+                fixture.click_source.as_deref().unwrap(),
+                &sources,
+            );
+        })
+        .iter()
+        .map(|line| {
+            let fields = line.split('\t').collect::<Vec<_>>();
+            (fields[0].to_string(), fields[7].to_string())
+        })
+        .collect::<Vec<_>>();
+        assert!(
+            lines.iter().any(|(outcome, raised)| outcome == "same"
+                && raised.contains("memory(p[region(1).result])")),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome != "unraised"),
+            "{lines:#?}"
+        );
+    }
+
     #[test]
     fn a_complete_word_cast_round_trips_at_each_selected_point() {
         let lines = round_trips(
@@ -960,6 +1015,49 @@ int32 short_sum(int32 seed) {
                 .iter()
                 .all(|(outcome, _)| outcome == "same"),
             "{rewritten_matches:#?}"
+        );
+    }
+
+    #[test]
+    fn a_non_int32_machine_constructor_field_round_trips() {
+        // An `int32` widened to an `int64` field raised to nothing, with no
+        // reason noted; so did a `uint8` byte read as a `List<uint8>` field.
+        let lines = round_trips(
+            "a_constructor_field_takes_an_exact_widening.md",
+            include_str!("../../../mdtests/a_constructor_field_takes_an_exact_widening.md"),
+        );
+        let constructors = lines
+            .iter()
+            .filter(|(_, original)| original.contains("Seq::Cons(x as int64"))
+            .collect::<Vec<_>>();
+        assert!(!constructors.is_empty(), "{lines:#?}");
+        assert!(
+            constructors.iter().all(|(outcome, _)| outcome == "same"),
+            "{constructors:#?}"
+        );
+    }
+
+    #[test]
+    fn a_narrow_library_call_result_round_trips() {
+        // A `uint8` result of a Click function raised to nothing, with no
+        // reason noted: a narrow machine observation was refused before its
+        // captured call was looked at.
+        let lines = round_trips(
+            "narrow_arithmetic_at_a_narrow_result_or_parameter_is_native.md",
+            include_str!(
+                "../../../mdtests/narrow_arithmetic_at_a_narrow_result_or_parameter_is_native.md"
+            ),
+        );
+        let calls = lines
+            .iter()
+            .filter(|(_, original)| {
+                original.starts_with("add8(200u8, 100u8)") || original.starts_with("id8(")
+            })
+            .collect::<Vec<_>>();
+        assert!(calls.len() >= 2, "{lines:#?}");
+        assert!(
+            calls.iter().all(|(outcome, _)| outcome == "same"),
+            "{calls:#?}"
         );
     }
 
@@ -1117,6 +1215,74 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             lines
                 .iter()
                 .any(|(outcome, original)| outcome == "same" && original.starts_with(fact)),
+            "{lines:#?}"
+        );
+    }
+
+    /// A read of a file-static struct's field raises as the field,
+    /// `"left.c"::static(0).value`, not as a typed read of the object's
+    /// storage, `load<int64>("left.c"::static(0).storage() as (uint8 *))`,
+    /// which lowers to a different equality.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.5s in the parallel gate"]
+    fn a_static_struct_field_read_round_trips_as_the_field() {
+        let lines = round_trips(
+            "private_state_mutation_reset.md",
+            include_str!("../../../mdtests/private_state_mutation_reset.md"),
+        );
+        let fact = "at(statement(0).call(bump, 0).effect, state.value) == \
+                    click::integer::uint64_wrapping_add(old(state.value), 1u64)";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// A 64-bit read of an `unsigned long` field beside a `uint64` call
+    /// raises as the field, `rng->state`: a signed `load<int64>(rng)` makes
+    /// C convert the call's side, which lowers to a different equality.
+    #[test]
+    fn an_unsigned_field_beside_an_unsigned_call_round_trips_as_the_field() {
+        let lines = round_trips(
+            "a_saved_uint64_field_read_survives_a_struct_store.md",
+            include_str!("../../../mdtests/a_saved_uint64_field_read_survives_a_struct_store.md"),
+        );
+        let fact = "at(statement(1).exit, rng->state) == \
+                    click::integer::uint64_wrapping_add(old(rng->state), old(rng->inc))";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// A field read through a parameter the loop then reassigns raises at
+    /// the passed pointer, not as `p->parent_word`, whose bare `p` now names
+    /// the new pointer.
+    #[test]
+    fn a_field_read_through_a_reassigned_parameter_round_trips() {
+        let lines = round_trips(
+            "model_pointer_fields_keep_object_class.md",
+            include_str!("../../../mdtests/model_pointer_fields_keep_object_class.md"),
+        );
+        let fact = "old(p->parent_word) == q as uint64";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
+            "{lines:#?}"
+        );
+    }
+
+    /// Beside a signed operand, a 64-bit read of an `unsigned long` field
+    /// stays the signed `load<int64>(node)`: the field there would make C
+    /// convert the address, a different equality.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 1.7s in the parallel gate"]
+    fn an_unsigned_field_beside_a_signed_operand_round_trips() {
+        let lines = round_trips("rb_next.md", include_str!("../../../mdtests/rb_next.md"));
+        let fact = "old(node->__rb_parent_color) != node as uint64";
+        assert!(
+            lines.contains(&("same".to_string(), fact.to_string())),
             "{lines:#?}"
         );
     }

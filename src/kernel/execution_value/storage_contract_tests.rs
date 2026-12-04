@@ -171,7 +171,8 @@ fn opaque_float_storage_keys_keep_the_selected_conditional_read() {
             let sibling = sibling.store(extra, ProgramValue::Int32(OldMachineTerm::constant(0)));
             for (branch, exact) in [(&sibling, !exact_first), (&first, exact_first)] {
                 let point = ProgramPoint::starting_at(branch);
-                let stored = point
+                let seen_memory = point.seen_memory();
+                let stored = seen_memory
                     .memory()
                     .indexed_stored_value(&target)
                     .expect("stored conditional");
@@ -316,8 +317,9 @@ fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
         );
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
+            let seen_memory = point.seen_memory();
             let Some(value @ ProgramValue::PointerInteger(_)) =
-                point.memory().indexed_stored_value(&target)
+                seen_memory.memory().indexed_stored_value(&target)
             else {
                 panic!("stored complete pointer word");
             };
@@ -426,8 +428,9 @@ fn compound_memory_words_keep_the_written_read_with_cold_keys() {
         );
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
+            let seen_memory = point.seen_memory();
             let Some(ProgramValue::Int32(OldMachineTerm::RetainedUnary(unary))) =
-                point.memory().indexed_stored_value(&target)
+                seen_memory.memory().indexed_stored_value(&target)
             else {
                 panic!("written branch complement");
             };
@@ -791,6 +794,7 @@ fn equal_match_keys_recover_each_arms_written_binding_name() {
         for (branch, name) in [(&second, names[1]), (&first, names[0])] {
             let point = ProgramPoint::starting_at(branch);
             let value = point
+                .seen_memory()
                 .memory()
                 .known_retained_value(&address)
                 .expect("stored match");
@@ -800,10 +804,11 @@ fn equal_match_keys_recover_each_arms_written_binding_name() {
             };
             assert_eq!(matched.arms[0].binding_names.get(0), Some(name));
             assert_eq!(ProgramStorageKey::shared(root), expected_key);
+            let seen_memory = point.seen_memory();
             let Some(ProgramValue::UInt32(OldMachineTerm::AlgebraicMatch {
                 scrutinee: selected,
                 arms,
-            })) = point.memory().indexed_stored_value(&address)
+            })) = seen_memory.memory().indexed_stored_value(&address)
             else {
                 panic!("written match");
             };
@@ -941,14 +946,16 @@ fn equal_memory_keys_keep_each_branch_read_and_address_declaration() {
         );
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
+            let seen_memory = point.seen_memory();
             let Some(ProgramValue::UInt64(OldMachineTerm::MemoryLoad(producer, _, _))) =
-                point.memory().indexed_stored_value(&read_cell)
+                seen_memory.memory().indexed_stored_value(&read_cell)
             else {
                 panic!("written read");
             };
             assert_eq!(producer.is_exact_read(), exact);
+            let seen_memory = point.seen_memory();
             let Some(ProgramValue::UInt64(OldMachineTerm::IntegerAddress(address, declaration))) =
-                point.memory().indexed_stored_value(&address_cell)
+                seen_memory.memory().indexed_stored_value(&address_cell)
             else {
                 panic!("written address");
             };
@@ -1265,10 +1272,11 @@ fn stored_float_calls_keep_their_selected_argument_read_point() {
         let second = second.store(unrelated, ProgramValue::Int32(OldMachineTerm::constant(1)));
         for (branch, expected) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
+            let seen_memory = point.seen_memory();
             let Some(ProgramValue::Float64(OldMachineTerm::ClickFunctionApplication {
                 arguments,
                 ..
-            })) = point.memory().indexed_stored_value(&location)
+            })) = seen_memory.memory().indexed_stored_value(&location)
             else {
                 panic!("stored Float64 call");
             };
@@ -1328,10 +1336,11 @@ fn stored_float_conversions_keep_their_selected_operand_read_point() {
         assert_eq!(first, second);
         for (branch, exact) in [(&second, !exact_first), (&first, exact_first)] {
             let point = ProgramPoint::starting_at(branch);
+            let seen_memory = point.seen_memory();
             let Some(ProgramValue::Float64(OldMachineTerm::PureFunctionApplication {
                 name,
                 arguments,
-            })) = point.memory().indexed_stored_value(&target)
+            })) = seen_memory.memory().indexed_stored_value(&target)
             else {
                 panic!("stored conversion");
             };

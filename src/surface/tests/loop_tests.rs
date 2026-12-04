@@ -3251,3 +3251,38 @@ fn shared_post_test_scope_retires_storage_after_a_switch_continue() {
         error.message()
     );
 }
+
+/// `program::iterations` names the C local even inside a loop whose pass
+/// count binds `iterations`, and under `at(..)` of a point where the local
+/// is recorded but not in scope where the clause is written. Elaborating a
+/// clause from declarations left it untyped in both places, so in debug
+/// builds the declared elaboration did not refine the lowering context's
+/// and lowering stopped (`mdtests/a_c_local_named_iterations_is_written_program_iterations.md`).
+#[cfg(not(feature = "fast-gate"))]
+#[test]
+#[ignore = "nightly: 2.2s alone"]
+fn program_iterations_is_typed_beside_the_pass_count() {
+    let c = "int32 count(int32 n) {
+    int32 iterations;
+    iterations = 0;
+    while (iterations < n) {
+        iterations = iterations + 1;
+    }
+    return iterations;
+}";
+    let click = r#"verifying "named.c";
+
+int32 count(int32 n) {
+    requires n >= 0 and n <= 1000;
+    ensures result == n;
+} by {
+    step();
+    step();
+    loop {
+        decreases n - program::iterations;
+        invariant 0 <= program::iterations and program::iterations <= n;
+        invariant program::iterations == iterations;
+    }
+}"#;
+    verify_c_sources(click, &[("named.c", c)]).unwrap();
+}

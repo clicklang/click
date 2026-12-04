@@ -890,7 +890,7 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
             },
         });
     }
-    let (format, relation, _) = condition.producer_view().comparison()?;
+    let (format, relation, operands) = condition.producer_view().comparison()?;
     let (relation, order) = directed_machine_comparison(relation, [0, 1], value);
     if format != MachineIntegerType::Int32
         && !(format == MachineIntegerType::UInt32
@@ -898,9 +898,35 @@ fn affine_claim(proposition: &Proposition) -> Option<SignedArithmeticClaim> {
     {
         return None;
     }
-    let (_, _, operands) = condition.written_comparison_operands()?;
-    let [left, right] = order.map(|index| operands[index]);
-    let (terms, mut constant) = affine_difference(left, right)?;
+    let retained_cast = |operand: MachineOperandView<'_>| {
+        matches!(operand, MachineOperandView::Shared(root)
+            if matches!(root.node(), crate::kernel::KernelTermNode::MachineCast { .. }))
+            && match operand.cast() {
+                Some((MachineCastSpelling::Generic, source, MachineIntegerType::Int32, _)) => {
+                    source.format().bits() < 32
+                }
+                Some((MachineCastSpelling::UInt32From64, ..)) => true,
+                _ => false,
+            }
+    };
+    let retained = if operands.into_iter().any(retained_cast)
+        && operands
+            .into_iter()
+            .all(|operand| operand.written_word32().is_some() || retained_cast(operand))
+    {
+        affine_difference(order.map(|index| operands[index]))
+    } else {
+        None
+    };
+    let (terms, mut constant) = if let Some(difference) = retained {
+        difference
+    } else {
+        if crate::instrumentation::deadline_exceeded_with_work(0) {
+            return None;
+        }
+        let (_, _, operands) = condition.written_comparison_operands()?;
+        affine_difference(order.map(|index| MachineOperandView::Old(operands[index])))?
+    };
     if relation == Relation::Less {
         if !charge_bigint_binary_work(&constant, &BigInt::one()) {
             return None;
@@ -924,15 +950,13 @@ pub(crate) fn signed_arithmetic_claim(proposition: &Proposition) -> Option<Signe
 }
 
 fn affine_difference(
-    left: &OldMachineTerm,
-    right: &OldMachineTerm,
+    [left, right]: [MachineOperandView<'_>; 2],
 ) -> Option<(BTreeMap<SignedArithmeticAtom, BigInt>, BigInt)> {
     let mut terms: BTreeMap<SignedArithmeticAtom, BigInt> = BTreeMap::new();
     let mut constant = BigInt::zero();
-    let mut pending = vec![(left, BigInt::one()), (right, -BigInt::one())];
-    while let Some((term, coefficient)) = pending.pop() {
+    for (term, coefficient) in [(right, -BigInt::one()), (left, BigInt::one())] {
         match term {
-            word if let Some(value) = MachineOperandView::from(word).written_word32() => {
+            word if let Some(value) = word.written_word32() => {
                 let value = BigInt::from(value as i32);
                 if !charge_bigint_binary_work(&coefficient, &value) {
                     return None;
@@ -944,13 +968,12 @@ fn affine_difference(
                 constant += product;
             }
             term => {
-                let atom = canonical_term_budgeted(term)?;
+                let key = SignedArithmeticAtom::from_canonical_operand(term)?;
                 if crate::instrumentation::deadline_exceeded_with_work(
                     coefficient.bits() as usize + 1,
                 ) {
                     return None;
                 }
-                let key = SignedArithmeticAtom::from_term(&atom)?;
                 if !charge_affine_map_update_work(&terms, &key, &coefficient) {
                     return None;
                 }
@@ -1012,6 +1035,51 @@ mod tests {
             let equal = claim(signed, R::Equal, [a, b], truth).unwrap();
             assert_eq!(Some(equal), claim(unsigned, R::Equal, [a, b], truth));
             assert!(claim(unsigned, R::LessThan, [a, b], truth).is_none());
+        }
+    }
+
+    #[test]
+    fn affine_cast_claims_match_the_written_keys_without_export() {
+        use crate::kernel::{
+            CompareRelation as R, KernelTerm, KernelTermExport, KernelType, StoredConditionTerm,
+        };
+        use MachineCastSpelling as S;
+        use MachineIntegerType as T;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let limit = KernelTerm::int32_literal(7);
+        let limit_word = OldMachineTerm::constant(7);
+        for (spelling, source, destination) in [
+            (S::Generic, T::Int8, T::Int32),
+            (S::Generic, T::UInt8, T::Int32),
+            (S::UInt32From64, T::UInt64, T::UInt32),
+        ] {
+            let variable = KernelTerm::variable(
+                KernelType::Program(source.program_type()),
+                Variable(249_905),
+            );
+            let cast = KernelTerm::machine_cast_shared(spelling, source, destination, variable);
+            let written = KernelTermExport::machine(&cast).unwrap();
+            let exports = KernelTermExport::machine_export_count();
+            for (relation, value) in [(R::Equal, true), (R::LessEqual, false)] {
+                let comparison = StoredConditionTerm::written_machine_comparison_with_raw_reads(
+                    T::Int32,
+                    relation,
+                    [&cast, &limit].map(MachineOperandView::Shared),
+                );
+                let actual = affine_claim(&Proposition::condition_is(comparison.clone(), value))
+                    .expect("written cast admitted as an atom");
+                let (direction, order) = directed_machine_comparison(relation, [0, 1], value);
+                let words = [&written, &limit_word];
+                let (terms, mut constant) =
+                    affine_difference(order.map(|i| MachineOperandView::Old(words[i]))).unwrap();
+                if direction == Relation::Less {
+                    constant += 1;
+                }
+                assert_eq!((actual.terms, actual.constant), (terms, constant));
+                assert!(!comparison.root().unwrap().has_cached_machine_leaf());
+            }
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
         }
     }
 

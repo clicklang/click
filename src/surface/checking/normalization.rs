@@ -158,7 +158,7 @@ fn read_normalized_word_constant(normalized: &StoredMachineTerm) -> Option<u32> 
 }
 
 fn normalize_stored_bitvector(term: &StoredMachineTerm) -> StoredMachineTerm {
-    if let Some(normalized) = term.root().and_then(machine::normalize) {
+    if let Some(normalized) = term.producer_root().as_ref().and_then(machine::normalize) {
         return StoredMachineTerm::from_root(normalized).expect("machine conversion");
     }
     term.map_native(normalize_bitvector)
@@ -183,7 +183,7 @@ pub(in crate::surface) fn normalize_term(term: &Term) -> Term {
             if !normalizes_word {
                 return Term::ProgramValue(value.into());
             }
-            if let Some(root) = value.root().and_then(machine::normalize) {
+            if let Some(root) = value.producer_root().as_ref().and_then(machine::normalize) {
                 return Term::ProgramValue(ExecutionValue::Shared(root).into());
             }
             match value.old_form() {
@@ -552,6 +552,112 @@ mod tests {
     }
 
     #[test]
+    fn normalization_borrows_written_reads_before_they_have_a_shared_result() {
+        use crate::kernel::{AddressBase, AddressOffset, ExecutionState, LoadKind};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+        let first = ExecutionState::new().begin_function_entry_memory();
+        let second = first.clone().begin_function_entry_memory();
+        for format in [
+            MachineIntegerType::Int32,
+            MachineIntegerType::Int64,
+            MachineIntegerType::UInt64,
+        ] {
+            let kind = LoadKind::of_type(format.program_type()).unwrap();
+            let points = [&first, &second]
+                .map(|state| state.program_point().point_for_read(&cell, kind).unwrap());
+            assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+            for point in points {
+                assert!(point.read_version_id().is_some());
+                let word = OldMachineTerm::read_named(point.clone(), Box::new(cell.clone()), kind);
+                let bits = StoredMachineTerm::new(format, word.clone());
+                let value: crate::kernel::StoredProgramValue = format.value_from_term(word).into();
+                assert!(bits.root().is_none());
+                assert!(value.root().is_none());
+                let normalized_bits = normalize_stored_bitvector(&bits);
+                let Term::ProgramValue(normalized_value) =
+                    normalize_term(&Term::ProgramValue(value.clone()))
+                else {
+                    panic!("the normalized read keeps its program carrier");
+                };
+                for root in [normalized_bits.root(), normalized_value.root()] {
+                    let root = root.expect("retained normalization result");
+                    let (read_point, address, read_kind) = root.borrowed_read_descriptor().unwrap();
+                    assert_eq!(read_point.read_version_id(), point.read_version_id());
+                    assert_eq!(address, &cell);
+                    assert_eq!(read_kind, kind);
+                    assert_eq!(
+                        root.ty(),
+                        &crate::kernel::KernelType::Program(format.program_type())
+                    );
+                    assert!(!root.has_cached_machine_leaf());
+                }
+                assert!(!bits.has_written_output());
+                assert!(!value.retained().has_written_machine_output());
+            }
+        }
+    }
+
+    #[test]
+    fn normalizing_numeric_conversions_keeps_the_selected_float_read() {
+        use crate::kernel::{ExecutionState, KernelFloatType, KernelTermExport, LoadKind};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let cell = Address::symbolic(Variable(985_686));
+        let first = ExecutionState::new().begin_function_entry_memory();
+        let second = first.clone().begin_function_entry_memory();
+        let points = [&first, &second].map(|state| {
+            let name = StoredMachineTerm::read_at(state, &cell, MachineIntegerType::Int32);
+            name.root()
+                .unwrap()
+                .borrowed_read_descriptor()
+                .unwrap()
+                .0
+                .clone()
+        });
+        assert_ne!(points[0].read_version_id(), points[1].read_version_id());
+        let machine_exports = KernelTermExport::machine_export_count();
+        let float_exports = KernelTermExport::float_export_count();
+        for (format, kind) in [
+            (KernelFloatType::Float32, LoadKind::Float32),
+            (KernelFloatType::Float64, LoadKind::Float64),
+        ] {
+            for point in &points {
+                let read = KernelTerm::float_read(format, point.clone(), cell.shared().clone());
+                let converted = KernelTerm::numeric_float_convert(
+                    ProgramType::UInt64,
+                    format.program_type(),
+                    read.clone(),
+                )
+                .unwrap();
+                let stored = StoredMachineTerm::from_root(converted.clone()).unwrap();
+                assert_eq!(normalize_stored_bitvector(&stored).root(), Some(&converted));
+                let narrowed = KernelTerm::machine_cast_shared(
+                    crate::kernel::MachineCastSpelling::UInt32From64,
+                    MachineIntegerType::UInt64,
+                    MachineIntegerType::UInt32,
+                    converted.clone(),
+                );
+                let stored = StoredMachineTerm::from_root(narrowed.clone()).unwrap();
+                assert_eq!(normalize_stored_bitvector(&stored).root(), Some(&narrowed));
+                let KernelTermNode::FloatRead(read_cell) = read.node() else {
+                    panic!("selected float read");
+                };
+                assert_eq!(
+                    read_cell.parts().0.read_version_id(),
+                    point.read_version_id()
+                );
+                assert_eq!(read_cell.parts().1, cell.shared());
+                assert_eq!(format.load_kind(), kind);
+                assert!(!converted.has_cached_native_argument());
+            }
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), machine_exports);
+        assert_eq!(KernelTermExport::float_export_count(), float_exports);
+    }
+
+    #[test]
     fn normalizing_other_program_carriers_leaves_their_output_cold() {
         use crate::kernel::{
             ExecutionValue, KernelFloatType, KernelTermExport, KernelType, ProgramType,
@@ -724,6 +830,70 @@ mod tests {
         assert_eq!(KernelTermExport::machine_export_count(), exports);
         assert!(!a.has_cached_native_argument());
         assert!(!b.has_cached_native_argument());
+    }
+
+    #[test]
+    fn narrow_operator_normalization_keeps_selected_reads_and_matches_written_folds() {
+        use crate::kernel::{KernelTermExport, MachineBinaryOp as Op, MachineIntegerType as T};
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let first = crate::kernel::ExecutionState::new().begin_function_entry_memory();
+        let second = first.clone().begin_function_entry_memory();
+        let cell = Address::symbolic(Variable(985_694));
+        for format in [T::Int8, T::UInt8, T::Int16, T::UInt16] {
+            let literal = |bits| KernelTerm::written_machine_literal(format, bits);
+            let binary = |operator, left, right| {
+                KernelTerm::machine_binary_shared(format, operator, [left, right])
+            };
+            let field = |root| StoredMachineTerm::from_root(root).expect("narrow machine root");
+            let [first_read, second_read] = [&first, &second].map(|state| {
+                StoredMachineTerm::read_at(state, &cell, format)
+                    .root()
+                    .expect("retained read")
+                    .clone()
+            });
+            assert_ne!(first_read, second_read);
+            let exports = KernelTermExport::machine_export_count();
+            for preserved in [&first_read, &second_read] {
+                let term = field(binary(Op::Add, preserved.clone(), literal(1)));
+                assert_eq!(normalize_stored_bitvector(&term).root(), term.root());
+                assert!(!term.has_written_output());
+                assert!(!preserved.has_cached_native_argument());
+                assert!(!preserved.has_cached_machine_leaf());
+            }
+            let refused = field(binary(
+                Op::ShiftLeft,
+                literal(1),
+                KernelTerm::int32_literal(format.format().bits()),
+            ));
+            assert_eq!(normalize_stored_bitvector(&refused).root(), refused.root());
+            assert!(!refused.has_written_output());
+            assert_eq!(KernelTermExport::machine_export_count(), exports);
+
+            for (op, left, right, written_right) in [
+                (
+                    Op::Add,
+                    literal(format.format().mask()),
+                    literal(3),
+                    OldMachineTerm::literal_word(format, 3),
+                ),
+                (
+                    Op::ShiftLeft,
+                    literal(format.format().mask()),
+                    KernelTerm::int32_literal(2),
+                    OldMachineTerm::constant(2),
+                ),
+            ] {
+                let normalized = normalize_stored_bitvector(&field(binary(op, left, right)));
+                let word = OldMachineTerm::written_binary(
+                    format,
+                    op,
+                    OldMachineTerm::literal_word(format, format.format().mask()),
+                    written_right,
+                );
+                assert_eq!(normalized.old_form(), &normalize_bitvector(&word));
+            }
+        }
     }
 
     #[test]

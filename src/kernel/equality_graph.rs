@@ -874,6 +874,7 @@ impl EqualityGraph {
         let mut definitions = Vec::new();
         let mut stored_values = Vec::new();
         let mut stored_slices = Vec::new();
+        let mut read_domains = Vec::new();
         while let Some(value) = pending.pop() {
             let direct_read = value.as_loaded_value();
             if state.logical_values.contains(&value) {
@@ -926,6 +927,20 @@ impl EqualityGraph {
             }
             if let Some(load) = direct_read {
                 state.logical_values = state.logical_values.with_value(value.clone());
+                // A read whose version is a call the caller kept the cell
+                // across is the same read made before that call: unconditional
+                // edge metadata, one indexed lookup ([`call_kept_pointer_read_source`]).
+                if self.resolve_stored_values {
+                    drop(reads);
+                    let source = crate::kernel::eval::call_kept_pointer_read_source(&load);
+                    reads = self.logical_reads.lock().expect("logical pointer reads");
+                    if let Some(source) = source {
+                        let application = source.with_offset(load.displacement.clone());
+                        pending.push(application.clone());
+                        read_domains.push((value.clone(), application.clone()));
+                        definitions.push((value.clone(), application));
+                    }
+                }
                 pending.push(load.defining_address);
                 crate::instrumentation::record_deterministic_work(1);
             }
@@ -972,6 +987,11 @@ impl EqualityGraph {
             let value = state.register_pointer_address(value);
             let application = state.register_pointer_address(application);
             state.terms.add_address_equality(value, application);
+        }
+        // The kept read and its pre-call source are the same complete
+        // pointer, including its object and bounds.
+        for (read, source) in read_domains {
+            state.terms.merge_pointer_read_domains(&read, &source);
         }
         // A complete stored pointer supplies the read's object and bounds,
         // not merely its numeric address. Keep this producer definition in
@@ -2989,7 +3009,7 @@ impl EqualityGraphState {
                 }
                 continue;
             }
-            let memory = point.into_shared_memory();
+            let memory = point.seen_memory();
             let Some(address_offset) = AffineOffset::of(&address.offset) else {
                 continue;
             };
@@ -4129,10 +4149,7 @@ mod tests {
             from_p_again.as_loaded_value().unwrap().identity
         );
         assert_eq!(definition.defining_address, p);
-        assert_eq!(
-            definition.point.shared_memory().arena_id(),
-            memory.arena_id()
-        );
+        assert_eq!(definition.point.seen_memory().arena_id(), memory.arena_id());
         let byte_view = Pointer::new(from_p.clone(), ProgramType::Int32Pointer)
             .with_type(ProgramType::UInt8Pointer);
         assert_eq!(byte_view.address(), &from_p);
@@ -4632,7 +4649,7 @@ mod tests {
         for (kind, value) in cases {
             let first = store(value.clone(), kind);
             let second = store(value, kind);
-            assert_eq!(first.shared_memory(), second.shared_memory());
+            assert_eq!(first.seen_memory(), second.seen_memory());
             assert_ne!(first.id(), second.id());
             let first = crate::kernel::eval::scalar_read_for_exact_cell_at(
                 &first,

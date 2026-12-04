@@ -4057,7 +4057,7 @@ fn forall_int32_instantiation_concludes_the_exact_substituted_body() {
         StoredConditionTerm::int32_equal(value.clone(), value.clone()),
         true,
     );
-    let argument = InstanceArgument::Machine(value);
+    let argument = InstanceArgument::Machine(ProgramValue::Int32(value).into());
 
     assert_eq!(
         instantiate_universal(&quantified, &argument).ok(),
@@ -4111,7 +4111,9 @@ fn forall_int32_instantiation_rejects_a_premise_that_does_not_give_its_guard() {
     assert!(matches!(
         check_forall_instantiation(
             &quantified,
-            &InstanceArgument::Machine(OldMachineTerm::var(Variable(511))),
+            &InstanceArgument::Machine(
+                ProgramValue::Int32(OldMachineTerm::var(Variable(511))).into()
+            ),
             &[wrong],
         ),
         Err(ForallInstantiationError::MissingGuard(_))
@@ -4143,7 +4145,7 @@ fn forall_int32_instantiation_avoids_capturing_the_argument_variable() {
         var: renamed, body, ..
     }) = instantiate_universal(
         &quantified,
-        &InstanceArgument::Machine(OldMachineTerm::var(inner)),
+        &InstanceArgument::Machine(ProgramValue::Int32(OldMachineTerm::var(inner)).into()),
     )
     else {
         panic!("nested quantifier should remain in the instance");
@@ -4252,7 +4254,7 @@ fn forall_integer_instantiation_rejects_a_missing_guard_or_another_sort() {
     assert!(matches!(
         instantiate_universal(
             &quantified,
-            &InstanceArgument::Machine(OldMachineTerm::constant(4))
+            &InstanceArgument::Machine(ProgramValue::Int32(OldMachineTerm::constant(4)).into())
         ),
         Err(ForallInstantiationError::ArgumentSort)
     ));
@@ -4437,7 +4439,7 @@ fn forall_pointer_instantiation_takes_a_pointer_of_the_binder_type() {
     assert!(matches!(
         instantiate_universal(
             &quantified,
-            &InstanceArgument::Machine(OldMachineTerm::constant(0))
+            &InstanceArgument::Machine(ProgramValue::Int32(OldMachineTerm::constant(0)).into())
         ),
         Err(ForallInstantiationError::ArgumentSort)
     ));
@@ -8617,7 +8619,7 @@ fn complete_pointer_read_source_retains_the_domain_version() {
         .complete_read_source()
         .expect("the domain's introducing read");
     assert_eq!(
-        source.point.shared_memory().unchanged_bytes_source(),
+        source.point.seen_memory().unchanged_bytes_source(),
         after.unchanged_bytes_source()
     );
     assert_eq!(source.defining_address, cell);

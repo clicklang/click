@@ -783,7 +783,7 @@ pub(crate) fn matching_recomputed_call_havoc_views(
         // Storing a read back is a no-op only for the same cell and read kind.
         &load_pointer == pointer
             && LoadKind::of_type(format.program_type()) == Some(kind)
-            && intern_memory_ref(point.memory()).arena_id() == base.arena_id()
+            && intern_memory_ref(point.seen_memory().memory()).arena_id() == base.arena_id()
     }
     fn match_inner(
         left: &SymbolicMemory,
@@ -2928,6 +2928,7 @@ mod checked_proposition_index_tests {
 
     fn lowering_candidate(marker: bool, facts: Vec<Proposition>) -> SpecPropositionPath {
         SpecPropositionPath {
+            conjuncts: None,
             proposition: Proposition::condition_is(
                 crate::kernel::StoredConditionTerm::constant(marker),
                 true,

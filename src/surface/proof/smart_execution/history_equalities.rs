@@ -451,7 +451,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Ok(Resource::Footprint(effect)) = records.footprint(following) else {
                 continue;
             };
-            if (effect.before_point.id() != endpoint.id() && &effect.before != endpoint.memory())
+            if (effect.before_point.id() != endpoint.id()
+                && &effect.before != endpoint.seen_memory().memory())
                 || effect.after_point.id() == endpoint.id()
             {
                 continue;
