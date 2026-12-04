@@ -26,17 +26,24 @@ use std::sync::Arc;
 /// Separation describes physical regions, not authority to access them. Keep
 /// the address, endpoints, index domain and width exact, but omit the carrier
 /// ancestry that ownership and typed access must continue to distinguish.
-/// This key is only for memory/memory separation, never containment or views.
+/// A memory side is keyed this way against any other resource too, so a
+/// released range, recorded raw, finds a written separation from an instance.
+/// This key is only for separation, never containment or views.
 fn spatial_separation_key(fact: &Proposition) -> Option<Proposition> {
     let Proposition::ResourceSeparate { left, right } = fact else {
         return None;
     };
-    let (Resource::Memory(left), Resource::Memory(right)) = (&**left, &**right) else {
-        return None;
+    let spatial = |side: &Resource| match side {
+        Resource::Memory(range) => Some(Resource::Memory(range.spatial_key())),
+        _ => None,
     };
+    let (left_key, right_key) = (spatial(left), spatial(right));
+    if left_key.is_none() && right_key.is_none() {
+        return None;
+    }
     Some(Proposition::ResourceSeparate {
-        left: Box::new(Resource::Memory(left.spatial_key())),
-        right: Box::new(Resource::Memory(right.spatial_key())),
+        left: Box::new(left_key.unwrap_or_else(|| (**left).clone())),
+        right: Box::new(right_key.unwrap_or_else(|| (**right).clone())),
     })
 }
 
@@ -1857,10 +1864,6 @@ impl PureFactStore {
 
     pub(crate) fn matching_quantified_fact(&self, required: &Proposition) -> Option<Proposition> {
         self.quantified_matches(required).next().cloned()
-    }
-
-    pub(crate) fn matching_quantified_facts(&self, required: &Proposition) -> Vec<Proposition> {
-        self.quantified_matches(required).cloned().collect()
     }
 
     fn quantified_matches<'a>(

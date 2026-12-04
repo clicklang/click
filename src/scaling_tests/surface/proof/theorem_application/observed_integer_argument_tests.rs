@@ -27,7 +27,7 @@ fn integer_theorem_argument_capture_scales_with_unused_bindings_and_applications
             values.insert(name, int32(i as u32));
         }
         let array_refs = BTreeMap::new();
-        let algebraic_values = BTreeMap::new();
+        let algebraic_values = PersistentBinderMap::default();
         let integer_values = PersistentBinderMap::default();
         let retained_states = RecordedStates::default();
         let context = TheoremApplicationContext {

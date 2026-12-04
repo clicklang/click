@@ -7898,11 +7898,8 @@ fn check_selected_claim_certificate(
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
 ) {
-    let prefix = format!(
-        "{}.",
-        click::languages::cpp::names::path_name(&import.export().functions[0].path)
-    );
-    check_claim_certificate(project, import, source, Some(&prefix));
+    let function = click::languages::cpp::names::path_name(&import.export().functions[0].path);
+    check_claim_certificate(project, import, source, Some(&function));
 }
 
 fn check_first_claim_certificate(
@@ -7913,11 +7910,25 @@ fn check_first_claim_certificate(
     check_claim_certificate(project, import, source, None);
 }
 
+/// The first automated site whose claim `function` owns: a claim is named
+/// by its source position, not by its owner.
+fn site_in_function<'s>(
+    project: &click::surface::ClickProject,
+    inputs: &ProgramInputs<'_>,
+    sites: &'s [click::surface::SmartTacticSourceSite],
+    function: &str,
+) -> &'s click::surface::SmartTacticSourceSite {
+    sites
+        .iter()
+        .find(|site| claims::site_owner(project, inputs, site) == function)
+        .unwrap_or_else(|| panic!("`{function}` has an automated claim"))
+}
+
 fn check_claim_certificate(
     project: &Project,
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
-    claim_prefix: Option<&str>,
+    function: Option<&str>,
 ) {
     let source = source.replace(
         "-9223372036854775808i64",
@@ -7928,11 +7939,8 @@ fn check_claim_certificate(
     let parsed = read_click_project(&sidecar, &source).unwrap();
     let inputs = ProgramInputs::program(import);
     let sites = project_smart_tactic_source_sites(&parsed, &inputs).unwrap();
-    let first = match claim_prefix {
-        Some(prefix) => sites
-            .iter()
-            .find(|site| site.claim_label.starts_with(prefix))
-            .expect("the selected C++ function has an automated claim"),
+    let first = match function {
+        Some(function) => site_in_function(&parsed, &inputs, &sites, function),
         None => sites.first().expect("the sidecar has an automated claim"),
     };
     let claim = &first.claim_label;
@@ -7945,7 +7953,17 @@ fn check_claim_certificate(
             .expect("the checked selected claim has source spelling")
             .expect("the selected claim is declared in this sidecar");
     let rewritten = parsed.with_entry_source(expanded.clone());
-    let position = project_tactic_source_position(&rewritten, &inputs, claim, 0).unwrap();
+    // The claim is named by its source position, which the expansion moves.
+    let rewritten_claim = click::surface::claim_in_rewritten_source(
+        Some(&parsed),
+        &source,
+        &expanded,
+        &inputs,
+        claim,
+    )
+    .unwrap_or_else(|error| panic!("{claim}: {}", error.message()));
+    let position =
+        project_tactic_source_position(&rewritten, &inputs, rewritten_claim.as_str(), 0).unwrap();
     session
         .verify_at_project(&expanded, position.line, position.column)
         .expect("the written selected claim must verify retained");
@@ -7961,27 +7979,24 @@ fn check_return_call_sidecar(
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
 ) {
-    let prefix = format!(
-        "{}.",
-        click::languages::cpp::names::path_name(&import.export().functions[0].path)
-    );
-    check_sidecar_tactic(project, import, source, Some(&prefix));
+    let function = click::languages::cpp::names::path_name(&import.export().functions[0].path);
+    check_sidecar_tactic(project, import, source, Some(&function));
 }
 
 fn check_sidecar_tactic(
     project: &Project,
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
-    claim_prefix: Option<&str>,
+    function: Option<&str>,
 ) {
-    check_sidecar_tactic_with_tools(project, import, source, claim_prefix, true);
+    check_sidecar_tactic_with_tools(project, import, source, function, true);
 }
 
 fn check_sidecar_tactic_with_tools(
     project: &Project,
     import: &click::languages::cpp::PreparedCppImport,
     source: &str,
-    claim_prefix: Option<&str>,
+    function: Option<&str>,
     tools: bool,
 ) {
     let sidecar = project.directory.join("arithmetic.click");
@@ -8003,11 +8018,10 @@ fn check_sidecar_tactic_with_tools(
     }
     let sites =
         project_smart_tactic_source_sites(&parsed, &ProgramInputs::program(import)).unwrap();
-    let first = match claim_prefix {
-        Some(prefix) => sites
-            .iter()
-            .find(|site| site.claim_label.starts_with(prefix))
-            .expect("selected caller tactic"),
+    let first = match function {
+        Some(function) => {
+            site_in_function(&parsed, &ProgramInputs::program(import), &sites, function)
+        }
         None => sites.first().unwrap(),
     };
     let position = project_tactic_source_position(
@@ -11680,7 +11694,7 @@ fn selected_function_collision_uses_the_same_identity_binding_as_its_helper() {
     let sidecar = format!(
         "verifying \"selected.cpp\"; int32 {helper}(int32 x) {{ ensures result == 5; }} int32 {selected}(int32 x) {{ ensures result == 5; }}"
     );
-    check_sidecar_tactic(&project, &import, &sidecar, Some(&format!("{selected}.")));
+    check_sidecar_tactic(&project, &import, &sidecar, Some(&selected));
 }
 
 #[test]
@@ -14711,10 +14725,7 @@ ensures round_down == false implies (to_integer(result) + -1) * to_integer(d) < 
         let inputs = ProgramInputs::program(&import);
         let sites = project_smart_tactic_source_sites(&parsed, &inputs).unwrap();
         let selected = if name == "caller" {
-            sites
-                .iter()
-                .find(|site| site.claim_label.starts_with("caller."))
-                .unwrap()
+            site_in_function(&parsed, &inputs, &sites, "caller")
         } else {
             sites.first().unwrap()
         };
@@ -17411,10 +17422,12 @@ theorem read_application() executes read(const struct State& state) {
     let parsed = read_click_project(&path, source).unwrap();
     let sites =
         project_smart_tactic_source_sites(&parsed, &ProgramInputs::program(&import)).unwrap();
-    let first = sites
-        .iter()
-        .find(|site| site.claim_label.starts_with("read_application."))
-        .unwrap();
+    let first = site_in_function(
+        &parsed,
+        &ProgramInputs::program(&import),
+        &sites,
+        "read_application",
+    );
     let position = project_tactic_source_position(
         &parsed,
         &ProgramInputs::program(&import),

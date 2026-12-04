@@ -5,6 +5,49 @@
 use super::*;
 
 #[test]
+fn stored_quantity_citation_keeps_the_selected_expression_shared() {
+    use crate::kernel::{
+        CompareRelation, KernelTerm, KernelTermExport, KernelTermImport, KernelType,
+        MachineBinaryOp, MachineIntegerType, ProgramType, Proposition, StoredConditionTerm,
+    };
+    let _session = crate::kernel::VerificationSession::enter();
+    let format = MachineIntegerType::Int32;
+    let requested = OldMachineTerm::var(Variable(996_132));
+    let written = KernelTermImport::for_exact_field_inputs().machine(format, &requested);
+    let literal = KernelTerm::int32_literal(1);
+    let base = KernelTerm::variable(KernelType::Program(ProgramType::Int32), Variable(996_133));
+    let mut samples = Vec::new();
+    for depth in [4, 16, 64] {
+        let selected = (0..depth).fold(base.clone(), |left, _| {
+            KernelTerm::machine_binary_shared(format, MachineBinaryOp::Add, [left, literal.clone()])
+        });
+        let stored = StoredMachineTerm::from_root(selected.clone()).unwrap();
+        let condition = StoredConditionTerm::from_root(KernelTerm::boolean_comparison_raw(
+            format,
+            CompareRelation::Equal,
+            [selected, written.clone()],
+        ))
+        .unwrap();
+        let parent = PureFactContext::new();
+        let branch = parent
+            .clone()
+            .assume_proposition(Proposition::condition_is(condition, true));
+        let exports = KernelTermExport::machine_export_count();
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            assert!(same_stored_quantity(&stored, &requested, &branch));
+        });
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!stored.has_written_output());
+        assert!(!same_stored_quantity(&stored, &requested, &parent));
+        samples.push(work);
+    }
+    assert!(
+        samples.iter().all(|work| *work <= samples[0] + 8),
+        "{samples:?}"
+    );
+}
+
+#[test]
 fn creation_lookup_and_call_transport_ignore_unrelated_events() {
     let sizes = [64_u64, 256, 1024];
     let mut work = Vec::new();

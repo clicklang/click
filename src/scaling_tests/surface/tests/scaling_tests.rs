@@ -589,10 +589,16 @@ fn refusing_a_false_literal_result_after_calls_scales_with_the_true_result() {
 #[ignore = "nightly: 1.8s in the parallel gate"]
 fn expanded_loop_claims_preserve_the_audit_work_bound() {
     for (fixture, claim) in [
-        ("c_decreases_recursive_in_loop", "loop {"),
-        ("later_loop_preserve", "decreases 1 - i;"),
-        ("loop_exit_program_point", "decreases n - i;"),
-        ("nested_loop_preserve", "decreases 1 - i;"),
+        (
+            "c_decreases_recursive_in_loop",
+            "    ensures result == 0;\n} ‸by",
+        ),
+        ("later_loop_preserve", "    ensures result == 2;\n} ‸by"),
+        (
+            "loop_exit_program_point",
+            "    ensures advance_to_loop_exit: result == n;\n} ‸by",
+        ),
+        ("nested_loop_preserve", "    ensures result == 1;\n} ‸by"),
     ] {
         let path =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("mdtests/{fixture}.md"));
@@ -604,20 +610,16 @@ fn expanded_loop_claims_preserve_the_audit_work_bound() {
             .iter()
             .map(|(name, source)| (name.as_str(), source.as_str()))
             .collect::<Vec<_>>();
-        let expanded = crate::surface::expand_c_claim_source_by_label(
-            source,
-            &sources,
-            &crate::surface::claim_labels::claim(source, &sources, claim),
-        )
-        .unwrap();
-        let samples = [source, expanded.as_str()].map(|source| {
-            let position = crate::surface::c_tactic_source_position(
-                source,
-                &sources,
-                &crate::surface::claim_labels::claim(source, &sources, claim),
-                0,
-            )
-            .unwrap();
+        let selected = crate::surface::claim_labels::claim(source, &sources, claim);
+        let expanded =
+            crate::surface::expand_c_claim_source_by_label(source, &sources, &selected).unwrap();
+        let samples = [source, expanded.as_str()].map(|rewritten| {
+            let claim = crate::surface::claim_labels::claim_after_expansion(
+                source, rewritten, &sources, &selected,
+            );
+            let source = rewritten;
+            let position =
+                crate::surface::c_tactic_source_position(source, &sources, &claim, 0).unwrap();
             let (result, sample) = scaling_sample(0, || {
                 crate::surface::verify_c_sources_at(
                     source,
@@ -4605,7 +4607,7 @@ struct holder {
         let one = crate::surface::claim_labels::claim(
             &click_source,
             &[("order.c", &c_source)],
-            "let { len: l } = unfold(st);",
+            "r.start + i < st.len;\n    ensures st.len == old(st.len);\n} ‸by",
         );
         events
             .into_iter()
@@ -6400,9 +6402,15 @@ fn signed_store_order_expansion_reuses_bounds() {
                 (stores..=5 * stores).contains(&applications),
                 "{stores} stores, descending = {descending}, generated {applications} applications:\n{expanded}"
             );
-            crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
-                verify_c_sources(&expanded, &program).map_err(|error| error.report())
-            })
+            crate::surface::without_implicit_solve_for_claim(
+                &crate::surface::claim_labels::claim_after_expansion(
+                    &click_source,
+                    &expanded,
+                    &program,
+                    &selected_claim,
+                ),
+                || verify_c_sources(&expanded, &program).map_err(|error| error.report()),
+            )
             .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
         }
     }
@@ -10652,78 +10660,6 @@ fn recorded_call_results_scale_and_replace_execution_occurrences() {
 }
 
 #[test]
-fn recorded_algebraic_field_names_use_changed_instances_and_direct_lookups() {
-    use crate::kernel::model_fields::{ModelFieldOrigin, ModelMint, register_model_field_variable};
-    use crate::kernel::{
-        AlgebraicTerm, AlgebraicTermNode, AlgebraicType, AlgebraicValue, Variable,
-    };
-    let ty = AlgebraicType::parameter("T".into());
-    let schema = crate::kernel::ResourceFieldSchema::new(vec![(
-        "items".into(),
-        crate::kernel::ResourceFieldType::Algebraic(ty.clone()),
-    )])
-    .unwrap();
-    for size in [16usize, 64, 256, 1024] {
-        let mut retained_states = RecordedStates::new();
-        let mut state = ExecutionState::new();
-        for index in 0..size {
-            let variable = Variable(900_000 + index as u64);
-            let identity =
-                crate::kernel::InstanceId::from_variable(Variable(800_000 + index as u64));
-            register_model_field_variable(
-                variable,
-                ModelFieldOrigin {
-                    identity,
-                    field: "items".into(),
-                    field_index: 0,
-                    minted_by: ModelMint::CallReturn {
-                        callee: "update".into(),
-                    },
-                    minted_at: None,
-                },
-            );
-            let instance = crate::kernel::ResourceInstance::new(
-                identity,
-                "object".into(),
-                vec![].into(),
-                schema.clone(),
-                vec![AlgebraicValue::Algebraic(AlgebraicTerm {
-                    algebraic_type: ty.clone(),
-                    node: AlgebraicTermNode::Variable(variable),
-                })]
-                .into(),
-            )
-            .unwrap();
-            let resources =
-                state
-                    .resources()
-                    .clone()
-                    .unchecked_with_fact(crate::kernel::ResourceFact::own(
-                        crate::kernel::Resource::Instance(instance),
-                    ));
-            state = state.with_resource_context(resources);
-            let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
-                retained_states.insert(
-                    ProgramPointRef {
-                        region: CodeRegionRef::Region(index),
-                        kind: ProgramPointKind::Exit,
-                    },
-                    state.clone(),
-                );
-            });
-            assert!(work <= 4, "{size}/{index}: insertion {work}");
-        }
-        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
-            retained_states
-                .point_holding_field_value(Variable(900_000))
-                .is_some()
-        });
-        assert!(found);
-        assert!(work <= 4, "{size}: lookup {work}");
-    }
-}
-
-#[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: end-to-end explicit claim closing scaling; 2.8s under build load"]
 fn explicit_claim_closers_have_near_linear_finishing_work() {
@@ -12205,9 +12141,60 @@ fn struct_copy_field_equalities_expand_and_replay() {
         let selected_claim = crate::surface::claim_labels::claim(&source, &sources, "‸ensures");
         let expanded = expand_c_claim_source_by_label(&source, &sources, &selected_claim)
             .unwrap_or_else(|error| panic!("{claim}: {}", error.report()));
-        crate::surface::without_implicit_solve_for_claim(&selected_claim, || {
-            verify_c_sources(&expanded, &sources).map_err(|error| error.report())
-        })
+        crate::surface::without_implicit_solve_for_claim(
+            &crate::surface::claim_labels::claim_after_expansion(
+                &source,
+                &expanded,
+                &sources,
+                &selected_claim,
+            ),
+            || verify_c_sources(&expanded, &sources).map_err(|error| error.report()),
+        )
         .unwrap_or_else(|error| panic!("{claim}: {error}"));
+    }
+}
+
+#[test]
+fn a_mint_point_is_named_and_found_in_constant_work_as_recorded_states_grow() {
+    use crate::kernel::SymbolicMemory;
+    use crate::kernel::model_fields::ModelMint;
+    for size in [16usize, 64, 256, 1024] {
+        let mut recorded_states = RecordedStates::new();
+        let mut state = ExecutionState::new();
+        for index in 0..size {
+            state = state.with_memory(SymbolicMemory::new());
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(index),
+                    kind: ProgramPointKind::Exit,
+                },
+                state.clone(),
+            );
+        }
+        let head = state.with_memory(SymbolicMemory::new());
+        let minted_at = head.observation_point_id().unwrap();
+        let head_point = ProgramPointSelector::from(ProgramPointRef {
+            region: CodeRegionRef::Loop(0),
+            kind: ProgramPointKind::Head,
+        });
+        let (_, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states.insert(head_point.clone(), head.clone());
+            // The body's first entry shares the head's point id.
+            recorded_states.insert(
+                ProgramPointRef {
+                    region: CodeRegionRef::Region(size),
+                    kind: ProgramPointKind::Entry,
+                },
+                head.clone(),
+            );
+        });
+        assert!(work <= 8, "{size}: recording {work}");
+        let (found, work) = crate::instrumentation::measure_deterministic_work(|| {
+            recorded_states
+                .minted_point(minted_at, &ModelMint::LoopHead)
+                .map(|(selector, _)| selector)
+        });
+        assert_eq!(found, Some(head_point));
+        assert!(work <= 4, "{size}: lookup {work}");
     }
 }

@@ -12,7 +12,7 @@ fn selected_pure_expansion_does_not_check_unrelated_proof_bodies() {
     expand_c_claim_source_by_label(
         selected,
         &[],
-        &crate::surface::claim_labels::claim(selected, &[], "ensures"),
+        &crate::surface::claim_labels::claim(selected, &[], "selected(x: int32) { ‸ensures"),
     )
     .unwrap();
     let mut samples = Vec::new();
@@ -25,7 +25,7 @@ fn selected_pure_expansion_does_not_check_unrelated_proof_bodies() {
             expand_c_claim_source_by_label(
                 &source,
                 &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                &crate::surface::claim_labels::claim(&source, &[], "selected(x: int32) { ‸ensures"),
             )
         });
         expanded.unwrap_or_else(|error| panic!("{size} unrelated steps: {error}"));

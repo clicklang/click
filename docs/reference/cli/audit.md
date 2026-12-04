@@ -57,11 +57,11 @@ tracked. It then counts the failing program reads by cause: `prune` (facts
 chose among the read's cases), `definedness` (facts decided that it is
 defined), `version-alias` (facts selected the cell or version it reads),
 `value-fold` (facts replaced it by another value) and `id-only` (equal but for
-shared-term ids). The causes are defined in
+shared-term allocation ids; a shared term prints its content fingerprint). The causes are defined in
 [fact-stable lowering](../../internals/raise-lower-principle.md#lowering-is-fact-stable).
 
 ```text
-fact-stability audit: 439 failing of 659409 lowerings and reads checked (0.1%); 688 refused without facts (tracked); program reads: 206 prune, 28 definedness, 176 version-alias, 20 value-fold, 5 id-only; records: target/click-audit/fact-stability.tsv
+fact-stability audit: 420 failing of 625941 lowerings and reads checked (0.1%); 617 refused without facts (tracked); program reads: 212 prune, 0 definedness, 163 version-alias, 41 value-fold, 0 id-only; records: target/click-audit/fact-stability.tsv
 ```
 
 ### Reading and reproducing failures

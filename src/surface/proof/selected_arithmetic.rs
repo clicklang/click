@@ -543,9 +543,14 @@ fn definition_end_value(expression: &SyntaxTerm) -> Option<i128> {
         .or_else(|| crate::surface::bool_literal_value(expression).map(i128::from))
 }
 
+/// A written literal is untyped where a raised one is a typed constant;
+/// both name the same value.
 fn integer_literal_value(expression: &SyntaxTerm) -> Option<i128> {
     match expression {
         SyntaxTerm::IntegerLiteral(text) => text.parse().ok(),
+        SyntaxTerm::ProgramExpression(crate::kernel::ProgramExpression::Value(value)) => {
+            value.machine_literal()?.to_i128()
+        }
         _ => None,
     }
 }
@@ -1025,7 +1030,7 @@ fn definition_refutation_expands_with_branch_equations() {
         let expanded = expand_c_claim_source_by_label(
             source,
             &[],
-            &crate::surface::claim_labels::claim(source, &[], "ensures y == 0;"),
+            &crate::surface::claim_labels::claim(source, &[], "ensures"),
         )
         .unwrap_or_else(|error| panic!("{}\n{source}", error.message()));
         assert!(expanded.contains("unfold("), "{expanded}");

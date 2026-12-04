@@ -860,33 +860,31 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
                     OldMachineTerm::constant(offset / range.element_width),
                     range.element_width,
                 );
-                for field in layout.fields().values() {
-                    memory = visit_struct_field_cells(
-                        field,
-                        &element_pointer,
-                        memory,
-                        |memory, pointer, element_type| {
-                            if !seeds_symbolic_field_cell(element_type)
-                                || matches!(memory.load(&pointer), ExpressionOutcome::Value(_))
-                            {
-                                return memory;
-                            }
-                            // A value of an abstract type is a cell of its
-                            // own, seeded as a field owned alone is.
-                            if let ProgramType::Parameter(_) = element_type {
-                                return memory.with_seeded_cells_at(
-                                    pointer,
-                                    crate::kernel::ABSTRACT_VALUE_WIDTH,
-                                    element_type,
-                                    0,
-                                    1,
-                                    entry.clone(),
-                                );
-                            }
-                            memory.materialize_cell_at(pointer, element_type, entry)
-                        },
-                    );
-                }
+                memory = visit_struct_object_cells(
+                    layout,
+                    &element_pointer,
+                    memory,
+                    |memory, pointer, element_type| {
+                        if !seeds_symbolic_field_cell(element_type)
+                            || matches!(memory.load(&pointer), ExpressionOutcome::Value(_))
+                        {
+                            return memory;
+                        }
+                        // A value of an abstract type is a cell of its
+                        // own, seeded as a field owned alone is.
+                        if let ProgramType::Parameter(_) = element_type {
+                            return memory.with_seeded_cells_at(
+                                pointer,
+                                crate::kernel::ABSTRACT_VALUE_WIDTH,
+                                element_type,
+                                0,
+                                1,
+                                entry.clone(),
+                            );
+                        }
+                        memory.materialize_cell_at(pointer, element_type, entry)
+                    },
+                );
                 offset += range.element_width;
             }
             continue;
@@ -912,14 +910,47 @@ pub(in crate::surface) fn memory_with_symbolic_loadable_cells(
     memory
 }
 
-pub(in crate::surface) fn visit_struct_field_cells(
-    field: &crate::languages::interface::RecordField,
+/// Visits each cell of one struct object at `element_pointer` with its
+/// type: every scalar leaf at its own offset, the fields of an embedded
+/// struct flattened (an embedded struct's declared field is a placeholder,
+/// not a cell), and each union field whole.
+pub(in crate::surface) fn visit_struct_object_cells(
+    layout: &crate::languages::interface::RecordLayout,
     element_pointer: &Address,
     mut memory: SymbolicMemory,
     mut visit: impl FnMut(SymbolicMemory, Address, ProgramType) -> SymbolicMemory,
 ) -> SymbolicMemory {
-    let field_pointer = element_pointer.offset_by_bytes(field.offset_bytes());
-    let field_type = field.interface_type().to_kernel_type();
+    for (_, offset_bytes, interface_type) in layout.typed_leaf_fields() {
+        memory = visit_typed_cells(
+            element_pointer.offset_by_bytes(offset_bytes),
+            interface_type.to_kernel_type(),
+            memory,
+            &mut visit,
+        );
+    }
+    for field in layout
+        .fields()
+        .values()
+        .filter(|field| field.union_name().is_some())
+    {
+        memory = visit_typed_cells(
+            element_pointer.offset_by_bytes(field.offset_bytes()),
+            field.interface_type().to_kernel_type(),
+            memory,
+            &mut visit,
+        );
+    }
+    memory
+}
+
+/// Visits the cells of one value of `field_type` at `field_pointer`: the
+/// value itself, or each element of an array.
+fn visit_typed_cells(
+    field_pointer: Address,
+    field_type: ProgramType,
+    mut memory: SymbolicMemory,
+    visit: &mut impl FnMut(SymbolicMemory, Address, ProgramType) -> SymbolicMemory,
+) -> SymbolicMemory {
     let Some((element_type, length)) = array_field_elements(field_type) else {
         return visit(memory, field_pointer, field_type);
     };
@@ -1412,22 +1443,20 @@ fn materialize_access_segment_cells(
     // take the field types of the layout, so a `uint64` or pointer field
     // reads back with its own type rather than as int32 words.
     if let Some(layout) = object_segment_layout(source_segment) {
-        for field in layout.fields().values() {
-            memory = visit_struct_field_cells(
-                field,
-                segment.range.base(),
-                memory,
-                |memory, pointer, element_type| {
-                    if !seeds_symbolic_field_cell(element_type)
-                        || matches!(memory.load(&pointer), ExpressionOutcome::Value(_))
-                    {
-                        return memory;
-                    }
-                    let source = entry_cell_source(&entry, &fallback, &pointer, element_type);
-                    memory.materialize_cell_at(pointer, element_type, source)
-                },
-            );
-        }
+        memory = visit_struct_object_cells(
+            layout,
+            segment.range.base(),
+            memory,
+            |memory, pointer, element_type| {
+                if !seeds_symbolic_field_cell(element_type)
+                    || matches!(memory.load(&pointer), ExpressionOutcome::Value(_))
+                {
+                    return memory;
+                }
+                let source = entry_cell_source(&entry, &fallback, &pointer, element_type);
+                memory.materialize_cell_at(pointer, element_type, source)
+            },
+        );
         return Ok(memory);
     }
     if let Some(layout) =
@@ -1440,22 +1469,20 @@ fn materialize_access_segment_cells(
                 OldMachineTerm::constant(index),
                 layout.size_bytes(),
             );
-            for field in layout.fields().values() {
-                memory = visit_struct_field_cells(
-                    field,
-                    &element_pointer,
-                    memory,
-                    |memory, pointer, element_type| {
-                        if !seeds_symbolic_field_cell(element_type)
-                            || matches!(memory.load(&pointer), ExpressionOutcome::Value(_))
-                        {
-                            return memory;
-                        }
-                        let source = entry_cell_source(&entry, &fallback, &pointer, element_type);
-                        memory.materialize_cell_at(pointer, element_type, source)
-                    },
-                );
-            }
+            memory = visit_struct_object_cells(
+                layout,
+                &element_pointer,
+                memory,
+                |memory, pointer, element_type| {
+                    if !seeds_symbolic_field_cell(element_type)
+                        || matches!(memory.load(&pointer), ExpressionOutcome::Value(_))
+                    {
+                        return memory;
+                    }
+                    let source = entry_cell_source(&entry, &fallback, &pointer, element_type);
+                    memory.materialize_cell_at(pointer, element_type, source)
+                },
+            );
         }
         return Ok(memory);
     }
@@ -2685,7 +2712,7 @@ fn evaluate_resource_argument_with_state(
                 original,
                 assumptions,
                 contract_environment,
-                BTreeMap::new(),
+                Default::default(),
                 &PersistentBinderMap::default(),
                 FixedStateFrame {
                     pre_state: entry_state,

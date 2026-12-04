@@ -834,12 +834,18 @@ pub(super) fn scoped_loop_exit_facts(
 
     let recorded_states =
         loop_exit_recorded_states(loop_index, state, iterations, context, environment);
+    // The proof after the loop has the joined exit facts as well as the
+    // facts from before it. A value the loop assigned, such as a pointer the
+    // body retyped, is described only by those exit facts; lowering a claim
+    // about it against the pre-loop facts alone refuses every path.
+    let mut outer_facts = context.pure_facts.clone();
+    outer_facts.extend(facts.iter().map(|fact| fact.proposition().clone()));
     let outer = loop_exit_scope(
         loop_index,
         state,
         iterations,
         &recorded_states,
-        &context.pure_facts,
+        &outer_facts,
         context,
         environment,
     );

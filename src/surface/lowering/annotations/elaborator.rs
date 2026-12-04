@@ -1595,19 +1595,18 @@ pub(in crate::surface) fn elaborate_proof_clause<'s>(
     function: &crate::languages::interface::ImportedFunction,
     scope: Option<&syntax::CSourceBindings>,
     integer_values: &PersistentBinderMap<crate::kernel::SpecIntegerExpression>,
-    algebraic_values: &BTreeMap<String, SpecAlgebraicExpression>,
+    algebraic_values: &PersistentBinderMap<SpecAlgebraicExpression>,
     result_in_scope: bool,
     retained_states: Option<&RecordedStates>,
     definitions: SpecDefinitions<'_>,
 ) -> ElaboratedProofClause<'s> {
     let mut declarations = Declarations::of_function(function);
     declarations.source_bindings = scope.cloned();
-    let algebraic_values = algebraic_values.clone().into_iter().collect();
     let values = PersistentBinderMap::default();
     let declared = super::declared_scope::DeclaredScope {
         declarations: &declarations,
         integer_values,
-        algebraic_values: &algebraic_values,
+        algebraic_values,
         values: &values,
         contract_result_in_scope: result_in_scope,
         contract_exception_type: None,

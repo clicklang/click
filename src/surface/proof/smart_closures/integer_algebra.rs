@@ -3,7 +3,12 @@
 use super::*;
 use crate::kernel::SharedIntegerTerm;
 type Expr = SyntaxTerm;
-type Poly = BTreeMap<Vec<u64>, BigInt>;
+/// A polynomial over the normalization's atoms, each monomial keyed by its
+/// atoms' first-appearance indices. Interner ids never order output: an id
+/// depends on which terms other live verifications interned first.
+type Poly = BTreeMap<Vec<usize>, BigInt>;
+/// The pre-check's shape, keyed by interned term ids; it is only compared.
+type Shape = BTreeMap<Vec<u64>, BigInt>;
 
 fn num(n: impl Into<BigInt>) -> Expr {
     super::super::surface_synthesis::integer_typed_expression(surface_signed_integer_literal(
@@ -44,8 +49,8 @@ fn have(p: SyntaxProposition, body: Vec<ProofStep>) -> ProofStep {
 fn symbolic_shape(
     term: &SharedIntegerTerm,
     depth: usize,
-    memo: &mut std::collections::HashMap<u64, Poly>,
-) -> Option<Poly> {
+    memo: &mut std::collections::HashMap<u64, Shape>,
+) -> Option<Shape> {
     use crate::kernel::IntegerTerm;
     if depth >= 256 || crate::instrumentation::deadline_exceeded_with_work(1) {
         return None;
@@ -84,7 +89,7 @@ fn symbolic_shape(
             IntegerTerm::Multiply(a, b) => {
                 let left = symbolic_shape(a, depth + 1, memo)?;
                 let right = symbolic_shape(b, depth + 1, memo)?;
-                let mut result = Poly::new();
+                let mut result = Shape::new();
                 for (x, a) in left {
                     for (y, b) in &right {
                         if crate::instrumentation::deadline_exceeded_with_work(
@@ -119,7 +124,7 @@ fn symbolic_shape(
 
 #[derive(Clone)]
 struct Term {
-    keys: Vec<u64>,
+    keys: Vec<usize>,
     coefficient: BigInt,
 }
 struct Normal {
@@ -128,7 +133,9 @@ struct Normal {
 }
 struct Algebra<'p, 'a> {
     proof: &'p Proof<'a>,
-    atoms: BTreeMap<u64, (SharedIntegerTerm, Expr)>,
+    /// Atoms in first-appearance order, and each interned term's index.
+    atoms: Vec<(SharedIntegerTerm, Expr)>,
+    atom_indices: std::collections::HashMap<u64, usize>,
     steps: Vec<ProofStep>,
     memo: std::collections::HashMap<Expr, Poly>,
     active_aliases: std::collections::HashSet<String>,
@@ -281,7 +288,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
         let m = product(
             &t.keys
                 .iter()
-                .map(|k| self.atoms[k].1.clone())
+                .map(|k| self.atoms[*k].1.clone())
                 .collect::<Vec<_>>(),
         );
         if t.coefficient.is_one() {
@@ -303,13 +310,13 @@ impl<'p, 'a> Algebra<'p, 'a> {
     fn expression(&self, p: &Poly) -> Expr {
         sum(Self::terms(p).iter().map(|t| self.term(t)))
     }
-    fn factor_items(&self, t: &Term) -> Vec<(Option<u64>, Expr)> {
+    fn factor_items(&self, t: &Term) -> Vec<(Option<usize>, Expr)> {
         // Keep actual coefficients, never introduce synthetic unit factors.
         let coefficient = (!t.coefficient.is_one() || t.keys.is_empty())
             .then(|| (None, num(t.coefficient.clone())));
         coefficient
             .into_iter()
-            .chain(t.keys.iter().map(|k| (Some(*k), self.atoms[k].1.clone())))
+            .chain(t.keys.iter().map(|k| (Some(*k), self.atoms[*k].1.clone())))
             .collect()
     }
     fn factors(&self, t: &Term) -> Vec<Expr> {
@@ -349,7 +356,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 let m = product(
                     &t.keys
                         .iter()
-                        .map(|k| self.atoms[k].1.clone())
+                        .map(|k| self.atoms[*k].1.clone())
                         .collect::<Vec<_>>(),
                 );
                 self.law(
@@ -441,7 +448,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
             let m = product(
                 &t.keys
                     .iter()
-                    .map(|k| self.atoms[k].1.clone())
+                    .map(|k| self.atoms[*k].1.clone())
                     .collect::<Vec<_>>(),
             );
             self.law(
@@ -460,7 +467,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
         self.charge(terms.len())?;
         let raw = sum(terms.iter().map(|t| self.term(t)));
         self.known(input.clone(), raw.clone())?;
-        let mut groups: BTreeMap<Vec<u64>, Vec<Term>> = BTreeMap::new();
+        let mut groups: BTreeMap<Vec<usize>, Vec<Term>> = BTreeMap::new();
         for t in terms {
             groups.entry(t.keys.clone()).or_default().push(t);
         }
@@ -484,7 +491,7 @@ impl<'p, 'a> Algebra<'p, 'a> {
                     let m = product(
                         &keys
                             .iter()
-                            .map(|k| self.atoms[k].1.clone())
+                            .map(|k| self.atoms[*k].1.clone())
                             .collect::<Vec<_>>(),
                     );
                     for t in [&acc, next, &result] {
@@ -819,9 +826,12 @@ impl<'p, 'a> Algebra<'p, 'a> {
                 let (key, c) = if let Some(c) = term.as_const() {
                     (vec![], c.clone())
                 } else {
-                    let id = term.id();
-                    self.atoms.entry(id).or_insert((term.clone(), e.clone()));
-                    (vec![id], BigInt::one())
+                    let next = self.atoms.len();
+                    let index = *self.atom_indices.entry(term.id()).or_insert(next);
+                    if index == next {
+                        self.atoms.push((term.clone(), e.clone()));
+                    }
+                    (vec![index], BigInt::one())
                 };
                 let mut poly = Poly::new();
                 if !c.is_zero() {
@@ -976,7 +986,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         };
         let mut algebra = Algebra {
             proof: input,
-            atoms: BTreeMap::new(),
+            atoms: Vec::new(),
+            atom_indices: std::collections::HashMap::new(),
             steps: vec![],
             memo: std::collections::HashMap::new(),
             active_aliases: std::collections::HashSet::new(),

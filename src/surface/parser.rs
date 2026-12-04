@@ -430,6 +430,10 @@ pub struct DeclarationBody {
     /// The brace that closes the clauses.
     pub(in crate::surface) close: Option<SourcePosition>,
     pub(in crate::surface) clauses: Vec<Option<SourcePosition>>,
+    /// The first token of each written requirement clause (`requires`,
+    /// `owns`, `views`, `consumes`), in the order written: the clauses
+    /// `FunctionBlock::requirement_source_clauses` counts.
+    pub(in crate::surface) requirement_clauses: Vec<Option<SourcePosition>>,
     /// The `exceptional` token of each `exceptional ensures` clause.
     pub(in crate::surface) exceptional_clauses: Vec<Option<SourcePosition>>,
     /// The unbraced one-tactic proofs read inside the declaration.
@@ -5323,6 +5327,7 @@ impl Parser {
                 open: body_open,
                 close: body_close,
                 clauses: clause_positions,
+                requirement_clauses: Vec::new(),
                 exceptional_clauses: Vec::new(),
                 implicit_proofs: self.implicit_proof_spans[first_implicit_proof..].to_vec(),
                 proof_clauses: self.proof_clause_spans[first_proof_clause..].to_vec(),
@@ -5540,6 +5545,7 @@ impl Parser {
         let mut contract_lets = Vec::new();
         let mut contract_let_names = BTreeSet::new();
         let mut requires = Vec::new();
+        let mut requirement_positions: Vec<Option<SourcePosition>> = Vec::new();
         let mut view_inputs = BTreeMap::new();
         let mut shared_object_view = None;
         let mut decreases = None;
@@ -5802,6 +5808,7 @@ impl Parser {
                 }
                 Some("requires") => {
                     let requirement = self.parse_requirement()?;
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(requirement, &contract_lets)
                             .map_err(|message| self.error(message))?,
@@ -5835,6 +5842,7 @@ impl Parser {
                                 ));
                             }
                             self.expect(Token::Semicolon)?;
+                            requirement_positions.push(clause_start.clone());
                             requires.push(
                                 apply_contract_lets_to_requirement(
                                     Requirement::Resource(ResourceClause::Conditional {
@@ -5976,6 +5984,7 @@ impl Parser {
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource.clone()),
@@ -6033,6 +6042,7 @@ impl Parser {
                         }
                     }
                     self.expect(Token::Semicolon)?;
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource),
@@ -6069,6 +6079,7 @@ impl Parser {
                         &parameter_names_in_order,
                         CalleeResourceBinderKind::Supplied,
                     );
+                    requirement_positions.push(clause_start.clone());
                     requires.push(
                         apply_contract_lets_to_requirement(
                             Requirement::Resource(resource),
@@ -6559,6 +6570,7 @@ impl Parser {
                 open: body_open,
                 close: body_close,
                 clauses: clause_positions,
+                requirement_clauses: requirement_positions,
                 exceptional_clauses: exceptional_positions,
                 implicit_proofs: self.implicit_proof_spans[first_implicit_proof..].to_vec(),
                 proof_clauses: self.proof_clause_spans[first_proof_clause..].to_vec(),
@@ -16196,37 +16208,21 @@ impl Parser {
         if historical && !numeric_target {
             return Err(self.error("scalar cast expects a current expression; put old(...) around the whole cast for an entry-state value"));
         }
-        let expression = contract_expression_as_program_expression(&operand)
-            .unwrap_or(crate::kernel::program_expression::int32_literal(0));
         if target_type == ProgramType::VoidPointer && !recorded_pointer_source {
+            let expression = contract_expression_as_program_expression(&operand)
+                .unwrap_or(crate::kernel::program_expression::int32_literal(0));
             crate::surface::validation::validate_void_pointer_cast_source(
                 &expression,
                 &self.names.program_parameter_types,
                 "contract expression",
             )?;
         }
-        Ok(SyntaxTerm::CUnary {
-            operand: Box::new(operand),
-            lowered: ProgramExpression::Cast {
-                expression: Box::new(expression),
-                target_type,
-                // This cast was written in the contract. Pointer targets
-                // use the specification cast rule, not the C conversion
-                // marker also used for inserted pointer coercions, so a
-                // byte pointer cast from `void *` forms the byte view as
-                // the C conversion does (C11 6.3.2.3p7).
-                integer_mode: if target_type.is_pointer() {
-                    crate::kernel::IntegerCastMode::Standard
-                } else {
-                    crate::kernel::IntegerCastMode::CConversion
-                },
-                pointee_struct: None,
-                pointee_struct_size: None,
-                pointee_volatile,
-                pointee_constant,
-                explicit_qualification: false,
-            },
-        })
+        Ok(crate::surface::lowering::click_cast_term(
+            operand,
+            target_type,
+            pointee_constant,
+            pointee_volatile,
+        ))
     }
 
     fn parse_contract_unary(&mut self) -> Result<SyntaxTerm, ClickError> {
@@ -18096,21 +18092,10 @@ impl Parser {
                 }
             };
             self.expect(Token::RParen)?;
-            let lowered = |pointer| ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(pointer),
-                bytes: bytes.into(),
-            };
-            return Ok(
-                match contract_expression_as_program_expression(&source_pointer) {
-                    Some(pointer) => {
-                        crate::surface::lowering::contract_c_unary(source_pointer, lowered(pointer))
-                    }
-                    None => SyntaxTerm::CUnary {
-                        operand: Box::new(source_pointer),
-                        lowered: lowered(crate::kernel::program_expression::int32_literal(0)),
-                    },
-                },
-            );
+            return Ok(crate::surface::lowering::byte_offset_term(
+                source_pointer,
+                bytes,
+            ));
         }
 
         if let Some(TypedLoadHead {

@@ -248,9 +248,12 @@ fn authority_transfer_wrapper_memory_frame_expands_and_rechecks_retained_proof()
     let original = project(MEMORY_FRAME_SOURCE);
     let (session, verified) = ProgramVerificationSession::new_project(&original, &sources)
         .expect("retain the unchanged wrapper proof");
-    let expanded = ["produces held(object) by {", "produces member(object) by {"].map(|label| {
-        expand_checked_function_claim(MEMORY_FRAME_SOURCE, &sources, &verified, label)
+    let inputs = ProgramInputs::Bundle(sources.to_vec());
+    let expanded = ["produces held(object) by {", "produces member(object) by {"].map(|text| {
+        let claim = crate::surface::claim_in_project(&original, &inputs, text);
+        expand_verified_function_claim_source_by_label(MEMORY_FRAME_SOURCE, &verified, &claim)
             .expect("the checked wrapper exchange expands")
+            .unwrap_or_else(|| panic!("checked function claim `{claim}` is declared"))
     });
     let position = crate::surface::expansion::position_at_offset(
         MEMORY_FRAME_SOURCE,

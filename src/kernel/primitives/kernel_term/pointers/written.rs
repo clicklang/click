@@ -164,6 +164,10 @@ impl SubobjectBounds {
         self.0.width.written_term()
     }
 
+    pub(crate) fn width_operand(&self) -> MachineOperandView<'_> {
+        self.0.written_width()
+    }
+
     fn key(&self) -> (&Address, &OldMachineTerm) {
         (self.start(), self.width())
     }

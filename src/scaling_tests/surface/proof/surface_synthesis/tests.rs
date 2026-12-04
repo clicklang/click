@@ -1237,3 +1237,65 @@ fn static_struct_field_spelling_ignores_unrelated_static_fields() {
     });
     assert!(work.iter().all(|units| *units == work[0]), "{work:?}");
 }
+
+/// The work of the `have` whose `rewrite` carries a read through a cited pointer
+/// equality, in a function with `unrelated` further pointer and integer
+/// parameters. Presenting the rewritten goal spells the read's field
+/// through its parameter and names the stored word: both select their
+/// parameter from the naming index, so unrelated parameters add nothing.
+fn rewrite_work_with_unrelated_parameters(unrelated: usize) -> usize {
+    use crate::instrumentation::{VerificationEvent, collect};
+
+    let c_parameters = (0..unrelated)
+        .map(|index| format!(", struct node *o{index}, unsigned long k{index}"))
+        .collect::<String>();
+    let click_parameters = (0..unrelated)
+        .map(|index| format!(", struct node *o{index}, uint64 k{index}"))
+        .collect::<String>();
+    let c_source = format!(
+        "struct node {{ unsigned long pc; }};\n\
+         void put(struct node *parent, struct node *id, unsigned long v{c_parameters}) {{\n\
+         \x20   id->pc = v;\n}}\n"
+    );
+    let click_source = format!(
+        r#"verifying "probe.c";
+void put(struct node *parent, struct node *id, uint64 v{click_parameters}) {{
+    owns id->pc;
+    requires parent == id;
+    ensures 1 == 1;
+}} by {{
+    step();
+    have parent->pc == v by {{ rewrite(parent, id); close(); }}
+    step_until(function.exit);
+    close();
+}}
+"#
+    );
+    let (verified, events) =
+        collect(|| crate::surface::verify_c_sources(&click_source, &[("probe.c", &c_source)]));
+    verified.unwrap_or_else(|error| panic!("size {unrelated}: {}", error.message()));
+    events
+        .iter()
+        .filter_map(|event| match event {
+            VerificationEvent::TacticFinished { tactic, work, .. }
+                if tactic.tactic_name == "have" =>
+            {
+                Some(*work)
+            }
+            _ => None,
+        })
+        .max()
+        .expect("the `have` ran")
+}
+
+#[test]
+fn rewritten_field_read_names_its_parameter_without_scanning_parameters() {
+    let sizes = [2, 8, 32, 128];
+    let work = sizes.map(rewrite_work_with_unrelated_parameters);
+    // Index lookups grow with the logarithm of the parameter count; a scan
+    // grew by about five units per unrelated pair.
+    assert!(
+        work.iter().all(|&units| units <= work[0] + 48),
+        "rewrite work at {sizes:?} unrelated parameter pairs: {work:?}"
+    );
+}

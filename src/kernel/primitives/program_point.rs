@@ -2415,6 +2415,27 @@ impl ProgramPoint {
             .unwrap_or_else(|| self.clone())
     }
 
+    /// The version a read of the object pointer cell `cell` made at this
+    /// read's site is named at: the one lowering names for that pointer place
+    /// there ([`Self::place_read_version`]), so a rewritten read is the read
+    /// its rewritten source lowers to. This read's own version when the site
+    /// is unknown.
+    pub(crate) fn reread_pointer_place_at_site(&self, cell: &Address) -> Self {
+        let Some((site, node)) = self
+            .read_site()
+            .and_then(|site| site.node().map(|node| (site, node)))
+        else {
+            return self.clone();
+        };
+        let at = Self {
+            memory: PointMemory::OfPoint(node.memory.arena_id()),
+            path: site,
+            read: ReadSelection::Unselected,
+        };
+        at.place_read_version(cell, ProgramType::VoidPointer)
+            .unwrap_or_else(|| self.clone())
+    }
+
     /// The point a read of `bytes` at `pointer` made at this point is named
     /// at: the newest point at or before the read's site after which nothing
     /// on the path could have changed those bytes. A walked snapshot can

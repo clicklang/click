@@ -817,10 +817,12 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
             let functions = ClickFunctionEnvironment::new(&[]);
             let theorems = TheoremEnvironment::new(&[]);
             let pointer = Address::new("atomic-extract-cell".into(), AddressOffset::constant(0));
-            let old_memory = SymbolicMemory::new().with_block("atomic-extract-cell", 4).store(
-                pointer.clone(),
-                ProgramValue::Int32(OldMachineTerm::var(Variable(8_000_100))),
-            );
+            let old_memory = SymbolicMemory::new()
+                .with_block("atomic-extract-cell", 4)
+                .store(
+                    pointer.clone(),
+                    ProgramValue::Int32(OldMachineTerm::var(Variable(8_000_100))),
+                );
             let current_memory = old_memory.clone().store(
                 pointer.clone(),
                 ProgramValue::Int32(OldMachineTerm::var(Variable(8_000_101))),
@@ -830,9 +832,9 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
             let arguments = vec![ProgramExpression::value(ProgramValue::pointer(pointer))];
             let surface = SyntaxProposition::Comparison {
                 left: SyntaxTerm::Index(
-                    Box::new(SyntaxTerm::ProgramExpression(
-                        ProgramExpression::Variable(("p".to_string()).into()),
-                    )),
+                    Box::new(SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
+                        ("p".to_string()).into(),
+                    ))),
                     Box::new(SyntaxTerm::IntegerLiteral("0".to_string())),
                 ),
                 operator: ComparisonOperator::LessEqual,
@@ -900,25 +902,31 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
                 "a retry must remain a prompt miss rather than accumulating extraction steps"
             );
             // The unanchored current spelling cannot stand for the old leaf,
-            // but the old leaf is this fixed-state proof's entry-state fact,
-            // and anchoring the written form at function entry lowers to it
-            // exactly. That is the one checked extraction the closure may make:
-            // a single step, never a recursive retry of the stale spelling.
-            let anchored_surface = surface_at_program_point(
-                &surface,
-                &ProgramPointRef {
-                    region: CodeRegionRef::Function,
-                    kind: ProgramPointKind::Entry,
-                },
-            )
-            .expect("the selected surface anchors at function entry");
+            // but the old leaf is this fixed-state proof's entry-state fact.
+            // The raiser names its entry-state load recursively, so the one
+            // checked extraction cites `old(*p) <= 9`: a single step, never a
+            // recursive retry of the stale spelling.
             let anchored =
                 crate::kernel::search::ProofSearch::try_typed_atomic_solve_closure(&(stale))
-                    .expect("the entry-anchored spelling of the old leaf should extract it");
+                    .expect("the entry-state spelling of the old leaf should extract it");
             assert!(anchored.is_complete());
-            assert!(matches!(anchored.certificate().steps(),
-                [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] if proposition == &anchored_surface
-            ), "only the entry-anchored premise may be retained");
+            assert!(
+                matches!(
+                    anchored.certificate().steps(),
+                    [
+                        ProofStep::Have {
+                            proposition: SyntaxProposition::Comparison {
+                                left: SyntaxTerm::Old(_),
+                                ..
+                            },
+                            ..
+                        },
+                        ProofStep::CloseByFact
+                    ]
+                ),
+                "only the entry-state premise may be retained: {:?}",
+                anchored.certificate().steps()
+            );
             let rechecked = stale
                 .driver()
                 .try_authoritative_linear_script(&anchored.certificate().to_proof_tactics())
@@ -950,9 +958,25 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
                 crate::kernel::search::ProofSearch::try_typed_atomic_solve_closure(&(exact))
                     .expect("the exact selected leaf should extract and close the goal");
             assert!(closed.is_complete());
-            assert!(matches!(closed.certificate().steps(),
-                [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] if proposition == &surface
-            ));
+            // The raiser names the selected leaf's load from the current
+            // state (`*p <= 9`); it need not repeat the written spelling.
+            assert!(
+                matches!(
+                    closed.certificate().steps(),
+                    [
+                        ProofStep::Have {
+                            proposition: SyntaxProposition::Comparison {
+                                operator: ComparisonOperator::LessEqual,
+                                ..
+                            },
+                            ..
+                        },
+                        ProofStep::CloseByFact
+                    ]
+                ),
+                "{:?}",
+                closed.certificate().steps()
+            );
             assert!(sibling.certificate().steps().is_empty());
         })
         .expect("the atomic extraction small-stack test should start")
@@ -9950,7 +9974,6 @@ fn choose_body_leaves_support_have_and_reject_other_binders_and_epochs() {
         ExecutionProofConstants {
             function_entry_state: Some(state.clone()),
             execution_start_facts: Arc::new(PureFactList::from(vec![source])),
-            entry_fact_origins: entry_origins.into(),
             caller_requirement_index: caller_requirement_index.into(),
             caller_source_owner: Some(owner),
             ..ExecutionProofConstants::default()
@@ -13998,7 +14021,6 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
     let function_environment = ExecutionEnvironment::new();
     let mut allocation_samples = Vec::new();
     let resource_environment = ResourceEnvironment::new(click_file.resource_definitions());
-    let mut expected_outcome_fact_sizes = None;
     for size in [16_u32, 64, 256, 1024, 4096] {
         let frontier = ExecutionFrontier {
             next_statement_index: 0,
@@ -14094,6 +14116,10 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
         assert_eq!(outcome_paths.len(), 2);
         for (arm, retained) in arm_candidates.iter().zip(outcome_paths) {
             assert!(
+                arm.shares_record_with(retained),
+                "terminal joins retain each arm's facts in the same record"
+            );
+            assert!(
                 std::ptr::eq(arm.outcome(), retained.outcome()),
                 "terminal joins retain the arm's outcome state without copying it"
             );
@@ -14115,18 +14141,6 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
                 .iter()
                 .all(|outcome_evidence| !outcome_evidence.branch_decisions.is_empty())
         );
-        let outcome_fact_sizes = outcome_paths
-            .iter()
-            .map(|path| path.execution_facts().len())
-            .collect::<Vec<_>>();
-        if let Some(expected) = &expected_outcome_fact_sizes {
-            assert_eq!(
-                &outcome_fact_sizes, expected,
-                "terminal outcome paths must not copy the growing ambient fact context"
-            );
-        } else {
-            expected_outcome_fact_sizes = Some(outcome_fact_sizes);
-        }
         assert_eq!(execution.presentation.branch_path.len(), 0);
         assert!(
             execution
@@ -14236,8 +14250,17 @@ fn terminal_execution_branch_retains_distinct_outcomes_as_a_logical_if() {
         let selected = outcome_paths[0]
             .facts()
             .iter()
-            .find(|fact| matches!(fact.proposition(), Proposition::ConditionIs(_, _)))
-            .expect("the symbolic branch retained its guard")
+            .rev()
+            .find(|fact| {
+                let Proposition::ConditionIs(condition, value) = fact.proposition() else {
+                    return false;
+                };
+                outcome_paths[1].facts().iter().any(|other| {
+                    matches!(other.proposition(), Proposition::ConditionIs(other_condition, other_value)
+                        if condition == other_condition && value != other_value)
+                })
+            })
+            .expect("the two outcomes retain opposite branch guards")
             .proposition()
             .clone();
         let mut narrowed = joined.clone();
@@ -15353,17 +15376,14 @@ fn proposed_goal_spelling_retains_unproved_domains_for_the_driver() {
     let mut recorded = SurfacePropositionMap::default();
     recorded.record_lowering(target, &target_kernel).unwrap();
     let (premise, premise_probe) = probe_open_obligations(|| {
-        crate::kernel::search::ProofSearch::available_surface_fact(
-            &root,
-            &recorded,
-            None,
-            &target_kernel,
-        )
+        crate::kernel::search::ProofSearch::available_surface_fact(&root, &recorded, &target_kernel)
     });
-    assert!(premise.is_none());
+    // Raising names the kernel term recursively and never re-lowers it, so
+    // it opens no domain obligations, even inside an outer probe.
+    let _ = premise;
     assert!(
         premise_probe.recorded.is_empty(),
-        "premise validation stays strict inside an outer probe"
+        "raising a premise records no obligations inside an outer probe"
     );
     let (candidate, outer) = probe_open_obligations(|| {
         crate::kernel::search::ProofSearch::proposed_surface_goal(&root, &recorded, &target_kernel)

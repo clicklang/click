@@ -1,5 +1,54 @@
 use super::*;
 
+#[test]
+fn resource_case_arguments_bind_the_retained_match_at_entry() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let ty = KernelType::Program(ProgramType::Int32);
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let matched = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_085)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let mut state = ExecutionState::new();
+    state.locals.bind_logical_typed(
+        "caller_word",
+        ExecutionValue::Shared(matched.clone()),
+        ProgramType::Int32,
+    );
+    let function = program_function(
+        ProgramType::Int32,
+        "check_word",
+        vec![program_parameter("word", ProgramType::Int32)],
+        program_return(crate::kernel::program_expression::variable("word")),
+    );
+    let exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    let argument = resource_case_argument(
+        &state,
+        &crate::kernel::program_expression::variable("caller_word"),
+        &PureFactContext::new(),
+        &mut ExecutionBudget::default(),
+    )
+    .unwrap()
+    .unwrap();
+    let entry = program_function_entry_state(&state, &function, &[argument]).unwrap();
+    assert_eq!(entry.locals.get("word").unwrap().shared(), Some(&matched));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
+
 fn storage_function(name: &str, globals: Vec<Global>) -> ProgramFunction {
     program_function(
         ProgramType::Int32,

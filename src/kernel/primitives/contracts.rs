@@ -1230,31 +1230,118 @@ impl FunctionContractInterface {
     /// Compare exactly the semantic interface, including normalized resource
     /// role/state metadata, while ignoring its nominal contract name.
     pub(crate) fn exactly_matches(&self, other: &Self) -> bool {
-        self.return_type == other.return_type
-            && self.return_pointee_constant == other.return_pointee_constant
-            && self.return_aggregate_layout == other.return_aggregate_layout
-            && self.fresh_result_allocation == other.fresh_result_allocation
-            && self.aggregate_return_mode == other.aggregate_return_mode
-            && self.construction_parameter == other.construction_parameter
-            && self.exceptional_signature == other.exceptional_signature
-            && self.parameters == other.parameters
-            && self.proof_parameters == other.proof_parameters
-            && self.value_parameters == other.value_parameters
-            && self.resource_requires == other.resource_requires
-            && self.resource_ensures == other.resource_ensures
-            && self.resource_constructors == other.resource_constructors
-            && self.contract_requires == other.contract_requires
-            && self.contract_ensures == other.contract_ensures
-            && self.exceptional_ensures == other.exceptional_ensures
-            && self.contract_mutable == other.contract_mutable
-            && self.contract_effect_claim_required == other.contract_effect_claim_required
-            && self.resource_derived_mutable_frame == other.resource_derived_mutable_frame
-            && self.resource_derived_frame_mixed == other.resource_derived_frame_mixed
-            && self.composite_resource_definitions == other.composite_resource_definitions
-            && self.predicate_unfoldings == other.predicate_unfoldings
-            && self.recursion_measure == other.recursion_measure
-            && self.recursion_peers == other.recursion_peers
-            && self.recursion_binder == other.recursion_binder
+        self.first_difference(other).is_none()
+    }
+
+    /// The first part of the interface, in declaration order, where `other`
+    /// differs from `self`: for a list of clauses, also the first clause
+    /// that differs, or the shorter list's length when one list extends the
+    /// other. `None` exactly when [`Self::exactly_matches`].
+    pub(crate) fn first_difference(&self, other: &Self) -> Option<InterfaceDifference> {
+        use InterfacePart::*;
+        fn whole(part: InterfacePart, same: bool) -> Option<InterfaceDifference> {
+            (!same).then_some(InterfaceDifference { part, clause: None })
+        }
+        fn clauses<T: PartialEq>(
+            part: InterfacePart,
+            contract: &[T],
+            checked: &[T],
+        ) -> Option<InterfaceDifference> {
+            (contract != checked).then(|| InterfaceDifference {
+                part,
+                clause: Some(
+                    contract
+                        .iter()
+                        .zip(checked)
+                        .position(|(contract, checked)| contract != checked)
+                        .unwrap_or(contract.len().min(checked.len())),
+                ),
+            })
+        }
+        whole(
+            Return,
+            self.return_type == other.return_type
+                && self.return_pointee_constant == other.return_pointee_constant
+                && self.return_aggregate_layout == other.return_aggregate_layout
+                && self.fresh_result_allocation == other.fresh_result_allocation
+                && self.aggregate_return_mode == other.aggregate_return_mode
+                && self.construction_parameter == other.construction_parameter,
+        )
+        .or_else(|| {
+            whole(
+                Exceptions,
+                self.exceptional_signature == other.exceptional_signature,
+            )
+        })
+        .or_else(|| clauses(Parameters, &self.parameters, &other.parameters))
+        .or_else(|| {
+            clauses(
+                ProofParameters,
+                &self.proof_parameters,
+                &other.proof_parameters,
+            )
+        })
+        .or_else(|| {
+            clauses(
+                ValueParameters,
+                &self.value_parameters,
+                &other.value_parameters,
+            )
+        })
+        .or_else(|| {
+            clauses(
+                ResourceRequires,
+                &self.resource_requires,
+                &other.resource_requires,
+            )
+        })
+        .or_else(|| {
+            clauses(
+                ResourceEnsures,
+                &self.resource_ensures,
+                &other.resource_ensures,
+            )
+        })
+        .or_else(|| {
+            clauses(
+                ResourceConstructors,
+                &self.resource_constructors,
+                &other.resource_constructors,
+            )
+        })
+        .or_else(|| clauses(Requires, &self.contract_requires, &other.contract_requires))
+        .or_else(|| clauses(Ensures, &self.contract_ensures, &other.contract_ensures))
+        .or_else(|| {
+            clauses(
+                ExceptionalEnsures,
+                &self.exceptional_ensures,
+                &other.exceptional_ensures,
+            )
+        })
+        .or_else(|| {
+            whole(
+                MutableFrame,
+                self.contract_mutable == other.contract_mutable
+                    && self.contract_effect_claim_required == other.contract_effect_claim_required
+                    && self.resource_derived_mutable_frame == other.resource_derived_mutable_frame
+                    && self.resource_derived_frame_mixed == other.resource_derived_frame_mixed,
+            )
+        })
+        .or_else(|| {
+            whole(
+                ResourceDefinitions,
+                self.composite_resource_definitions == other.composite_resource_definitions
+                    && self.predicate_unfoldings == other.predicate_unfoldings,
+            )
+        })
+        .or_else(|| {
+            whole(
+                Recursion,
+                self.recursion_measure == other.recursion_measure
+                    && self.recursion_peers == other.recursion_peers
+                    && self.recursion_binder == other.recursion_binder,
+            )
+        })
     }
 
     /// Compare the signature and resource vocabulary used by automatic
@@ -5209,4 +5296,31 @@ mod retained_loadable_count_tests {
         use super::*;
         include!("../../scaling_tests/kernel/primitives/contracts.rs");
     }
+}
+
+/// The part of a contract interface where two interfaces first differ.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InterfacePart {
+    Return,
+    Exceptions,
+    Parameters,
+    ProofParameters,
+    ValueParameters,
+    ResourceRequires,
+    ResourceEnsures,
+    ResourceConstructors,
+    Requires,
+    Ensures,
+    ExceptionalEnsures,
+    MutableFrame,
+    ResourceDefinitions,
+    Recursion,
+}
+
+/// Where two contract interfaces first differ: the part, and for a list of
+/// clauses the zero-based position of the first clause that differs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct InterfaceDifference {
+    pub(crate) part: InterfacePart,
+    pub(crate) clause: Option<usize>,
 }

@@ -3811,6 +3811,59 @@ pub(in crate::surface) fn contract_c_unary(
     }
 }
 
+/// `operand as target_type`, the node the parser builds for a written Click
+/// cast. `operand` is authoritative; `lowered` keeps the cast and the operand
+/// as a C expression when it is one, else a placeholder (see
+/// `SyntaxTerm::CUnary`). Raising builds casts here too, so a raised cast is
+/// the node its printed text parses to.
+pub(in crate::surface) fn click_cast_term(
+    operand: SyntaxTerm,
+    target_type: crate::kernel::ProgramType,
+    pointee_constant: bool,
+    pointee_volatile: bool,
+) -> SyntaxTerm {
+    let expression = contract_expression_as_program_expression(&operand)
+        .unwrap_or(crate::kernel::program_expression::int32_literal(0));
+    SyntaxTerm::CUnary {
+        operand: Box::new(operand),
+        lowered: ProgramExpression::Cast {
+            expression: Box::new(expression),
+            target_type,
+            // This cast was written in the contract. Pointer targets
+            // use the specification cast rule, not the C conversion
+            // marker also used for inserted pointer coercions, so a
+            // byte pointer cast from `void *` forms the byte view as
+            // the C conversion does (C11 6.3.2.3p7).
+            integer_mode: if target_type.is_pointer() {
+                crate::kernel::IntegerCastMode::Standard
+            } else {
+                crate::kernel::IntegerCastMode::CConversion
+            },
+            pointee_struct: None,
+            pointee_struct_size: None,
+            pointee_volatile,
+            pointee_constant,
+            explicit_qualification: false,
+        },
+    }
+}
+
+/// `byte_offset(operand, bytes)`, the node the parser builds for it; raising
+/// builds it here too, as for [`click_cast_term`].
+pub(in crate::surface) fn byte_offset_term(operand: SyntaxTerm, bytes: u32) -> SyntaxTerm {
+    let lowered = |pointer| ProgramExpression::PointerOffsetBytes {
+        pointer: Box::new(pointer),
+        bytes: bytes.into(),
+    };
+    match contract_expression_as_program_expression(&operand) {
+        Some(pointer) => contract_c_unary(operand, lowered(pointer)),
+        None => SyntaxTerm::CUnary {
+            operand: Box::new(operand),
+            lowered: lowered(crate::kernel::program_expression::int32_literal(0)),
+        },
+    }
+}
+
 /// Whether the parser keeps this unary C operation over a placeholder
 /// operand when its operand is not a C expression, such as a recorded
 /// `region(N).result` under a cast, a typed load or `byte_offset`.
@@ -3823,6 +3876,16 @@ fn keeps_placeholder_operand(lowered: &ProgramExpression) -> bool {
     )
 }
 
+/// How many member narrowings are stacked at the top of a pointer.
+fn subobject_depth(mut pointer: &ProgramExpression) -> usize {
+    let mut depth = 0;
+    while let ProgramExpression::Subobject { pointer: inner, .. } = pointer {
+        depth += 1;
+        pointer = inner;
+    }
+    depth
+}
+
 pub(in crate::surface) fn c_unary_with_operand(
     lowered: &ProgramExpression,
     operand: ProgramExpression,
@@ -3833,7 +3896,10 @@ pub(in crate::surface) fn c_unary_with_operand(
             let mut operand = operand;
             // A member address selects the field's own bounds. Rebuilding
             // its source operand must keep that selection around the new
-            // field pointer, including after a binding substitution.
+            // field pointer, including after a binding substitution. The
+            // rebuilt field load may already be narrowed to the member, as
+            // the parser's field pointer is; the address's own selection
+            // still stacks on it, as it does where the clause was parsed.
             if let (
                 ProgramExpression::TypedLoad {
                     pointer: original, ..
@@ -3844,7 +3910,7 @@ pub(in crate::surface) fn c_unary_with_operand(
                 },
             ) = (expression.as_ref(), &mut operand)
                 && let ProgramExpression::Subobject { width, .. } = original.as_ref()
-                && !matches!(replacement.as_ref(), ProgramExpression::Subobject { .. })
+                && subobject_depth(original) > subobject_depth(replacement)
             {
                 **replacement = ProgramExpression::Subobject {
                     pointer: Box::new((**replacement).clone()),

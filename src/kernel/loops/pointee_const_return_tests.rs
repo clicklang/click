@@ -156,6 +156,57 @@ fn pointee_const_return_direct_and_callback_calls_preserve_const() {
 }
 
 #[test]
+fn indirect_call_refuses_a_machine_match_without_native_output() {
+    use crate::kernel::{KernelMatch, KernelMatchArm, KernelTermExport};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let scrutinee = KernelTermImport::default().algebraic(&KernelMatch::test_scrutinee(vec![]));
+    let ty = KernelType::Program(ProgramType::Int32);
+    let target = KernelMatch::new(
+        ty.clone(),
+        scrutinee,
+        vec![(
+            KernelMatchArm {
+                variant: "Arm".into(),
+                bindings: vec![],
+                binding_names: Default::default(),
+            },
+            KernelTerm::variable(ty, Variable(996_081)),
+        )],
+    )
+    .unwrap()
+    .into_term();
+    let function = ProgramFunction::new(
+        ProgramType::Int32,
+        "read",
+        vec![],
+        program_return(crate::kernel::program_expression::int32_literal(0)),
+    );
+    let signature = function.function_pointer_type();
+    let environment = ExecutionEnvironment::new().with_function(function);
+    let exports = KernelTermExport::machine_export_count();
+    let arm_outputs = KernelMatch::scalar_output_count();
+    let paths = execute_program_indirect_call_paths(
+        &ExecutionState::new(),
+        "callback",
+        &ProgramExpression::value(ExecutionValue::Shared(target)),
+        signature,
+        &[],
+        &PureFactContext::new(),
+        ExecutionContext::verify_loops(&environment),
+        &mut ExecutionBudget::default(),
+    )
+    .unwrap();
+    assert_eq!(paths.len(), 1);
+    assert!(matches!(
+        paths[0].outcome,
+        FunctionOutcome::RuntimeError(RuntimeError::TypeMismatch)
+    ));
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+    assert_eq!(KernelMatch::scalar_output_count(), arm_outputs);
+}
+
+#[test]
 fn pointee_const_return_assignment_preserves_destination_and_temporary_qualifiers() {
     {
         for destination_const in [false, true] {

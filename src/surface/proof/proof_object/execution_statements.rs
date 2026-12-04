@@ -606,7 +606,7 @@ impl<'a> Proof<'a> {
             self.facts().assumptions(),
             ContractEnvironment::new(&values, &array_refs)
                 .with_parameters(context.parameter_binding()),
-            BTreeMap::new(),
+            Default::default(),
             FixedStateFrame::new(
                 pre_state,
                 state,
