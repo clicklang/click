@@ -2626,26 +2626,6 @@ impl Pointer {
         self.provenance().as_loaded_value()
     }
 
-    /// The read that introduced this complete pointer's opaque domain when
-    /// its numeric address alone names a different read version. This is
-    /// the producing read, not an address-alias or preservation query.
-    pub(crate) fn complete_read_source(&self) -> Option<LoadedPointerView> {
-        if self.bounds_owner() != Some(self.provenance())
-            || self.address().object_identity() == *self.provenance()
-        {
-            return None;
-        }
-        let address_read = self.address().as_loaded_value()?;
-        let origin = self.provenance().as_loaded_value()?;
-        if address_read.displacement != AddressOffset::constant(0)
-            || origin.displacement != AddressOffset::constant(0)
-            || address_read.defining_address != origin.defining_address
-        {
-            return None;
-        }
-        Some(origin)
-    }
-
     pub(in crate::kernel) fn bounds_owner(&self) -> Option<&Address> {
         self.array_object().owner()
     }

@@ -10632,19 +10632,6 @@ fn synthesize_pointer_equality_operand(
         .address()
         .as_loaded_value()
         .filter(|read| matches!(read.displacement.view(), OffsetView::Constant(0)));
-    // An address can survive a later store while the complete pointer's
-    // provenance still names the earlier read. Spell that value at the
-    // version point of the read that introduced its domain.
-    if let Some(origin) = value.complete_read_source() {
-        return synthesize_point_read(
-            &origin.point,
-            &origin.defining_address,
-            value.program_type(),
-            parameter_binding,
-            state,
-            bound_variables,
-        );
-    }
     // A load is one load at every pointer type; the value being raised is
     // this decoding of it, at the type it was decoded at.
     if let Some(read) = address_read {
