@@ -3682,3 +3682,80 @@ fn wide_store_comparisons_keep_retained_arithmetic_and_exact_sources() {
         }
     }
 }
+
+/// A pointer read after a call, of a cell held by a member its caller kept
+/// owning, and the same read before the call. `residual_size` unrelated
+/// members share the kept member's block and `fact_count` unrelated facts
+/// stand in the querying context. Returns whether the two reads are known
+/// equal, and the work of asking.
+fn kept_call_read_equality_work(
+    residual_size: usize,
+    fact_count: usize,
+    kept_by_caller: bool,
+) -> (bool, usize) {
+    const LENT: u64 = 3_000_000;
+    let _session = crate::kernel::VerificationSession::enter();
+    let assumptions = PureFactContext::new();
+    // The read's cell is not cached: only the edge's kept members can
+    // carry it across the call.
+    let cell = external_field(UNCACHED_MEMBER, 0);
+    let residual = ResourceContext::new().unchecked_with_facts(
+        (0..residual_size)
+            .map(|index| ResourceFact::own_memory(external_range(index as u64 + 1, 0, 4)))
+            .chain(measured_kept_members()),
+    );
+    let kept = CallKeptOwnership::new(
+        residual,
+        CallKeptRanges::new(ResourceContext::new(), Vec::new(), None),
+        &assumptions,
+    );
+    let before = crate::kernel::ExecutionState::new().with_memory(SymbolicMemory::new());
+    // The callee's footprint shares the parameters' block, so only the
+    // caller's kept ownership shows the cell unwritten.
+    let after = before
+        .clone()
+        .with_memory(before.memory().clone().with_call_memory_havoc(
+            Variable(LENT + 1),
+            &[external_range(LENT, 0, 16)],
+            &assumptions,
+            kept_by_caller.then_some(&kept),
+        ));
+    let left = Address::loaded_value_at(&before.program_point(), &cell);
+    let right = Address::loaded_value_at(&after.program_point(), &cell);
+    assert_ne!(left, right, "the call ends the read's version");
+    let context = unrelated_condition_facts(fact_count);
+    crate::instrumentation::measure_deterministic_work(|| {
+        context.pointers_known_equal(&left, &right)
+    })
+}
+
+/// A read across a call of memory its caller kept owning is the same read
+/// before the call. Deciding it selects the kept member by its base, so the
+/// work is constant in unrelated kept members of the same block and in
+/// unrelated facts. Without the kept ownership the reads stay distinct.
+#[test]
+fn a_read_across_a_call_of_kept_memory_ignores_unrelated_members_and_facts() {
+    let mut by_members = Vec::new();
+    let mut by_facts = Vec::new();
+    for size in HEAP_SIZES {
+        let (equal, work) = kept_call_read_equality_work(size, 0, true);
+        assert!(
+            equal,
+            "a kept cell's read crosses the call with {size} members"
+        );
+        by_members.push((size, work));
+        let (equal, work) = kept_call_read_equality_work(0, size, true);
+        assert!(
+            equal,
+            "a kept cell's read crosses the call beside {size} facts"
+        );
+        by_facts.push((size, work));
+    }
+    assert_constant_plus_log_growth("a kept read beside unrelated members", &by_members, 16.0);
+    assert_constant_plus_log_growth("a kept read beside unrelated facts", &by_facts, 16.0);
+    let (equal, _) = kept_call_read_equality_work(0, 0, false);
+    assert!(
+        !equal,
+        "without kept ownership the call may have written the cell"
+    );
+}
