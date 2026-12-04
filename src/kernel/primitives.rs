@@ -9985,7 +9985,8 @@ pub struct SharedMemory {
 }
 
 /// Record that `memory` is the state at `node`'s point, unless an earlier
-/// point already holds it. O(1); identity is unchanged.
+/// point of this session already holds it. O(1); identity is unchanged. The
+/// session's node table owns every node, so the earlier point still exists.
 pub(in crate::kernel::primitives) fn record_memory_occurrence(
     memory: &SharedMemory,
     node: &std::sync::Arc<program_point::PointNode>,
@@ -9997,9 +9998,9 @@ pub(in crate::kernel::primitives) fn record_memory_occurrence(
             return;
         }
         if let Some(slot) = arena.occurrences.get_mut(memory.id as usize)
-            && slot.as_ref().is_none_or(|weak| weak.strong_count() == 0)
+            && slot.is_none()
         {
-            *slot = Some(std::sync::Arc::downgrade(node));
+            *slot = Some(node.id());
         }
     });
 }
@@ -10022,12 +10023,11 @@ impl SharedMemory {
                     .1
                     .occurrences
                     .get(memory.id as usize)
-                    .cloned()
+                    .copied()
                     .flatten()
-                    .and_then(|weak| weak.upgrade())
             });
-            if found.is_some() {
-                return found;
+            if let Some(id) = found {
+                return program_point::session_nodes::node(id);
             }
             let Some(MemoryConstructionKind::Transform {
                 operation: "project memory for pointer read" | "canonicalize embedded reads",
@@ -10709,7 +10709,7 @@ struct MemoryArena {
     /// Indexed by arena id: the first program point whose state this memory
     /// was, set when the point is made. Weak, because a point holds its
     /// memory. Only metadata: it changes no identity.
-    occurrences: Vec<Option<std::sync::Weak<program_point::PointNode>>>,
+    occurrences: Vec<Option<program_point::ProgramPointId>>,
     /// Immutable load-congruence keys. Producers reuse the base's key only
     /// for an unconditional byte-preserving transition. No history is queried.
     read_identities: Vec<u32>,
