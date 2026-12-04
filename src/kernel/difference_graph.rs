@@ -43,7 +43,8 @@ use operand_views::{
 /// Keep the operand spelling used to admit difference facts. The narrow and
 /// word-order readers use retained operands. Wide comparisons and unsigned
 /// word equalities with reads or pointer tags register their written operands.
-/// Plain word equalities share the retained path for both signednesses.
+/// Plain word equalities and literal lower bounds on unsigned matches keep
+/// their retained operands.
 fn stored_graph_comparison(
     field: &crate::kernel::StoredConditionTerm,
     value: bool,
@@ -64,6 +65,7 @@ fn stored_graph_comparison(
                 || operands.iter().all(|operand| {
                     matches!(operand, V::Shared(root) if root.plain_word_depth().is_some())
                 })))
+        || crate::kernel::assumptions::is_unsigned_match_lower_bound(format, relation, operands, value)
     {
         return comparison_field_view(producer, value);
     }

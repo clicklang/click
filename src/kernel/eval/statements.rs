@@ -2063,10 +2063,9 @@ fn execute_program_heap_allocate_to_paths(
             .expect("a fresh allocation's success is consistent");
         }
         let object_class = object_type.and_then(|(class, size, alignment)| {
-            let enough_space =
-                bytes.unsigned_less_equal(bytes.constant(*size), bytes.bytes().clone());
             (*alignment as u64 <= crate::kernel::primitives::HEAP_ALLOCATION_ALIGNMENT
-                && effective_assumptions.decide_boolean_operand(enough_space.producer_view())
+                && effective_assumptions
+                    .decide_boolean_operand(bytes.contains_at_least(*size).producer_view())
                     == Some(true))
             .then(|| class.clone())
         });
