@@ -134,6 +134,9 @@ impl Load {
                             }),
                         };
                         interner.insert(slot, load.clone());
+                        crate::kernel::fact_stability::undo_when_shadow_ends(move || {
+                            LOAD_INTERNER.with(|interner| interner.borrow_mut().remove(&slot));
+                        });
                         return load;
                     }
                 }
@@ -455,7 +458,7 @@ pub(crate) fn allow_cross_arena_loads() -> impl Drop {
 }
 
 /// How many loads are interned.
-#[cfg(test)]
+#[cfg(any(test, debug_assertions))]
 pub(crate) fn interned_load_count() -> usize {
     LOAD_INTERNER.with(|interner| interner.borrow().len())
 }

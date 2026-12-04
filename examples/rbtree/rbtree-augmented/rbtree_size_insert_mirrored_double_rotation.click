@@ -348,6 +348,8 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                     have separate(memory(gparent->rb_right), memory(node->rb_left));
                     mark after_outer_right_write;
                     step(); step(); step();
+                    have separate(statement(1).statement(4).statement(14).footprint, memory(gparent->rb_right)) by { close(); }
+                    have gparent->rb_right == at(after_outer_right_write, gparent->rb_right) by { preserve(memory(gparent->rb_right), statement(1).statement(4).statement(14)); }
                     have gparent->rb_right == 0 by { close(); }
                     unfold(kept_grandparent_word);
                     have g->__rb_parent_color == 1 by close();

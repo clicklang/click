@@ -10837,12 +10837,6 @@ impl FunctionBlock {
             .then_some(&IMPLICIT_SOLVE)
     }
 
-    pub(in crate::surface) fn has_refinement_claims(&self) -> bool {
-        self.ensures
-            .iter()
-            .any(|clause| clause.refinement.is_some())
-    }
-
     /// Whether `claim_proof`, a claim's own `by` clause, leaves that claim to
     /// the covering proof.
     pub fn covers_claim_proof(&self, claim_proof: &SourceProof) -> bool {

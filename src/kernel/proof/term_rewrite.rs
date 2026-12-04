@@ -6542,15 +6542,16 @@ impl<'a> TermRewrite<'a> {
             let block = if address != read.defining_address {
                 self.changed = true;
                 // Rewriting changes the selected address, not the read into
-                // its stored value. Keep the immutable defining state.
+                // its stored value. Keep the immutable defining state, and
+                // name the moved read at its site as lowering names that
+                // pointer place there, so it is the read its source lowers to.
                 let point = if preserve_exact
                     && read.point.is_exact_read()
                     && read.point.has_certified_read_view()
                 {
                     read.point
                 } else {
-                    read.point
-                        .reread_at_site(&address, Some(crate::kernel::C_POINTER_BYTE_WIDTH))
+                    read.point.reread_pointer_place_at_site(&address)
                 };
                 crate::kernel::Load::at(point, &address).base()
             } else {

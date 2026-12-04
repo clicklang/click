@@ -5065,7 +5065,7 @@ pub fn prove_symbolic_program_condition_evaluation(
 ) -> SymbolicConditionEvaluation {
     let mut budget = ExecutionBudget::beside_live_state().with_program_expression_cost(&condition);
     let expression_paths =
-        match evaluate_program_condition_paths(&state, &condition, &assumptions, &mut budget) {
+        match evaluate_retained_condition_paths(&state, &condition, &assumptions, &mut budget) {
             Ok(paths) => paths,
             Err(limit) => {
                 return SymbolicConditionEvaluation {
@@ -5079,15 +5079,20 @@ pub fn prove_symbolic_program_condition_evaluation(
         match path.outcome {
             ExpressionOutcome::Value(value) => {
                 outcomes.extend(
-                    program_truthiness_paths(value, path.facts, path.obligations, &assumptions)
-                        .into_iter()
-                        .map(|path| {
-                            (
-                                ConditionOutcome::Value(path.is_true),
-                                path.facts,
-                                path.obligations,
-                            )
-                        }),
+                    retained_program_truthiness_paths(
+                        value,
+                        path.facts,
+                        path.obligations,
+                        &assumptions,
+                    )
+                    .into_iter()
+                    .map(|path| {
+                        (
+                            ConditionOutcome::Value(path.is_true),
+                            path.facts,
+                            path.obligations,
+                        )
+                    }),
                 );
             }
             ExpressionOutcome::UndefinedBehavior(kind) => outcomes.push((

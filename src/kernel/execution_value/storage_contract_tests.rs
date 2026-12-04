@@ -239,6 +239,46 @@ fn stored_integer_conversion_keeps_its_operand_destination_and_outer_carrier() {
 }
 
 #[test]
+fn stored_read_views_borrow_their_own_selected_point_without_boxing_a_word() {
+    use crate::kernel::StoredMachineTerm;
+
+    for exact_first in [false, true] {
+        let _session = VerificationSession::enter();
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point();
+        let address = Address::symbolic(Variable(997_573));
+        let points = [exact_first, !exact_first].map(|exact| {
+            if exact {
+                point.clone().for_exact_read()
+            } else {
+                point.clone().for_indexed_cell_read()
+            }
+        });
+        let format = MachineIntegerType::Int32;
+        let stored = points.each_ref().map(|point| {
+            StoredMachineTerm::new(
+                format,
+                OldMachineTerm::read_named(point.clone(), address.clone(), LoadKind::Int32),
+            )
+        });
+        assert_eq!(stored[0].storage_key(), stored[1].storage_key());
+        assert_eq!(hash(stored[0].storage_key()), hash(stored[1].storage_key()));
+        for (word, expected) in stored.iter().zip(&points).rev() {
+            let MachineOperandView::Shared(root) = word.operand_view() else {
+                panic!("retained read operand");
+            };
+            let (point, cell, kind) = MachineOperandView::Shared(root).read_point().unwrap();
+            assert!(point.written_read_key() == expected.written_read_key());
+            assert_eq!(cell, &address);
+            assert_eq!(kind, LoadKind::Int32);
+            assert_eq!(word.producer_root().as_ref(), Some(root));
+            assert!(!word.has_written_output());
+        }
+    }
+}
+
+#[test]
 fn complete_pointer_words_keep_the_selected_numeric_read_and_native_hash() {
     for exact_first in [false, true] {
         let _session = VerificationSession::enter();

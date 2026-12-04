@@ -222,12 +222,14 @@ mod load;
 mod memory_construction_tests;
 #[cfg(test)]
 pub(crate) use load::allow_cross_arena_loads;
+#[cfg(test)]
+pub(crate) use load::interned_load_contents;
+#[cfg(any(test, debug_assertions))]
+pub(crate) use load::interned_load_count;
 pub use load::{Load, LoadCell, ReadPoint};
 pub(crate) use load::{
     LoadInternerState, capture_load_interner, clear_load_interner, restore_load_interner,
 };
-#[cfg(test)]
-pub(crate) use load::{interned_load_contents, interned_load_count};
 pub(crate) use load::{legacy_pointer_word_read, read_operands};
 pub(crate) mod program_point;
 pub use program_point::ProgramPoint;
@@ -2625,26 +2627,6 @@ impl Pointer {
             return None;
         }
         self.provenance().as_loaded_value()
-    }
-
-    /// The read that introduced this complete pointer's opaque domain when
-    /// its numeric address alone names a different read version. This is
-    /// the producing read, not an address-alias or preservation query.
-    pub(crate) fn complete_read_source(&self) -> Option<LoadedPointerView> {
-        if self.bounds_owner() != Some(self.provenance())
-            || self.address().object_identity() == *self.provenance()
-        {
-            return None;
-        }
-        let address_read = self.address().as_loaded_value()?;
-        let origin = self.provenance().as_loaded_value()?;
-        if address_read.displacement != AddressOffset::constant(0)
-            || origin.displacement != AddressOffset::constant(0)
-            || address_read.defining_address != origin.defining_address
-        {
-            return None;
-        }
-        Some(origin)
     }
 
     pub(in crate::kernel) fn bounds_owner(&self) -> Option<&Address> {
@@ -11109,6 +11091,18 @@ fn memory_arena_token() -> u32 {
 /// This thread's arena token and the next program point sequence in it,
 /// counting from one. A fresh arena starts its own count; a restored capture
 /// continues the count it shares.
+/// How many program points the current arena has numbered.
+#[cfg(any(test, debug_assertions))]
+pub(crate) fn program_point_sequence_count() -> u32 {
+    C_MEMORY_ARENA.with(|arena| {
+        arena
+            .borrow()
+            .1
+            .point_sequence
+            .load(std::sync::atomic::Ordering::Relaxed)
+    })
+}
+
 fn next_program_point_sequence() -> (u32, u32) {
     C_MEMORY_ARENA.with(|arena| {
         let arena = arena.borrow();
