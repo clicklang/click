@@ -746,9 +746,12 @@ unsigned word to its exact widening, without changing the address term.
 A byte offset keeps its written shape the same way: `(char *)q + i * 4` is the
 byte displacement `i * 4` at stride one whatever the facts say. The pointer
 arithmetic records `defined(i * 4)` when the facts decide it, and the equality
-graph then joins that offset to element `i` at stride four; memory resolution
-asks the same overflow question itself within the statement that forms it
-(`a_word_read_through_a_byte_offset_is_the_element_read.md`).
+graph then joins that offset to element `i` at stride four. Memory resolution,
+which can run within the statement that forms the offset, compares a signed
+`int32` product as element `i` without consulting facts: the product's
+`defined(i * 4)` was owed where it was formed, so no path that reaches the
+comparison wraps (`a_word_read_through_a_byte_offset_is_the_element_read.md`,
+`byte_offsets_spelled_4_times_i_and_i_times_4_are_one_cell.md`).
 Literal-mask bounds are recorded when the graph introduces the index node;
 integer address equalities over a common exact wide stride retain full-width index
 equalities. A table-read branch extends its context with its one new address

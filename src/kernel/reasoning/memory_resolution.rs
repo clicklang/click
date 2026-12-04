@@ -1191,30 +1191,29 @@ fn mixed_index_offsets_equal(
 /// over four-byte elements is the element index `i` at stride four. The two
 /// name one address exactly when the `int32` product does not wrap: the
 /// element form sign-extends `i` before scaling, the byte form sign-extends
-/// the wrapped product. The C multiplication refused its overflowing path, so
-/// the no-overflow fact is on the path or follows from its bounds; this asks
-/// for it once per product, as the offset rebuilders ask for theirs.
+/// the wrapped product. A signed `int32` product never wraps on a path that
+/// reaches this comparison: the C multiplication refused its overflowing
+/// path, and a specification product owes the same `defined(x * K)`
+/// obligation where it was formed. So the reading is made without asking
+/// the facts, and the read's term does not depend on them.
 ///
 /// The equality graph joins the two offsets once the path's `defined(x * K)`
 /// fact is admitted (`byte_product_offsets`). SymbolicMemory resolution also runs
 /// inside the statement that forms the byte offset, before that statement's
 /// facts reach the graph, so a read or store through `(char *)q + 4 * i`
-/// compared against `q[i]` there asks the question itself.
+/// compared against `q[i]` there reads the product itself.
 ///
 /// Only an `int32` product by a constant from two to `INT_MAX`, at byte width
 /// one, is read, and only within the offset's own `Add` tree, so the work is
-/// the size of the offset. `None` when no addend is such a product, or when
-/// one is and its overflow is not decided false: the offset is then compared
-/// as written.
+/// the size of the offset. `None` when no addend is such a product: the
+/// offset is then compared as written.
 pub(in crate::kernel) fn byte_products_as_elements(
     offset: &AddressOffset,
-    assumptions: &PureFactContext,
 ) -> Option<AddressOffset> {
-    use crate::kernel::machine_integer::{Operation, definedness::OverflowQueryView};
     match offset.view() {
         OffsetView::Add(left, right) => {
-            let read_left = byte_products_as_elements(left, assumptions);
-            let read_right = byte_products_as_elements(right, assumptions);
+            let read_left = byte_products_as_elements(left);
+            let read_right = byte_products_as_elements(right);
             if read_left.is_none() && read_right.is_none() {
                 return None;
             }
@@ -1241,17 +1240,10 @@ pub(in crate::kernel) fn byte_products_as_elements(
                 return None;
             }
             crate::instrumentation::record_deterministic_work(1);
-            let query = OverflowQueryView::from_operands(
-                MachineIntegerType::Int32,
-                Operation::Multiply,
-                [left, right],
-            )?;
-            (assumptions.decide_overflow_query(&query) == Some(false)).then(|| {
-                AddressOffset::int32_scaled(
-                    index.retain(MachineIntegerType::Int32),
-                    i64::from(stride),
-                )
-            })
+            Some(AddressOffset::int32_scaled(
+                index.retain(MachineIntegerType::Int32),
+                i64::from(stride),
+            ))
         }
         _ => None,
     }
@@ -1279,8 +1271,8 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
     }
     // A written byte product and an element index name one address when the
     // product does not wrap; compare them in element coordinates.
-    let left_elements = byte_products_as_elements(left, assumptions);
-    let right_elements = byte_products_as_elements(right, assumptions);
+    let left_elements = byte_products_as_elements(left);
+    let right_elements = byte_products_as_elements(right);
     if left_elements.is_some() || right_elements.is_some() {
         return pointer_offsets_equal_for_memory_resolution(
             left_elements.as_ref().unwrap_or(left),
@@ -1613,14 +1605,15 @@ pub(in crate::kernel) fn pointer_offsets_equal_for_memory_resolution(
     }
 }
 
-/// `(char *)q + i * 4` and `q + i` over four-byte elements are one address
-/// where the product does not wrap: bounds that decide it make the two
-/// offsets equal, in either operand order of the product and beside a shared
-/// base, and an index the facts keep off `i` makes them differ. With no
-/// bound, `i * 4` may wrap, and the two are not called equal.
+/// `(char *)q + i * 4` and `q + i` over four-byte elements are one address,
+/// in either operand order of the product and beside a shared base, with or
+/// without bounds on `i`: a signed product's no-overflow is owed where it is
+/// formed, so the comparison reads no facts for it
+/// (`docs/internals/raise-lower-principle.md#lowering-is-fact-stable`). An
+/// index the facts keep off `i` still makes them differ.
 #[cfg(test)]
 #[test]
-fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
+fn a_byte_product_offset_is_its_element_offset_whatever_the_facts_say() {
     let index = OldMachineTerm::var(Variable(861));
     let other = OldMachineTerm::var(Variable(862));
     let base = AddressOffset::scale_int32(OldMachineTerm::var(Variable(863)), 4);
@@ -1651,14 +1644,15 @@ fn a_byte_product_offset_is_its_element_offset_only_where_it_does_not_wrap() {
             ),
             Some(true)
         );
-        assert_ne!(
+        // The product's no-overflow is owed where it is formed, so the
+        // comparison is the same without the bounds on `index`.
+        assert_eq!(
             pointer_offsets_equal_for_memory_resolution(
                 &bytes(product.clone()),
                 &elements(&index),
                 &PureFactContext::new()
             ),
             Some(true),
-            "an unbounded product may wrap"
         );
         let apart = bounded.clone().assume_condition_field(
             StoredConditionTerm::int32_equal(index.clone(), other.clone()),
