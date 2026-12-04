@@ -2477,9 +2477,11 @@ with constant `lo` and `hi` is one), when:
 - `B` is an implication, or a conjunction of implications, and each one's
   antecedent bounds every binder it mentions to constants through its own
   conjuncts: `0 <= k`, `k < 4`, `k <= 1`, and the mirrored and negated
-  forms (`k >= 0`, `3 > k`, `not (k >= 3)`); a `uint64` binder with no
-  lower bound starts at zero. The range of each binder is the hull over the
-  implications that mention it.
+  forms (`k >= 0`, `3 > k`, `not (k >= 3)`). A guard such as `k == 2` or
+  `2 == k` supplies both bounds, so Click checks just the instance at 2. A
+  `uint64` binder with no lower bound starts at zero. Explicit endpoints must
+  fit in a signed 64-bit integer. The range of each binder is the hull over
+  the implications that mention it.
 - Click checks each instance in range order. It accepts an available fact as
   written and checks conjunctions conjunct by conjunct. If an implication's
   guard folds to false, the instance is vacuous. If it folds to true, Click
@@ -2493,9 +2495,8 @@ with constant `lo` and `hi` is one), when:
 - A bound that is not constant, such as `k < n`, or a missing bound, such as
   an `int32` binder with only `k < 3`: `intro()` the binder and guard and
   prove the body.
-- A guard written as an equality or a disjunction, such as `k == 2 implies`
-  or `k == 2 or k == 3 implies`: restate it with order bounds, or `intro` and
-  split cases.
+- A disjunctive guard such as `k == 2 or k == 3`: use `intro` and split
+  cases.
 - An `Integer` or pointer binder: `intro`.
 - An antecedent conjunct that does not fold to a constant, such as `n > 0`
   beside the bounds: each instance must then be held whole, as written; or
