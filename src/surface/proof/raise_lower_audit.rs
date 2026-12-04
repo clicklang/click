@@ -1866,7 +1866,8 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
             "private_state_mutation_reset.md",
             include_str!("../../../mdtests/private_state_mutation_reset.md"),
         );
-        let fact = "statement(4).call(left, 0).result == at(<state A>, state[0])";
+        let fact =
+            "statement(4).call(left, 0).result == at(statement(4).call(left, 0).effect, state[0])";
         assert!(
             lines
                 .iter()

@@ -6051,6 +6051,9 @@ fn wide_operand_sign(
         }
         OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
         term if term.int64_as_const().is_some() => WideOperandSign::Either,
+        term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
+            WideOperandSign::Unsigned
+        }
         term if matches!(
             crate::kernel::KernelTermImport::default()
                 .machine(MachineIntegerType::Int64, term)
@@ -6062,6 +6065,31 @@ fn wide_operand_sign(
         }
         _ => WideOperandSign::Signed,
     }
+}
+
+/// The type a call declared for the result `term` names: one of the
+/// running statement's call steps, or a call result the path recorded. The
+/// returned value retains its callee's declared type, so `result` of an
+/// `unsigned long` function is unsigned wherever it is compared. Only a
+/// call's own result variable names it: an expression a callee's contract
+/// fixed its result to is spelled from the expression, not the call.
+fn call_result_type(term: &OldMachineTerm, state: &ExecutionState) -> Option<ProgramType> {
+    if !matches!(term, OldMachineTerm::RetainedVariable(_)) {
+        return None;
+    }
+    if let Some((_, value)) = state.step_results.as_ref().and_then(|results| {
+        results.iter().find(|(_, value)| {
+            crate::instrumentation::record_deterministic_work(1);
+            value.matches_written_integer(term)
+        })
+    }) {
+        return Some(value.program_type());
+    }
+    SYNTHESIS_RECORDED_POINTS.with(|slot| {
+        slot.borrow()
+            .as_ref()?
+            .call_result_type_naming_integer(crate::kernel::MachineOperandView::Old(term))
+    })
 }
 
 /// Whether a 64-bit equality is the unsigned comparison the source wrote:
@@ -6096,6 +6124,11 @@ fn synthesize_unsigned_wide_operand(
         term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
             ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())),
         )),
+        // A call's `uint64` result is spelled as the call result it is,
+        // already at the equality's unsigned format.
+        term if call_result_type(term, state) == Some(ProgramType::UInt64) => {
+            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+        }
         term => {
             let root =
                 crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
