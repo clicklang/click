@@ -791,6 +791,11 @@ struct rb_root* root, int32 color) {
             have linked.above == outer_frame.above;
             let { updated: after } = attach_erase_links(new, parent, root, { links: linked, frame: outer_frame });
             step_until(function.exit);
+            have new->__rb_parent_color == old(old->__rb_parent_color) by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
+                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                close();
+            }
         },
         Context::Right(id, above, pc, sibling, up) => {
             unfold(ctx_identity(Context::Right(id, above, pc, sibling, up)));
@@ -840,6 +845,11 @@ struct rb_root* root, int32 color) {
             have linked.above == outer_frame.above;
             let { updated: after } = attach_erase_links(new, parent, root, { links: linked, frame: outer_frame });
             step_until(function.exit);
+            have new->__rb_parent_color == old(old->__rb_parent_color) by close();
+            have ((new->__rb_parent_color & ~3) as (struct rb_node *)) == ctx_identity(old(c.model)) by {
+                rewrite(new->__rb_parent_color, old(old->__rb_parent_color));
+                close();
+            }
         },
     }
 }
