@@ -604,6 +604,10 @@ pub(in crate::surface::proof) struct ExecutionProofPresentation {
         PersistentSequence<crate::surface::proof::resources::ResourceClausePresentation>,
     /// Case assumptions introduced on this path by proof-level splits.
     pub(in crate::surface::proof) case_assumptions: PersistentSequence<CaseAssumption>,
+    /// The case assumptions as the path's last checked statement listed
+    /// them. A statement lists only the cases opened since: earlier ones
+    /// are already in the path's facts and presentation.
+    pub(in crate::surface::proof) listed_case_assumptions: PersistentSequence<CaseAssumption>,
     /// The C `if` conditions this path took, in the order it took them, each
     /// spelled at the branching statement's entry state and carrying the
     /// polarity of the arm the path entered. A C branch the body took is as
@@ -904,6 +908,7 @@ impl ExecutionProofState {
                 surface_propositions,
                 resource_body_clauses: PersistentSequence::default(),
                 case_assumptions: PersistentSequence::default(),
+                listed_case_assumptions: PersistentSequence::default(),
                 path_branch_premises: PersistentSequence::default(),
                 frontier_loop_clauses: FrontierLoopClauses::default(),
                 finished_by_loop_guard: false,
