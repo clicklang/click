@@ -1,7 +1,7 @@
 //! Borrowed conversion operands at the existing pointer-index selectors.
 //! Fingerprints select candidates only; their policies and cache are unchanged.
 use super::*;
-use crate::kernel::{FloatOperandView, KernelFloatType};
+use crate::kernel::{FloatOperandView, KernelFloatType, WrittenWordSlot};
 use std::hash::{Hash, Hasher};
 
 pub(super) fn machine_conversion(
@@ -237,13 +237,11 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
             | KernelTermNode::FloatClassify { .. }
             | KernelTermNode::FloatCompare { .. } => pending.extend(root.children()),
             KernelTermNode::BoolCompare { .. } | KernelTermNode::BoolOverflow { .. } => {
-                let (_, operands) = BooleanOperandView::Shared(root)
-                    .machine_predicate()
+                let (_, operands) = root
+                    .machine_predicate_roots()
                     .expect("machine predicate operands");
                 for operand in operands {
-                    visit_machine_operand_scoped_leaves(operand, |leaf| {
-                        collect_scoped_leaf_memory_load_keys(leaf, keys)
-                    });
+                    collect_predicate_operand_load_keys(operand, keys);
                 }
             }
             KernelTermNode::AlgebraicEqual { .. } => {
@@ -296,6 +294,70 @@ pub(super) fn collect_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressB
     }
 }
 
+fn collect_predicate_operand_load_keys(root: &KernelTerm, keys: &mut BTreeSet<(AddressBase, u64)>) {
+    enum Item<'a> {
+        Root(&'a KernelTerm),
+        Slot(&'a WrittenWordSlot),
+    }
+    let mut pending = Vec::new();
+    let mut first = Some(Item::Root(root));
+    while let Some(item) = first.take().or_else(|| pending.pop()) {
+        if matches!(item, Item::Slot(_)) {
+            crate::instrumentation::record_deterministic_work(1);
+        }
+        match item {
+            Item::Root(root) => {
+                // Mixed Click applications are opaque to this index.
+                let call = match root.node() {
+                    KernelTermNode::Call { .. } => continue,
+                    KernelTermNode::MachineObservationInput { observation, .. } => {
+                        if observation.captured_machine_application().is_some() {
+                            continue;
+                        }
+                        observation.written_call_parts()
+                    }
+                    node => node.written_word_slots(),
+                };
+                if let Some((_, slots)) = call {
+                    pending.extend(slots.iter().rev().map(Item::Slot));
+                    continue;
+                }
+                let view = match root.node() {
+                    KernelTermNode::WrittenMachine(_) => {
+                        root.retained_non_call_input().map(MachineOperandView::Old)
+                    }
+                    _ => Some(MachineOperandView::Shared(root)),
+                };
+                if let Some(view) = view {
+                    visit_machine_operand_scoped_leaves(view, |leaf| {
+                        collect_scoped_leaf_memory_load_keys(leaf, keys)
+                    });
+                }
+            }
+            Item::Slot(WrittenWordSlot::Call(call)) => {
+                pending.extend(call.parts().1.iter().rev().map(Item::Slot));
+            }
+            Item::Slot(WrittenWordSlot::MixedCall(_)) => {}
+            Item::Slot(WrittenWordSlot::Produced(producer)) if let Some(root) = producer.root() => {
+                pending.push(Item::Root(root));
+            }
+            Item::Slot(WrittenWordSlot::Read(read, _)) => {
+                let (_, address, kind) = read.written_read_parts();
+                if matches!(kind, LoadKind::Float32 | LoadKind::Float64) {
+                    collect_float_read_load_keys(address, keys);
+                }
+            }
+            Item::Slot(
+                WrittenWordSlot::Variable(..)
+                | WrittenWordSlot::SharedLeaf(..)
+                | WrittenWordSlot::Count(..)
+                | WrittenWordSlot::IntegerConversion(..),
+            ) => {}
+            Item::Slot(slot) => collect_bitvector_memory_load_keys(slot.written(), keys),
+        }
+    }
+}
+
 fn legacy_numeric(root: &KernelTerm) -> &OldMachineTerm {
     if let KernelTermNode::ImportedScalar(input) = root.node() {
         return input.value();
@@ -306,6 +368,86 @@ fn legacy_numeric(root: &KernelTerm) -> &OldMachineTerm {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transport_read_collection_keeps_pure_and_mixed_call_outputs_cold() {
+        use crate::kernel::{
+            KernelTermImport, MachineCallWords, PureFunctionArgument, SharedMachineIntegerTerm,
+            SharedPureApplication,
+        };
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let format = MachineIntegerType::Int32;
+        let point = ProgramPoint::starting_at(&SymbolicMemory::new()).for_exact_read();
+        let selected = Address::symbolic(Variable(996_113));
+        let opaque = Address::symbolic(Variable(996_114));
+        let read = |address, kind| OldMachineTerm::read_named(point.clone(), address, kind);
+        let written = OldMachineTerm::PureFunctionApplication {
+            name: "transport_word".into(),
+            arguments: vec![OldMachineTerm::PureFunctionApplication {
+                name: "nested_transport_word".into(),
+                arguments: vec![
+                    OldMachineTerm::var(Variable(996_115)),
+                    read(selected.clone(), LoadKind::Float32),
+                ],
+            }],
+        };
+        let mixed_name = "opaque_transport_argument";
+        let mixed_arguments = vec![
+            PureFunctionArgument::Integer(IntegerTerm::constant_i64(7).into()),
+            PureFunctionArgument::Value(ProgramValue::Float64(read(opaque, LoadKind::Float64))),
+        ];
+        let application = SharedPureApplication::intern(mixed_name.into(), mixed_arguments.clone());
+        let captured = SharedMachineIntegerTerm::intern(
+            format,
+            OldMachineTerm::ClickFunctionApplication {
+                name: mixed_name.into(),
+                arguments: mixed_arguments,
+            },
+        );
+        let captured_application = captured.captured_machine_application().unwrap().clone();
+        for (word, mixed) in [
+            (
+                KernelTerm::owned_written_machine_operand(format, written.clone()),
+                KernelTermImport::default().machine_call(format, &application),
+            ),
+            (
+                KernelTerm::machine_observation_leaf(
+                    format,
+                    SharedMachineIntegerTerm::intern(format, written),
+                ),
+                KernelTerm::machine_observation_leaf(format, captured),
+            ),
+        ] {
+            let (_, MachineCallWords::Written([WrittenWordSlot::Call(call)])) =
+                MachineOperandView::Shared(&word).word_call().unwrap()
+            else {
+                panic!("one retained nested word call");
+            };
+            let (_, [_, WrittenWordSlot::Read(_, read_output)]) = call.parts() else {
+                panic!("one bare variable and its written read sibling");
+            };
+            let condition = KernelTerm::boolean_comparison_raw(
+                format,
+                CompareRelation::Equal,
+                [word.clone(), mixed],
+            );
+            let mut keys = BTreeSet::new();
+            collect_load_keys(&condition, &mut keys);
+            assert_eq!(
+                keys,
+                BTreeSet::from([(
+                    selected.base.clone(),
+                    memory_blind_pointer_fingerprint(&selected)
+                )])
+            );
+            assert!(!word.node().written_call_has_native_output());
+            assert!(!call.has_native_output());
+            assert!(read_output.get().is_none());
+            assert!(!application.has_native_call_output());
+            assert!(!captured_application.has_native_call_output());
+        }
+    }
 
     #[test]
     fn conversion_index_fingerprints_preserve_float_operator_policy() {
