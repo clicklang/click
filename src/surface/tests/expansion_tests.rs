@@ -28377,7 +28377,14 @@ fn instantiated_bound_to_result_expands_without_transport() {
             requires limit < 2147483647;
             requires forall (i: int32) { 0 <= i and i < n implies p[i] <= limit };
             ensures forall (i: int32) { 0 <= i and i < n implies p[i] < result };
-        } by { step_until(function.exit); close(); }
+        } by {
+            step_until(function.exit);
+            // `close()` does not promise to choose the instance; name it.
+            intro(i) {
+                instantiate(forall (i: int32) { 0 <= i and i < n implies old(p[i]) <= limit }, i);
+                close();
+            }
+        }
     "#;
     let sources = [("stronger.c", c_source)];
     let expanded = expand_function_proof_source(source, &sources, "stronger").unwrap();
