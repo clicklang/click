@@ -2676,6 +2676,23 @@ impl PureFactContext {
         None
     }
 
+    /// Simplify a retained word through its shared root. When the facts leave
+    /// the root unchanged, the written word is already the result, so no
+    /// compatibility form is exported for it.
+    fn simplified_retained_word(
+        &self,
+        written: &OldMachineTerm,
+        root: &crate::kernel::KernelTerm,
+        format: MachineIntegerType,
+    ) -> OldMachineTerm {
+        let simplified = self
+            .simplify_machine_operand_under_assumptions(MachineOperandView::Shared(root), format);
+        if simplified.shared_operand() == Some(root) {
+            return written.clone();
+        }
+        simplified.structural_value().clone()
+    }
+
     pub(in crate::kernel) fn simplify_bitvector_under_assumptions(
         &self,
         term: &OldMachineTerm,
@@ -2724,33 +2741,18 @@ impl PureFactContext {
             },
             OldMachineTerm::RetainedUnary(unary) => {
                 let root = unary.root();
-                self.simplify_machine_operand_under_assumptions(
-                    MachineOperandView::Shared(&root),
-                    unary.parts().0,
-                )
-                .structural_value()
-                .clone()
+                self.simplified_retained_word(term, &root, unary.parts().0)
             }
             OldMachineTerm::RetainedBinary { format, .. } => {
                 let root =
                     crate::kernel::KernelTerm::retained_machine_operand(*format, term.into());
-                self.simplify_machine_operand_under_assumptions(
-                    MachineOperandView::Shared(&root),
-                    *format,
-                )
-                .structural_value()
-                .clone()
+                self.simplified_retained_word(term, &root, *format)
             }
             OldMachineTerm::RangeFold { .. } => {
                 let root = crate::kernel::KernelFold::import_machine(term)
                     .expect("machine range fold")
                     .into_term();
-                self.simplify_machine_operand_under_assumptions(
-                    MachineOperandView::Shared(&root),
-                    MachineIntegerType::Int32,
-                )
-                .structural_value()
-                .clone()
+                self.simplified_retained_word(term, &root, MachineIntegerType::Int32)
             }
             OldMachineTerm::PureFunctionApplication { name, arguments } => {
                 OldMachineTerm::rebuild_pure_application(
