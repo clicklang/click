@@ -366,13 +366,11 @@ mod tests {
                 .unwrap()
                 .source;
         for claim in ["ensures result == 7; } int32", "int32 caller() { ‸ensures"] {
-            let rewritten = expand_c_claim_source_by_label(
-                &source,
-                &sources,
-                &crate::surface::claim_labels::claim(&source, &sources, claim),
-            )
-            .unwrap();
-            let claim = &crate::surface::claim_labels::claim(&rewritten, &sources, claim);
+            let selected = crate::surface::claim_labels::claim(&source, &sources, claim);
+            let rewritten = expand_c_claim_source_by_label(&source, &sources, &selected).unwrap();
+            let claim = &crate::surface::claim_labels::claim_after_expansion(
+                &source, &rewritten, &sources, &selected,
+            );
             let at = tactic_source_position(&rewritten, &inputs, claim, 0).unwrap();
             check_audit_claim(claim, true, || {
                 verify_c_sources_at(&rewritten, &sources, at.line, at.column)
@@ -413,11 +411,7 @@ termination by {{
             None,
             &source,
             &ProgramInputs::Bundle(vec![("termination.c", C)]),
-            &crate::surface::claim_with_inputs(
-                &source,
-                &ProgramInputs::Bundle(vec![("termination.c", C)]),
-                "program.termination",
-            ),
+            "program.termination",
         )
         .unwrap();
         assert_eq!(
@@ -463,17 +457,10 @@ termination by {{
                 .source
                 .contains("check_termination_component(\"caller\", normal)")
         );
-        let result = crate::surface::without_proof_search_for_claim(
-            &crate::surface::claim_labels::claim(
-                &expansion.source,
-                &[("termination.c", C)],
-                "program.termination",
-            ),
-            || {
-                verify_c_sources(&expansion.source, &[("termination.c", C)])
-                    .map_err(|error| error.report())
-            },
-        );
+        let result = crate::surface::without_proof_search_for_claim("program.termination", || {
+            verify_c_sources(&expansion.source, &[("termination.c", C)])
+                .map_err(|error| error.report())
+        });
         result.unwrap();
         let again = crate::surface::expand_claim_by_label(
             None,

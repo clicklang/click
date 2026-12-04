@@ -33,5 +33,5 @@ void f(struct node* old, struct node* parent) {
 ```
 
 ```expect
-fail: the left side's pointer takes its provenance from `old->pc` in the memory recorded at `region(1).exit`, the right side's from `old->pc` in the function-entry memory
+fail: the left side's pointer takes its provenance from `old->pc` in the outcome memory, the right side's from `old->pc` in the function-entry memory
 ```

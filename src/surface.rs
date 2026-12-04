@@ -2481,6 +2481,10 @@ pub struct ResourceFieldAccess {
     field: String,
     field_index: usize,
     click_type: Option<ClickType>,
+    /// Written inside `at(point, ..)` with an owner name whose block had
+    /// ended: lowering takes the instance from the names in scope at the
+    /// point, and `identity` is the parser's placeholder of the same resource.
+    point_scoped: bool,
 }
 
 impl ResourceFieldAccess {
@@ -3843,41 +3847,6 @@ fn surface_parameter_binding(binding: &crate::kernel::BindingName) -> crate::ker
     }
 }
 
-/// The identity of a symbolic model-field value, independent of its carrier.
-fn model_field_variable<'a>(
-    value: impl Into<crate::kernel::ResourceFieldValue<'a>>,
-) -> Option<crate::kernel::Variable> {
-    use crate::kernel::{AlgebraicTermNode, OldMachineTerm};
-    match value.into() {
-        crate::kernel::ResourceFieldValue::Algebraic(term) => match term.node {
-            AlgebraicTermNode::Variable(variable) => Some(variable),
-            _ => None,
-        },
-        crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(term)) => {
-            match term.node {
-                AlgebraicTermNode::Variable(variable) => Some(variable),
-                _ => None,
-            }
-        }
-        crate::kernel::ResourceFieldValue::Program(
-            crate::kernel::integer_c_value!(OldMachineTerm::RetainedVariable(variable)),
-        ) => Some(*variable.variable()),
-        _ => None,
-    }
-}
-
-fn instance_holds_field_value(
-    state: &ExecutionState,
-    identity: crate::kernel::InstanceId,
-    field_index: usize,
-    variable: crate::kernel::Variable,
-) -> bool {
-    state
-        .resource_instance_fields(identity)
-        .and_then(|instance| instance.fields().get(field_index))
-        .is_some_and(|field| model_field_variable(field) == Some(variable))
-}
-
 /// How many recorded points whose memory held a value's fingerprint the
 /// raiser tries.
 const CELL_POINTS_OFFERED: usize = 4;
@@ -3964,6 +3933,8 @@ struct RecordedRegionPoints {
         Option<RecordedCallResults>,
     )>,
     call_results: Vec<(usize, RetainedProgramValue)>,
+    /// The proof names in scope at each of those points where it was recorded.
+    scopes: Vec<(ProgramPointSelector, ProofScopeNames)>,
 }
 
 #[derive(Default)]
@@ -4016,6 +3987,16 @@ struct RecordedStates {
     /// state's path reached there ([`crate::kernel::ProgramPoint`]): a
     /// direct lookup, independent of what the memory there holds.
     point_names: imbl::HashMap<crate::kernel::program_point::ProgramPointId, ProgramPointSelector>,
+    /// The name of the point each mint is spelled at, keyed by the point
+    /// id the mint records and the kind of place it is: a loop head, a
+    /// loop's exit, or a call's exit by the point the call was made from.
+    /// Written where that point is recorded, so a later name that shares the
+    /// id (the body's first entry, the next statement's entry) never
+    /// replaces it.
+    mint_points: imbl::HashMap<
+        (crate::kernel::program_point::ProgramPointId, MintPlace),
+        ProgramPointSelector,
+    >,
     /// The newest recorded point whose memory reads each set of program
     /// bytes, keyed by the memory's read identity. A load registered in a
     /// memory other than the one being spelled is looked up here and
@@ -4072,18 +4053,9 @@ struct RecordedStates {
     loop_iterations: crate::persistent::PersistentMap<usize, crate::kernel::KernelTerm>,
     /// The loop whose pass count each variable is: one lookup spells it.
     loop_iteration_variables: crate::persistent::PersistentMap<crate::kernel::Variable, usize>,
-    /// The recorded point at which each scalar model-field value was first
-    /// held by its resource instance, keyed by the value's variable: a field
-    /// value no nearer state's instance holds is spelled at that point.
-    /// Filled from the instances each insert changed, and checked against
-    /// the point's state when read.
-    field_points: crate::persistent::PersistentMap<crate::kernel::Variable, ProgramPointSelector>,
     /// The locals of the state inserted last, against which the next insert
     /// finds the locals it changed.
     last_locals: Option<crate::kernel::LocalEnvironment>,
-    /// The resources of the state inserted last, against which the next
-    /// insert finds the instances it changed.
-    last_resources: Option<crate::kernel::ResourceContext>,
     /// The recorded points at which a memory cell came to hold each integer
     /// value, keyed by the value's held-term fingerprint and then newest
     /// first (by the count of entries made before, subtracted from the
@@ -4095,7 +4067,28 @@ struct RecordedStates {
     /// The memory of the state inserted last, against which the next insert
     /// finds the cells it changed.
     last_memory: Option<crate::kernel::SymbolicMemory>,
+    /// The proof's resource instance names in scope on this path now. A
+    /// binding inserts its name as it takes effect; a block's end restores
+    /// the enclosing scope's map.
+    scope_names: ProofScopeNames,
+    /// The names in scope at each recorded point, as `scope_names` stood
+    /// when the point was recorded: `at(point, name.field)` reads a name
+    /// whose block has ended through the point's entry here.
+    scope_at: imbl::OrdMap<ProgramPointSelector, ProofScopeNames>,
 }
+
+/// The kind of recorded point a mint is spelled at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::surface) enum MintPlace {
+    LoopHead,
+    LoopExit,
+    CallExit,
+}
+
+/// Resource instance names in a proof scope: each name's instance and the
+/// resource it is. Persistent, so recording a point's scope is one clone.
+pub(crate) type ProofScopeNames =
+    crate::persistent::PersistentMap<String, (crate::kernel::InstanceId, String)>;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 struct LoopLabels {
@@ -4133,6 +4126,7 @@ impl Default for RecordedStates {
             loop_labels: None,
             source_layout: None,
             point_names: imbl::HashMap::new(),
+            mint_points: imbl::HashMap::new(),
             memory_points: imbl::OrdMap::new(),
             value_points: crate::persistent::PersistentMap::default(),
             pointer_points: crate::persistent::PersistentMap::default(),
@@ -4151,11 +4145,11 @@ impl Default for RecordedStates {
             pointer_call_results: crate::persistent::PersistentMap::default(),
             loop_iterations: crate::persistent::PersistentMap::default(),
             loop_iteration_variables: crate::persistent::PersistentMap::default(),
-            field_points: crate::persistent::PersistentMap::default(),
             last_locals: None,
-            last_resources: None,
             cell_points: crate::persistent::PersistentMap::default(),
             last_memory: None,
+            scope_names: ProofScopeNames::default(),
+            scope_at: imbl::OrdMap::new(),
         }
     }
 }
@@ -4209,6 +4203,54 @@ fn recorded_state_node_allocations() -> usize {
 }
 
 impl RecordedStates {
+    /// Puts `name` in the path's current proof scope, naming `identity` of
+    /// `resource`, where a binding takes effect.
+    pub(crate) fn bind_scope_name(
+        &mut self,
+        name: &str,
+        identity: crate::kernel::InstanceId,
+        resource: &str,
+    ) {
+        self.scope_names
+            .insert(name.to_string(), (identity, resource.to_string()));
+    }
+
+    /// Puts the instances a call step or tactic application produces in
+    /// the path's proof scope under their `let` names. They take effect
+    /// before the step runs, so the points it records have them in scope.
+    pub(crate) fn bind_produced_scope_names(&mut self, produced: &[CallBinderBinding]) {
+        for binding in produced {
+            crate::instrumentation::record_deterministic_work(1);
+            if let (Some(identity), Some(resource)) =
+                (binding.identity().instance(), binding.family())
+                && !binding.instance().contains('.')
+            {
+                self.bind_scope_name(binding.instance(), identity, resource);
+            }
+        }
+    }
+
+    /// The path's current proof scope, for a block to restore at its end.
+    pub(crate) fn scope_names(&self) -> &ProofScopeNames {
+        &self.scope_names
+    }
+
+    /// Restores the proof scope a block began in, as the block ends.
+    pub(crate) fn restore_scope_names(&mut self, names: ProofScopeNames) {
+        self.scope_names = names;
+    }
+
+    /// The instance and resource `name` named in the proof scope at the
+    /// recorded point `selector`.
+    pub(crate) fn scope_name_at(
+        &self,
+        selector: &ProgramPointSelector,
+        name: &str,
+    ) -> Option<&(crate::kernel::InstanceId, String)> {
+        let selector = self.recorded_spelling(selector.clone());
+        self.scope_at.get(&selector)?.get(name)
+    }
+
     fn record_effect(&mut self, effect: Option<&std::sync::Arc<crate::kernel::RegionFootprint>>) {
         if let Some(effect) = effect {
             let gap = self.effect_log.back().is_some_and(|previous| {
@@ -4408,6 +4450,9 @@ impl RecordedStates {
             source_layout: self.source_layout.clone(),
             loop_iterations: self.loop_iterations.clone(),
             loop_iteration_variables: self.loop_iteration_variables.clone(),
+            // Marks read from the common tree read their names from it too.
+            scope_names: self.scope_names.clone(),
+            scope_at: common.scope_at.clone(),
             ..Self::new()
         };
         records.effect_offsets.insert(selector.clone(), 0);
@@ -4827,6 +4872,9 @@ impl RecordedStates {
                     state.clone(),
                     self.call_result_snapshots.get(&entry.selector).cloned(),
                 ));
+                if let Some(scope) = self.scope_at.get(&entry.selector) {
+                    points.scopes.push((entry.selector.clone(), scope.clone()));
+                }
                 if *kind == ProgramPointKind::Exit
                     && let Some(value) = self.call_results.get(index)
                 {
@@ -4871,6 +4919,9 @@ impl RecordedStates {
         for (selector, state, results) in &points.retained_states {
             self.insert(selector.clone(), state.clone());
             self.set_call_result_snapshot(selector, results.clone());
+        }
+        for (selector, scope) in &points.scopes {
+            self.scope_at.insert(selector.clone(), scope.clone());
         }
         for (index, value) in &points.call_results {
             self.record_retained_call_result(*index, Some(value.clone()));
@@ -5381,42 +5432,62 @@ impl RecordedStates {
     }
 
     /// Where a resource instance is spelled by the mint that introduced it,
-    /// `at(P, b)`: a call's mint at the exit of the region entered at its
-    /// recorded point; a loop's or a join's at the recorded point itself. `None` when
-    /// the instance records no point, the point has no recorded name, or
+    /// `at(P, b)`, at the point `minted_point` names for its mint. `None` when
+    /// the instance records no point, the mint's point has no recorded name, or
     /// the named state does not hold this very instance under its identity.
     pub(in crate::surface) fn introduced_instance_point(
         &self,
         instance: &crate::kernel::ResourceInstance,
     ) -> Option<ProgramPointSelector> {
-        use crate::kernel::model_fields::ModelMint;
         let introduced = instance.introduction()?;
-        let named = self.point_names.get(&introduced.point)?;
-        let selector = match &introduced.minted_by {
-            ModelMint::CallReturn { .. } | ModelMint::Produced { .. } => {
-                let ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region,
-                    kind: ProgramPointKind::Entry,
-                }) = named
-                else {
-                    return None;
-                };
-                ProgramPointSelector::ProgramPoint(ProgramPointRef {
-                    region: region.clone(),
-                    kind: ProgramPointKind::Exit,
-                })
-            }
-            ModelMint::LoopHead | ModelMint::Join => named.clone(),
-            // The entry's point is shared by the first statement's entry, which
-            // is recorded after any proof steps before it, such as an unfold:
-            // a contract-entry instance is spelled at the function's entry,
-            // by its kind of mint, not by its point.
-            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
-        };
-        self.get(&selector)?
+        let (selector, state) = self.minted_point(introduced.point, &introduced.minted_by)?;
+        state
             .resource_instance_at_path(instance.identity(), &[])
             .is_some_and(|held| held.is_same_value(instance))
             .then_some(selector)
+    }
+
+    /// The recorded point a mint at `point` is spelled at, with its state:
+    /// the call's exit for a `CallReturn` / `Produced` mint, the loop's head
+    /// or exit for a `LoopHead` / `Join` mint, as `mint_points` names them.
+    /// One lookup; the caller confirms in O(1) that the state holds what was
+    /// minted.
+    pub(in crate::surface) fn minted_point(
+        &self,
+        point: crate::kernel::program_point::ProgramPointId,
+        minted_by: &crate::kernel::model_fields::ModelMint,
+    ) -> Option<(ProgramPointSelector, &ExecutionState)> {
+        use crate::kernel::model_fields::ModelMint;
+        let place = match minted_by {
+            ModelMint::CallReturn { .. } | ModelMint::Produced { .. } => MintPlace::CallExit,
+            ModelMint::LoopHead => MintPlace::LoopHead,
+            ModelMint::Join => MintPlace::LoopExit,
+            // A contract-entry mint is spelled at the function's entry, by
+            // its kind of mint; a refinement has no point.
+            ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
+        };
+        let selector = self.mint_points.get(&(point, place))?.clone();
+        let state = self.get(&selector)?;
+        Some((selector, state))
+    }
+
+    /// Names the point a mint at `id` of kind `place` is spelled at, where
+    /// that point is recorded. The first name recorded for a mint stays.
+    /// Another point can share the id: a call's exit is the exit of each
+    /// region enclosing the call that ends with it (a statement and its call
+    /// expression), and two loop exits share one when nothing between them
+    /// moves memory. Any name that is kept stands for a state that the
+    /// reader's O(1) guard confirms holds the minted value.
+    fn record_mint_point(
+        &mut self,
+        id: crate::kernel::program_point::ProgramPointId,
+        place: MintPlace,
+        selector: &ProgramPointSelector,
+    ) {
+        crate::instrumentation::record_deterministic_work(1);
+        self.mint_points
+            .entry((id, place))
+            .or_insert_with(|| selector.clone());
     }
 
     /// The name of the recorded point a path reached, by that point's
@@ -5563,32 +5634,6 @@ impl RecordedStates {
             }
         }
         self.last_locals = Some(state.locals().clone());
-        for instance in state
-            .resources()
-            .changed_owned_instances(self.last_resources.as_ref())
-        {
-            for (field_index, field) in instance.fields().iter().enumerate() {
-                let Some(variable) = model_field_variable(field) else {
-                    continue;
-                };
-                crate::instrumentation::record_deterministic_work(1);
-                let named = self.field_points.get(&variable).is_some_and(|earlier| {
-                    earlier != selector
-                        && self.get_exact(earlier).is_some_and(|earlier| {
-                            instance_holds_field_value(
-                                earlier,
-                                instance.identity(),
-                                field_index,
-                                variable,
-                            )
-                        })
-                });
-                if !named {
-                    self.field_points.insert(variable, selector.clone());
-                }
-            }
-        }
-        self.last_resources = Some(state.resources().clone());
         for fingerprint in state
             .memory()
             .changed_cell_integer_fingerprints(self.last_memory.as_ref())
@@ -5687,13 +5732,10 @@ impl RecordedStates {
             return name_base(pointer);
         }
         let base = pointer.with_offset(AddressOffset::constant(0));
-        Some(SyntaxTerm::CUnary {
-            operand: Box::new(name_base(&base)?),
-            lowered: ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
-                bytes: bytes.into(),
-            },
-        })
+        Some(crate::surface::lowering::byte_offset_term(
+            name_base(&base)?,
+            bytes,
+        ))
     }
 
     /// The recorded points at which some local held a pointer into `block`,
@@ -5755,20 +5797,6 @@ impl RecordedStates {
         .take(CELL_POINTS_OFFERED)
     }
 
-    /// The recorded point at which a resource instance held the scalar
-    /// model-field value `variable`, with its state: one index lookup,
-    /// checked against that state.
-    fn point_holding_field_value(
-        &self,
-        variable: crate::kernel::Variable,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        let selector = self.field_points.get(&variable)?;
-        let state = self.get_exact(selector)?;
-        let origin = crate::kernel::model_fields::registered_model_field_origin(variable)?;
-        instance_holds_field_value(state, origin.identity, origin.field_index, variable)
-            .then_some((selector, state))
-    }
-
     fn contains_key<K: RecordedStateKey + ?Sized>(&self, key: &K) -> bool {
         self.get(key).is_some()
     }
@@ -5780,12 +5808,36 @@ impl RecordedStates {
     ) -> Option<ExecutionState> {
         let selector = self.recorded_spelling(selector.into());
         self.ambiguous_exit_points.remove(&selector);
+        self.scope_at
+            .insert(selector.clone(), self.scope_names.clone());
         self.effect_offsets
             .insert(selector.clone(), self.effect_log.len());
         let prior = self.get(&selector).cloned();
         self.update_allocation_result(&selector, prior.as_ref(), Some(&state));
         if let Some(id) = state.observation_point_id() {
             self.point_names.insert(id, selector.clone());
+            let place = match &selector {
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Loop(_),
+                    kind: ProgramPointKind::Head,
+                }) => Some(MintPlace::LoopHead),
+                ProgramPointSelector::ProgramPoint(ProgramPointRef {
+                    region: CodeRegionRef::Loop(_),
+                    kind: ProgramPointKind::Exit,
+                }) => Some(MintPlace::LoopExit),
+                _ => None,
+            };
+            if let Some(place) = place {
+                self.record_mint_point(id, place, &selector);
+            }
+        }
+        if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
+            region: CodeRegionRef::Region(_),
+            kind: ProgramPointKind::Exit,
+        }) = &selector
+            && let Some(caller) = state.call_made_from()
+        {
+            self.record_mint_point(caller, MintPlace::CallExit, &selector);
         }
         if let Some(memory) = crate::kernel::interned_storage_of(state.memory()) {
             self.memory_points
@@ -5873,6 +5925,7 @@ impl RecordedStates {
         let selector = self.recorded_spelling(key.to_selector());
         let prior = self.get(key).cloned();
         self.call_result_snapshots.remove(&selector);
+        self.scope_at.remove(&selector);
         self.update_allocation_result(&selector, prior.as_ref(), None);
         if let ProgramPointSelector::ProgramPoint(ProgramPointRef {
             region: CodeRegionRef::Region(index),
@@ -5975,6 +6028,16 @@ impl RecordedStates {
                     ) =>
                 {
                     common.insert(selector.clone(), left.clone());
+                    // The point keeps the names in scope there when both
+                    // arms recorded it under the same names.
+                    match (self.scope_at.get(&selector), other.scope_at.get(&selector)) {
+                        (Some(left), Some(right)) if left == right => {
+                            common.scope_at.insert(selector.clone(), left.clone());
+                        }
+                        _ => {
+                            common.scope_at.remove(&selector);
+                        }
+                    }
                     if let (Some(left), Some(right)) = (
                         self.call_result_snapshots.get(&selector),
                         other.call_result_snapshots.get(&selector),
@@ -12418,6 +12481,20 @@ impl ClickError {
             .as_ref()?
             .missing_tactic_requirement
             .as_deref()
+    }
+
+    /// Whether the report's `goal:` line is what the failed step required.
+    /// A step that names a different requirement, such as a `rewrite`'s
+    /// equality, prints it under its own label, and its `goal:` line is
+    /// the enclosing goal.
+    pub fn goal_is_failed_requirement(&self) -> bool {
+        self.diagnostic
+            .as_ref()
+            .and_then(|diagnostic| diagnostic.state.as_ref())
+            .is_none_or(|state| {
+                state.failed_requirement().is_none()
+                    || proof_diagnostics::requirement_is_goal(state.as_ref())
+            })
     }
 
     /// The Click declaration this failure is about, when it has no tactic

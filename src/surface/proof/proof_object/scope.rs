@@ -1108,11 +1108,15 @@ impl<'a> ProofScope<'a> {
         };
         let body_certificate = self.body.certificate();
         let deferred = body.is_at_function_exit();
+        // The block's names end with it: the path's proof scope returns to
+        // the one the block began in.
+        let root_execution = self.root.execution();
         let state = if !deferred && let OpenResourceRestoration::Named(instance) = restoration {
             if body.holds_open_instance(instance)? {
-                body.state.clone()
+                body.state_with_scope_names_of(root_execution)
             } else {
-                body.restore_open_instance(resource, instance)?.state
+                body.restore_open_instance(resource, instance)?
+                    .state_with_scope_names_of(root_execution)
             }
         } else {
             let mut execution = body
@@ -1123,6 +1127,12 @@ impl<'a> ProofScope<'a> {
                     self.root
                         .step_error("with block lost its execution frontier")
                 })?;
+            if let Some(root) = root_execution {
+                execution
+                    .presentation
+                    .recorded_states
+                    .restore_scope_names(root.presentation.recorded_states.scope_names().clone());
+            }
             let mut facts = body.facts().clone();
             if deferred {
                 // Terminal matches already route deferred operations to their

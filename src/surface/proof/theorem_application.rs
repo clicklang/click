@@ -1864,7 +1864,7 @@ mod observed_integer_argument_tests {
             let expanded = expand_c_claim_source_by_label(
                 &source,
                 &[],
-                &crate::surface::claim_labels::claim(&source, &[], "ensures"),
+                &crate::surface::claim_labels::claim(&source, &[], "ensures to_integer("),
             )
             .unwrap();
             verify_c_sources(&expanded, &[]).unwrap();

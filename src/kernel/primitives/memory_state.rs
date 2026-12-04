@@ -11308,11 +11308,7 @@ impl ExecutionState {
         stores_checked: bool,
     ) {
         self.replace_memory(memory, stores_checked);
-        let steps = self.state_at_mut().memory.pending_steps.take();
-        self.state_at_mut().point = self
-            .state_at()
-            .point
-            .after(super::intern_memory_ref(&self.state_at().memory), steps);
+        self.complete_staged_memory();
     }
 
     /// Take `source`'s memory, with [`Self::set_memory`]'s resource
@@ -11370,11 +11366,7 @@ impl ExecutionState {
     fn record_memory_continuation(&mut self, base: &super::ProgramPoint) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        self.state_at_mut().point = if steps.is_none() && base.seen_memory() == shared {
-            base.path_link().clone()
-        } else {
-            base.path_link().after(shared, steps)
-        };
+        self.state_at_mut().point = base.continued(shared, steps);
     }
 
     /// [`Self::set_memory_continuing`], by value.
@@ -11492,14 +11484,8 @@ impl ExecutionState {
     pub(crate) fn complete_staged_memory(&mut self) {
         let steps = self.state_at_mut().memory.pending_steps.take();
         let shared = super::intern_memory_ref(&self.state_at().memory);
-        let point = &self.state_at().point;
         // A state whose observations folded into its point views it.
-        if steps.is_none()
-            && (point.memory().as_ref() == Some(&shared) || point.matches_indexed_view(&shared))
-        {
-            return;
-        }
-        self.state_at_mut().point = self.state_at().point.after(shared, steps);
+        self.state_at_mut().point = self.state_at().point.continued(shared, steps);
     }
 
     /// Ends the atomic region in progress at a new point, even when it
@@ -11533,6 +11519,22 @@ impl ExecutionState {
     /// from: this state's resources, at that point's memory, with `entry`'s
     /// locals when the call's entry is known, since the call has changed no
     /// local there. None when this state is not a contract call's exit.
+    /// The point a contract call was made from, for a state standing at the
+    /// call's exit: the predecessor of the call's effect point. Two node
+    /// lookups; `None` when this state is not a call's exit.
+    pub(crate) fn call_made_from(&self) -> Option<super::program_point::ProgramPointId> {
+        let [effect] = &*self.state_at().point.predecessors() else {
+            return None;
+        };
+        if !effect.is_call_effect() {
+            return None;
+        }
+        let [caller] = &*effect.predecessors() else {
+            return None;
+        };
+        caller.id()
+    }
+
     pub(crate) fn call_effect_state(&self, entry: Option<&Self>) -> Option<Self> {
         let [effect] = &*self.state_at().point.predecessors() else {
             return None;

@@ -104,17 +104,11 @@ fn check(root: &Path, import: &PreparedCppImport, sidecar: &str, refusals: &[(St
     // One claim's omitted proof is that claim's; several share the
     // function's grouped proof.
     let inputs = ProgramInputs::program(import);
-    // `probe` is declared last, so its claims own the sites after its line.
-    let probe_line = source[..source.rfind("probe(").unwrap()]
-        .matches('\n')
-        .count()
-        + 1;
-    let claim = click::surface::project_smart_tactic_source_sites(&parsed, &inputs)
+    let claim = click::surface::claim_owners(Some(&parsed), &source, &inputs)
         .unwrap_or_else(|error| panic!("{}", error.message()))
         .into_iter()
-        .find(|site| site.position.line >= probe_line)
-        .expect("`probe` has an omitted proof")
-        .claim_label;
+        .find_map(|(claim, owner)| (owner == "probe").then_some(claim))
+        .expect("`probe` has an omitted proof");
     let expanded = expand_project_claim_source_by_label(&parsed, &inputs, &claim)
         .unwrap_or_else(|error| panic!("{}", error.message()));
     assert!(

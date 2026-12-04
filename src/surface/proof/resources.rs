@@ -5667,7 +5667,9 @@ void child_release(struct child* obj) {
     fn dynamic_definedness_uses_the_observation_point_for_borrow_dependencies() {
         let _session = crate::kernel::VerificationSession::enter();
         let earlier = ExecutionState::new().with_memory(SymbolicMemory::new());
-        let current = earlier.clone().with_memory(earlier.memory().clone());
+        // A later point with the same memory, as a contract call's exit reaches.
+        let mut current = earlier.clone();
+        current.complete_staged_memory_at_new_point();
         let earlier_point = earlier.observation_point_id().unwrap();
         let current_point = current.observation_point_id().unwrap();
         assert_ne!(earlier_point, current_point);

@@ -10891,9 +10891,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             });
         }
         let proof = search_input;
-        let (Some(goal), Some(surface_facts)) =
-            (proof.goal(), (search_input).premise_surface_facts())
-        else {
+        let (Some(goal), Some(_)) = (proof.goal(), search_input.premise_surface_facts()) else {
             return Continue(());
         };
         let goal = goal.clone();
@@ -10959,16 +10957,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             {
                 continue;
             }
-            let (surface, candidate_proof) =
+            // A held equality is cited as the fact it is; a goal-operand
+            // equality is proved in its own `have` and rewritten as written.
+            let (surface, candidate_proof, held) =
                 match crate::kernel::search::ProofSearch::available_rewrite_equality(
                     proof, &equality,
                 ) {
-                    Some(surface) => (surface, proof.clone()),
+                    Some(surface) => (surface, proof.clone(), true),
                     None => {
                         match crate::kernel::search::ProofSearch::try_goal_operand_constant_equality(
                             proof, &equality,
                         ) {
-                            Some(candidate) => candidate,
+                            Some((surface, candidate)) => (surface, candidate, false),
                             None => continue,
                         }
                     }
@@ -10979,8 +10979,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // that still lowers to this fact, anchoring a stale constructor
             // equality at function entry when the written form stopped
             // denoting it, so only the orientation is open here.
-            let reverse = reverse_surface_equality(&surface);
-            for oriented in std::iter::once(surface).chain(reverse) {
+            let reverse = reverse_surface_equality(&surface)
+                .zip(reverse_kernel_equality(equality.clone()))
+                .map(|(spelling, kernel)| (spelling, kernel, false));
+            for (oriented, oriented_kernel, forward) in
+                std::iter::once((surface, equality.clone(), true)).chain(reverse)
+            {
                 // Automatic refinement reduces symbolic operands to known
                 // literals. Expanding a literal into an alias creates
                 // irrelevant branches, especially after a folded cast or
@@ -10992,18 +10996,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                             is_rewrite_literal(if source { left } else { right })
                         }) || matches!(kernel.written_integer_comparison().as_ref(), Some((crate::kernel::IntegerComparisonOperator::Equal, [left, right], true)) if (matches!(if source { &**left } else { &**right }, crate::kernel::IntegerTerm::Constant(_))))
                     };
-                    // A retained source spelling may be a proxy for a
-                    // symbolic operand. Trust its recorded lowering, not
-                    // the spelling's apparent literal syntax.
-                    let source_is_literal = surface_facts
-                    .available_kernel_matching(&oriented, |fact| proof.facts().contains(fact))
-                    .map(|kernel| literal_endpoint(kernel, true))
-                    .or_else(|| {
-                        let reverse = reverse_surface_equality(&oriented)?;
-                        surface_facts.available_kernel_matching(&reverse, |fact| proof.facts().contains(fact))
-                            .map(|kernel| literal_endpoint(kernel, false))
-                    })
-                    .unwrap_or_else(|| matches!(&oriented, SyntaxProposition::Comparison { left, .. } if surface_expression_is_constant(left)));
+                    // The cited equality's own endpoint decides, not the
+                    // spelling's apparent literal syntax: a spelling may
+                    // name a symbolic operand.
+                    let source_is_literal = literal_endpoint(&equality, forward);
                     if source_is_literal {
                         continue;
                     }
@@ -11020,7 +11016,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 {
                     return Break(Some(closed));
                 }
-                let rewrite = proof.driver().apply_step(ProofStep::Rewrite(oriented));
+                let rewrite = if held {
+                    proof.driver().apply_cited_rewrite(&CitedPremise {
+                        kernel: oriented_kernel,
+                        spelling: oriented,
+                    })
+                } else {
+                    proof.driver().apply_step(ProofStep::Rewrite(oriented))
+                };
                 let Ok(rewritten) = rewrite else {
                     continue;
                 };

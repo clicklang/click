@@ -590,14 +590,20 @@ int32 short_sum(int32 seed) {
                     })),
                 "{claim}: {lines:#?}"
             );
-            let selected_claim = crate::surface::claim_labels::claim(source, &[], claim);
+            let selected_claim = claim.to_string();
             let expanded =
                 crate::surface::expand_c_claim_source_by_label(source, &[], &selected_claim)
                     .unwrap_or_else(|error| panic!("{}", error.report()));
             assert!(!expanded.contains("normalize("), "{expanded}");
-            crate::surface::without_proof_search_for_claim(&selected_claim, || {
-                crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report())
-            })
+            crate::surface::without_proof_search_for_claim(
+                &crate::surface::claim_labels::claim_after_expansion(
+                    source,
+                    &expanded,
+                    &[],
+                    &selected_claim,
+                ),
+                || crate::surface::verify_c_sources(&expanded, &[]).map_err(|error| error.report()),
+            )
             .unwrap_or_else(|error| panic!("{claim}\n{error}\n{expanded}"));
         }
     }
@@ -1239,6 +1245,76 @@ void caller(struct node* child, int32* slot) {
                 "pointer at a proof binder's address with another provenance: no retained form spells it"
             )],
             "{lines:#?}"
+        );
+    }
+
+    /// A model-field value its binder no longer holds is spelled by the
+    /// mint that introduced it: the contract's `b.tag` as `old(b.tag)` once
+    /// `b` is consumed, and the first call's `c.tag` at that call's exit once
+    /// the second call consumes `c`.
+    #[test]
+    fn a_consumed_model_field_is_raised_by_its_mint() {
+        let c = "struct node { struct node *next; };\n\
+                 void touch(struct node *child) {}\n\
+                 void caller(struct node *child, int *slot) { *slot = 0; touch(child); touch(child); }\n";
+        let source = r#"
+import click::separation;
+verifying "named.c";
+resource box(p: struct node*) {
+    field tag: int32;
+    owns p->next;
+}
+void touch(struct node* child) {
+    consumes b: box(child);
+    produces c: box(child);
+    ensures c.tag >= 0;
+} by {
+    unfold(b);
+    let c = fold(box(child), { tag: 0 });
+}
+void caller(struct node* child, int32* slot) {
+    consumes b: box(child);
+    requires b.tag > 0;
+    owns *slot;
+    produces c: box(child);
+} by {
+    unfold(b);
+    step();
+    fold(b);
+    let { c: c } = step(touch, { b: b });
+    let { c: c } = step(touch, { b: c });
+    have old(b.tag) > 0 by { close(); }
+    have at(statement(1).exit, c.tag) >= 0 by { close(); }
+}
+"#;
+        let lines = capture(|| {
+            let _ = crate::surface::verify_c_sources(source, &[("named.c", c)]);
+        });
+        let rows = lines
+            .iter()
+            .map(|line| line.split('\t').collect::<Vec<_>>())
+            .map(|fields| {
+                (
+                    fields[0].to_string(),
+                    fields[7].to_string(),
+                    fields[10].trim_end().to_string(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            rows.iter()
+                .any(|(outcome, raised, _)| outcome == "same" && raised.contains("old(b.tag)")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("at(statement(1).exit, c.tag)")),
+            "{rows:#?}"
+        );
+        assert!(
+            rows.iter()
+                .all(|(outcome, _, reason)| outcome == "same" || !reason.contains("model field")),
+            "{rows:#?}"
         );
     }
 

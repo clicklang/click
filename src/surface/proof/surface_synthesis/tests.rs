@@ -964,7 +964,9 @@ fn definedness_round_trips_at_distinct_points_after_unfold_names_a_cell() {
             ResourceContext::new()
                 .unchecked_with_fact(ResourceFact::own_composite("cell".into(), vec![value])),
         );
-    let current = historical.clone().with_memory(historical.memory().clone());
+    // A later point with the same memory, as a contract call's exit reaches.
+    let mut current = historical.clone();
+    current.complete_staged_memory_at_new_point();
     assert_eq!(historical.memory(), current.memory());
     let unfold = |state: ExecutionState| {
         let point = state.observation_point_id().unwrap();
@@ -1101,7 +1103,9 @@ fn old_read_shortcut_identifies_points_instead_of_equal_snapshots() {
     let entry = ExecutionState::new().with_memory(SymbolicMemory::new());
     let frame = ExecutionState::at_state(&entry);
     assert!(synthesis_states_share_program_point(&entry, &frame));
-    let later = entry.clone().with_memory(entry.memory().clone());
+    // A later point with the same memory, as a contract call's exit reaches.
+    let mut later = entry.clone();
+    later.complete_staged_memory_at_new_point();
     assert_eq!(entry.memory(), later.memory());
     assert!(!synthesis_states_share_program_point(&entry, &later));
     assert!(!synthesis_states_share_program_point(
@@ -4438,8 +4442,9 @@ fn entry_model_raising_uses_the_binder_that_minted_the_field() {
 
 #[test]
 fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_introduced() {
-    // A call replaces `o`'s model, so the earlier `o.size` value is held by
-    // no current instance; the point after the first call held it.
+    // A loop head replaces `o`'s model, so the earlier `o.size` value is
+    // held by no current instance; it is spelled at the head that minted
+    // it, by the point its mint recorded.
     use crate::kernel::{
         AlgebraicValue, Resource, ResourceContext, ResourceFact, ResourceFieldSchema,
         ResourceFieldType, ResourceInstance,
@@ -4468,8 +4473,12 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 .unchecked_with_fact(ResourceFact::own(Resource::Instance(instance))),
         )
     };
+    // The head's state, at its own program point.
+    let head = holding(earlier).with_memory(SymbolicMemory::new());
+    let minted_at = head.observation_point_id();
+    assert!(minted_at.is_some());
     crate::kernel::model_fields::register_instance_spelling(identity, "o");
-    for value in [earlier, later] {
+    for (value, minted_at) in [(earlier, minted_at), (later, None)] {
         crate::kernel::model_fields::register_model_field_variable(
             value,
             crate::kernel::model_fields::ModelFieldOrigin {
@@ -4477,7 +4486,7 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
                 field: "size".into(),
                 field_index: 0,
                 minted_by: crate::kernel::model_fields::ModelMint::LoopHead,
-                minted_at: None,
+                minted_at,
                 holder: None,
             },
         );
@@ -4490,7 +4499,14 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
     };
     let now = holding(later);
     let mut recorded_states = RecordedStates::new();
-    recorded_states.insert(point(0), holding(earlier));
+    let head_point = ProgramPointSelector::from(ProgramPointRef {
+        region: CodeRegionRef::Loop(0),
+        kind: ProgramPointKind::Head,
+    });
+    recorded_states.insert(head_point.clone(), head.clone());
+    // The body's first entry shares the head's point id and is recorded
+    // after it; the mint stays named at the head.
+    recorded_states.insert(point(0), head);
     recorded_states.insert(point(1), now.clone());
     let fact = Proposition::condition_is(
         raw_machine_comparison(
@@ -4521,7 +4537,7 @@ fn a_model_field_value_its_instance_no_longer_holds_is_spelled_where_it_was_intr
     else {
         panic!("the earlier field value must be read at a recorded point: {spelled:?}");
     };
-    assert_eq!(selector, &point(0));
+    assert_eq!(selector, &head_point);
     assert!(
         matches!(expression.as_ref(), SyntaxTerm::ResourceField(field) if field.field == "size"),
         "the value must be spelled as the instance's field: {spelled:?}"
@@ -13441,5 +13457,50 @@ fn declared_resource_retained_pointer_keeps_proof_binder_provenance() {
         )
         .is_none(),
         "a live name holding another pointer cannot name the unmapped binder"
+    );
+}
+
+/// A raised cast or `byte_offset` is the node the parser builds for its
+/// printed text: a C operand is kept in `lowered` as the parser keeps it,
+/// and only an operand with no C form keeps the placeholder.
+#[test]
+fn raised_cast_and_byte_offset_are_the_nodes_their_text_parses_to() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let local = || SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into()));
+    let cast = synthesize_observation_operand(local(), ProgramType::UInt32).unwrap();
+    assert_eq!(
+        cast,
+        crate::surface::lowering::click_cast_term(local(), ProgramType::UInt32, false, false)
+    );
+    let SyntaxTerm::CUnary {
+        lowered: ProgramExpression::Cast { expression, .. },
+        ..
+    } = &cast
+    else {
+        panic!("a cast raises as a C unary node: {cast:?}");
+    };
+    assert_eq!(**expression, ProgramExpression::Variable("x".into()));
+
+    let pointer = || SyntaxTerm::ProgramExpression(ProgramExpression::Variable("p".into()));
+    assert_eq!(
+        synthesize_byte_offset(pointer(), 8).unwrap(),
+        crate::surface::lowering::byte_offset_term(pointer(), 8)
+    );
+
+    // An operand with no C form keeps the documented placeholder.
+    let call = || SyntaxTerm::Call {
+        name: "depth".into(),
+        arguments: vec![local()],
+    };
+    let SyntaxTerm::CUnary {
+        lowered: ProgramExpression::Cast { expression, .. },
+        ..
+    } = synthesize_observation_operand(call(), ProgramType::Int32).unwrap()
+    else {
+        panic!("a cast raises as a C unary node");
+    };
+    assert_eq!(
+        *expression,
+        crate::kernel::program_expression::int32_literal(0)
     );
 }
