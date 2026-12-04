@@ -551,7 +551,7 @@ pub(in crate::kernel) fn clear_logical_pointer_reads() {
 
 /// The defining load of a producer-retained typed pointer value. The
 /// definition is term metadata, not a hypothesis about the loaded address.
-pub(in crate::kernel) fn logical_pointer_read_cell(
+pub(crate) fn logical_pointer_read_cell(
     value: &Address,
 ) -> Option<crate::kernel::KernelMemoryRead> {
     if let Some(read) = value.as_loaded_value() {
