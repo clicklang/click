@@ -2090,9 +2090,12 @@ resource descriptor evaluated at the saved snapshot, just as in `separate` or
 The tactic applies one primitive using the recorded region endpoints and exact
 facts. For equality goals, it proves that the selected read or named resource
 field has the same value at entry and exit. Either endpoint may appear on
-the left of `==`.
+the left of `==`. The goal's reads select the typed cell, which must start the
+separated range and lie within it. A scalar field's `memory(p->field)` runs to
+the next field or the end of the struct, so it can end in padding.
 
-For `defined(read)`, the separated resource must be the complete typed cell.
+For `defined(read)`, the separated resource must start at the typed cell and
+contain it.
 The tactic looks up the exact `defined(read)` fact at the footprint's entry
 and constructs it at the exit. At a checked function return, it can carry
 the fact through recorded cleanup when each retired automatic object is
@@ -2118,6 +2121,7 @@ or mismatched endpoints is a local refusal. This tactic is distinct from a
 loop's `maintain by { ... }` proof block.
 
 - Read equality. [`preserve_step_carries_a_fact.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_step_carries_a_fact.md) and [`memcpy_then_terminator_keeps_copied_bytes.md`](https://github.com/clicklang/click/blob/master/mdtests/memcpy_then_terminator_keeps_copied_bytes.md)
+- A field followed by padding, for equality and definedness. [`preserve_reads_a_field_whose_slot_ends_in_padding.md`](https://github.com/clicklang/click/blob/master/mdtests/preserve_reads_a_field_whose_slot_ends_in_padding.md)
 - Resource field equality across two statements. [`multi_write_resource_transport_expansion.md`](https://github.com/clicklang/click/blob/master/mdtests/multi_write_resource_transport_expansion.md)
 - Range viewability. [`cstr_plain_char_kernel_requirement_reaches_callee.md`](https://github.com/clicklang/click/blob/master/mdtests/cstr_plain_char_kernel_requirement_reaches_callee.md)
 
