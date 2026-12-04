@@ -31,7 +31,6 @@ pub(super) enum Mode {
     /// Total source spelling for ordinary diagnostics.
     Source,
     /// Exact Click spelling, refusing unnamed operands.
-    #[cfg_attr(not(test), allow(dead_code))]
     Exact,
     /// Exact spelling that also refuses every read, whose state an
     /// unqualified source spelling would hide.
@@ -246,6 +245,15 @@ pub(super) fn source_hidden_record(
 
 pub(super) fn source_resource(resource: &Resource, labels: &mut MemoryStateLabels) -> String {
     bounded(printer(labels, Mode::Source).resource(resource))
+}
+
+/// The exact Click spelling of an address, such as `old(b[0])` for a pointer
+/// read from `b` at entry, or `None` when it has none: an unnamed operand is
+/// refused, not printed as a placeholder.
+pub(super) fn exact_pointer(pointer: &Address, labels: &mut MemoryStateLabels) -> Option<String> {
+    printer(labels, Mode::Exact)
+        .pointer(pointer, 0)
+        .map(|value| value.text)
 }
 
 pub(super) fn source_separation(

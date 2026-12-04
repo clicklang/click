@@ -599,7 +599,26 @@ impl MemoryStateLabels {
                 .iter()
                 .find_map(|(pointer, index)| (*index == pointer_index).then(|| pointer.clone()))
             {
-                let definition = self.legend_pointer(&pointer);
+                let mut definition = self.legend_pointer(&pointer);
+                // Lead with the value's exact Click spelling, `old(b[0])`, so
+                // a reader need not follow the construction's own labels. A
+                // pure call's result is already spelled as that call: a source
+                // alias would hide which model produced it.
+                let pure_call = matches!(pointer.base, AddressBase::PureFunctionApplication(_));
+                if !pure_call
+                    && let Some(spelled) =
+                        super::surface::exact_pointer(&pointer, self).filter(|text| {
+                            // A label or an unnamed binding's placeholder,
+                            // `<return storage>`, is not a Click spelling.
+                            text.len() <= 300
+                                && !text.contains('#')
+                                && !text.contains('…')
+                                && !text.contains("<return storage>")
+                                && *text != definition
+                        })
+                {
+                    definition = format!("{spelled}; {definition}");
+                }
                 output.push_str(&format!(
                     "\n    value#{pointer_index} = {}",
                     short(&definition)

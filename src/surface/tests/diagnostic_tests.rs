@@ -4945,3 +4945,25 @@ fn fold_refusal_names_an_owner_read_through_a_match_binder() {
     );
     assert!(!report.contains("owns …"), "{report}");
 }
+
+/// A trace label for a pointer read from memory leads its legend definition
+/// with the read's Click spelling, so a reader need not follow the
+/// construction's own labels to learn that `value#1` is `pp[0]`.
+#[test]
+fn a_pointer_read_label_is_defined_by_its_click_spelling() {
+    let c = "int f(int **pp) { int *p = *pp; return *p; }";
+    let source = "verifying \"f.c\"; int32 f(int32** pp) { views pp[0..1]; \
+                  views pp[0][0..1]; ensures result == 1; }";
+    with_proof_trace("f", || {
+        let error = verify_c_sources(source, &[("f.c", c)])
+            .expect_err("the intentionally false postcondition must fail");
+        let trace = error.trace_context_report().expect("failure trace");
+        assert!(
+            trace
+                .lines()
+                .any(|line| line.trim_start().starts_with("value#")
+                    && line.contains(" = old(pp[0]); pointer read at")),
+            "{trace}"
+        );
+    });
+}
