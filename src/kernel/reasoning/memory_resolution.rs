@@ -5192,7 +5192,10 @@ impl StoreByteInterval {
 /// the load variable registered for a load of `p`, whose source the registry
 /// records. Materialization changes which cells are concrete, not what the
 /// load means.
-fn materialized_cell_source(cell_pointer: &Address, value: &ProgramValue) -> Option<SharedMemory> {
+pub(in crate::kernel) fn materialized_cell_source(
+    cell_pointer: &Address,
+    value: &ProgramValue,
+) -> Option<SharedMemory> {
     let bits = match value.numeric_value() {
         ProgramValue::PointerInteger(_) => unreachable!("numeric projection"),
         ProgramValue::Int8(bits)

@@ -1578,7 +1578,19 @@ fn evaluate_retained_memory_load_case(
             let (found, visited) = memory.cells.find_retained_candidate_by(
                 &candidates,
                 point,
-                |stored_pointer, _| {
+                |stored_pointer, stored_value| {
+                    // A cell holding its own read names that read at its own
+                    // address. A read that equals it only under facts keeps
+                    // its own name: a name cannot depend on facts.
+                    if stored_pointer != &pointer
+                        && crate::kernel::reasoning::memory_resolution::materialized_cell_source(
+                            stored_pointer,
+                            stored_value,
+                        )
+                        .is_some()
+                    {
+                        return false;
+                    }
                     let equal = alias_cache.resolution_equal(&pointer, stored_pointer, assumptions);
                     // A bounded equality query can retain an alias guard before its
                     // nested separation search reaches a compact resource composition.
@@ -7501,6 +7513,53 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_program_read_through_an_alias_keeps_its_name_beside_a_materialized_cell() {
+        let _session = crate::kernel::VerificationSession::enter();
+        let parameter = |variable| {
+            Address::new(
+                AddressBase::ExternalArgument,
+                AddressOffset::scale_int32(OldMachineTerm::var(Variable(variable)), 4),
+            )
+        };
+        let (slot, alias) = (parameter(95_020), parameter(95_021));
+        let empty = PureFactContext::new()
+            .allow_symbolic_contract_loads()
+            .prefer_symbolic_external_loads();
+        let read = |memory: &SymbolicMemory, pointer: &Address, context: &PureFactContext| {
+            let paths = evaluate_memory_load_paths(
+                memory,
+                pointer.clone(),
+                ProgramType::Int64,
+                ExecutionFacts::new(),
+                Vec::new(),
+                context,
+                true,
+                false,
+                None,
+                None,
+            );
+            let [path] = paths.as_slice() else {
+                panic!("one program read: {paths:?}");
+            };
+            path.outcome.clone()
+        };
+        let memory = SymbolicMemory::new();
+        let ExpressionOutcome::Value(own_read) = read(&memory, &slot, &empty) else {
+            panic!("the slot's own read");
+        };
+        // The cell holds its own read: a materialization.
+        let memory = memory.store(slot.clone(), own_read.clone());
+        let aliased = empty
+            .clone()
+            .assume_condition_field(StoredConditionTerm::address_equal(&slot, &alias), true);
+        // The alias equals the slot only under the fact, so its read keeps
+        // its own name with or without it.
+        let fact_free = read(&memory, &alias, &empty);
+        assert_eq!(read(&memory, &alias, &aliased), fact_free);
+        assert_ne!(fact_free, ExpressionOutcome::Value(own_read));
+    }
 
     #[test]
     fn forced_logical_pointer_read_reuses_a_materialized_reads_definition() {
