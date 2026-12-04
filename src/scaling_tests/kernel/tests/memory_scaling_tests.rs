@@ -3754,6 +3754,91 @@ fn kept_call_read_equality_work_from(
     })
 }
 
+/// [`kept_call_read_equality_work`] for a scalar read: an `int32` read of
+/// the uncached kept cell before the call and the same read after it, decided
+/// in a context of `fact_count` unrelated facts.
+fn kept_call_scalar_read_equality_work(
+    residual_size: usize,
+    fact_count: usize,
+    kept_by_caller: bool,
+) -> (bool, usize) {
+    const LENT: u64 = 3_100_000;
+    let _session = crate::kernel::VerificationSession::enter();
+    let assumptions = PureFactContext::new();
+    let cell = external_field(UNCACHED_MEMBER, 0);
+    let residual = ResourceContext::new().unchecked_with_facts(
+        (0..residual_size)
+            .map(|index| ResourceFact::own_memory(external_range(index as u64 + 1, 0, 4)))
+            .chain(measured_kept_members()),
+    );
+    let kept = CallKeptOwnership::new(
+        residual,
+        CallKeptRanges::new(ResourceContext::new(), Vec::new(), None),
+        &assumptions,
+    );
+    let before = crate::kernel::ExecutionState::new().with_memory(SymbolicMemory::new());
+    let after = before
+        .clone()
+        .with_memory(before.memory().clone().with_call_memory_havoc(
+            Variable(LENT + 1),
+            &[external_range(LENT, 0, 16)],
+            &assumptions,
+            kept_by_caller.then_some(&kept),
+        ));
+    let read = |state: &crate::kernel::ExecutionState| {
+        let point = state.program_point();
+        let version = point
+            .unchanged_since(&cell, 4)
+            .unwrap_or_else(|| point.for_exact_read());
+        crate::kernel::eval::scalar_read_for_exact_cell_at(&version, &cell, LoadKind::Int32, 4)
+    };
+    let (left, right) = (read(&before), read(&after));
+    assert_ne!(left, right, "the call ends the read's version");
+    let equal = Proposition::condition_is(StoredConditionTerm::int32_equal(left, right), true);
+    let context = unrelated_condition_facts(fact_count);
+    crate::instrumentation::measure_deterministic_work(|| context.contains_known(&equal))
+}
+
+/// A scalar read across a call of memory its caller kept owning is the same
+/// read before the call, through the predicate pointer reads use: the work
+/// is constant in unrelated kept members of the same block and in unrelated
+/// facts.
+#[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 3s multi-size residual and fact construction"]
+fn a_scalar_read_across_a_call_of_kept_memory_ignores_unrelated_members_and_facts() {
+    let mut by_members = Vec::new();
+    let mut by_facts = Vec::new();
+    for size in HEAP_SIZES {
+        let (equal, work) = kept_call_scalar_read_equality_work(size, 0, true);
+        assert!(
+            equal,
+            "a kept scalar read crosses the call with {size} members"
+        );
+        by_members.push((size, work));
+        let (equal, work) = kept_call_scalar_read_equality_work(0, size, true);
+        assert!(
+            equal,
+            "a kept scalar read crosses the call beside {size} facts"
+        );
+        by_facts.push((size, work));
+    }
+    assert_constant_plus_log_growth(
+        "a kept scalar read beside unrelated members",
+        &by_members,
+        16.0,
+    );
+    assert_constant_plus_log_growth("a kept scalar read beside unrelated facts", &by_facts, 16.0);
+}
+
+/// The kept member carries a scalar read across the call; without the
+/// caller's kept ownership the call may have written the cell.
+#[test]
+fn a_scalar_read_across_a_call_is_kept_only_by_kept_ownership() {
+    assert!(kept_call_scalar_read_equality_work(2, 2, true).0);
+    assert!(!kept_call_scalar_read_equality_work(2, 2, false).0);
+}
+
 /// A read across a call of memory its caller kept owning is the same read
 /// before the call. Deciding it selects the kept member by its base, so the
 /// work is constant in unrelated kept members of the same block and in

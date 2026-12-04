@@ -705,6 +705,20 @@ pub(super) struct TermClasses {
         crate::kernel::Address,
         crate::kernel::LoadKind,
     )>,
+    // Scalar reads, by node, whose version is a call the caller kept the
+    // cell across, to be united with the same read made before that call
+    // ([`crate::kernel::eval::call_kept_scalar_read_source`]): the node,
+    // the read's point and cell, its kind and width in bytes.
+    pending_call_kept_reads: Vec<(
+        u64,
+        ProgramPoint,
+        crate::kernel::Address,
+        crate::kernel::LoadKind,
+        u32,
+    )>,
+    // The 64-bit read nodes already queued there; four-byte and narrow
+    // reads are queued once through `registered_int32_loads`.
+    registered_call_kept_reads: PersistentSet<u64>,
     // The endpoints of recorded true 64-bit equality facts, by class. A
     // consumer that needs a recorded fact about a word (a pointer recovered
     // from `word == address(p)`) finds the facts of every word equal to it.
@@ -1842,6 +1856,24 @@ impl TermClasses {
         self.pending_loads.push((id, read.point, read.pointer));
     }
 
+    /// Queues a 64-bit read for [`Self::register_pending_loads`]'s call-kept
+    /// source: once per node, no scan.
+    pub(super) fn enqueue_call_kept_uint64_read(
+        &mut self,
+        id: u64,
+        point: ProgramPoint,
+        pointer: crate::kernel::Address,
+    ) {
+        if self.registered_call_kept_reads.contains(&id) {
+            return;
+        }
+        self.registered_call_kept_reads = self.registered_call_kept_reads.with_value(id);
+        let kind = crate::kernel::LoadKind::of_type(crate::kernel::ProgramType::UInt64)
+            .expect("a 64-bit word has a read kind");
+        self.pending_call_kept_reads
+            .push((id, point, pointer, kind, 8));
+    }
+
     fn enqueue_narrow_load(&mut self, id: u64, node: &Node) {
         let Node::MachineNarrow(atom) = node else {
             return;
@@ -1980,6 +2012,25 @@ impl TermClasses {
                 self.close(vec![(signed, cast)]);
                 continue;
             }
+            // A read whose version is a call the caller kept the cell across
+            // is the same read made before that call: unconditional edge
+            // metadata, one indexed lookup, one read interned, one union.
+            if let Some((id, point, pointer, kind, bytes)) = self.pending_call_kept_reads.pop() {
+                crate::instrumentation::record_deterministic_work(1);
+                let Some(source) = crate::kernel::eval::call_kept_scalar_read_source(
+                    &point, &pointer, kind, bytes,
+                ) else {
+                    continue;
+                };
+                let source = match bytes {
+                    8 => self.intern_machine(&source, true),
+                    4 => self.intern_machine(&source, false),
+                    1 => self.intern_typed_machine(&source, crate::kernel::CarrierWidth::Bits8),
+                    _ => self.intern_typed_machine(&source, crate::kernel::CarrierWidth::Bits16),
+                };
+                self.close(vec![(id, source)]);
+                continue;
+            }
             if let Some((id, point, pointer, kind)) = self.pending_narrow_loads.pop() {
                 crate::instrumentation::record_deterministic_work(1);
                 #[cfg(test)]
@@ -1990,6 +2041,16 @@ impl TermClasses {
                     id,
                     Application::NarrowLoad(point.congruence_read_key(), address, kind),
                 );
+                let bytes = if matches!(
+                    kind,
+                    crate::kernel::LoadKind::Int8 | crate::kernel::LoadKind::UInt8
+                ) {
+                    1
+                } else {
+                    2
+                };
+                self.pending_call_kept_reads
+                    .push((id, point, pointer, kind, bytes));
                 // Value equalities come from explicit producer equations.
                 continue;
             }
@@ -2012,6 +2073,13 @@ impl TermClasses {
                 id,
                 Application::Int32Load(point.congruence_read_key(), address),
             );
+            self.pending_call_kept_reads.push((
+                id,
+                point,
+                pointer,
+                crate::kernel::LoadKind::Int32,
+                4,
+            ));
             // The store's explicit equation supplies a word read's value.
             // Registering a read only establishes its address/state application;
             // it must not import additional equalities from cached memory.
