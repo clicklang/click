@@ -2322,12 +2322,33 @@ pub(super) fn describe_resource_subject(resource: &ResourceSubject) -> String {
             format!("memory({})", describe_contract_segment(segment))
         }
         ResourceSubject::SavedMemory { base, start, end } => {
+            if end.is_none()
+                && match start {
+                    SyntaxTerm::IntegerLiteral(zero) => zero == "0",
+                    SyntaxTerm::ProgramExpression(ProgramExpression::Value(zero)) => {
+                        *zero == int32(0)
+                    }
+                    _ => false,
+                }
+                && let Some(referent) = reference_referent_place(base)
+            {
+                return format!("memory({referent})");
+            }
+            let rendered_base = describe_contract_expression(base);
             let start = describe_contract_expression(start);
-            let bounds = match end {
-                Some(end) => format!("{start}..{}", describe_contract_expression(end)),
-                None => start,
-            };
-            format!("memory({}[{bounds}])", describe_contract_expression(base))
+            match end {
+                Some(end) => {
+                    let bounds = format!("{start}..{}", describe_contract_expression(end));
+                    format!(
+                        "memory({})",
+                        describe_indexed_place(&rendered_base, &bounds, true)
+                    )
+                }
+                None => format!(
+                    "memory({})",
+                    describe_indexed_place(&rendered_base, &start, true)
+                ),
+            }
         }
         ResourceSubject::Declared {
             name, arguments, ..
@@ -6608,6 +6629,18 @@ pub(super) fn describe_contract_segment(segment: &ContractSegment) -> String {
         {
             describe_contract_expression(operand)
         }
+        // The one element at a reference's carrier is the referenced place,
+        // which the source names by the reference.
+        ContractSegmentSurface::Range {
+            base,
+            start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(start)),
+            end: SyntaxTerm::ProgramExpression(ProgramExpression::Value(end)),
+        } if *start == int32(0)
+            && *end == int32(1)
+            && let Some(referent) = reference_referent_place(base) =>
+        {
+            referent
+        }
         ContractSegmentSurface::Range { base, start, end }
         | ContractSegmentSurface::StructRange {
             base, start, end, ..
@@ -7512,6 +7545,18 @@ fn indexed_local_address(base: &ProgramExpression) -> bool {
         && matches!(base, ProgramExpression::AddressOf(object)
             if matches!(object.as_ref(), ProgramExpression::Variable(name)
                 if name.local_id().is_some_and(|local| !local.is_parameter())))
+}
+
+/// The place a reference names, when `base` is that reference's carrier
+/// address. The source writes the place by the reference's own name.
+fn reference_referent_place(base: &SyntaxTerm) -> Option<String> {
+    let SyntaxTerm::ProgramExpression(ProgramExpression::Variable(carrier)) = base else {
+        return None;
+    };
+    let referent = carrier.reference_referent()?;
+    Some(describe_program_expression(&ProgramExpression::Variable(
+        referent.clone(),
+    )))
 }
 
 fn describe_indexed_place(base: &str, index: &str, explicit_local: bool) -> String {
@@ -10418,5 +10463,68 @@ mod wide_pointer_description_tests {
         assert!(!described.contains('['), "{described}");
         let refusal = crate::kernel::RuntimeError::slice_type_mismatch_message("`.len()`");
         assert!(refusal.contains("takes a slice"), "{refusal}");
+    }
+}
+
+#[cfg(test)]
+mod reference_place_description_tests {
+    use super::*;
+
+    fn carrier_expression() -> ProgramExpression {
+        ProgramExpression::Variable(crate::kernel::BindingName::reference_carrier(
+            crate::kernel::BindingName::Named("cell".into()),
+        ))
+    }
+
+    fn carrier() -> SyntaxTerm {
+        SyntaxTerm::ProgramExpression(carrier_expression())
+    }
+
+    #[test]
+    fn a_reference_cell_is_spelled_by_the_reference() {
+        // A closer's saved cell at a reference's carrier is the referenced place.
+        let saved = ResourceSubject::SavedMemory {
+            base: carrier(),
+            start: SyntaxTerm::IntegerLiteral("0".into()),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory(cell)");
+        // The closer's pointed cell carries its index as a program value.
+        let saved = ResourceSubject::SavedMemory {
+            base: carrier(),
+            start: SyntaxTerm::ProgramExpression(ProgramExpression::Value(int32(0).into())),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory(cell)");
+        // A current one-element range over the carrier, as `memory(cell)` records it.
+        let zero = ProgramExpression::Value(int32(0).into());
+        let one = ProgramExpression::Value(int32(1).into());
+        let current = ResourceSubject::Memory(ContractSegment {
+            uninitialized: false,
+            state: ContractSegmentState::Current,
+            base: carrier_expression(),
+            start: zero.clone(),
+            end: one.clone(),
+            surface: ContractSegmentSurface::Range {
+                base: carrier(),
+                start: SyntaxTerm::ProgramExpression(zero),
+                end: SyntaxTerm::ProgramExpression(one),
+            },
+        });
+        assert_eq!(describe_resource_subject(&current), "memory(cell)");
+    }
+
+    #[test]
+    fn a_saved_cell_under_a_prefix_operator_keeps_its_parentheses() {
+        // `&a[1]` would index `a` before taking its address.
+        let address = SyntaxTerm::ProgramExpression(ProgramExpression::AddressOf(Box::new(
+            ProgramExpression::Variable(crate::kernel::BindingName::Named("a".into())),
+        )));
+        let saved = ResourceSubject::SavedMemory {
+            base: address,
+            start: SyntaxTerm::IntegerLiteral("1".into()),
+            end: None,
+        };
+        assert_eq!(describe_resource_subject(&saved), "memory((&a)[1])");
     }
 }
