@@ -5682,13 +5682,10 @@ impl RecordedStates {
             return name_base(pointer);
         }
         let base = pointer.with_offset(AddressOffset::constant(0));
-        Some(SyntaxTerm::CUnary {
-            operand: Box::new(name_base(&base)?),
-            lowered: ProgramExpression::PointerOffsetBytes {
-                pointer: Box::new(ProgramExpression::value(crate::kernel::int32(0))),
-                bytes: bytes.into(),
-            },
-        })
+        Some(crate::surface::lowering::byte_offset_term(
+            name_base(&base)?,
+            bytes,
+        ))
     }
 
     /// The recorded points at which some local held a pointer into `block`,
@@ -12400,6 +12397,20 @@ impl ClickError {
             .as_ref()?
             .missing_tactic_requirement
             .as_deref()
+    }
+
+    /// Whether the report's `goal:` line is what the failed step required.
+    /// A step that names a different requirement, such as a `rewrite`'s
+    /// equality, prints it under its own label, and its `goal:` line is
+    /// the enclosing goal.
+    pub fn goal_is_failed_requirement(&self) -> bool {
+        self.diagnostic
+            .as_ref()
+            .and_then(|diagnostic| diagnostic.state.as_ref())
+            .is_none_or(|state| {
+                state.failed_requirement().is_none()
+                    || proof_diagnostics::requirement_is_goal(state.as_ref())
+            })
     }
 
     /// The Click declaration this failure is about, when it has no tactic

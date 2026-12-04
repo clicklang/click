@@ -6407,7 +6407,7 @@ fn common_match_surface_preserves_typed_binders_and_relowers_nested_results() {
     let _session = crate::kernel::VerificationSession::enter();
     let scrutinee =
         KernelMatch::test_scrutinee(vec![AlgebraicValueType::Program(ProgramType::Int32)]);
-    let algebraic_values = BTreeMap::from([(
+    let algebraic_values = PersistentBinderMap::from([(
         "payload".to_string(),
         crate::kernel::SpecAlgebraicExpression {
             algebraic_type: scrutinee.algebraic_type.clone(),
@@ -13556,5 +13556,50 @@ fn declared_resource_retained_pointer_keeps_proof_binder_provenance() {
         )
         .is_none(),
         "a live name holding another pointer cannot name the unmapped binder"
+    );
+}
+
+/// A raised cast or `byte_offset` is the node the parser builds for its
+/// printed text: a C operand is kept in `lowered` as the parser keeps it,
+/// and only an operand with no C form keeps the placeholder.
+#[test]
+fn raised_cast_and_byte_offset_are_the_nodes_their_text_parses_to() {
+    let _session = crate::kernel::VerificationSession::enter();
+    let local = || SyntaxTerm::ProgramExpression(ProgramExpression::Variable("x".into()));
+    let cast = synthesize_observation_operand(local(), ProgramType::UInt32).unwrap();
+    assert_eq!(
+        cast,
+        crate::surface::lowering::click_cast_term(local(), ProgramType::UInt32, false, false)
+    );
+    let SyntaxTerm::CUnary {
+        lowered: ProgramExpression::Cast { expression, .. },
+        ..
+    } = &cast
+    else {
+        panic!("a cast raises as a C unary node: {cast:?}");
+    };
+    assert_eq!(**expression, ProgramExpression::Variable("x".into()));
+
+    let pointer = || SyntaxTerm::ProgramExpression(ProgramExpression::Variable("p".into()));
+    assert_eq!(
+        synthesize_byte_offset(pointer(), 8).unwrap(),
+        crate::surface::lowering::byte_offset_term(pointer(), 8)
+    );
+
+    // An operand with no C form keeps the documented placeholder.
+    let call = || SyntaxTerm::Call {
+        name: "depth".into(),
+        arguments: vec![local()],
+    };
+    let SyntaxTerm::CUnary {
+        lowered: ProgramExpression::Cast { expression, .. },
+        ..
+    } = synthesize_observation_operand(call(), ProgramType::Int32).unwrap()
+    else {
+        panic!("a cast raises as a C unary node");
+    };
+    assert_eq!(
+        *expression,
+        crate::kernel::program_expression::int32_literal(0)
     );
 }

@@ -15376,12 +15376,7 @@ fn proposed_goal_spelling_retains_unproved_domains_for_the_driver() {
     let mut recorded = SurfacePropositionMap::default();
     recorded.record_lowering(target, &target_kernel).unwrap();
     let (premise, premise_probe) = probe_open_obligations(|| {
-        crate::kernel::search::ProofSearch::available_surface_fact(
-            &root,
-            &recorded,
-            None,
-            &target_kernel,
-        )
+        crate::kernel::search::ProofSearch::available_surface_fact(&root, &recorded, &target_kernel)
     });
     // Raising names the kernel term recursively and never re-lowers it, so
     // it opens no domain obligations, even inside an outer probe.

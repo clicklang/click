@@ -99,3 +99,24 @@ pub fn named_in_failure(
 ) -> String {
     format!("`{} (in ", claim_prepared(source, import, text))
 }
+
+/// The declaration that owns the claim `site` belongs to, in `project`'s
+/// entry module: a claim is named by its source position, not its owner.
+#[track_caller]
+pub fn site_owner(
+    project: &ClickProject,
+    inputs: &ProgramInputs<'_>,
+    site: &click::surface::SmartTacticSourceSite,
+) -> String {
+    let source = project.entry_source().expect("the project's entry module");
+    claim_at(
+        Some(project),
+        source,
+        inputs,
+        site.position.line,
+        Some(site.position.column),
+        ClaimLocationScope::Innermost,
+    )
+    .unwrap_or_else(|error| panic!("{}: {}", site.claim_label, error.reason))
+    .owner
+}

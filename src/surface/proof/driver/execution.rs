@@ -3349,7 +3349,17 @@ pub(in crate::surface::proof) fn source_have_error(
         SourceProof::Tactic(SmartTactic::ImplicitTail)
     ) {
         if let Err(error) = check_verification_deadline() {
-            return error;
+            // A budget stop keeps its own text; a goal that reads a cell a
+            // store has since changed also says so.
+            let history = goal_version_mismatch(proof, goal);
+            if history.is_empty() {
+                return error;
+            }
+            return error.with_context(format!(
+                "`{}` tactic {index}: `have` failed for `{}`{history}",
+                proof.claim_label(),
+                crate::surface::diagnostics::describe_click_proposition(&have.proposition)
+            ));
         }
         if cause
             .as_ref()
@@ -3376,8 +3386,18 @@ pub(in crate::surface::proof) fn source_have_error(
         }
     }
     if let Some(error) = cause {
+        // A search that ran out of budget still says why its goal differs
+        // from the fact it resembles, as a refused search does: the goal
+        // reads a version a store has since changed.
+        let history = if error.verification_stopped()
+            && error.kind() == crate::surface::ClickErrorKind::Proof
+        {
+            goal_version_mismatch(proof, goal)
+        } else {
+            String::new()
+        };
         return proof.attach_step_diagnostic(error).with_context(format!(
-            "`{}` tactic {index}: `have` failed for `{}`",
+            "`{}` tactic {index}: `have` failed for `{}`{history}",
             proof.claim_label(),
             crate::surface::diagnostics::describe_click_proposition(&have.proposition)
         ));
@@ -3391,18 +3411,7 @@ pub(in crate::surface::proof) fn source_have_error(
     } else {
         // A nested goal that matches an available fact except for which
         // version it reads gets the one explanation for that.
-        let premises = proof.facts().propositions().collect::<Vec<_>>();
-        let mismatch = goal
-            .and_then(|goal| {
-                crate::surface::diagnostics::describe_proposition_version_mismatch(
-                    goal,
-                    &premises,
-                    "the available fact was stated",
-                    ParameterBinding::default(),
-                )
-            })
-            .map(|mismatch| format!("\n  {mismatch}"))
-            .unwrap_or_default();
+        let mismatch = goal_version_mismatch(proof, goal);
         format!(
             "`have {}` did not close its checked nested goal{mismatch}",
             crate::surface::diagnostics::describe_click_proposition(&have.proposition)
@@ -3412,6 +3421,24 @@ pub(in crate::surface::proof) fn source_have_error(
         "`{}` tactic {index}: `have` failed: {detail}",
         proof.claim_label()
     ))
+}
+
+/// The explanation, as an indented line, for a goal that matches an
+/// available fact except for which version of memory it reads; empty when
+/// the goal has none. Computed only on a failure path.
+fn goal_version_mismatch(proof: &Proof<'_>, goal: Option<&Proposition>) -> String {
+    let Some(goal) = goal else {
+        return String::new();
+    };
+    let premises = proof.facts().propositions().collect::<Vec<_>>();
+    crate::surface::diagnostics::describe_proposition_version_mismatch(
+        goal,
+        &premises,
+        "the available fact was stated",
+        ParameterBinding::default(),
+    )
+    .map(|mismatch| format!("\n  {mismatch}"))
+    .unwrap_or_default()
 }
 
 pub(in crate::surface::proof) fn solve_nested_have<'a>(
