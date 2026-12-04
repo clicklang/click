@@ -545,6 +545,7 @@ green. 4a–4e do not depend on step 3; 4f needs it finished.
 | 4e | `PathLink` becomes `(Option<ProgramPointId>, IndexedView)`, and nodes hold predecessor and split ids. The view tag stays until 4f. | Gate; walk scaling tests |
 | 4f | Delete `PointMemory` and the link's view tag once only `OfPoint` and `Recorded` are left, so `ProgramPoint` is an id and a tag and is `Copy`. Unselected points compare by id (below). Update `docs/internals/raise-lower-principle.md` ("A read names its version point") and `docs/concepts/memory-model.md`. | Gate; `scripts/audit.sh fact-stability` unchanged |
 | 4g | Reads become leaves for term walkers: a read's free variables are its address's; its point contributes none. Freshness ceilings take the read's state's remembered bound (below). | Gate; `read_variable_collection_does_not_walk_the_read_state` |
+| F1 | Steps that only name cells of the state a point already views reach no new point; the state keeps its point and views the extended memory (below). | Census below; `observations_fold_into_the_point_they_observe`; `observing_call_arguments_reach_the_call_from_the_point_before_them` |
 
 **Follow-ups.**
 
@@ -648,6 +649,62 @@ Design check
   collection constant, ceiling linear); and
   `variable_collection_after_a_store_costs_the_store` (16 to 1024 unrelated
   cells).
+- Fact-stable: no lowering change; no facts read.
+- Failure: none new.
+
+#### F1: observations reach no point
+
+An observation (`CellObserved`, or a `CellsSeeded` run whose source is
+the state it extends, so each slot is the load of its own cell there)
+changes no byte, so it is not a place on the path. A run seeded from
+another state is a write and stays a point. A state
+whose staged steps only name cells of the state its link views stays at
+that node, and the link records the extended memory as a verified
+materialized view (`IndexedView::Materialized`), as proof-only cell naming
+(`with_materialized_memory_at_current_point`) already did.
+
+- **Where.** `ProgramPoint::after` (`observed_view`): the log's newest
+  entry carries a `NamedCellsOrigin` with no earlier non-naming step, whose
+  memory is the log's first base, which the link views. One look at the
+  log; nothing is walked. A call's effect point and exit
+  (`after_call_effect`, `at_new_point`) and a loop head stay points of their
+  own.
+- **Completing with nothing staged.** `complete_staged_memory` stays put
+  when the link views the state's memory, not only when the node recorded
+  it. Before, a state that proof-only naming had viewed got an empty node
+  (no steps, the view as its memory) at its next completion.
+- **Readers of a predecessor's memory** that compared the node's recorded
+  memory now also accept the link's view: the interface-join check and
+  `pointer_read_source`'s one-store separation.
+- **Reads at such a state** use the node's point-read index;
+  `CellObserved` was already a no-op there. The state's memory is a
+  `Snapshot` of the view, so a read sees the observed cell; nothing
+  re-observes through the node's memory.
+
+**Census** (release build, counters never pushed; base is master after 4g):
+
+| Measure | Base | F1 |
+| --- | --- | --- |
+| Examples: exit status, stdout and stderr | | identical on all 58 |
+| Examples: memory steps / `CellObserved` | 92,852 / 517 | 92,852 / 517 |
+| Examples: nodes | 173,886 | 173,801 (4 folds; 81 empty nodes after proof-only views) |
+| Examples: wall time | 202 s | 199 s |
+| 1,000 mdtests, raise-lower audit: failures | 770 | 770, the same set and categories |
+| 1,000 mdtests: steps / `CellObserved` / nodes | 10,426 / 82 / 44,238 | 10,426 / 82 / 44,117 |
+
+Equal `CellObserved` counts mean no path observes a cell again through
+the point. No node anywhere ends its log in a naming step other than the
+five that fold, so a naming step otherwise shares its node with a write.
+
+Design check
+- Part: fast (state transitions run in checking).
+- Why this part: every completed step decides whether it makes a node; F1
+  makes fewer and adds no walk.
+- Fast: `observed_view` reads the new log's newest entry and compares
+  arena ids; `matches_indexed_view` is one comparison. Scaling test:
+  `observations_fold_into_the_point_they_observe` (16/64/256 observed
+  cells: the point stays the store's, and one more observation costs the
+  same work).
 - Fact-stable: no lowering change; no facts read.
 - Failure: none new.
 
