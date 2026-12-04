@@ -2807,12 +2807,12 @@ impl<'a> TermRewrite<'a> {
         self.integer_exact.is_some()
             || (self.integer_variables.is_some()
                 && matches!(
-                    guard.written_comparison_operands(),
+                    guard.producer_view().comparison(),
                     Some((
                         MachineIntegerType::Int32 | MachineIntegerType::UInt32,
                         CompareRelation::Equal,
                         [left, right],
-                    )) if left.as_const().is_some() && right.as_const().is_some()
+                    )) if left.word32_constant().is_some() && right.word32_constant().is_some()
                 ))
     }
 
@@ -7180,20 +7180,7 @@ impl<'a> TermRewrite<'a> {
         if let Some(value) = self
             .logical_conditions
             .and_then(|conditions| conditions.get(field).copied())
-            .or_else(|| {
-                if self.machine_citations.is_none() && self.cited_conditions.is_none() {
-                    return None;
-                }
-                let operands = if roots.is_some() {
-                    operands
-                } else {
-                    field
-                        .written_comparison_operands()?
-                        .2
-                        .map(MachineOperandView::Old)
-                };
-                self.cited_machine_comparison_value(format, relation, operands)
-            })
+            .or_else(|| self.cited_machine_comparison_value(format, relation, operands))
         {
             return Some(StoredConditionTerm::constant(value));
         }
@@ -7206,8 +7193,8 @@ impl<'a> TermRewrite<'a> {
         if let Some(roots) = roots {
             return Some(self.rewrite_retained_machine_comparison(format, relation, roots));
         }
-        let (_, _, operands) = field.written_comparison_operands()?;
-        Some(self.rewrite_machine_comparison(format, relation, operands))
+        let [left, right] = operands.map(MachineOperandView::written_predicate_operand);
+        Some(self.rewrite_machine_comparison(format, relation, [&left, &right]))
     }
 
     fn retained_comparison_rewrite_roots<'term>(
