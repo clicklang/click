@@ -323,7 +323,6 @@ src/surface/proof/smart_closures/search.rs	search	ProofSearch::selected_solve_de
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::selected_solve_derivation_plan	plan_solve_certificate	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::selected_solve_derivation_with_surfaces	resolve_solve_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::selected_solve_derivation_with_surfaces	selected_solve_derivation_plan	1
-src/surface/proof/smart_closures/search.rs	search	ProofSearch::surface_fact_raw_for_purpose	named_returned_pointer_surface_fact	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_fact_closure	try_arithmetic_with_selected_premises	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_fact_closure	try_direct_logical_closure	1
 src/surface/proof/smart_closures/search.rs	search	ProofSearch::try_arithmetic_fact_closure	try_solve_closure	1
