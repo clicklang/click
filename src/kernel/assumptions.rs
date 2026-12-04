@@ -4326,6 +4326,28 @@ fn is_algebraic_constructor_conflict(proposition: &Proposition) -> bool {
     )
 }
 
+/// Two addresses in one block are equal exactly when their offsets are. An
+/// admitted numeric word equality of two addresses whose interned base atom
+/// is the same, such as the address case `&loc[0] == &loc[u]`, therefore
+/// also files the equality of their offsets, in the same polarity. The rule
+/// reads only the admitted comparison's two operands: constant work per
+/// admission, no scan of the context or of the block's other addresses.
+fn same_block_address_offset_equality(
+    condition: BooleanOperandView<'_>,
+) -> Option<StoredConditionTerm> {
+    let (_, CompareRelation::Equal, [left, right]) = condition.comparison()? else {
+        return None;
+    };
+    let (left, right) = (left.integer_address()?, right.integer_address()?);
+    if left.is_null() || right.is_null() || left.atom() != right.atom() || left == right {
+        return None;
+    }
+    StoredConditionTerm::from_root(KernelTerm::address_offset_equal([
+        left.offset().clone(),
+        right.offset().clone(),
+    ]))
+}
+
 impl PureFactContext {
     #[cfg(test)]
     pub(crate) fn reset_bitvector_equality_index_fact_visits() {
@@ -8402,7 +8424,7 @@ impl PureFactContext {
     }
 
     fn assume_stored_condition(
-        self,
+        mut self,
         condition: StoredConditionTerm,
         value: bool,
         source: Option<std::sync::Arc<Proposition>>,
@@ -8415,6 +8437,9 @@ impl PureFactContext {
                 condition.producer_view(),
             );
             return self.assume_selected_integer_comparison(reading, value);
+        }
+        if let Some(offsets) = same_block_address_offset_equality(condition.producer_view()) {
+            self = self.assume_stored_condition(offsets, value, None);
         }
         let source = source.unwrap_or_else(|| {
             std::sync::Arc::new(Proposition::condition_is(condition.clone(), value))

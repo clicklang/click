@@ -1439,10 +1439,14 @@ fn insert_condition_path_fact(
     Some(())
 }
 
-/// [`add_address_offset_equality_execution_pure_facts`] for two addresses of
-/// one block, keeping both addresses beside the case condition it adds: the
-/// condition keeps only their offsets, and a raiser spells the case as the
-/// written address comparison.
+/// The address case of two addresses of one block. Its condition is the
+/// written address comparison, `&loc[0] == &loc[u]`, as that spelling lowers
+/// (the numeric word equality), kept beside the two addresses it compared so
+/// a raiser spells it from them. The facts may refuse the case, or show it
+/// already holds, only through the equality of the two offsets; the case
+/// then adds the index facts that offset equality implies. Admitting the
+/// word equality files the offset equality in the context
+/// (`same_block_address_offset_equality`).
 pub(in crate::kernel) fn add_address_equality_case_execution_pure_facts(
     facts: &mut ExecutionFacts,
     assumptions: &PureFactContext,
@@ -1450,28 +1454,35 @@ pub(in crate::kernel) fn add_address_equality_case_execution_pure_facts(
     right: &Address,
     value: bool,
 ) -> Option<()> {
-    let before = facts.len();
-    add_address_offset_equality_execution_pure_facts(
+    let offsets = StoredConditionTerm::address_offset_equal(&left.offset, &right.offset);
+    let decided = assumptions
+        .exact_written_condition_value(&offsets)
+        .or_else(|| PureFactContext::decide_intrinsic_operand(offsets.producer_view()))
+        .or_else(|| assumptions.stored_difference_decision(&offsets));
+    match decided {
+        Some(known) if known != value => return None,
+        Some(_) => {}
+        None => {
+            let condition = StoredConditionTerm::numeric_pointer_address_equal(left, right);
+            let opposite = Proposition::condition_is(condition.clone(), !value);
+            let proposition = Proposition::condition_is(condition, value);
+            let before = facts.len();
+            insert_condition_path_fact(facts, proposition, opposite, true)?;
+            for index in before..facts.len() {
+                let fact = facts.get_mut(index);
+                *fact = fact
+                    .clone()
+                    .with_compared_addresses([left.clone(), right.clone()]);
+            }
+        }
+    }
+    add_offset_equality_index_facts(
         facts,
         assumptions,
         left.offset.clone(),
         right.offset.clone(),
         value,
-    )?;
-    let case = Proposition::condition_is(
-        StoredConditionTerm::address_offset_equal(&left.offset, &right.offset),
-        value,
-    );
-    for index in before..facts.len() {
-        if facts.get_mut(index).proposition() == &case {
-            let fact = facts.get_mut(index);
-            *fact = fact
-                .clone()
-                .with_compared_addresses([left.clone(), right.clone()]);
-            break;
-        }
-    }
-    Some(())
+    )
 }
 
 pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
@@ -1487,7 +1498,17 @@ pub(in crate::kernel) fn add_address_offset_equality_execution_pure_facts(
         StoredConditionTerm::address_offset_equal(&left, &right),
         value,
     )?;
+    add_offset_equality_index_facts(facts, assumptions, left, right, value)
+}
 
+/// The index facts an offset equality of one polarity implies.
+fn add_offset_equality_index_facts(
+    facts: &mut ExecutionFacts,
+    assumptions: &PureFactContext,
+    left: AddressOffset,
+    right: AddressOffset,
+    value: bool,
+) -> Option<()> {
     // A single wide stride is exact, not modular multiplication. Dividing
     // a constant multiple by its nonzero stride gives an equivalent native
     // index comparison in both polarities, without truncating to 32 bits.

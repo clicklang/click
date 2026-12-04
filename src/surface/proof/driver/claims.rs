@@ -2519,7 +2519,15 @@ fn path_case_facts(
         .collect::<Vec<_>>();
     let mut listed = BTreeSet::new();
     let mut cases = Vec::new();
-    for fact in path.facts().iter().map(|fact| fact.proposition()) {
+    // A load's address case is listed through the index facts it implies,
+    // which the same case adds; its own condition, the address words'
+    // equality, is kept off the line by the provenance its producer retained.
+    for fact in path
+        .facts()
+        .iter()
+        .filter(|fact| fact.compared_addresses().is_none())
+        .map(|fact| fact.proposition())
+    {
         if is_condition(fact)
             && !entry.contains(fact)
             && others.iter().any(|other| !other.contains(fact))
