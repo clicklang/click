@@ -1194,9 +1194,6 @@ impl PureFactContext {
         if solve_reasoning_interrupted() {
             return None;
         }
-        if std::env::var_os("CLICK_TMP_REGISTER_DECISION").is_some() {
-            self.equality_graph.tmp_register_decision_operands(operands);
-        }
         if let Some(graph) = self.difference_graph.built()
             && let Some(value) = graph.decide_comparison_operands(format, relation, operands)
         {

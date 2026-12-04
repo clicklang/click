@@ -1202,31 +1202,6 @@ fn logical_memory_load_address(
     }
 }
 
-/// TEMP prototype: the spelling whose held cell a read selects. A read
-/// through a loaded pointer selects a held cell at another spelling only
-/// where one exists; its term keeps the written address.
-fn tmp_selected_address(
-    memory: &SymbolicMemory,
-    pointer: Address,
-    value_type: ProgramType,
-    assumptions: &PureFactContext,
-) -> Address {
-    if matches!(pointer.base, AddressBase::Load(_)) && !memory.has_cell_value_at(&pointer) {
-        let spelling = assumptions
-            .composition_object_resources
-            .memory_address_spelling(&pointer, assumptions);
-        crate::kernel::fact_stability::tmp_note(match &spelling {
-            None => "loaded-base: no spelling",
-            Some(found) if memory.has_cell_value_at(found) => "loaded-base: held cell",
-            Some(_) => "loaded-base: spelling without cell",
-        });
-        return spelling
-            .filter(|spelling| memory.has_cell_value_at(spelling))
-            .unwrap_or(pointer);
-    }
-    logical_memory_load_address(memory, pointer, value_type, assumptions)
-}
-
 thread_local! {
     /// TEMP prototype: 0 decides, 1 forces the respelled address, 2 the written one.
     static TMP_ADDRESS_MODE: std::cell::Cell<u8> = const { std::cell::Cell::new(0) };
@@ -3037,7 +3012,7 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     let written_mode = std::env::var_os("CLICK_TMP_WRITTEN_ADDRESS").is_some();
     let forced = TMP_ADDRESS_MODE.with(std::cell::Cell::get);
     if written_mode && forced == 0 && purpose != LoadPurpose::Logical {
-        let respelled = tmp_selected_address(memory, pointer.clone(), value_type, assumptions);
+        let respelled = logical_memory_load_address(memory, pointer.clone(), value_type, assumptions);
         if respelled != *pointer {
             let with_mode = |mode: u8, facts: &mut ExecutionFacts| {
                 TMP_ADDRESS_MODE.with(|cell| cell.set(mode));
@@ -3060,8 +3035,6 @@ fn canonicalized_retained_symbolic_load_value_with_identity(
     }
     let address = if purpose == LoadPurpose::Logical || forced == 2 {
         pointer.clone()
-    } else if forced == 1 {
-        tmp_selected_address(memory, pointer.clone(), value_type, assumptions)
     } else {
         logical_memory_load_address(memory, pointer.clone(), value_type, assumptions)
     };

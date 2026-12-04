@@ -1723,18 +1723,6 @@ impl EqualityGraph {
         changed
     }
 
-    /// TEMP prototype: register a decided comparison's read addresses so
-    /// same-state load congruence can relate them to recorded reads.
-    pub(in crate::kernel) fn tmp_register_decision_operands(
-        &self,
-        operands: [MachineOperandView<'_>; 2],
-    ) {
-        with_selected_graph_operands(operands, |views| {
-            let mut state = self.state.lock().expect("equality graph");
-            self.register_expression_operands(&mut state, views, [], []);
-        });
-    }
-
     /// Query int32 equality, addition and registered same-state load congruence.
     /// A false answer is unknown. Integer operators use typed operand classes.
     pub(in crate::kernel) fn are_int32_equal<'a>(
