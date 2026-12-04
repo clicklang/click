@@ -3626,16 +3626,14 @@ fn synthesize_surface_atomic_proposition(
             _ => None,
         })
         .flatten();
-    // A 64-bit equality whose reads are `unsigned long` places is spelled
-    // unsigned throughout, as the source wrote it; see
-    // [`unsigned_wide_equality_operands`].
-    let unsigned_operands = (format == MachineIntegerType::Int64
+    // A 64-bit equality the source wrote between `unsigned long` reads is
+    // spelled unsigned throughout; see [`wide_equality_is_unsigned`].
+    let unsigned_equality = format == MachineIntegerType::Int64
         && relation == CompareRelation::Equal
-        && narrow_operand.is_none())
-    .then(|| {
-        unsigned_wide_equality_operands([left, right], parameter_binding, state, bound_variables)
-    })
-    .flatten();
+        && narrow_operand.is_none()
+        && wide_equality_is_unsigned(
+            [left, right].map(|term| wide_operand_sign(term, parameter_binding, state)),
+        );
     let operand = |term: &OldMachineTerm| {
         if let Some((widening, (narrow, unsigned))) = narrow_operand
             && std::ptr::eq(widening, term)
@@ -3737,9 +3735,13 @@ fn synthesize_surface_atomic_proposition(
     };
     // Both operands are synthesized before either refusal is read, as
     // they were before the conversion: synthesis charges work.
-    let (surface_left, surface_right) = match unsigned_operands {
-        Some([left, right]) => (Some(left), Some(right)),
-        None => (operand(left), operand(right)),
+    let (surface_left, surface_right) = if unsigned_equality {
+        let unsigned = |term| {
+            synthesize_unsigned_wide_operand(term, parameter_binding, state, bound_variables)
+        };
+        (unsigned(left), unsigned(right))
+    } else {
+        (operand(left), operand(right))
     };
     let comparison = SyntaxProposition::Comparison {
         left: surface_left?,
@@ -5223,46 +5225,39 @@ fn raise_kernel_term_dispatch(
                     synthesize_observation_operand(expression, ty)
                 }
             };
-            // As [`unsigned_wide_equality_operands`]: reads of `unsigned long`
-            // places beside unsigned literals or other such places are
-            // spelled as those places, with no cast.
-            let unsigned_place = |term: &crate::kernel::KernelTerm| {
-                matches!(term.node(), Node::MemoryLoad { .. })
-                    .then(|| {
-                        unsigned_place_read(
-                            term.machine_read_leaf()?,
-                            parameter_binding,
-                            state,
-                            bound_variables,
-                        )
-                    })
-                    .flatten()
-            };
-            let unsigned_operands = wide_equality
-                .then(|| {
-                    let places = arguments.each_ref().map(unsigned_place);
-                    let is_unsigned_literal = |term: &crate::kernel::KernelTerm| {
-                        V::Shared(term)
-                            .literal()
-                            .is_some_and(|value| value.uint64_as_const().is_some())
-                    };
-                    if places.iter().all(Option::is_none) {
-                        return None;
+            // As in the condition raiser: an equality between `unsigned long`
+            // reads and operands that read alike at either signedness is
+            // spelled unsigned, decided before spelling
+            // ([`wide_equality_is_unsigned`]).
+            let unsigned_equality = wide_equality
+                && arguments
+                    .iter()
+                    .all(|term| term.machine_read_leaf().is_some() || unsigned_literal_term(term))
+                && wide_equality_is_unsigned(arguments.each_ref().map(|term| {
+                    match term.machine_read_leaf() {
+                        Some(read) => wide_operand_sign(read, parameter_binding, state),
+                        None => WideOperandSign::Either,
                     }
-                    let [left, right] = places;
-                    let spell = |place: Option<SyntaxTerm>, term| match place {
-                        Some(place) => Some(place),
-                        None if is_unsigned_literal(term) => recurse(term),
-                        None => None,
-                    };
-                    Some([spell(left, &arguments[0])?, spell(right, &arguments[1])?])
-                })
-                .flatten();
-            if let Some([left, right]) = unsigned_operands {
+                }));
+            if unsigned_equality {
+                let [left, right] =
+                    arguments
+                        .each_ref()
+                        .map(|term| match term.machine_read_leaf() {
+                            Some(read) => synthesize_unsigned_wide_operand(
+                                read,
+                                parameter_binding,
+                                state,
+                                bound_variables,
+                            ),
+                            None => {
+                                raise_kernel_term(term, parameter_binding, state, bound_variables)
+                            }
+                        });
                 return proposition_bool_value(SyntaxProposition::Comparison {
-                    left,
+                    left: left?,
                     operator: ComparisonOperator::Equal,
-                    right,
+                    right: right?,
                 })
                 .ok();
             }
@@ -5643,83 +5638,175 @@ fn integer_conversion_name(format: crate::kernel::MachineIntegerType) -> &'stati
     }
 }
 
-/// A 64-bit read spelled as the `unsigned long` place that declares it. The
-/// kernel decodes every 64-bit load signed; a place declared unsigned reads
-/// the same word, and is the spelling only where the comparison around it is
-/// unsigned too. None when no declared place names the read.
-fn unsigned_place_read(
+/// The type the source declares for the scalar cell at `pointer`: a named
+/// storage scalar, a field of an owned local aggregate, or a field of a
+/// struct a parameter or local points to. Read from the declarations the
+/// place routes of [`synthesize_cell_place`] use, in their order, without
+/// spelling anything. None when no declaration covers the cell.
+fn declared_cell_type(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> Option<ProgramType> {
+    if let Some(ty) = SYNTHESIS_STRUCT_OWNERS.with(|slot| {
+        slot.borrow()
+            .as_ref()?
+            .storage_scalars
+            .get(pointer)
+            .map(|(_, ty)| *ty)
+    }) {
+        return Some(ty);
+    }
+    let owned_name: Option<crate::kernel::BindingName> = match &pointer.base {
+        AddressBase::AutomaticLocal { binding, .. } => Some(binding.clone().into()),
+        AddressBase::Concrete(block) => block
+            .strip_prefix("local:")
+            .and_then(|block| block.rsplit(':').next())
+            .map(Into::into),
+        _ => None,
+    };
+    if let Some(name) = owned_name
+        && let (Some(slot), Some(layout)) = (
+            state.locals().aggregate_object_pointer(&name),
+            state.locals().aggregate_layout(&name),
+        )
+        && let Some(field) = layout
+            .fields()
+            .iter()
+            .find(|field| slot.offset_by_layout(field.offset()) == *pointer)
+    {
+        return Some(field.program_type());
+    }
+    for (parameter, argument) in parameter_binding
+        .parameters
+        .iter()
+        .zip(parameter_binding.arguments)
+    {
+        let (Some(layout), Some(base)) = (
+            parameter
+                .pointee_struct_layout()
+                .or_else(|| parameter.struct_layout()),
+            argument.pointer_literal(),
+        ) else {
+            continue;
+        };
+        let Some(offset_bytes) = pointer
+            .element_index_from_base(base)
+            .and_then(|offset| offset.as_const())
+            .and_then(|offset| offset.checked_mul(4))
+        else {
+            continue;
+        };
+        if let Some((_, field)) = layout
+            .fields()
+            .iter()
+            .find(|(_, field)| field.offset_bytes() == offset_bytes)
+        {
+            return Some(field.interface_type().to_kernel_type());
+        }
+    }
+    struct_owners(parameter_binding, state)
+        .into_iter()
+        .find_map(|owner| {
+            owner.layout.fields().iter().find_map(|(_, field)| {
+                let field_pointer = owner.pointer.offset_by_bytes(field.offset_bytes());
+                (field_pointer.base == pointer.base
+                    && crate::kernel::offsets_have_same_canonical_form(
+                        &field_pointer.offset,
+                        &pointer.offset,
+                    ))
+                .then(|| field.interface_type().to_kernel_type())
+            })
+        })
+}
+
+/// How an operand of a 64-bit equality bears on the equality's signedness,
+/// decided from what the kernel term retains before anything is spelled.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WideOperandSign {
+    /// A read of a cell the source declares `unsigned long`.
+    Unsigned,
+    /// The same word at either signedness: an address, a constant, a call
+    /// (lowering reads its word at the equality's own format), or a read
+    /// no scalar declaration covers.
+    Either,
+    /// Anything else, spelled as today at the kernel's signed format.
+    Signed,
+}
+
+fn wide_operand_sign(
+    term: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+) -> WideOperandSign {
+    match term {
+        OldMachineTerm::MemoryLoad(memory, pointer, kind)
+            if memory.read_version_id().is_some()
+                && kind.scalar_read_type() == Some(ProgramType::Int64) =>
+        {
+            match declared_cell_type(pointer, parameter_binding, state) {
+                Some(ProgramType::UInt64) => WideOperandSign::Unsigned,
+                None => WideOperandSign::Either,
+                Some(_) => WideOperandSign::Signed,
+            }
+        }
+        OldMachineTerm::IntegerAddress(..) => WideOperandSign::Either,
+        term if term.int64_as_const().is_some() => WideOperandSign::Either,
+        term if matches!(
+            crate::kernel::KernelTermImport::default()
+                .machine(MachineIntegerType::Int64, term)
+                .node(),
+            crate::kernel::KernelTermNode::Call { .. }
+        ) =>
+        {
+            WideOperandSign::Either
+        }
+        _ => WideOperandSign::Signed,
+    }
+}
+
+/// Whether a 64-bit equality is the unsigned comparison the source wrote:
+/// some operand reads an `unsigned long` cell and every other operand reads
+/// the same at either signedness. Decided once for both operands, so they
+/// are spelled at one signedness and C converts neither.
+fn wide_equality_is_unsigned(signs: [WideOperandSign; 2]) -> bool {
+    signs.contains(&WideOperandSign::Unsigned) && !signs.contains(&WideOperandSign::Signed)
+}
+
+/// An operand of an unsigned 64-bit equality, spelled unsigned: a read as
+/// its `uint64` place (or `load<uint64>` where no place names it), an
+/// address as `p as uint64`, a constant as its `uint64` literal, a call as
+/// declared.
+fn synthesize_unsigned_wide_operand(
     term: &OldMachineTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
-    let OldMachineTerm::MemoryLoad(memory, pointer, kind) = term else {
-        return None;
-    };
-    if memory.read_version_id().is_none() || kind.scalar_read_type() != Some(ProgramType::Int64) {
-        return None;
-    }
-    let (place, ty) = synthesize_spelled_point_read(
-        memory,
-        pointer,
-        ProgramType::UInt64,
-        parameter_binding,
-        state,
-        bound_variables,
-    )?;
-    fn declared(place: &SyntaxTerm) -> bool {
-        match place {
-            SyntaxTerm::Old(place)
-            | SyntaxTerm::At {
-                expression: place, ..
-            } => declared(place),
-            SyntaxTerm::MemoryLoad { .. }
-            | SyntaxTerm::ProgramExpression(ProgramExpression::TypedLoad { .. }) => false,
-            _ => true,
+    match term {
+        OldMachineTerm::MemoryLoad(memory, pointer, _) => synthesize_point_read(
+            memory,
+            pointer,
+            ProgramType::UInt64,
+            parameter_binding,
+            state,
+            bound_variables,
+        ),
+        OldMachineTerm::IntegerAddress(..) => {
+            synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
+        }
+        term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
+            ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())),
+        )),
+        term => {
+            let root =
+                crate::kernel::KernelTermImport::default().machine(MachineIntegerType::Int64, term);
+            let crate::kernel::KernelTermNode::Call { name, arguments } = root.node() else {
+                return None;
+            };
+            raise_call(name, arguments, parameter_binding, state, bound_variables)
         }
     }
-    (ty == ProgramType::UInt64 && declared(&place)).then_some(place)
-}
-
-/// The operands of a 64-bit equality spelled unsigned, when one of them is
-/// a read of an `unsigned long` place and every operand has an unsigned
-/// spelling: another such place, an address as `p as uint64`, a constant as
-/// its `uint64` literal, or a call, which lowering reads at the equality's
-/// own format. Mixing the place with a signed operand would make C convert
-/// one side, a different comparison; with any operand lacking an unsigned
-/// spelling the equality keeps its signed `load<int64>` reads.
-fn unsigned_wide_equality_operands(
-    operands: [&OldMachineTerm; 2],
-    parameter_binding: ParameterBinding<'_>,
-    state: &ExecutionState,
-    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
-) -> Option<[SyntaxTerm; 2]> {
-    let mut place = false;
-    let mut spell = |term: &OldMachineTerm| -> Option<SyntaxTerm> {
-        if let Some(read) = unsigned_place_read(term, parameter_binding, state, bound_variables) {
-            place = true;
-            return Some(read);
-        }
-        match term {
-            OldMachineTerm::IntegerAddress(..) => {
-                synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)
-            }
-            term if term.int64_as_const().is_some() => Some(SyntaxTerm::ProgramExpression(
-                ProgramExpression::value(MachineIntegerType::UInt64.value_from_term(term.clone())),
-            )),
-            _ => {
-                let root = crate::kernel::KernelTermImport::default()
-                    .machine(MachineIntegerType::Int64, term);
-                let crate::kernel::KernelTermNode::Call { name, arguments } = root.node() else {
-                    return None;
-                };
-                raise_call(name, arguments, parameter_binding, state, bound_variables)
-            }
-        }
-    };
-    let left = spell(operands[0])?;
-    let right = spell(operands[1])?;
-    place.then_some([left, right])
 }
 
 /// Keep the observation's interpretation inside its program point selector.
@@ -6368,6 +6455,13 @@ fn place_names_read_at(value_type: ProgramType, declared: ProgramType) -> bool {
     } else {
         declared == value_type
     }
+}
+
+/// Whether a shared term is a `uint64` literal.
+fn unsigned_literal_term(term: &crate::kernel::KernelTerm) -> bool {
+    crate::kernel::MachineOperandView::Shared(term)
+        .literal()
+        .is_some_and(|value| value.uint64_as_const().is_some())
 }
 
 /// The type a field or load spelling reads at, from its lowered load.
