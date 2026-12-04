@@ -2181,7 +2181,7 @@ fn a_program_read_refuses_its_fact_free_cases_in_linear_work() {
         let facts = PureFactContext::new().assume_proposition(Proposition::condition_is(
             StoredConditionTerm::int32_equal(
                 OldMachineTerm::var(index),
-                OldMachineTerm::constant(i64::from(placed)),
+                OldMachineTerm::constant(placed),
             ),
             true,
         ));
