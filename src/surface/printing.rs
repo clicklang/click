@@ -1628,6 +1628,9 @@ pub(in crate::surface) fn format_resource_target(resource: &ResourceClause) -> S
         ResourceClause::Named { binding, resource } => {
             if binding.unnamed {
                 format_resource_target(resource)
+            } else if binding.from_call {
+                // A step's produced instance is written by its binder alone.
+                binding.name.clone()
             } else {
                 format!("{}: {}", binding.name, format_resource_target(resource))
             }

@@ -976,8 +976,13 @@ contract inputs, and the `let` pattern names outputs such as
   call's format when the step runs
   ([`step_value_map_takes_the_frontier_call.md`](https://github.com/clicklang/click/blob/master/mdtests/step_value_map_takes_the_frontier_call.md)).
 - The `let` pattern names every `produces` binder. A produced instance's
-  resource arguments are the call's arguments
+  resource arguments are the values the frontier call took, which the held
+  instance records
   ([`c_call_binder_transport_multiple_produces.md`](https://github.com/clicklang/click/blob/master/mdtests/c_call_binder_transport_multiple_produces.md)).
+  The proof names that instance only by its binder: no name is bound for its
+  arguments, and a selector by call syntax, `links(p, q).field`, does not
+  select it
+  ([`a_named_function_step_instance_is_not_selected_by_call_syntax.md`](https://github.com/clicklang/click/blob/master/mdtests/a_named_function_step_instance_is_not_selected_by_call_syntax.md)).
   In a Rust or C++ reference binding, `object_resource()`
   selects the object resource. For a C++ call `total(sq)`, write
   `let { object_resource(): packed } = step(call(total, 0).argument(0).binding);`

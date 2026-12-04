@@ -925,26 +925,6 @@ impl<'a> Proof<'a> {
             context
         };
         self.require_execution_frontier("`step`")?;
-        // A produced instance of `step(callee, { ... })` reads its resource
-        // arguments as `name.parameter`: each is the frontier call's argument,
-        // evaluated before the call runs, bound below as the result is.
-        let mut produced_arguments = Vec::new();
-        if let (ProofStep::StepCall(transport), Some(call)) = (&step, &frontier_call) {
-            for produced in transport.produced() {
-                for (name, argument) in produced.call_arguments().iter().zip(&call.arguments) {
-                    crate::instrumentation::record_deterministic_work(1);
-                    let value = self.evaluate_at_frontier(
-                        context,
-                        &SyntaxTerm::ProgramExpression(argument.clone()),
-                        &format!("call argument `{name}`"),
-                    )?;
-                    produced_arguments.push((
-                        name.clone(),
-                        SyntaxTerm::ProgramExpression(ProgramExpression::value(value)),
-                    ));
-                }
-            }
-        }
         let mut execution = self
             .execution()
             .cloned()
@@ -1021,14 +1001,13 @@ impl<'a> Proof<'a> {
                 added_facts,
             )
             .map_err(|error| self.execution_update_error("`step`", error))?;
-        let state = if result_binding.is_none() && produced_arguments.is_empty() {
-            state
-        } else {
-            let mut locals = state.locals().clone();
-            for (name, value) in result_binding.into_iter().chain(produced_arguments) {
+        let state = match result_binding {
+            None => state,
+            Some((name, value)) => {
+                let mut locals = state.locals().clone();
                 locals.set_values(locals.values.with_inserted(name, value));
+                state.with_locals(locals)
             }
-            state.with_locals(locals)
         };
         Ok(Self {
             site: self.site.clone(),

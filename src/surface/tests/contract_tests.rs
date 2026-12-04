@@ -3500,6 +3500,70 @@ fn contract_closing_retains_resource_and_write_footprint_completions() {
 /// allocation. Their base used to be spelled through `(void *)`, which keeps
 /// the parameter's own carrier, so the raised subject lowered to a range
 /// over a different carrier.
+/// A step that names its function binds no names for the call's
+/// arguments. The fact `unfold` adds about the produced instance's argument
+/// is spelled by the C local that holds that value, `target`, not by the
+/// hidden `l.child` the parser used to bind.
+#[test]
+fn a_named_function_step_argument_raises_by_its_program_name() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_named_function_step_argument_is_spelled_by_its_program_name.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    // Fields: outcome, role, kind, claim, tactic, origin, fact, raised.
+    let unfolded = lines
+        .iter()
+        .filter(|line| line.split('\t').nth(4) == Some("unfold"))
+        .filter_map(|line| line.split('\t').nth(7))
+        .collect::<Vec<_>>();
+    assert!(
+        unfolded.contains(&"q->link == target"),
+        "the unfolded fact names the C local: {unfolded:#?}"
+    );
+    let hidden = lines
+        .iter()
+        .filter(|line| line.contains("l.child") || line.contains("l.parent"))
+        .collect::<Vec<_>>();
+    assert!(hidden.is_empty(), "no hidden argument name: {hidden:#?}");
+}
+
+/// A runtime mutex step binds no names for the call's arguments either:
+/// `have c == counter` is spelled by the C local `c`, not the hidden
+/// `a.mutex`.
+#[test]
+fn a_mutex_step_argument_raises_by_its_program_name() {
+    let (source, programs) = super::expansion_tests::mdtest_sources(
+        "mdtests/a_mutex_step_argument_is_spelled_by_its_program_name.md",
+    );
+    let programs = programs
+        .iter()
+        .map(|(name, text)| (name.as_str(), text.as_str()))
+        .collect::<Vec<_>>();
+    let lines = crate::surface::proof::capture_raise_lower_audit(|| {
+        verify_c_sources(&source, &programs).unwrap();
+    });
+    let had = lines
+        .iter()
+        .filter(|line| line.split('\t').nth(4) == Some("have"))
+        .filter_map(|line| line.split('\t').nth(7))
+        .collect::<Vec<_>>();
+    assert!(
+        had.contains(&"c == counter"),
+        "the fact names the C local: {had:#?}"
+    );
+    let hidden = lines
+        .iter()
+        .filter(|line| line.contains("a.mutex") || line.contains("a.attributes"))
+        .collect::<Vec<_>>();
+    assert!(hidden.is_empty(), "no hidden argument name: {hidden:#?}");
+}
+
 #[test]
 fn an_allocation_carried_range_raises_through_its_byte_view() {
     let (source, programs) =
