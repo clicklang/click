@@ -389,6 +389,7 @@ impl<'a> Proof<'a> {
                 // points and its entry state, so `at(point, ..)`, `old(..)`
                 // and `<call>.result` forms are available.
                 let Some(surface) = self.structural_proposition_candidate(original) else {
+                    audit::note_unspelled_reason();
                     return (RoundTrip::Unraised, String::new(), String::new());
                 };
                 let raised = crate::surface::printing::source_click_proposition(&surface);
