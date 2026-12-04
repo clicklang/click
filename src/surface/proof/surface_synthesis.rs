@@ -1781,6 +1781,30 @@ fn synthesize_surface_proposition_with_bound_variables(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxProposition> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || {
+            format!(
+                "proposition {}",
+                super::raise_lower_census::kind(proposition)
+            )
+        },
+        || {
+            synthesize_surface_proposition_with_bound_variables_unaudited(
+                proposition,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        },
+    )
+}
+
+fn synthesize_surface_proposition_with_bound_variables_unaudited(
+    proposition: &Proposition,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxProposition> {
     let _frame = SurfaceSynthesisFrame::enter("proposition")?;
     match proposition {
         Proposition::And(left, right)
@@ -2868,6 +2892,18 @@ fn synthesize_bool_word(
 #[inline(never)]
 /// Spell a logical Bool by its structure, including Bool operands of calls.
 fn synthesize_surface_bool(
+    view: crate::kernel::BooleanOperandView<'_>,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("bool", &view),
+        || synthesize_surface_bool_unaudited(view, parameter_binding, state, bound_variables),
+    )
+}
+
+fn synthesize_surface_bool_unaudited(
     view: crate::kernel::BooleanOperandView<'_>,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -4235,6 +4271,18 @@ fn synthesize_surface_integer(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("integer", &term),
+        || synthesize_surface_integer_unaudited(term, parameter_binding, state, bound_variables),
+    )
+}
+
+fn synthesize_surface_integer_unaudited(
+    term: &crate::kernel::SharedIntegerTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
     // Keep the carrier's bridge identity: a native clone and re-intern here
     // discards the caller's shared handoff before reaching the common renderer.
     let term = crate::kernel::KernelTermImport::default().integer(term);
@@ -4479,6 +4527,18 @@ fn raise_float_expression(
 /// children; the legacy leaf dispatch is temporary and never projects away
 /// part of a value. Fold bodies retain their typed lexical scope.
 pub(super) fn raise_kernel_term(
+    term: &crate::kernel::KernelTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("term", &term.node()),
+        || raise_kernel_term_unaudited(term, parameter_binding, state, bound_variables),
+    )
+}
+
+fn raise_kernel_term_unaudited(
     term: &crate::kernel::KernelTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
@@ -7378,6 +7438,18 @@ fn synthesize_surface_bitvector(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("machine", &term),
+        || synthesize_surface_bitvector_unaudited(term, parameter_binding, state, bound_variables),
+    )
+}
+
+fn synthesize_surface_bitvector_unaudited(
+    term: &OldMachineTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
     let _frame = SurfaceSynthesisFrame::enter("bitvector")?;
     let bitvector_frame = SurfaceBitvectorFrame::enter();
     if bitvector_frame.is_outermost() && bitvector_term_exceeds_depth_limit(term) {
@@ -10006,6 +10078,25 @@ fn synthesize_surface_pointer_expression(
     state: &ExecutionState,
     bound_variables: &BTreeMap<Variable, SurfaceBinder>,
 ) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("pointer", &pointer),
+        || {
+            synthesize_surface_pointer_expression_unaudited(
+                pointer,
+                parameter_binding,
+                state,
+                bound_variables,
+            )
+        },
+    )
+}
+
+fn synthesize_surface_pointer_expression_unaudited(
+    pointer: &Address,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
     let raised = synthesize_surface_pointer_expression_routes(
         pointer,
         parameter_binding,
@@ -10722,6 +10813,18 @@ fn raise_float_read_place(
 /// `Type::Variant(fields)`. Historical fields use their recorded introduction
 /// point; a candidate is admitted only after it re-lowers exactly.
 fn synthesize_surface_algebraic(
+    term: &crate::kernel::AlgebraicTerm,
+    parameter_binding: ParameterBinding<'_>,
+    state: &ExecutionState,
+    bound_variables: &BTreeMap<Variable, SurfaceBinder>,
+) -> Option<SyntaxTerm> {
+    crate::surface::proof::raise_lower_audit::spelling(
+        || crate::surface::proof::raise_lower_audit::term_head("algebraic", &term),
+        || synthesize_surface_algebraic_unaudited(term, parameter_binding, state, bound_variables),
+    )
+}
+
+fn synthesize_surface_algebraic_unaudited(
     term: &crate::kernel::AlgebraicTerm,
     parameter_binding: ParameterBinding<'_>,
     state: &ExecutionState,
