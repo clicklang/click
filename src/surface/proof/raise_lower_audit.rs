@@ -219,6 +219,47 @@ mod tests {
     }
 
     #[test]
+    fn a_match_arm_binder_is_reported_by_its_name() {
+        let c = "struct cell { int v; };\nvoid touch(struct cell *p) { }\n";
+        let source = r#"verifying "anchor.c";
+spec enum Tree { Leaf, Node(Tree) }
+resource boxed(p: struct cell*) { field model: Tree; owns p->v; }
+
+void touch(struct cell* p) {
+    owns b: boxed(p);
+    ensures b.model == old(b.model);
+} by {
+    match b.model {
+        Tree::Leaf => { step_until(function.exit); close(); },
+        Tree::Node(sub) => {
+            have b.model == Tree::Node(sub);
+            step_until(function.exit);
+            close();
+        },
+    }
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("anchor.c", c)]).unwrap();
+        });
+        // The fact column renders the arm's payload by its binder, as the
+        // raised form spells it, never as a report-local placeholder.
+        let fact = lines
+            .iter()
+            .find(|line| line.contains("\thave\t") && line.contains("Tree::Node("))
+            .unwrap_or_else(|| panic!("{lines:#?}"));
+        assert_eq!(
+            fact.split('\t').nth(6),
+            Some("b.model == Tree::Node(sub)"),
+            "{fact}"
+        );
+        assert!(
+            lines.iter().all(|line| !line.contains("<unnamed")),
+            "{lines:#?}"
+        );
+    }
+
+    #[test]
     fn closed_integer_and_algebraic_conditionals_round_trip() {
         let c = r#"int32 int_if(int32 x) { return x; }
 int32 alg_if(int32 x) { return x; }

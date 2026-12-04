@@ -1934,6 +1934,17 @@ impl crate::surface::proof_diagnostics::ProofDiagnosticState for ProofDiagnostic
                 labels.source_name(variable, name.to_string());
             }
         }
+        // A `match` arm's algebraic payload binders are proof locals too:
+        // name each by the binder the raiser spells it with, so a reported
+        // fact reparses and lowers back instead of printing `<unnamed A>`.
+        for (name, expression) in self.0.state().locals().values.iter() {
+            if let SyntaxTerm::AlgebraicVariable { binder_index, .. } = expression
+                && let Ok(variable) =
+                    crate::surface::lowering::algebraic_binder_variable(*binder_index)
+            {
+                labels.source_name(variable, name.to_string());
+            }
+        }
         for (name, value) in self.0.state().locals().integer_values.iter() {
             if let crate::kernel::SpecIntegerExpression::Term(
                 crate::kernel::IntegerTerm::Variable(variable),
