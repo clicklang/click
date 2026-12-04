@@ -10172,7 +10172,7 @@ fn spec_if_comparison_retention(
     if crate::kernel::machine_integer::comparison::is_bounded_machine_comparison(view) {
         return (true, false);
     }
-    let Some((format, relation, [left, right])) = condition.written_comparison_operands() else {
+    let Some((format, relation, [left, right])) = view.comparison() else {
         return (false, false);
     };
     if !matches!(
@@ -10184,17 +10184,23 @@ fn spec_if_comparison_retention(
     ) {
         return (false, false);
     }
-    if matches!((left.written_variable(), right.written_variable()), (Some(a), Some(b)) if a == b) {
+    if matches!((left.variable(), right.variable()), (Some(a), Some(b)) if a == b) {
         return (true, false);
     }
     if format.format().bits() == 64 && relation == CompareRelation::Equal {
         return (
-            left.bitvector64_as_const().is_some() && right.bitvector64_as_const().is_some(),
+            [left, right].into_iter().all(|operand| {
+                operand.uint64_constant().is_some() || operand.int64_constant().is_some()
+            }),
             false,
         );
     }
-    let closed =
-        format.constant_from_term(left).is_some() && format.constant_from_term(right).is_some();
+    let closed = [left, right].into_iter().all(|operand| {
+        operand
+            .written_literal()
+            .and_then(|literal| literal.constant_at(format))
+            .is_some()
+    });
     let closed_word_equality =
         closed && format.format().bits() == 32 && relation == CompareRelation::Equal;
     (
