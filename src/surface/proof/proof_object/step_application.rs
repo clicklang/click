@@ -645,7 +645,7 @@ impl<'a> Proof<'a> {
 
     /// Apply exact facts and the selected live-partition separation rule.
     /// No ambient compositions or candidate resources are enumerated.
-    pub(super) fn apply_known(&self) -> Result<KernelProofHandle, ClickError> {
+    pub(super) fn apply_close_by_fact(&self) -> Result<KernelProofHandle, ClickError> {
         let context = match self.context.as_ref() {
             ProofContext::FixedState(_) => PropositionKnownContext::Pure,
             ProofContext::Execution(_) => PropositionKnownContext::Materialized,
@@ -679,10 +679,10 @@ impl<'a> Proof<'a> {
             self.state.clone()
         };
         state
-            .apply_known(context)
+            .apply_close_by_fact(context)
             .map_err(|error| match error {
                 PropositionCloseError::NotProposition => {
-                    self.step_error("`known` requires a proposition goal")
+                    self.step_error("`close()` requires a proposition goal")
                 }
                 PropositionCloseError::Unavailable => {
                     let detail = self
@@ -690,12 +690,12 @@ impl<'a> Proof<'a> {
                         .map(|goal| format!(": current goal is {}", describe_known_goal(goal)))
                         .unwrap_or_default();
                     self.step_error(format!(
-                        "`known` requires the current goal as an available semantic fact{detail}"
+                        "`close()` requires the current goal as an available semantic fact{detail}"
                     ))
                 }
                 PropositionCloseError::UnavailableSide(side) => {
                     self.step_error_with_requirement(
-                        "`known` closes a conjunction when every side is an available fact and a disjunction when one side is; a required side is not available",
+                        "`close()` closes a conjunction when every side is an available fact and a disjunction when one side is; a required side is not available",
                         None,
                         Some(("missing exact fact", Box::new(side), None)),
                     )

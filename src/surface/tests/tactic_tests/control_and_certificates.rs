@@ -832,9 +832,9 @@ fn canonical_tactic_printer_round_trips_nested_surface_certificate() {
             condition: nonnegative.clone(),
             then_tactics: vec![ProofTactic::Have(ProofHave {
                 proposition: nonnegative.clone(),
-                proof: SourceProof::Script(vec![ProofTactic::Known]),
+                proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
             })],
-            else_tactics: vec![ProofTactic::Known],
+            else_tactics: vec![ProofTactic::CloseByFact],
         }),
     ];
     let certificate = ProofCertificate::from_proof_tactics(&tactics)
@@ -881,8 +881,8 @@ fn canonical_tactic_printer_round_trips_cases_certificate() {
         ProofTactic::Have(ProofHave {
             proposition: disjunction.clone(),
             proof: SourceProof::Script(vec![ProofTactic::Cases(ProofCases::new(vec![
-                ProofCaseArm::new(nonnegative.clone(), vec![ProofTactic::Known]),
-                ProofCaseArm::new(negative.clone(), vec![ProofTactic::Known]),
+                ProofCaseArm::new(nonnegative.clone(), vec![ProofTactic::CloseByFact]),
+                ProofCaseArm::new(negative.clone(), vec![ProofTactic::CloseByFact]),
             ]))]),
         }),
         ProofTactic::Enumerate,
@@ -924,12 +924,12 @@ fn proof_certificate_round_trips_nested_surface_steps() {
         ProofTactic::Mark("entry".to_string()),
         ProofTactic::Have(ProofHave {
             proposition: reflexive.clone(),
-            proof: SourceProof::Script(vec![ProofTactic::Known]),
+            proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
         }),
         ProofTactic::Branch(ProofBranch {
             ensuring: Some(vec![ProofAssertion::Fact(reflexive)]),
-            then_tactics: vec![ProofTactic::Known],
-            else_tactics: vec![ProofTactic::Known],
+            then_tactics: vec![ProofTactic::CloseByFact],
+            else_tactics: vec![ProofTactic::CloseByFact],
         }),
     ];
 
@@ -967,7 +967,7 @@ fn tactic_certificate_accepts_only_simple_tactics() {
             operator: ComparisonOperator::Equal,
             right: current_var("y"),
         }),
-        ProofTactic::Known,
+        ProofTactic::CloseByFact,
     ];
 
     let certificate =
@@ -1010,9 +1010,9 @@ fn tactic_certificate_rejects_smart_tactics_in_nested_control_tactics() {
                 },
                 proof: SourceProof::Script(vec![ProofTactic::Solve]),
             })],
-            else_tactics: vec![ProofTactic::Known],
+            else_tactics: vec![ProofTactic::CloseByFact],
         })],
-        else_tactics: vec![ProofTactic::Known],
+        else_tactics: vec![ProofTactic::CloseByFact],
     })];
 
     let error = ProofCertificate::from_proof_tactics(&tactics)
@@ -1132,13 +1132,13 @@ fn step_certificate_rejects_a_loop_step_with_an_unplanned_phase() {
         items: Vec::new(),
         resources: Vec::new(),
         initialize_proof: Some(Box::new(
-            ProofCertificate::from_steps(vec![ProofStep::Known])
+            ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
                 .expect("a simple step is a certificate"),
         )),
         ensuring: None,
         otherwise_proof: None,
         preserve_proof: Some(Box::new(
-            ProofCertificate::from_steps(vec![ProofStep::Known])
+            ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
                 .expect("a simple step is a certificate"),
         )),
     };

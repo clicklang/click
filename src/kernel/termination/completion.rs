@@ -408,7 +408,7 @@ impl ProgramTerminationProof {
             proof = proof.check_termination(&step)?.0;
         }
         proof
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .map_err(|_| "the checked termination facts do not close the root".to_string())?
             .finish_program_termination()
     }

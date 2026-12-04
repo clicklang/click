@@ -1512,7 +1512,7 @@ pub(super) fn integer_distribution_step([left, right]: [&SharedIntegerTerm; 2]) 
 }
 
 /// Explicit `normalize` also distributes constant Integer coefficients.
-/// `known` continues to use `integer_affine_comparison`: adding this rule to
+/// `close()` continues to use `integer_affine_comparison`: adding this rule to
 /// explicit normalization does not expand its computational leaf. Calls,
 /// reads, folds, and products of two symbolic values remain opaque.
 pub(super) fn integer_linear_comparison(

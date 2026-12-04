@@ -323,7 +323,7 @@ fn prepare_relation(
         right: right.clone(),
     };
     if &ordered != source {
-        body.push(have(ordered.clone(), vec![ProofStep::Known]));
+        body.push(have(ordered.clone(), vec![ProofStep::CloseByFact]));
     }
     if relation.strict {
         form.constant += 1;
@@ -495,7 +495,7 @@ fn strict_node(
     };
     let mut body = vec![
         have(ordered.clone(), restore(&ordered, bound, atoms)),
-        have(neq.clone(), vec![ProofStep::Known]),
+        have(neq.clone(), vec![ProofStep::CloseByFact]),
         have(
             strict.clone(),
             vec![application(
@@ -792,7 +792,7 @@ fn run_scope<'a>(
             .goal()
             .is_some_and(crate::kernel::proof::fact_reasoning::computes_leaf)
         {
-            return scope.driver().apply_step(ProofStep::Known);
+            return scope.driver().apply_step(ProofStep::CloseByFact);
         }
         return scope.driver().try_integer_algebra()?.ok_or_else(|| {
             scope
@@ -816,7 +816,7 @@ fn run_scope<'a>(
     if scope.is_complete() {
         Ok(scope)
     } else {
-        scope.driver().apply_step(ProofStep::Known)
+        scope.driver().apply_step(ProofStep::CloseByFact)
     }
 }
 
@@ -862,22 +862,22 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("close_refuted_fact");
         if proof.facts().holds_false() {
-            return proof.driver().apply_step(ProofStep::Known);
+            return proof.driver().apply_step(ProofStep::CloseByFact);
         }
         let scope = proof
             .driver()
             .open_have(SyntaxProposition::Not(Box::new(fact.clone())))?;
-        let proved = match attempt::candidate_outcome(scope.driver().apply_step(ProofStep::Known))?
-        {
-            Some(closed) => closed,
-            // The plan can reduce to a constant while its written
-            // operands still contain products and anchored values.
-            None => scope.driver().try_integer_algebra()?.ok_or_else(|| {
-                proof.step_error("could not prove the negation of the selected fact")
-            })?,
-        };
+        let proved =
+            match attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))? {
+                Some(closed) => closed,
+                // The plan can reduce to a constant while its written
+                // operands still contain products and anchored values.
+                None => scope.driver().try_integer_algebra()?.ok_or_else(|| {
+                    proof.step_error("could not prove the negation of the selected fact")
+                })?,
+            };
         let refuted = proved.join()?;
-        refuted.driver().apply_step(ProofStep::Known)
+        refuted.driver().apply_step(ProofStep::CloseByFact)
     }
 
     /// Refute an equality with one listed constant bound. Keeping the
@@ -968,7 +968,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let unequal_done = equal_done
                 .focus_branch(ids[1])?
                 .driver()
-                .apply_step(ProofStep::Known)?;
+                .apply_step(ProofStep::CloseByFact)?;
             return unequal_done
                 .join_focused_if(&marker, split, ids, equality)
                 .map(Some);
@@ -1165,7 +1165,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     };
                     let (form, equal, mut body) =
                         prepare_relation(relation, &canonical, &source, &mut atoms);
-                    body.insert(0, have(source, vec![ProofStep::Known]));
+                    body.insert(0, have(source, vec![ProofStep::CloseByFact]));
                     (form, equal, body)
                 }
                 IntegerArithmeticNode::StrictFromDisequal {
@@ -1215,7 +1215,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         &base_surface,
                         &mut atoms,
                     );
-                    base_body.insert(0, have(base_surface, vec![ProofStep::Known]));
+                    base_body.insert(0, have(base_surface, vec![ProofStep::CloseByFact]));
                     let base_claim = compare(expression(&form, &atoms), false, zero());
                     let base = Node {
                         form,
@@ -1380,7 +1380,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         ..Form::default()
                     },
                     result.relation == IntegerAffineRelation::Equal,
-                    vec![ProofStep::Known],
+                    vec![ProofStep::CloseByFact],
                 ),
             };
             let claim = compare(expression(&form, &atoms), equal, zero());
@@ -1401,7 +1401,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         } else if goal_surface.is_none() {
             steps.push(have(
                 SyntaxProposition::Not(Box::new(conclusion.claim.clone())),
-                vec![ProofStep::Known],
+                vec![ProofStep::CloseByFact],
             ));
             Some(conclusion.claim.clone())
         } else {
@@ -1424,7 +1424,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             if uses_negated_goal {
                 Some(surface_goal.clone())
             } else {
-                steps = vec![have(canonical.clone(), steps), ProofStep::Known];
+                steps = vec![have(canonical.clone(), steps), ProofStep::CloseByFact];
                 None
             }
         };
@@ -1541,7 +1541,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                         .listed_premise_available(&kernel, &[], false)
                     && !domains.contains(&domain)
                 {
-                    domain_proofs.push(have(domain.clone(), vec![ProofStep::Known]));
+                    domain_proofs.push(have(domain.clone(), vec![ProofStep::CloseByFact]));
                     domains.push(domain.clone());
                 }
                 if matches!(domain, SyntaxProposition::Defined { .. })
@@ -1563,7 +1563,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .facts()
                 .listed_premise_available(&kernel, &[], false)
             {
-                domain_proofs.push(have(domain.clone(), vec![ProofStep::Known]));
+                domain_proofs.push(have(domain.clone(), vec![ProofStep::CloseByFact]));
             } else if let Proposition::And(left, right) = &kernel
                 && query
                     .bounds()
@@ -1577,10 +1577,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     vec![ProofStep::Both {
                         conjuncts,
                         left_proof: Box::new(ProofCertificate::from_validated_steps(vec![
-                            ProofStep::Known,
+                            ProofStep::CloseByFact,
                         ])),
                         right_proof: Box::new(ProofCertificate::from_validated_steps(vec![
-                            ProofStep::Known,
+                            ProofStep::CloseByFact,
                         ])),
                     }],
                 ));
@@ -1635,7 +1635,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             }
             match &refuted_fact {
                 Some(fact) => Self::close_refuted_fact(&branch, fact),
-                None => branch.driver().apply_step(ProofStep::Known),
+                None => branch.driver().apply_step(ProofStep::CloseByFact),
             }
         };
         let result = if uses_negated_goal {
@@ -1644,7 +1644,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let positive = proof
                 .focus_branch(ids[0])?
                 .driver()
-                .apply_step(ProofStep::Known)?;
+                .apply_step(ProofStep::CloseByFact)?;
             let negative = finish(apply(positive.focus_branch(ids[1])?, steps)?)?;
             negative.join_focused_if(&marker, split, ids, surface_goal.clone())?
         } else {

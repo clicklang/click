@@ -8,7 +8,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
     ///
     /// Earlier checked descendants (notably `have` scopes) remain in the
     /// prefix. Each obligation is then independently selected and closed by
-    /// an ordinary `Known` step against the accumulated persistent fact
+    /// an ordinary `CloseByFact` step against the accumulated persistent fact
     /// context. Certificate composition is therefore an audited terminal
     /// operation of `Proof`, not caller-owned syntax assembly.
     #[cfg(test)]
@@ -94,7 +94,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                     driver_proof
                         .driver()
                         .open_contract_claim(form, goal)
-                        .and_then(|focused| focused.driver().apply_step(ProofStep::Known))
+                        .and_then(|focused| focused.driver().apply_step(ProofStep::CloseByFact))
                         .ok()
                 })
             });
@@ -108,7 +108,7 @@ impl<'p, 'a> ProofDriver<'p, Proof<'a>> {
                         Some(key) => driver_proof.focus_source_contract_claim(key, goal)?,
                         None => driver_proof.focus_fixed_state_surface_goal(goal)?,
                     };
-                    focused.driver().apply_step(ProofStep::Known)?
+                    focused.driver().apply_step(ProofStep::CloseByFact)?
                 },
             };
             checked_propositions.push(closer.completed_proposition()?);

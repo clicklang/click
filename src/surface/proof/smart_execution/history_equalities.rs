@@ -145,7 +145,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let separated = attempt::candidate_outcome(
                 proof
                     .driver()
-                    .apply_step(have(separation.clone(), ProofStep::Known)),
+                    .apply_step(have(separation.clone(), ProofStep::CloseByFact)),
             )?;
             let separated = match separated {
                 Some(separated) => Some(separated),
@@ -184,9 +184,9 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 if preserved.focused_discharged() {
                     return Ok(Some(preserved));
                 }
-                if let Some(closed) =
-                    attempt::candidate_outcome(preserved.driver().apply_step(ProofStep::Known))?
-                {
+                if let Some(closed) = attempt::candidate_outcome(
+                    preserved.driver().apply_step(ProofStep::CloseByFact),
+                )? {
                     return Ok(Some(closed));
                 }
                 proof = preserved;
@@ -393,12 +393,12 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(proof) = have(
             search_input,
             &separate(written, field_cell),
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         )?
         else {
             return Ok(None);
         };
-        let Some(proof) = have(&proof, &field_separation, ProofStep::Known)? else {
+        let Some(proof) = have(&proof, &field_separation, ProofStep::CloseByFact)? else {
             return Ok(None);
         };
         let Some(proof) = have(
@@ -460,7 +460,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 left: ResourceSubject::Footprint(following.clone()),
                 right: kept.clone(),
             };
-            let Some(separated) = have(&proof, &separation, ProofStep::Known)? else {
+            let Some(separated) = have(&proof, &separation, ProofStep::CloseByFact)? else {
                 return Ok(None);
             };
             let bridge = equal(
@@ -496,7 +496,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         if proof.focused_discharged() {
             return Ok(Some(proof));
         }
-        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known))
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
     /// For a symbolic single-element store, the index inequality can prove
@@ -611,7 +611,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 },
                 premises: vec![distinct.clone()],
             },
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ])
         .expect("ordinary indexed separation");
         let separated = attempt::candidate_outcome(
@@ -645,7 +645,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let Some(proof) = proof else {
             return Ok(None);
         };
-        let certificate = ProofCertificate::from_steps(vec![ProofStep::Known])
+        let certificate = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
             .expect("ordinary footprint separation");
         attempt::candidate_outcome(
             proof
@@ -663,11 +663,11 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
     ) -> Result<Option<Proof<'a>>, ClickError> {
         #[cfg(test)]
         crate::kernel::search::record_discovery("try_index_disequality_from_order");
-        let known =
-            ProofCertificate::from_steps(vec![ProofStep::Known]).expect("ordinary order lookup");
+        let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
+            .expect("ordinary order lookup");
         let refute_order = ProofCertificate::from_steps(vec![
             ProofStep::Rewrite(equality.clone()),
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ])
         .expect("ordinary refutation of an irreflexive order");
         for order in orders {
@@ -682,7 +682,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     proposition: SyntaxProposition::Not(Box::new(order.clone())),
                     proof: Box::new(refute_order.clone()),
                 },
-                ProofStep::Known,
+                ProofStep::CloseByFact,
             ])
             .expect("ordinary refutation of equal indices");
             let proof_steps = ProofCertificate::from_steps(vec![ProofStep::If {
@@ -723,7 +723,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         let _recorded_points = super::super::surface_synthesis::SynthesisRecordedPointsScope::enter(
             view.fixed_state.recorded_states,
         );
-        let known = ProofCertificate::from_steps(vec![ProofStep::Known])
+        let known = ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
             .expect("ordinary footprint separation");
         let mut proof = search_input.clone();
         for member in &footprint.members {
@@ -865,7 +865,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     proposition: equality,
                     proof: Box::new(preserve),
                 },
-                ProofStep::Known,
+                ProofStep::CloseByFact,
             ],
         ))
     }
@@ -1036,18 +1036,18 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // No premise or memory history is reconstructed during replay.
             let candidate = (|| {
                 let scope = proof.driver().open_have_as_written(equality)?;
-                scope.driver().apply_step(ProofStep::Known)?.join()
+                scope.driver().apply_step(ProofStep::CloseByFact)?.join()
             })();
             if let Some(unchanged) = attempt::candidate_outcome(candidate)? {
                 proof = unchanged;
             }
         }
-        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known))
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
     /// Choose a recorded write and a stated separation for a returned indexed
     /// read. The selected write is checked again through its named footprint;
-    /// the final `known` checks that this equality actually closes the result.
+    /// the final `close()` checks that this equality actually closes the result.
     fn try_returned_index_preservation(
         search_input: &Proof<'a>,
         target: &SyntaxProposition,
@@ -1167,10 +1167,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     right: at(ProgramPointKind::Entry),
                 };
                 let steps = vec![
-                    have(separation, ProofStep::Known),
-                    have(footprint.clone(), ProofStep::Known),
+                    have(separation, ProofStep::CloseByFact),
+                    have(footprint.clone(), ProofStep::CloseByFact),
                     have(equality, ProofStep::Preserve(footprint.clone())),
-                    ProofStep::Known,
+                    ProofStep::CloseByFact,
                 ];
                 if let Some(proof) = attempt::candidate_outcome(
                     search_input

@@ -380,8 +380,8 @@ pub(super) fn plan_explicit_forall_instantiation(
             else {
                 continue;
             };
-            // The closer is `known`, so the instantiated conclusion must
-            // match the goal by exactly the equivalence `known` checks.
+            // The closer is `close()`, so the instantiated conclusion must
+            // match the goal by exactly the equivalence `close()` checks.
             if conclusion != *goal {
                 continue;
             }
@@ -396,7 +396,7 @@ pub(super) fn plan_explicit_forall_instantiation(
                 quantified: surface.clone(),
                 arguments: vec![argument],
             });
-            tactics.push(ProofTactic::Known);
+            tactics.push(ProofTactic::CloseByFact);
             return Some(tactics);
         }
     }
@@ -568,7 +568,7 @@ fn plan_explicit_universal_conclusion_discharge(
         premises: using_surfaces.to_vec(),
     });
     if conclusion.is_none() {
-        tactics.push(ProofTactic::Known);
+        tactics.push(ProofTactic::CloseByFact);
     }
     Some(UniversalConclusionPlan {
         tactics,
@@ -947,7 +947,7 @@ pub(super) fn statement_preservation_steps(
     if !includes_start {
         return None;
     }
-    steps.push(ProofStep::Known);
+    steps.push(ProofStep::CloseByFact);
     Some(steps)
 }
 
@@ -1016,7 +1016,7 @@ pub(super) fn implication_preservation_steps(
         }
     }
     let (mut steps, _) = read_preservation_steps(source, pairs, premises)?;
-    steps.push(ProofStep::Known);
+    steps.push(ProofStep::CloseByFact);
     Some(steps)
 }
 
@@ -1027,7 +1027,7 @@ fn read_preservation_rewrite_steps(
 ) -> Option<Vec<ProofStep>> {
     let (mut steps, equalities) = read_preservation_steps(source, pairs, premises)?;
     steps.extend(equalities.into_iter().map(ProofStep::Rewrite));
-    steps.push(ProofStep::Known);
+    steps.push(ProofStep::CloseByFact);
     Some(steps)
 }
 
@@ -1080,7 +1080,7 @@ fn read_preservation_steps(
     };
     // The written source is a premise, not a new assumption. Each written
     // separation is used by at least one preservation proof and checked there.
-    let mut steps = vec![have(source.clone(), vec![ProofStep::Known])];
+    let mut steps = vec![have(source.clone(), vec![ProofStep::CloseByFact])];
     let mut equalities = Vec::new();
     for ((historical, current), separations) in pairs.into_iter().zip(selected) {
         let reflexive = SyntaxProposition::Comparison {
@@ -1107,7 +1107,7 @@ pub(super) fn comparison_preservation_reads(
 ) -> Option<Vec<(SyntaxTerm, SyntaxTerm)>> {
     // Distribute only a comparison's written state. Literal integers are
     // state-independent; every other operand keeps its explicit state.
-    // Retain the original source below, so ordinary `known` checks connect
+    // Retain the original source below, so ordinary `close()` checks connect
     // the written fact to the rewritten goal without a new trusted rule.
     let distributed;
     let comparison = if let SyntaxProposition::At {
@@ -1392,7 +1392,7 @@ fn conjunction_leaf_preservation_steps(
 ) -> Option<Vec<ProofStep>> {
     use std::collections::{HashMap, HashSet};
     // Hash each explicit source once, rather than compare the whole conjunction
-    // with every premise. Each leaf is still proved by ordinary `known`.
+    // with every premise. Each leaf is still proved by ordinary `close()`.
     let mut sources = leaves
         .iter()
         .map(|(source, _)| source)
@@ -1576,7 +1576,7 @@ pub(super) fn resource_descriptor_rewrite_steps(
     if steps.is_empty() {
         return None;
     }
-    steps.push(ProofStep::Known);
+    steps.push(ProofStep::CloseByFact);
     Some(steps)
 }
 
@@ -1643,7 +1643,7 @@ pub(super) fn viewability_restriction_steps(
                         ),
                     },
                     ProofStep::Rewrite(equality),
-                    ProofStep::Known,
+                    ProofStep::CloseByFact,
                 ],
                 narrow_range,
             ));
@@ -1687,7 +1687,7 @@ pub(super) fn viewability_restriction_steps(
                 right: right.clone(),
             }
         });
-        // Constant endpoint comparisons close by computation with `known`.
+        // Constant endpoint comparisons close by computation with `close()`.
         // Nonconstant bounds still have to be explicitly selected by planning.
         for bound in &bounds {
             if premises.contains(bound) {
@@ -1709,7 +1709,7 @@ pub(super) fn viewability_restriction_steps(
             steps.push(ProofStep::Have {
                 proposition: bound.clone(),
                 proof: Box::new(
-                    ProofCertificate::from_steps(vec![ProofStep::Known])
+                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact])
                         .expect("constant comparison is an ordinary known step"),
                 ),
             });
@@ -1729,7 +1729,7 @@ pub(super) fn viewability_restriction_steps(
                         },
                         premises: bounds.to_vec(),
                     },
-                    ProofStep::Known,
+                    ProofStep::CloseByFact,
                 ])
                 .expect("ordinary theorem application is a certificate step"),
             ),
@@ -1745,7 +1745,7 @@ pub(super) fn viewability_restriction_steps(
         },
         premises: vec![source.clone(), containment],
     });
-    steps.push(ProofStep::Known);
+    steps.push(ProofStep::CloseByFact);
     Some((steps, narrow_range))
 }
 
@@ -1840,7 +1840,7 @@ pub(super) fn rebased_viewability_restriction_steps(
                 },
                 premises,
             },
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ]
     };
     let arg = |resource: &ResourceSubject| SyntaxTerm::Resource(Box::new(resource.clone()));
@@ -1940,7 +1940,7 @@ pub(super) fn native_viewability_restriction_steps(
                 ..
             }
         ) {
-            ProofStep::Known
+            ProofStep::CloseByFact
         } else {
             ProofStep::ArithmeticUsing(cited.clone())
         };
@@ -2037,7 +2037,7 @@ pub(super) fn computed_viewability_restriction_steps(
     let defined = SyntaxProposition::Defined {
         expression: inner_hi.clone(),
     };
-    steps.push(have(defined.clone(), vec![ProofStep::Known]));
+    steps.push(have(defined.clone(), vec![ProofStep::CloseByFact]));
     cited.push(defined.clone());
     let identity = compare(observe(inner_hi.clone()), ComparisonOperator::Equal, exact);
     steps.push(have(
@@ -2053,7 +2053,7 @@ pub(super) fn computed_viewability_restriction_steps(
                 },
                 premises: vec![defined],
             },
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ],
     ));
     cited.push(identity.clone());
@@ -2064,7 +2064,7 @@ pub(super) fn computed_viewability_restriction_steps(
         let bound = compare(left, ComparisonOperator::LessEqual, right);
         steps.push(have(
             bound.clone(),
-            vec![ProofStep::Rewrite(identity.clone()), ProofStep::Known],
+            vec![ProofStep::Rewrite(identity.clone()), ProofStep::CloseByFact],
         ));
         cited.push(bound);
     }
@@ -2085,7 +2085,7 @@ pub(super) fn computed_viewability_restriction_steps(
                 },
                 premises: cited.clone(),
             },
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ],
     ));
     cited.push(containment);
@@ -2102,7 +2102,7 @@ pub(super) fn computed_viewability_restriction_steps(
                 },
                 premises: cited,
             },
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ],
     ));
     Some(steps)
@@ -2935,7 +2935,7 @@ pub(super) fn plan_recorded_pointer_alignment(
 
 /// Expand registered-load address congruence into the ordinary exact
 /// equality rewrites that establish it. `rewrite` descends through the
-/// registered load origins, while `known` checks that the resulting
+/// registered load origins, while `close()` checks that the resulting
 /// memory version and complete pointer are identical.
 pub(super) fn plan_recorded_load_address_congruence(
     goal: &Proposition,
@@ -3268,7 +3268,7 @@ fn plan_explicit_implies_refuted_antecedent(
                 _ => false,
             });
         if refuted {
-            let mut body = vec![ProofTactic::Known];
+            let mut body = vec![ProofTactic::CloseByFact];
             for _ in 0..depth {
                 body = vec![ProofTactic::IntroBlock { binder: None, body }];
             }
@@ -3282,7 +3282,7 @@ fn plan_explicit_implies_refuted_antecedent(
 /// Modus ponens over a listed implication premise: walk a (possibly chained)
 /// implication whose antecedents are each listed premises, and close the goal
 /// when a consequent along the walk is the goal. The emitted `apply(fact)`
-/// names the implication and lists its evidence; `known` then closes the
+/// names the implication and lists its evidence; `close()` then closes the
 /// goal from the consequent.
 fn plan_explicit_discharged_implication_consequent(
     goal: &Proposition,
@@ -3312,7 +3312,7 @@ fn plan_explicit_discharged_implication_consequent(
                         fact: surface.clone(),
                         premises,
                     },
-                    ProofTactic::Known,
+                    ProofTactic::CloseByFact,
                 ];
                 for _ in remaining {
                     body = vec![ProofTactic::IntroBlock { binder: None, body }];
@@ -3775,7 +3775,7 @@ pub(super) fn plan_int32_increment_definedness_theorem(
     if let Some((value, surface)) = int32_increment_bound(goal, premise_pairs, false) {
         return Some(vec![
             int32_increment_definedness_application(value, surface),
-            ProofTactic::Known,
+            ProofTactic::CloseByFact,
         ]);
     }
 
@@ -3799,7 +3799,7 @@ pub(super) fn plan_int32_increment_definedness_theorem(
             proposition: increment,
             proof: SourceProof::Script(vec![
                 int32_increment_definedness_application(value, surface),
-                ProofTactic::Known,
+                ProofTactic::CloseByFact,
             ]),
         }),
         ProofTactic::Have(ProofHave {
@@ -3812,11 +3812,11 @@ pub(super) fn plan_int32_increment_definedness_theorem(
                     },
                     premises: vec![equal(value_plus_one.clone(), value_plus_one.clone())],
                 },
-                ProofTactic::Known,
+                ProofTactic::CloseByFact,
             ]),
         }),
         ProofTactic::Rewrite(equal(one_plus_value, value_plus_one)),
-        ProofTactic::Known,
+        ProofTactic::CloseByFact,
     ])
 }
 
@@ -3906,7 +3906,7 @@ pub(super) fn plan_explicit_nonnegative_add_within_max_is_defined(
             },
             premises: vec![nonnegative_surface.clone(), headroom_surface.clone()],
         },
-        ProofTactic::Known,
+        ProofTactic::CloseByFact,
     ])
 }
 
@@ -3954,7 +3954,7 @@ fn int32_definedness_by_integer_bounds(
         })
     };
     vec![
-        have(range.clone(), vec![ProofTactic::Known]),
+        have(range.clone(), vec![ProofTactic::CloseByFact]),
         have(
             less_equal(minimum, exact.clone()),
             vec![ProofTactic::ArithmeticUsing(listed.clone())],
@@ -3963,7 +3963,7 @@ fn int32_definedness_by_integer_bounds(
             less_equal(exact, literal("2147483647")),
             vec![ProofTactic::ArithmeticUsing(listed)],
         ),
-        ProofTactic::Known,
+        ProofTactic::CloseByFact,
     ]
 }
 
@@ -4064,7 +4064,7 @@ pub(super) fn plan_explicit_predecessor_upper_bound(
             },
             premises: vec![nonnegative.clone(), surface.clone()],
         },
-        ProofTactic::Known,
+        ProofTactic::CloseByFact,
     ])
 }
 
@@ -4213,7 +4213,7 @@ pub(super) fn plan_explicit_le_and_not_lt_implies_eq(
             },
             premises,
         },
-        ProofTactic::Known,
+        ProofTactic::CloseByFact,
     ])
 }
 
@@ -4290,7 +4290,7 @@ pub(super) fn plan_pointer_advanced_load_equality(
             }),
             ProofTactic::Rewrite(pointer_surface),
             ProofTactic::Rewrite(index_surface),
-            ProofTactic::Known,
+            ProofTactic::CloseByFact,
         ]);
     }
     None

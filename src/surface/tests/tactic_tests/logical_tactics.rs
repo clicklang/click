@@ -410,7 +410,7 @@ fn known_computes_leaves_and_uses_exact_propagation() {
     assert!(
         error
             .message()
-            .contains("`known` requires the current goal as an available semantic fact"),
+            .contains("`close()` requires the current goal as an available semantic fact"),
         "{}",
         error.message()
     );
@@ -1076,7 +1076,7 @@ fn heap_dependent_ensures_still_owes_its_loads() {
 
 /// A caller must establish the callee's heap-dependent precondition, including
 /// the loadability its evaluation needs. This is the obligation side of the
-/// definedness rule; if it ever starts passing, the `known` side has become
+/// definedness rule; if it ever starts passing, the `close()` side has become
 /// a way to manufacture readability out of nothing.
 #[test]
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_08")]
@@ -1396,7 +1396,7 @@ fn mid_execution_witness_solve_have_expands_to_a_simple_certificate() {
     assert!(
         matches!(
             body.as_slice(),
-            [ProofTactic::Witness(_), ProofTactic::Known]
+            [ProofTactic::Witness(_), ProofTactic::CloseByFact]
         ),
         "the expansion should be the exact checked witness/known path: {body:?}"
     );
@@ -1469,7 +1469,7 @@ fn mid_execution_choose_witness_solve_retains_the_checked_proof_path() {
             [
                 ProofTactic::LetSatisfy(_),
                 ProofTactic::Witness(_),
-                ProofTactic::Known
+                ProofTactic::CloseByFact
             ]
         ),
         "the expansion should be the exact retained choose/witness/known path: {body:?}"
@@ -1540,7 +1540,7 @@ fn explicit_mid_execution_witness_certificate_checks_and_expands() {
                 ..
             }) if matches!(
                 body.as_slice(),
-                [ProofTactic::Witness(_), ProofTactic::Known]
+                [ProofTactic::Witness(_), ProofTactic::CloseByFact]
             )
         )
     }));
@@ -1718,7 +1718,7 @@ fn instantiate_does_not_discharge_guards_from_ambient_facts() {
     })
     .expect_err("instantiation must preserve the unproved symbolic guard");
     assert!(
-        error.contains("`known` requires"),
+        error.contains("`close()` requires"),
         "unexpected error: {}",
         error
     );
@@ -2137,7 +2137,7 @@ fn leading_logical_have_decomposition_stays_on_one_proof() {
         .expanded_proof_tactics()
         .expect("the checked logical scopes should expose retained evidence");
     let expanded_debug = format!("{expanded:#?}");
-    for operation in ["Have", "Known", "Intro", "Cases", "If"] {
+    for operation in ["Have", "CloseByFact", "Intro", "Cases", "If"] {
         assert!(
             expanded_debug.contains(operation),
             "the expansion should retain {operation}: {expanded_debug}"
@@ -2255,7 +2255,7 @@ fn leading_universal_have_scopes_stay_on_one_proof() {
     // The instantiation at the wrong argument adds a different fact, so it
     // no longer closes the `have` goal.
     assert!(
-        error.contains("`known` requires"),
+        error.contains("`close()` requires"),
         "the checked Proof operation should reject the tamper directly: {error:?}"
     );
 }
@@ -2751,7 +2751,7 @@ fn branching_pure_disjunction_lowers_to_left_right_certificate() {
 #[cfg_attr(feature = "fast-gate", ignore = "covered by logical_tactics_batch_18")]
 fn known_rejects_a_disjunction_neither_side_of_which_is_a_fact() {
     // The then-branch assumes `x <= 3`, which is neither `x <= 0` nor
-    // `x > 5`; `known` looks the two sides up and derives nothing.
+    // `x > 5`; `close()` looks the two sides up and derives nothing.
     let click_source = r#"
         theorem neither_side_is_a_fact(x: int32) {
             ensures x <= 0 or x > 5 by {
@@ -3901,7 +3901,7 @@ fn local_predicate_unfold_keeps_heap_snapshots_distinct() {
         &[("overwrite.c", "void overwrite(int32* p) { p[0] = 1; }")],
     )
     .expect_err("an entry definition must not prove a predicate over changed memory");
-    assert!(error.message().contains("known"), "{error}");
+    assert!(error.message().contains("close()"), "{error}");
 }
 
 #[test]

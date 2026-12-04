@@ -1281,7 +1281,7 @@ impl<'a> Proof<'a> {
                             proof: SourceProof::Script(continuation.to_proof_tactics()),
                         }),
                         ProofTactic::ApplyFact(proposition),
-                        ProofTactic::Known,
+                        ProofTactic::CloseByFact,
                     ];
                     let opened = introduced.driver().apply_step(ProofStep::Intro)?;
                     let Some(Some(closed)) = attempt::candidate_outcome(

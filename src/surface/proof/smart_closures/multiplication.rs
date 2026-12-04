@@ -135,7 +135,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 return Ok(Some(if proof.focused_discharged() {
                     proof
                 } else {
-                    proof.driver().apply_step(ProofStep::Known)?
+                    proof.driver().apply_step(ProofStep::CloseByFact)?
                 }));
             }
         }

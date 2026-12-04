@@ -37,7 +37,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
                     batch_captures: imbl::OrdMap::new(),
                 }),
                 Vec::new(),
-                vec![ProofTactic::Known],
+                vec![ProofTactic::CloseByFact],
                 Vec::new(),
             ));
         }
@@ -52,7 +52,7 @@ fn loop_return_closer_routing_scales_with_certificate_size() {
             };
             assert!(matches!(
                 clause.preserve_proof.unwrap().steps(),
-                [ProofStep::Step, ProofStep::Known]
+                [ProofStep::Step, ProofStep::CloseByFact]
             ));
         }
     }
@@ -70,7 +70,7 @@ fn surface_suffix_append_borrows_steps_on_a_small_stack() {
                     // shared lists directly so this test isolates appending.
                     let certificate = ProofCertificate::from_validated_steps;
                     let mut existing = certificate(vec![ProofStep::Step]);
-                    let mut suffix = certificate(vec![ProofStep::Known]);
+                    let mut suffix = certificate(vec![ProofStep::CloseByFact]);
                     for index in 0..depth {
                         let condition = SyntaxProposition::Comparison {
                             left: SyntaxTerm::ProgramExpression(ProgramExpression::Variable(
@@ -92,7 +92,7 @@ fn surface_suffix_append_borrows_steps_on_a_small_stack() {
                                 condition,
                                 ensuring: None,
                                 then_proof: Box::new(suffix),
-                                else_proof: Box::new(certificate(vec![ProofStep::Known])),
+                                else_proof: Box::new(certificate(vec![ProofStep::CloseByFact])),
                             }]);
                         }
                     }
@@ -116,7 +116,7 @@ fn surface_suffix_append_borrows_steps_on_a_small_stack() {
                                 pending.push(then_proof.steps());
                                 pending.push(else_proof.steps());
                             }
-                            [ProofStep::Step, ProofStep::Known] => leaves += 1,
+                            [ProofStep::Step, ProofStep::CloseByFact] => leaves += 1,
                             _ => panic!("unexpected appended leaf"),
                         }
                     }

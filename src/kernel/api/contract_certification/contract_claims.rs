@@ -381,7 +381,7 @@ mod cached_read_completion_tests {
                 ),
             );
         let closed = proof
-            .apply_known(PropositionKnownContext::Exact)
+            .apply_close_by_fact(PropositionKnownContext::Exact)
             .unwrap_or_else(|_| panic!("the stated proposition must close"));
         let completion = closed.completed_proposition().unwrap();
         let checked = program_checked_function_proposition_with_reason(
@@ -3453,7 +3453,7 @@ mod claim_requirement_tests {
             let checked = root(established.clone(), &outcome)
                 .focus_contract_claim(&goal, ())
                 .expect("the ordinary proof context establishes the domain")
-                .apply_known(PropositionKnownContext::Exact)
+                .apply_close_by_fact(PropositionKnownContext::Exact)
                 .unwrap_or_else(|_| panic!("the stated claim must close"));
             let completion = checked.completed_proposition().unwrap();
             assert_eq!(completion.claim(), Some(goal.target()));

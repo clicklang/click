@@ -377,7 +377,7 @@ fn ordinary_arithmetic_work_size(steps: &[ProofStep]) -> Option<usize> {
                 application,
                 premises,
             } => count += application.arguments.len() + premises.len(),
-            ProofStep::Known
+            ProofStep::CloseByFact
             | ProofStep::Rewrite(_)
             | ProofStep::Intro
             | ProofStep::CloseUnreachable => {}
@@ -523,7 +523,7 @@ fn fixed_state_failure_names_kernel_values_held_in_live_locals() {
     );
     let error = root
         .driver()
-        .try_authoritative_linear_script(&[ProofTactic::Known])
+        .try_authoritative_linear_script(&[ProofTactic::CloseByFact])
         .err()
         .expect("the available chunk size does not prove a zero remainder");
     let text = error.message();
@@ -582,7 +582,7 @@ fn missing_known_side_uses_recorded_names_in_fixed_state_errors() {
     for traced in [false, true] {
         let render = || {
             root.driver()
-                .try_authoritative_linear_script(&[ProofTactic::Known])
+                .try_authoritative_linear_script(&[ProofTactic::CloseByFact])
                 .err()
                 .expect("neither conjunct is available")
                 .to_string()
@@ -794,7 +794,7 @@ fn atomic_conjunct_extraction_returns_when_an_early_step_completes_the_goal() {
     assert_eq!(closed.completed_proposition().unwrap().proposition(), &goal);
     assert!(matches!(
         closed.certificate().steps(),
-        [ProofStep::Have { proposition, .. }, ProofStep::Known] if proposition == &pairs[0].1
+        [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] if proposition == &pairs[0].1
     ));
     assert!(root.certificate().steps().is_empty());
     let rechecked = root
@@ -917,7 +917,7 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
                     .expect("the entry-anchored spelling of the old leaf should extract it");
             assert!(anchored.is_complete());
             assert!(matches!(anchored.certificate().steps(),
-                [ProofStep::Have { proposition, .. }, ProofStep::Known] if proposition == &anchored_surface
+                [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] if proposition == &anchored_surface
             ), "only the entry-anchored premise may be retained");
             let rechecked = stale
                 .driver()
@@ -951,7 +951,7 @@ fn atomic_conjunct_extraction_requires_exact_selected_premise_on_small_stack() {
                     .expect("the exact selected leaf should extract and close the goal");
             assert!(closed.is_complete());
             assert!(matches!(closed.certificate().steps(),
-                [ProofStep::Have { proposition, .. }, ProofStep::Known] if proposition == &surface
+                [ProofStep::Have { proposition, .. }, ProofStep::CloseByFact] if proposition == &surface
             ));
             assert!(sibling.certificate().steps().is_empty());
         })
@@ -1003,13 +1003,13 @@ fn invariant_bundle_closure_descends_surface_free_both_and_intro_and_rechecks() 
     else {
         panic!("expected a split bundle: {certificate:?}");
     };
-    assert_eq!(left_proof.steps(), [ProofStep::Known]);
+    assert_eq!(left_proof.steps(), [ProofStep::CloseByFact]);
     let [ProofStep::IntroBlock { binder: None, body }] = right_proof.steps() else {
         panic!("expected a scoped guard introduction: {right_proof:?}");
     };
     assert!(matches!(
         body.steps(),
-        [ProofStep::IntroBlock { binder: None, body }] if body.steps() == [ProofStep::Known]
+        [ProofStep::IntroBlock { binder: None, body }] if body.steps() == [ProofStep::CloseByFact]
     ));
     let rechecked = root
         .driver()
@@ -1161,7 +1161,7 @@ fn attempt_discards_failed_continuation_and_shares_the_checked_prefix() {
             ProofStep::Enumerate,
             ProofStep::Enumerate,
             ProofStep::Enumerate,
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ],
         |shared, step| {
             attempts += 1;
@@ -1175,7 +1175,7 @@ fn attempt_discards_failed_continuation_and_shares_the_checked_prefix() {
     assert!(selected.is_complete());
     assert_eq!(
         selected.certificate().steps(),
-        &[ProofStep::Intro, ProofStep::Known],
+        &[ProofStep::Intro, ProofStep::CloseByFact],
         "the retained certificate contains only the accepted path"
     );
 
@@ -1185,7 +1185,11 @@ fn attempt_discards_failed_continuation_and_shares_the_checked_prefix() {
     let bounded = attempt::first_success(
         &prefix,
         &mut budget,
-        [ProofStep::Enumerate, ProofStep::Known, ProofStep::Enumerate],
+        [
+            ProofStep::Enumerate,
+            ProofStep::CloseByFact,
+            ProofStep::Enumerate,
+        ],
         |shared, step| {
             attempts += 1;
             attempt::candidate_outcome(shared.driver().apply_step(step))
@@ -1205,12 +1209,16 @@ fn attempt_discards_failed_continuation_and_shares_the_checked_prefix() {
     .expect("a rejected sequence tail is a miss");
     assert!(sequence.is_none());
     let mut budget = attempt::AttemptBudget::unbounded();
-    let sequence = attempt::try_sequence(&root, &mut budget, &[ProofStep::Intro, ProofStep::Known])
-        .expect("an accepted sequence is not an error")
-        .expect("the checked sequence should close the goal");
+    let sequence = attempt::try_sequence(
+        &root,
+        &mut budget,
+        &[ProofStep::Intro, ProofStep::CloseByFact],
+    )
+    .expect("an accepted sequence is not an error")
+    .expect("the checked sequence should close the goal");
     assert_eq!(
         sequence.certificate().steps(),
-        &[ProofStep::Intro, ProofStep::Known]
+        &[ProofStep::Intro, ProofStep::CloseByFact]
     );
 }
 
@@ -1384,13 +1392,13 @@ fn both_preserves_written_body_across_an_inserted_guard_and_reverifies_cold() {
         .focus_branch(ids[0])
         .unwrap()
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the required guard remains a checked obligation");
     let joined = left
         .focus_branch(ids[1])
         .unwrap()
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the written body should retain its Surface spelling")
         .join_focused_both(&marker, split_id, ids)
         .expect("both checked children should join");
@@ -1405,7 +1413,7 @@ fn both_preserves_written_body_across_an_inserted_guard_and_reverifies_cold() {
     let missing_guard = ProofCertificate::from_steps(vec![ProofStep::Both {
         conjuncts: [None, None],
         left_proof: Box::new(ProofCertificate::from_steps(Vec::new()).unwrap()),
-        right_proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+        right_proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()),
     }])
     .unwrap();
     assert!(
@@ -1542,14 +1550,14 @@ fn focused_case_split_partitions_by_attribution_and_rejects_foreign_joins() {
         .expect("the left sibling is open")
         .begin_execution_match()
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the shared disjunction fact closes the left claim");
     assert!(left_closed.state.open_branches().get(ids[1]).is_some());
     let both_closed = left_closed
         .focus_branch(ids[1])
         .expect("the right sibling is still open")
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the shared disjunction fact closes the right claim");
     assert!(both_closed.is_complete());
 
@@ -1590,8 +1598,8 @@ fn focused_case_split_partitions_by_attribution_and_rejects_foreign_joins() {
             left_proof,
             right_proof,
             ..
-        }] if left_proof.steps() == [ProofStep::Known]
-            && right_proof.steps() == [ProofStep::Known]
+        }] if left_proof.steps() == [ProofStep::CloseByFact]
+            && right_proof.steps() == [ProofStep::CloseByFact]
     ));
     assert!(root.certificate().steps().is_empty());
     assert_eq!(root.sole_branch_id(), Some(root_goal));
@@ -1640,7 +1648,7 @@ fn attempt_reports_deadline_failure_instead_of_a_rejection() {
 
     // Without a deadline the unprovable candidate is an ordinary miss.
     let mut budget = attempt::AttemptBudget::unbounded();
-    let missed = attempt::try_steps(&root, &mut budget, [ProofStep::Known])
+    let missed = attempt::try_steps(&root, &mut budget, [ProofStep::CloseByFact])
         .expect("a rejected candidate is a miss");
     assert!(missed.is_none());
 
@@ -1649,7 +1657,7 @@ fn attempt_reports_deadline_failure_instead_of_a_rejection() {
     // one more rejected candidate and continuing.
     let aborted = crate::instrumentation::with_deadline(std::time::Duration::ZERO, || {
         let mut budget = attempt::AttemptBudget::unbounded();
-        attempt::try_steps(&root, &mut budget, [ProofStep::Known])
+        attempt::try_steps(&root, &mut budget, [ProofStep::CloseByFact])
     });
     assert!(
         aborted.is_err(),
@@ -1702,10 +1710,10 @@ fn proof_failure_preserves_ancestor_and_selected_lineage() {
 
     let complete = root
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the exact root fact should close the goal");
     assert!(complete.is_complete());
-    assert_eq!(complete.certificate().steps(), &[ProofStep::Known]);
+    assert_eq!(complete.certificate().steps(), &[ProofStep::CloseByFact]);
     assert!(!root.is_complete());
     assert!(root.certificate().steps().is_empty());
 }
@@ -1764,7 +1772,7 @@ fn branch_identity_is_stable_across_fork_refinement_and_closure() {
     // never reuses the retired identifier.
     let complete = introduced
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the introduced fact should close the consequent");
     assert!(complete.is_complete());
     assert_eq!(complete.sole_branch_id(), None);
@@ -1811,7 +1819,7 @@ fn certificate_suffix_requires_an_exact_shared_ancestor() {
     let introduced_checkpoint = introduced.checkpoint();
     let complete = introduced
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the introduced fact should close the consequent");
 
     assert_eq!(
@@ -1819,14 +1827,14 @@ fn certificate_suffix_requires_an_exact_shared_ancestor() {
             .certificate_since(&root_checkpoint)
             .expect("root is an ancestor")
             .steps(),
-        &[ProofStep::Intro, ProofStep::Known]
+        &[ProofStep::Intro, ProofStep::CloseByFact]
     );
     assert_eq!(
         complete
             .certificate_since(&introduced_checkpoint)
             .expect("introduced proof is an ancestor")
             .steps(),
-        &[ProofStep::Known]
+        &[ProofStep::CloseByFact]
     );
     assert!(
         root.certificate_since(&introduced_checkpoint).is_err(),
@@ -1894,23 +1902,25 @@ fn have_scope_publishes_only_a_completed_checked_body() {
 
     let scope = scope
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("constant equality should normalize inside the body");
     let enclosing = scope.join().expect("completed body should close the scope");
     assert!(!enclosing.is_complete());
     assert_eq!(enclosing.added_facts().len(), 1);
     let complete = enclosing
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("published have fact should close the enclosing goal");
     assert_eq!(
         complete.certificate().steps(),
         &[
             ProofStep::Have {
                 proposition: proposition.clone(),
-                proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                proof: Box::new(
+                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
+                ),
             },
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ]
     );
     assert!(!root.is_complete());
@@ -1933,21 +1943,23 @@ fn have_scope_publishes_only_a_completed_checked_body() {
         .driver()
         .apply_step(ProofStep::Have {
             proposition: proposition.clone(),
-            proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+            proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()),
         })
         .expect("an explicit Have step should use the owned checked scope");
     let complete = checked_have
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the checked Have step should publish its proposition");
     assert_eq!(
         complete.certificate().steps(),
         &[
             ProofStep::Have {
                 proposition,
-                proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                proof: Box::new(
+                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
+                ),
             },
-            ProofStep::Known,
+            ProofStep::CloseByFact,
         ]
     );
 }
@@ -2076,13 +2088,13 @@ fn have_scope_accepts_matching_reported_goal_and_records_introductions() {
         .expect("recorded universal should consume through checked intro");
     let completed = introduced
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the renamed universal body should normalize");
     let enclosing = completed
         .join()
         .expect("the checked intro certificate should join")
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("the joined have fact should close the enclosing goal");
     assert!(enclosing.is_complete());
 }
@@ -2375,7 +2387,7 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
             .expect("the completed nested proof should join");
         let complete = enclosing
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the published have fact should close the outer goal");
         let allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
@@ -2389,9 +2401,11 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
             &[
                 ProofStep::Have {
                     proposition: proposition.clone(),
-                    proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                    proof: Box::new(
+                        ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
+                    ),
                 },
-                ProofStep::Known,
+                ProofStep::CloseByFact,
             ]
         );
 
@@ -2400,11 +2414,13 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
             .driver()
             .apply_step(ProofStep::Have {
                 proposition: proposition.clone(),
-                proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                proof: Box::new(
+                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
+                ),
             })
             .expect("the explicit Have should check through its owned scope")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the explicit Have should publish its proposition");
         let allocations = fact_node_allocations() - before;
         assert!(
@@ -2416,9 +2432,11 @@ fn smart_have_scope_and_explicit_step_scale_with_local_output() {
             &[
                 ProofStep::Have {
                     proposition: proposition.clone(),
-                    proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                    proof: Box::new(
+                        ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
+                    ),
                 },
-                ProofStep::Known,
+                ProofStep::CloseByFact,
             ]
         );
         assert!(root.certificate().steps().is_empty());
@@ -2472,7 +2490,7 @@ fn execution_have_indexes_only_its_delta_and_scales_with_history() {
         operator: ComparisonOperator::Equal,
         right: SyntaxTerm::ProgramExpression(ProgramExpression::value(int32(value))),
     };
-    let explicit = [ProofTactic::Known];
+    let explicit = [ProofTactic::CloseByFact];
     let mut prefix_baseline = None;
     for size in [8_u32, 16, 32, 64] {
         let root = make_root(size);
@@ -2549,12 +2567,12 @@ fn execution_have_indexes_only_its_delta_and_scales_with_history() {
         .expect("nested have joins its parent");
     let outer = outer
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .expect("outer goal still closes independently");
     let joined = outer.join().expect("outer have joins execution");
     assert!(
         matches!(joined.certificate().steps(), [ProofStep::Have { proof, .. }]
-        if matches!(proof.steps(), [ProofStep::Have { .. }, ProofStep::Known]))
+        if matches!(proof.steps(), [ProofStep::Have { .. }, ProofStep::CloseByFact]))
     );
     assert!(root.certificate().steps().is_empty());
 }
@@ -2601,7 +2619,7 @@ fn persistent_fact_lookup_scales_logarithmically() {
 
         let complete = shared
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("fixed local step should succeed");
         assert!(complete.is_complete());
         assert!(Arc::ptr_eq(
@@ -2968,16 +2986,16 @@ fn proposition_unfold_uses_indexed_facts_and_persistent_local_state() {
 
         let complete = unfolded
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the unfolded predicate fact should close the unfolded goal");
         assert!(complete.is_complete());
         assert_eq!(
             complete.certificate().steps(),
-            &[unfold.clone(), ProofStep::Known]
+            &[unfold.clone(), ProofStep::CloseByFact]
         );
 
         let certificate =
-            ProofCertificate::from_steps(vec![unfold.clone(), ProofStep::Known]).unwrap();
+            ProofCertificate::from_steps(vec![unfold.clone(), ProofStep::CloseByFact]).unwrap();
         let checked = root
             .driver()
             .try_authoritative_linear_script(&certificate.to_proof_tactics())
@@ -3057,7 +3075,7 @@ fn fixed_state_proposition_unfold_checks_the_same_retained_step() {
                 int32(7),
             ))],
         }),
-        ProofStep::Known,
+        ProofStep::CloseByFact,
     ])
     .unwrap();
     let checked = root
@@ -3169,7 +3187,7 @@ fn result_aware_fixed_state_goal_focus_shares_facts_and_checks_known() {
             root.focus_fixed_state_goal(missing.clone())
                 .expect("focusing does not prove the selected goal")
                 .driver()
-                .apply_step(ProofStep::Known)
+                .apply_step(ProofStep::CloseByFact)
                 .is_err()
         );
         assert!(
@@ -3180,10 +3198,10 @@ fn result_aware_fixed_state_goal_focus_shares_facts_and_checks_known() {
 
         let complete = focused_branch
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the focused exact goal should close through Proof");
         assert!(complete.is_complete());
-        assert_eq!(complete.certificate().steps(), &[ProofStep::Known]);
+        assert_eq!(complete.certificate().steps(), &[ProofStep::CloseByFact]);
         assert!(root.certificate().steps().is_empty());
     }
 }
@@ -3244,7 +3262,7 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
             scope.clone().join().is_err(),
             "an unfinished entry cannot publish its guard"
         );
-        let checked_scope = scope.driver().apply_step(ProofStep::Known).unwrap();
+        let checked_scope = scope.driver().apply_step(ProofStep::CloseByFact).unwrap();
         let completion = checked_scope.completed_loop_entry_goal().unwrap();
         assert!(
             completion
@@ -3280,7 +3298,7 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
             assert_eq!(scope.goal(), Some(&entry_kernel));
             phase = scope
                 .driver()
-                .apply_step(ProofStep::Known)
+                .apply_step(ProofStep::CloseByFact)
                 .unwrap()
                 .join()
                 .unwrap();
@@ -3295,7 +3313,7 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
             .open_have(proposition.clone())
             .expect("a fixed-state proof context should open a checked have scope")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the first scope should prove the concrete equality")
             .join()
             .expect("a completed fixed-state scope should publish its fact");
@@ -3304,7 +3322,7 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
             .open_have(proposition.clone())
             .expect("the checked successor should open a dependent scope")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the later scope should see the first checked fact")
             .join()
             .expect("the dependent scope should publish its retained proof");
@@ -3320,8 +3338,8 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
             [
                 ProofStep::Have { proof: first, .. },
                 ProofStep::Have { proof: second, .. }
-            ] if first.steps() == [ProofStep::Known]
-                && second.steps() == [ProofStep::Known]
+            ] if first.steps() == [ProofStep::CloseByFact]
+                && second.steps() == [ProofStep::CloseByFact]
         ));
         let completed = second
             .driver()
@@ -3332,7 +3350,7 @@ fn fixed_state_context_have_publishes_checked_fact_for_later_scope() {
             [
                 ProofStep::Have { .. },
                 ProofStep::Have { .. },
-                ProofStep::Known
+                ProofStep::CloseByFact
             ]
         ));
         assert!(root.state.shares_state_with(&retained_root.state));
@@ -3377,7 +3395,7 @@ fn fixed_state_context_have_goal_does_not_reuse_an_older_surface_lowering() {
         .open_have(surface)
         .expect("the current fixed-state goal should lower independently");
     assert!(
-        scope.driver().apply_step(ProofStep::Known).is_err(),
+        scope.driver().apply_step(ProofStep::CloseByFact).is_err(),
         "an older fact with the same surface form must not close the current goal"
     );
     assert!(root.certificate().steps().is_empty());
@@ -3444,12 +3462,12 @@ fn proof_if_fork_and_join_work_is_logarithmic_in_unrelated_facts() {
         let marker = split_proof.checkpoint();
         let joined = split_proof
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the condition closes the then arm")
             .focus_branch(ids[1])
             .expect("the else sibling remains open")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the exact negation closes the else arm")
             .join_focused_if(&marker, split, ids, condition.clone())
             .expect("both discharged siblings should join");
@@ -3458,8 +3476,8 @@ fn proof_if_fork_and_join_work_is_logarithmic_in_unrelated_facts() {
         assert!(matches!(
             joined.certificate().steps(),
             [ProofStep::If { then_proof, else_proof, .. }]
-                if then_proof.steps() == [ProofStep::Known]
-                    && else_proof.steps() == [ProofStep::Known]
+                if then_proof.steps() == [ProofStep::CloseByFact]
+                    && else_proof.steps() == [ProofStep::CloseByFact]
         ));
         assert!(root.certificate().steps().is_empty());
     }
@@ -3490,7 +3508,7 @@ fn execution_frontier_rejects_proposition_closers_transactionally() {
     assert!(Arc::ptr_eq(&root.node, &fork.node));
     let error = fork
         .driver()
-        .apply_step(ProofStep::Known)
+        .apply_step(ProofStep::CloseByFact)
         .err()
         .expect("a proposition closer cannot close an execution frontier");
     assert!(error.message().contains("proposition goal"), "{error:?}");
@@ -3600,12 +3618,12 @@ fn fixed_state_witness_refines_existential_transactionally_with_constant_local_w
         assert!(!refined.is_complete());
         let completed = refined
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the instantiated constant equality should normalize");
         assert!(completed.is_complete());
         assert_eq!(
             completed.certificate().steps(),
-            &[ProofStep::Witness(witness.clone()), ProofStep::Known,]
+            &[ProofStep::Witness(witness.clone()), ProofStep::CloseByFact,]
         );
         assert!(root.certificate().steps().is_empty());
     }
@@ -3822,7 +3840,7 @@ fn fixed_state_choose_uses_indexed_requirement_and_persistent_local_bindings() {
             )))
             .expect("witness should resolve the one referenced proof local")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the chosen existential fact should close the refined goal");
         assert!(completed.is_complete());
         assert!(matches!(
@@ -3830,7 +3848,7 @@ fn fixed_state_choose_uses_indexed_requirement_and_persistent_local_bindings() {
             [
                 ProofStep::Choose(_),
                 ProofStep::Witness(_),
-                ProofStep::Known
+                ProofStep::CloseByFact
             ]
         ));
         assert!(root.certificate().steps().is_empty());
@@ -4098,12 +4116,12 @@ fn pure_rewrite_uses_indexed_equality_availability_without_changing_facts() {
         assert!(!rewritten.is_complete());
         let complete = rewritten
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the rewritten constant equality should normalize");
         assert!(complete.is_complete());
         assert_eq!(
             complete.certificate().steps(),
-            &[step.clone(), ProofStep::Known]
+            &[step.clone(), ProofStep::CloseByFact]
         );
         let alternative = root
             .driver()
@@ -4260,8 +4278,8 @@ fn surface_rewrite_retains_structural_successor_and_scales() {
                 ProofStep::Rewrite(root_equality),
                 ProofStep::Both { left_proof: left, right_proof: right, .. },
             ] if root_equality == &equality
-                && matches!(left.steps(), [ProofStep::Rewrite(_), ProofStep::Known])
-                && matches!(right.steps(), [ProofStep::Rewrite(_), ProofStep::Known])
+                && matches!(left.steps(), [ProofStep::Rewrite(_), ProofStep::CloseByFact])
+                && matches!(right.steps(), [ProofStep::Rewrite(_), ProofStep::CloseByFact])
         ));
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
@@ -4406,7 +4424,7 @@ fn apply_fact_uses_selected_implication_and_alpha_equivalent_antecedent() {
         assert!(
             extracted
                 .driver()
-                .apply_step(ProofStep::Known)
+                .apply_step(ProofStep::CloseByFact)
                 .unwrap()
                 .is_complete()
         );
@@ -4556,7 +4574,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
             // Propagation exposes the guarded consequence; known closes it.
             assert!(matches!(
                 selected.certificate().steps(),
-                [ProofStep::Instantiate { .. }, ProofStep::Known]
+                [ProofStep::Instantiate { .. }, ProofStep::CloseByFact]
             ));
             let stronger = SyntaxProposition::Comparison {
                 left: variable("x"),
@@ -4625,7 +4643,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
                 [
                     ProofStep::Have { .. },
                     ProofStep::Instantiate { .. },
-                    ProofStep::Known
+                    ProofStep::CloseByFact
                 ]
             ));
         }
@@ -4654,7 +4672,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
         assert!(selected.is_complete());
         assert!(matches!(
             selected.certificate().steps(),
-            [ProofStep::Instantiate { .. }, ProofStep::Known]
+            [ProofStep::Instantiate { .. }, ProofStep::CloseByFact]
         ));
 
         let step = ProofStep::Instantiate {
@@ -4692,7 +4710,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
         assert!(
             instantiated
                 .driver()
-                .apply_step(ProofStep::Known)
+                .apply_step(ProofStep::CloseByFact)
                 .unwrap()
                 .is_complete()
         );
@@ -4719,7 +4737,7 @@ fn fixed_state_instantiate_uses_indexed_universal_and_only_named_guards() {
             assert!(
                 instantiated
                     .driver()
-                    .apply_step(ProofStep::Known)
+                    .apply_step(ProofStep::CloseByFact)
                     .unwrap()
                     .is_complete()
             );
@@ -5646,7 +5664,7 @@ fn nested_have_closes_with_known_after_apply() {
         .record_lowering(&premise, &kernel_premise)
         .expect("the selected premise form should be recorded");
     let root = Proof::for_execution_frontier(
-        crate::surface::ClaimId::test("trailing `known`"),
+        crate::surface::ClaimId::test("trailing `close()`"),
         0,
         ExecutionProofState::at_entry(
             state.clone(),
@@ -5673,7 +5691,7 @@ fn nested_have_closes_with_known_after_apply() {
         .expect("the have scope opens on the execution proof");
     let script = [
         ProofTactic::ApplyTheorem(application.clone()),
-        ProofTactic::Known,
+        ProofTactic::CloseByFact,
     ];
     let closed = scope
         .driver()
@@ -5691,9 +5709,9 @@ fn nested_have_closes_with_known_after_apply() {
         },
         ProofTactic::Have(ProofHave {
             proposition: conclusion.clone(),
-            proof: SourceProof::Script(vec![ProofTactic::Known]),
+            proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
         }),
-        ProofTactic::Known,
+        ProofTactic::CloseByFact,
     ];
     take_checked_have_operations();
     let completed = scope
@@ -5711,7 +5729,7 @@ fn nested_have_closes_with_known_after_apply() {
         [
             ProofStep::ApplyTheoremUsing { .. },
             ProofStep::Have { .. },
-            ProofStep::Known
+            ProofStep::CloseByFact
         ]
     ));
     let error = scope
@@ -5721,7 +5739,7 @@ fn nested_have_closes_with_known_after_apply() {
                 application: missing_application,
                 premises: vec![premise],
             },
-            ProofTactic::Known,
+            ProofTactic::CloseByFact,
         ])
         .err()
         .expect("wrong theorem guards must preserve their checked error");
@@ -5883,7 +5901,7 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
             .open_have(premise.clone())
             .expect("the then arm should open a proposition proof")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the root premise should close the then-arm proof")
             .join()
             .expect("the completed proof should advance the then arm")
@@ -5893,7 +5911,7 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
             .open_have(premise.clone())
             .expect("the else arm should open a proposition proof")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the root premise should close the else-arm proof")
             .join()
             .expect("the completed proof should advance the else arm");
@@ -5912,7 +5930,7 @@ fn branch_theorem_search_retains_checked_arm_steps_and_scales() {
                     proposition: retained,
                     proof,
                 }] if retained == &premise
-                    && proof.steps() == [ProofStep::Known]
+                    && proof.steps() == [ProofStep::CloseByFact]
             ));
         }
 
@@ -6150,7 +6168,7 @@ fn fixed_state_apply_search_uses_indexes_and_retains_its_checked_successor() {
         let tactics = [
             ProofTactic::Have(ProofHave {
                 proposition: premise.clone(),
-                proof: SourceProof::Script(vec![ProofTactic::Known]),
+                proof: SourceProof::Script(vec![ProofTactic::CloseByFact]),
             }),
             ProofTactic::ApplyTheorem(application.clone()),
             ProofTactic::Solve,
@@ -6479,7 +6497,7 @@ fn fixed_state_transport_can_follow_another_checked_step() {
         let retained_refined = refined.clone();
         let rejected = refined
             .driver()
-            .apply_ordinary_transport_steps(&missing, vec![ProofStep::Known]);
+            .apply_ordinary_transport_steps(&missing, vec![ProofStep::CloseByFact]);
         assert!(rejected.is_err());
         assert!(refined.state.shares_state_with(&retained_refined.state));
         if size == 16 {
@@ -6520,7 +6538,7 @@ fn fixed_state_transport_can_follow_another_checked_step() {
         let before = fact_node_allocations();
         let transported = refined
             .driver()
-            .apply_ordinary_transport_steps(&source, vec![ProofStep::Known])
+            .apply_ordinary_transport_steps(&source, vec![ProofStep::CloseByFact])
             .expect("the exact ambient fact should verify");
         let allocations = fact_node_allocations() - before;
         let logarithmic_height = (u32::BITS - size.leading_zeros()) as usize;
@@ -6535,7 +6553,9 @@ fn fixed_state_transport_can_follow_another_checked_step() {
                 known_have_step(extracted.clone()),
                 ProofStep::Have {
                     proposition: source.clone(),
-                    proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                    proof: Box::new(
+                        ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
+                    ),
                 },
             ]
         );
@@ -6688,7 +6708,10 @@ fn pure_signed_order_solve_builds_its_certificate_with_logarithmic_local_updates
             "size {size} exact-goal have allocated {allocations} persistent nodes (bound {allocation_bound})"
         );
         assert!(selected.body().is_complete());
-        assert_eq!(selected.body().certificate().steps(), &[ProofStep::Known],);
+        assert_eq!(
+            selected.body().certificate().steps(),
+            &[ProofStep::CloseByFact],
+        );
         assert!(exact_root.certificate().steps().is_empty());
     }
 }
@@ -6778,7 +6801,7 @@ fn pure_equality_refinement_solve_applies_one_rewrite_with_logarithmic_local_upd
         assert!(closed.is_complete());
         assert!(matches!(
             closed.certificate().steps(),
-            [ProofStep::Rewrite(_), ProofStep::Known]
+            [ProofStep::Rewrite(_), ProofStep::CloseByFact]
         ));
         assert!(root.state.shares_state_with(&retained_root.state));
         assert!(root.certificate().steps().is_empty());
@@ -6893,7 +6916,7 @@ fn goal_term_equality_rewrite_ignores_unrelated_equality_buckets() {
         assert!(closed.is_complete());
         assert!(matches!(
             closed.certificate().steps(),
-            [ProofStep::Rewrite(_), ProofStep::Known]
+            [ProofStep::Rewrite(_), ProofStep::CloseByFact]
         ));
     }
 }
@@ -7011,7 +7034,7 @@ fn goal_term_equality_rewrite_chain_shrinks_independently_of_unrelated_buckets()
         );
         assert!(closed.is_complete());
         assert!(
-            matches!(closed.certificate().steps(), [.., ProofStep::Known]),
+            matches!(closed.certificate().steps(), [.., ProofStep::CloseByFact]),
             "{:?}",
             closed.certificate().steps()
         );
@@ -7230,7 +7253,7 @@ fn fixed_state_equality_solve_builds_its_recorded_path_with_logarithmic_local_up
         );
         assert!(closed.is_complete());
         assert!(
-            matches!(closed.certificate().steps(), [ProofStep::Known]),
+            matches!(closed.certificate().steps(), [ProofStep::CloseByFact]),
             "{:?}",
             closed.certificate().steps()
         );
@@ -7328,7 +7351,7 @@ fn fixed_state_arithmetic_rewrite_paths_ignore_unrelated_facts() {
         );
         assert!(closed.is_complete());
         assert!(
-            matches!(closed.certificate().steps(), [ProofStep::Known]),
+            matches!(closed.certificate().steps(), [ProofStep::CloseByFact]),
             "{:?}",
             closed.certificate().steps()
         );
@@ -8793,7 +8816,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
             assert!(closed.is_complete());
             assert!(matches!(
                 closed.certificate().steps(),
-                [ProofStep::ApplyTheoremUsing { application, premises }, ProofStep::Known]
+                [ProofStep::ApplyTheoremUsing { application, premises }, ProofStep::CloseByFact]
                         if application.name == *theorem_name
                             && premises.as_slice() == selected
             ));
@@ -8840,7 +8863,7 @@ fn symbolic_arithmetic_definedness_retains_two_indexed_theorem_premises() {
             );
             assert!(matches!(
                 pure_closed.certificate().steps(),
-                [ProofStep::ApplyTheoremUsing { application, premises }, ProofStep::Known]
+                [ProofStep::ApplyTheoremUsing { application, premises }, ProofStep::CloseByFact]
                     if application.name == *theorem_name
                         && premises.as_slice() == selected
             ));
@@ -8946,12 +8969,12 @@ fn selected_disjunction_solve_retains_checked_cases_and_scales() {
             }] if retained == &disjunction
                 && matches!(
                     left_proof.steps(),
-                    [ProofStep::Rewrite(equality), ProofStep::Known]
+                    [ProofStep::Rewrite(equality), ProofStep::CloseByFact]
                         if equality == &equal_zero
                 )
                 && matches!(
                     right_proof.steps(),
-                    [ProofStep::Rewrite(equality), ProofStep::Known]
+                    [ProofStep::Rewrite(equality), ProofStep::CloseByFact]
                         if equality == &equal_one
                 )
         ));
@@ -9016,7 +9039,7 @@ fn surface_structural_solve_retains_recursive_child_proofs_and_scales() {
         Box::new(left_nonnegative.clone()),
         Box::new(negative.clone()),
     );
-    // `known` closes an implication whose consequent is available
+    // `close()` closes an implication whose consequent is available
     // (f839056d), so the consequent here is no fact: only the introduced
     // antecedent proves it, and the solve must retain the `IntroBlock` child.
     let implication = SyntaxProposition::Implies(Box::new(negative.clone()), Box::new(negative));
@@ -9137,7 +9160,7 @@ fn surface_structural_solve_retains_recursive_child_proofs_and_scales() {
                         retained_steps.steps(),
                         [
                             ProofStep::Have { proof, .. },
-                            ProofStep::Known,
+                            ProofStep::CloseByFact,
                         ] if ordinary_arithmetic_work_size(proof.steps()).is_some()
                     ),
                     "{retained_steps:#?}"
@@ -9146,7 +9169,7 @@ fn surface_structural_solve_retains_recursive_child_proofs_and_scales() {
                     matches!(
                         retained_steps.steps(),
                         [ProofStep::IntroBlock { binder: None, body }]
-                            if body.steps() == [ProofStep::Known]
+                            if body.steps() == [ProofStep::CloseByFact]
                     ),
                     "{retained_steps:#?}"
                 ),
@@ -9658,7 +9681,7 @@ fn pure_apply_using_selects_a_checked_conjunct_without_accepting_disjunctions() 
     assert!(
         closed
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .unwrap()
             .is_complete()
     );
@@ -10407,7 +10430,7 @@ fn execution_resource_fold_is_retained_transactional_and_logarithmic() {
                 ProofStep::StepProved {
                     step: Box::new(ProofStep::FoldResource(resource.clone())),
                     proof: StepProofCertificate::By(Box::new(
-                        ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap(),
+                        ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
                     )),
                 },
             ]
@@ -10541,7 +10564,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
             .open_have(reflexive.clone())
             .expect("the open scope should begin a proposition subproof")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the exposed marker fact should close the nested proof");
         let scope = scope
             .join_nested(nested)
@@ -10568,7 +10591,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
                         ProofStep::Have {
                             proposition: reflexive.clone(),
                             proof: Box::new(
-                                ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap(),
+                                ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap(),
                             ),
                         },
                         ProofStep::Step,
@@ -10587,7 +10610,7 @@ fn execution_open_scope_owns_entry_body_and_close_transactionally() {
             .open_have(reflexive.clone())
             .expect("the sibling should begin its own nested proof")
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the sibling nested proof should close");
         let unrelated_scope = root
             .begin_open(resource.clone(), 0)
@@ -10709,7 +10732,7 @@ fn execution_transport_forks_without_copying_unrelated_state() {
         let retained_root = root.clone();
         let successor = root
             .driver()
-            .apply_ordinary_transport_steps(&surface, vec![ProofStep::Known])
+            .apply_ordinary_transport_steps(&surface, vec![ProofStep::CloseByFact])
             .expect("the exact ambient fact should verify");
 
         assert!(root.state.shares_state_with(&retained_root.state));
@@ -10718,7 +10741,9 @@ fn execution_transport_forks_without_copying_unrelated_state() {
             successor.certificate().steps(),
             &[ProofStep::Have {
                 proposition: surface.clone(),
-                proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+                proof: Box::new(
+                    ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()
+                ),
             }]
         );
         assert_eq!(successor.added_facts(), std::slice::from_ref(&kernel));
@@ -10886,7 +10911,7 @@ fn execution_transport_search_returns_checked_successors_and_scales() {
                     proof,
                 },
             ] if proposition == &source
-                && matches!(proof.steps(), [ProofStep::Known])
+                && matches!(proof.steps(), [ProofStep::CloseByFact])
         ));
         assert!(root.certificate().steps().is_empty());
     }
@@ -11097,7 +11122,7 @@ fn contextual_store_step_scales_with_unrelated_named_facts() {
             );
         };
         assert_eq!(**step, ProofStep::Step);
-        assert_eq!(obligation.steps(), [ProofStep::Known]);
+        assert_eq!(obligation.steps(), [ProofStep::CloseByFact]);
     }
 
     let (_, base_height, base_allocations) = samples[0];
@@ -11333,7 +11358,7 @@ fn close_invariants_is_a_transactional_constant_local_proof_step() {
             )
             .unwrap();
         let completed = body
-            .apply_known(crate::kernel::proof::PropositionKnownContext::Exact)
+            .apply_close_by_fact(crate::kernel::proof::PropositionKnownContext::Exact)
             .ok()
             .unwrap();
         let retained =
@@ -12515,7 +12540,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
         ));
         let refined = scope
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .expect("the theorem conclusion should close the nested proposition")
             .join()
             .expect("the completed nested proposition should rejoin its root Proof");
@@ -12529,7 +12554,7 @@ fn nonempty_execution_branch_retains_checked_arm_steps_at_the_join() {
                     proof,
                 },
             ] if proposition == &reflexive
-                && proof.steps() == [ProofStep::Known]
+                && proof.steps() == [ProofStep::CloseByFact]
         ));
         let completed = refined
             .driver()
@@ -14289,7 +14314,7 @@ fn completed_application_retention_does_not_rerun_and_scales() {
             &[],
         );
         for root in [root, fixed] {
-            let completed = root.driver().apply_step(ProofStep::Known).unwrap();
+            let completed = root.driver().apply_step(ProofStep::CloseByFact).unwrap();
             take_checked_have_operations();
             let before = fact_node_allocations();
             let retained = root.retain_completed_goal(&completed, &[]).unwrap();
@@ -14303,11 +14328,11 @@ fn completed_application_retention_does_not_rerun_and_scales() {
             assert!(retained.facts().contains(&goal));
             assert!(root.certificate().steps().is_empty());
             assert!(
-                matches!(retained.certificate().steps(), [ProofStep::Have { proof, .. }] if matches!(proof.steps(), [ProofStep::Known]))
+                matches!(retained.certificate().steps(), [ProofStep::Have { proof, .. }] if matches!(proof.steps(), [ProofStep::CloseByFact]))
             );
             retained
                 .driver()
-                .apply_step(ProofStep::Known)
+                .apply_step(ProofStep::CloseByFact)
                 .unwrap()
                 .completed_proposition()
                 .unwrap();
@@ -14321,7 +14346,7 @@ fn completed_application_retention_does_not_rerun_and_scales() {
                 &theorems,
             )
             .driver()
-            .apply_step(ProofStep::Known)
+            .apply_step(ProofStep::CloseByFact)
             .unwrap();
             assert!(root.retain_completed_goal(&other, &[]).is_err());
             assert!(root.retain_completed_goal(&root, &[]).is_err());
@@ -14367,7 +14392,7 @@ fn fixed_state_source_failure_is_only_a_miss_at_an_explicit_search_boundary() {
         &[],
     );
     let retained = root.clone();
-    let script = [ProofTactic::Intro, ProofTactic::Known];
+    let script = [ProofTactic::Intro, ProofTactic::CloseByFact];
     let error = root
         .driver()
         .try_authoritative_linear_script(&script)
@@ -14384,7 +14409,7 @@ fn fixed_state_source_failure_is_only_a_miss_at_an_explicit_search_boundary() {
     assert!(root.certificate().steps().is_empty());
     let completed = root
         .driver()
-        .try_authoritative_linear_script(&[ProofTactic::Known])
+        .try_authoritative_linear_script(&[ProofTactic::CloseByFact])
         .unwrap()
         .unwrap();
     assert_eq!(
@@ -14393,7 +14418,7 @@ fn fixed_state_source_failure_is_only_a_miss_at_an_explicit_search_boundary() {
     );
     assert_eq!(
         completed.completed_certificate().unwrap().steps(),
-        &[ProofStep::Known]
+        &[ProofStep::CloseByFact]
     );
 }
 
@@ -14511,7 +14536,7 @@ fn outcome_haves_and_folds_share_facts_and_keep_sibling_resources_isolated() {
                     .open_have(proposition)
                     .unwrap()
                     .driver()
-                    .try_authoritative_linear_script(&[ProofTactic::Known])
+                    .try_authoritative_linear_script(&[ProofTactic::CloseByFact])
                     .unwrap()
                     .unwrap()
                     .join()
@@ -14832,7 +14857,7 @@ fn fixed_state_transport_retains_checked_spellings_for_rewrite() {
         );
         let transported = root
             .driver()
-            .apply_ordinary_transport_steps(&surface, vec![ProofStep::Known])
+            .apply_ordinary_transport_steps(&surface, vec![ProofStep::CloseByFact])
             .unwrap();
         assert!(matches!(
             transported.certificate().steps(),
@@ -15340,7 +15365,7 @@ fn partition_known_uses_the_fixed_state_not_its_entry_partition() {
             .unwrap_or_else(|_| panic!("the selected goal must stay open"));
         let focused = focused.with_kernel_state(state);
         let _guard = crate::kernel::search::FastOperationScope::enter("partition known");
-        assert_eq!(focused.apply_known().is_ok(), retained);
+        assert_eq!(focused.apply_close_by_fact().is_ok(), retained);
     }
 }
 
@@ -15523,7 +15548,7 @@ fn generated_pointer_requirement_retains_lexical_binder_without_capturing_a_shad
 fn known_have_step(proposition: SyntaxProposition) -> ProofStep {
     ProofStep::Have {
         proposition,
-        proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::Known]).unwrap()),
+        proof: Box::new(ProofCertificate::from_steps(vec![ProofStep::CloseByFact]).unwrap()),
     }
 }
 

@@ -228,7 +228,7 @@ fn fact_interface_steps(body: &InternalProofNode, explicit: bool) -> Option<&[In
                     | ProofTactic::ApplyFact(_)
                     | ProofTactic::ApplyTheorem(_)
                     | ProofTactic::Instantiate { .. }
-            ) || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::Known)
+            ) || explicit && matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact)
         })
         .then_some(steps)
 }
@@ -245,7 +245,7 @@ fn preservation_join_prefix(body: &InternalProofNode) -> bool {
 fn return_fact_interface_arm(body: &InternalProofNode, explicit: bool) -> Option<Vec<ProofTactic>> {
     let steps = fact_interface_steps(body, explicit)?;
     let mut body: Vec<_> = steps.iter().map(|step| step.tactic.clone()).collect();
-    body.push(ProofTactic::Known);
+    body.push(ProofTactic::CloseByFact);
     Some(body)
 }
 
@@ -365,7 +365,7 @@ fn close_return_group_arm_interface(
         .to_vec();
     if tactics
         .last()
-        .is_some_and(|step| matches!(step.tactic, ProofTactic::Close | ProofTactic::Known))
+        .is_some_and(|step| matches!(step.tactic, ProofTactic::Close | ProofTactic::CloseByFact))
     {
         return arm.clone();
     }
@@ -732,7 +732,7 @@ fn group_return_match_arms(
                 proposition: belongs,
                 proof: SourceProof::Script(vec![
                     ProofTactic::Rewrite(equality),
-                    ProofTactic::Known,
+                    ProofTactic::CloseByFact,
                 ]),
             }),
         });
@@ -1416,7 +1416,7 @@ fn flat_post_execution_tactic(tactic: &ProofTactic) -> Option<PostExecutionTacti
             proposition: crate::surface::proof::driver::fact_application_parts(fact).1,
             proof: SourceProof::Script(vec![
                 ProofTactic::ApplyFact(fact.clone()),
-                ProofTactic::Known,
+                ProofTactic::CloseByFact,
             ]),
         })),
         ProofTactic::ApplyTheorem(application) => {
@@ -4298,7 +4298,7 @@ pub(in crate::surface::proof) fn advance_preservation_region<'a, 'node>(
                             // an explicit check. A miss can use the existing
                             // deferred region solver.
                             match proof.driver().apply_close_invariants_body(
-                                &[ProofTactic::Known], None, false,
+                                &[ProofTactic::CloseByFact], None, false,
                             ) {
                                 Ok(closed) => {
                                     proof = closed.record_invariant_closer(indexed.index, indexed.source_index)?;

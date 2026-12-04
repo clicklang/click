@@ -33,7 +33,7 @@ fn disjunction_proof(
     }
     // The arm introduces its selected alternative. A held opposite
     // publishes false in that arm, so both cases use the checked closer.
-    Ok((surface.clone(), vec![ProofTactic::Known]))
+    Ok((surface.clone(), vec![ProofTactic::CloseByFact]))
 }
 
 impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
@@ -54,8 +54,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             else {
                 return Ok(None);
             };
-            let closed = if matches!(body.as_slice(), [ProofTactic::Known]) {
-                attempt::candidate_outcome(scope.driver().apply_step(ProofStep::Known))?
+            let closed = if matches!(body.as_slice(), [ProofTactic::CloseByFact]) {
+                attempt::candidate_outcome(scope.driver().apply_step(ProofStep::CloseByFact))?
             } else {
                 attempt::candidate_outcome(scope.driver().try_authoritative_linear_script(&body))?
                     .flatten()
@@ -73,13 +73,13 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .is_some_and(|goal| added.facts().contains(goal))
                 || added.surface_goal() == Some(surface))
                 && let Some(closed) =
-                    attempt::candidate_outcome(added.driver().apply_step(ProofStep::Known))?
+                    attempt::candidate_outcome(added.driver().apply_step(ProofStep::CloseByFact))?
             {
                 return Ok(Some(closed));
             }
             Ok(Some(added))
         };
-        if let Some(proof) = publish(vec![ProofTactic::Known])? {
+        if let Some(proof) = publish(vec![ProofTactic::CloseByFact])? {
             return Ok(proof);
         }
         // Excluded middle needs no disjunction premise. An ordinary `if`
@@ -89,8 +89,8 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             && let Some(proof) = publish(vec![ProofTactic::If(ProofIf {
                 condition: left,
                 ensuring: None,
-                then_tactics: vec![ProofTactic::Known],
-                else_tactics: vec![ProofTactic::Known],
+                then_tactics: vec![ProofTactic::CloseByFact],
+                else_tactics: vec![ProofTactic::CloseByFact],
             })])?
         {
             return Ok(proof);
@@ -106,14 +106,14 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 })?;
             let (premises, _) = crate::surface::proof::driver::fact_application_parts(&fact);
             let application = ProofTactic::ApplyFactUsing { fact, premises };
-            if let Some(proof) = publish(vec![application.clone(), ProofTactic::Known])? {
+            if let Some(proof) = publish(vec![application.clone(), ProofTactic::CloseByFact])? {
                 return Ok(proof);
             }
             // A partial implication conclusion is proved by introducing its
             // remaining antecedents before applying the complete source chain.
             let (remaining, _) = crate::surface::proof::driver::fact_application_parts(surface);
             if !remaining.is_empty() {
-                let mut body = vec![application, ProofTactic::Known];
+                let mut body = vec![application, ProofTactic::CloseByFact];
                 for _ in remaining {
                     body = vec![ProofTactic::IntroBlock { binder: None, body }];
                 }

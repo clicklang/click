@@ -1133,7 +1133,7 @@ fn erase_source_refuses_replacement(
             // a `have` body or by the step that folds the parent's word.
             || ((error.contains("have body tactic") || error.contains("proof step tactic"))
                 && error.contains(
-                    "`known` requires the current goal as an available semantic fact",
+                    "`close()` requires the current goal as an available semantic fact",
                 ))
             || error
                 .contains("unclosed goal: new->__rb_parent_color == old(old->__rb_parent_color)",)
@@ -1449,7 +1449,7 @@ fn change_child_refuses_link_mutation(before: &str, after: &str, link: &str) {
     let error =
         erase_source_replacement_error("rbtree_change_child.click", "rbtree.h", before, after, 1);
     assert!(
-        error.contains("`known` requires the current goal")
+        error.contains("`close()` requires the current goal")
             && error.contains(&format!("`have` failed for `{link} == new`")),
         "unexpected refusal: {error}"
     );

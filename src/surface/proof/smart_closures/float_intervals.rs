@@ -159,7 +159,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                 .driver()
                 .apply_step(super::super::wide_arithmetic::have(
                     intermediate.clone(),
-                    vec![application, ProofStep::Known],
+                    vec![application, ProofStep::CloseByFact],
                 )),
         )
     }
@@ -216,7 +216,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let [left, right] = ordered(integer_endpoint(&original));
             let strict = less(left.clone(), right.clone());
             vec![
-                super::super::wide_arithmetic::have(strict.clone(), vec![ProofStep::Known]),
+                super::super::wide_arithmetic::have(strict.clone(), vec![ProofStep::CloseByFact]),
                 ProofStep::ApplyPlannedTheorem {
                     application: TheoremApplication {
                         name: format!("click::integer::{law}"),
@@ -224,10 +224,10 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
                     },
                     premises: vec![strict],
                 },
-                ProofStep::Known,
+                ProofStep::CloseByFact,
             ]
         } else {
-            vec![ProofStep::Known]
+            vec![ProofStep::CloseByFact]
         };
         let Some(proof) = attempt::candidate_outcome(input.driver().apply_step(
             super::super::wide_arithmetic::have(inclusive.clone(), proof_steps),
@@ -330,7 +330,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
         else {
             return Ok(None);
         };
-        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::Known))
+        attempt::candidate_outcome(proof.driver().apply_step(ProofStep::CloseByFact))
     }
 
     pub(in crate::surface::proof) fn try_float_square_bound(
@@ -445,7 +445,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             // Selected applications cite the disjunction itself. Retain it
             // even when the two literal comparisons decide its truth.
             let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-                super::super::wide_arithmetic::have(sign.clone(), vec![ProofStep::Known]),
+                super::super::wide_arithmetic::have(sign.clone(), vec![ProofStep::CloseByFact]),
             ))?
             else {
                 return Ok(None);
@@ -550,7 +550,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             let Some(next) = attempt::candidate_outcome(proof.driver().apply_step(
                 super::super::wide_arithmetic::have(
                     nonstrict.clone(),
-                    vec![application, ProofStep::Known],
+                    vec![application, ProofStep::CloseByFact],
                 ),
             ))?
             else {
@@ -590,7 +590,7 @@ impl<'a> crate::kernel::search::ProofSearch<Proof<'a>> {
             )),
         );
         let Some(proof) = attempt::candidate_outcome(proof.driver().apply_step(
-            super::super::wide_arithmetic::have(sign.clone(), vec![ProofStep::Known]),
+            super::super::wide_arithmetic::have(sign.clone(), vec![ProofStep::CloseByFact]),
         ))?
         else {
             return Ok(None);

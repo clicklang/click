@@ -5,7 +5,7 @@
 //! two `uint64` values says `to_integer(i) < to_integer(n)`, and a `uint64`
 //! is never negative. Those facts reach that arithmetic as the steps a proof would
 //! write by hand: each connected machine order fact is carried to `Integer`
-//! by `known` (a comparison of observations is the native comparison),
+//! by `close()` (a comparison of observations is the native comparison),
 //! and each unsigned value's observation gets its type range by `close()`.
 //! Planning uses the original and carried facts, retaining only the bridges
 //! the resulting proof needs. Expansion writes ordinary Integer law
@@ -63,7 +63,7 @@ const REWRITE_ATTEMPTS: usize = 256;
 const REWRITE_SOLVE_CLOSURES: usize = 8;
 
 /// How many rewrites `solve`'s single-rewrite strategy tries, each followed
-/// by `known`: a goal that restates a fact through one equation.
+/// by `close()`: a goal that restates a fact through one equation.
 const SINGLE_REWRITES: usize = 16;
 
 /// How many connected constructor equations `solve` pairs.
