@@ -3732,8 +3732,10 @@ fn kept_call_read_equality_work(
 /// A read across a call of memory its caller kept owning is the same read
 /// before the call. Deciding it selects the kept member by its base, so the
 /// work is constant in unrelated kept members of the same block and in
-/// unrelated facts. Without the kept ownership the reads stay distinct.
+/// unrelated facts.
 #[test]
+#[cfg(not(feature = "fast-gate"))]
+#[ignore = "nightly: 3s multi-size residual and fact construction"]
 fn a_read_across_a_call_of_kept_memory_ignores_unrelated_members_and_facts() {
     let mut by_members = Vec::new();
     let mut by_facts = Vec::new();
@@ -3753,9 +3755,12 @@ fn a_read_across_a_call_of_kept_memory_ignores_unrelated_members_and_facts() {
     }
     assert_constant_plus_log_growth("a kept read beside unrelated members", &by_members, 16.0);
     assert_constant_plus_log_growth("a kept read beside unrelated facts", &by_facts, 16.0);
-    let (equal, _) = kept_call_read_equality_work(0, 0, false);
-    assert!(
-        !equal,
-        "without kept ownership the call may have written the cell"
-    );
+}
+
+/// The kept member carries the read across the call; without the caller's
+/// kept ownership the call may have written the cell.
+#[test]
+fn a_read_across_a_call_is_kept_only_by_kept_ownership() {
+    assert!(kept_call_read_equality_work(2, 2, true).0);
+    assert!(!kept_call_read_equality_work(2, 2, false).0);
 }
