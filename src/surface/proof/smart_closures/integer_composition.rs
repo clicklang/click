@@ -186,6 +186,16 @@ fn form_sides(form: &Form, atoms: &BTreeMap<u64, Atom>) -> (SyntaxTerm, SyntaxTe
     (expression(&left, atoms), expression(&right, atoms))
 }
 
+/// The number of written nodes in `term`.
+fn spelled_size(term: &SyntaxTerm) -> usize {
+    let mut size = 0;
+    super::super::fixed_state_proofs::conversion_conditions::walk_written_expressions(
+        term,
+        &mut |_| size += 1,
+    );
+    size
+}
+
 /// The value of a written Integer literal, `5` or `-5`.
 fn written_literal(surface: &SyntaxTerm) -> Option<BigInt> {
     match surface {
@@ -688,10 +698,17 @@ fn native_node(
                     .get(key)
                     .is_some_and(|other| coefficient.is_positive() != other.is_positive())
             });
-            if !cancels {
+            let (normal_left, normal_right) = form_sides(&form, atoms);
+            // A node summed with itself, or with a node that shares its
+            // inputs, would spell each shared input once per use: doubling a
+            // sum k times writes 2^k atoms. Such a sum is restated once with
+            // its form's sides, so every spelling stays within twice its
+            // form's own.
+            let grows = spelled_size(&sum_left) + spelled_size(&sum_right)
+                > 2 * (spelled_size(&normal_left) + spelled_size(&normal_right));
+            if !cancels && !grows {
                 return Ok(Some((form, false, (sum_left, sum_right), vec![sum])));
             }
-            let (normal_left, normal_right) = form_sides(&form, atoms);
             let summed = compare(sum_left.clone(), false, sum_right.clone());
             let identity = compare(
                 SyntaxTerm::Subtract(Box::new(sum_left.clone()), Box::new(sum_right.clone())),

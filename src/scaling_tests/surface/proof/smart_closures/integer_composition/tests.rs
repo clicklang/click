@@ -20,6 +20,25 @@ fn integer_composition_shared_nodes_have_polynomial_output_and_checking_work() {
     }
 }
 
+/// A plan that adds a node to itself k times proves `2^k * x <= 2^k * y`. In
+/// written order each sum would spell its shared input twice, so the proof
+/// text and its checking doubled with every level. Restating a sum that
+/// outgrows its form keeps both linear in the plan's shared nodes.
+#[test]
+fn doubling_plan_text_and_checking_stay_linear_in_depth() {
+    let samples = [4, 8, 16].map(|depth| shared_plan(depth, 0, false));
+    for pair in samples.windows(2) {
+        assert!(
+            pair[1].0 <= 3 * pair[0].0,
+            "checking doubled per level: {samples:?}"
+        );
+        assert!(
+            pair[1].1 <= 3 * pair[0].1,
+            "proof text doubled per level: {samples:?}"
+        );
+    }
+}
+
 #[test]
 #[cfg(not(feature = "fast-gate"))]
 #[ignore = "nightly: six context controls take 1.2s in parallel"]
