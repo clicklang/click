@@ -1810,7 +1810,10 @@ fn complete_word_keys_keep_numeric_carriers_provenance_and_tags() {
             PointerIntegerKind::Exact,
             PointerIntegerKind::Tagged,
             PointerIntegerKind::unchanged_word(),
-            PointerIntegerKind::Word { changed_bits: 8, unchecked: Vec::new() },
+            PointerIntegerKind::Word {
+                changed_bits: 8,
+                unchecked: Vec::new(),
+            },
         ] {
             for pointer in [
                 pointer.clone(),
