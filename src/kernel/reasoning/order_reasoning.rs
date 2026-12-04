@@ -266,19 +266,25 @@ fn visit_antecedent_order(
             let Some(view) = comparison_field_view(condition.producer_view(), *truth) else {
                 return;
             };
-            if view.format != format {
-                return;
+            let [left, right] = view
+                .operands
+                .each_ref()
+                .map(|operand| operand.operand_view());
+            match view.relation {
+                Relation::Less if view.format == format => visit(left, right, true),
+                Relation::LessEqual if view.format == format => visit(left, right, false),
+                // Word equality is sign-independent (uint64 equality uses the int64
+                // carrier). A literal supplies both endpoints at the binder's width.
+                Relation::Equal
+                    if view.format.format().bits() == format.format().bits()
+                        && (left.written_literal_bits().is_some()
+                            || right.written_literal_bits().is_some()) =>
+                {
+                    visit(left, right, false);
+                    visit(right, left, false);
+                }
+                _ => {}
             }
-            let strict = match view.relation {
-                Relation::Less => true,
-                Relation::LessEqual => false,
-                _ => return,
-            };
-            visit(
-                view.operands[0].operand_view(),
-                view.operands[1].operand_view(),
-                strict,
-            );
         }
         Proposition::And(left, right) => {
             visit_antecedent_order(left, format, visit);
