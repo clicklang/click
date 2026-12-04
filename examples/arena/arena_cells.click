@@ -4193,6 +4193,13 @@ int32 arena_pipeline(
     have first->arena == at(w2, first->arena) by {
         preserve(memory(first->arena), statement(12));
     }
+    have contains(memory(*first), memory(first->start)) by { close(); }
+    have separate(statement(12).footprint, memory(first->start)) by {
+        apply(separation::separate_restrict(at(w2, r2) * at(w2, s0), memory(*first), statement(12).footprint, memory(first->start)));
+    }
+    have first->start == at(w2, first->start) by {
+        preserve(memory(first->start), statement(12));
+    }
     have r1.start == at(w2, r1.start) by {
         close();
     }
@@ -5732,9 +5739,21 @@ int32 arena_reuse(struct region* middle, struct region* reused) {
             }
         }
     }
+    have separate(after, memory(*middle)) by close();
+    have separate(memory(*reused), memory(*middle)) by close();
+    have separate(after * memory(*reused), memory(*middle)) by {
+        apply(separation::separate_star(after, memory(*reused), memory(*middle)));
+    }
     mark allocating;
     let { outcome: outcome } = step(arena_alloc, { st: after });
     step();
+    have contains(at(allocating, after) * memory(*reused), statement(2).call(arena_alloc, 0).footprint) by close();
+    have contains(memory(*middle), memory(middle->arena)) by close();
+    apply(separation::separate_restrict(at(allocating, after) * memory(*reused), memory(*middle),
+        statement(2).call(arena_alloc, 0).footprint, memory(middle->arena)));
+    have at(statement(2).call(arena_alloc, 0).exit, middle->arena) == at(statement(2).call(arena_alloc, 0).entry, middle->arena) by {
+        preserve(memory(middle->arena), statement(2).call(arena_alloc, 0));
+    }
     have middle->arena->capacity == at(allocating, middle->arena->capacity);
     have forall (k: int32) {
         allocated == 1 and reused->start <= k and k < reused->end implies 2 <= k and k < 4
