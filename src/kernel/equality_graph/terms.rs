@@ -486,12 +486,15 @@ pub(super) struct BoolCastLink {
 /// The identity of a product's shared kernel term: one hash-consed root,
 /// whichever handle names it. A legacy spelling is imported, which reads its
 /// two operands and attaches nothing to them.
-fn byte_product_key(value: &crate::kernel::SharedMachineIntegerTerm) -> Option<u64> {
+/// The product's shared kernel term. A map keyed by its id holds the term
+/// too: a dropped term can be built again under a new id.
+fn byte_product_key(
+    value: &crate::kernel::SharedMachineIntegerTerm,
+) -> Option<crate::kernel::KernelTerm> {
     match value.operand_view() {
-        crate::kernel::MachineOperandView::Shared(root) => Some(root.id()),
+        crate::kernel::MachineOperandView::Shared(root) => Some(root.clone()),
         crate::kernel::MachineOperandView::Old(term) => crate::kernel::KernelTermImport::default()
-            .machine_arithmetic(MachineIntegerType::Int32, term)
-            .map(|root| root.id()),
+            .machine_arithmetic(MachineIntegerType::Int32, term),
     }
 }
 
@@ -647,13 +650,21 @@ pub(super) struct TermClasses {
     additive_offsets: PersistentMap<u64, (Option<Arc<AddressOffset>>, Option<Arc<AddressOffset>>)>,
     alignment_witnesses: PersistentMap<u64, (u64, Address)>,
     // Byte products `x * K` whose `int32` multiplication the context knows
-    // does not wrap, keyed by the product's shared kernel term: the element
+    // does not wrap, keyed by the id of the product's shared kernel term,
+    // which the entry retains so that the id keeps naming it: the element
     // index `x` and stride `K` their byte offset is one exact offset with.
-    defined_byte_products: PersistentMap<u64, (crate::kernel::SharedMachineIntegerTerm, i64)>,
+    defined_byte_products: PersistentMap<
+        u64,
+        (
+            crate::kernel::KernelTerm,
+            crate::kernel::SharedMachineIntegerTerm,
+            i64,
+        ),
+    >,
     // The registered byte-offset node `Int32Scaled { x * K, 1 }` of each such
     // product spelling, keyed the same way, so a fact admitted after the node
     // finds it without a scan.
-    byte_product_nodes: PersistentMap<u64, u64>,
+    byte_product_nodes: PersistentMap<u64, (crate::kernel::KernelTerm, u64)>,
     // One zero-offset pointer read or pure-call value per class. Congruence emits only
     // newly identified pairs for the legacy affine/index projection.
     pointer_value_witnesses: PersistentMap<u64, AddressBase>,
@@ -1658,13 +1669,14 @@ impl TermClasses {
         if byte_product_stride(factors).is_none() {
             return;
         }
-        let Some(key) = byte_product_key(value) else {
+        let Some(product) = byte_product_key(value) else {
             return;
         };
+        let key = product.id();
         if self.byte_product_nodes.get(&key).is_none() {
-            self.byte_product_nodes.insert(key, id);
+            self.byte_product_nodes.insert(key, (product, id));
         }
-        if let Some((index, stride)) = self.defined_byte_products.get(&key).cloned() {
+        if let Some((_, index, stride)) = self.defined_byte_products.get(&key).cloned() {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
             self.close(vec![(id, element)]);
         }
@@ -1681,12 +1693,13 @@ impl TermClasses {
         index: crate::kernel::SharedMachineIntegerTerm,
         stride: i64,
     ) {
-        let Some(key) = byte_product_key(value) else {
+        let Some(product) = byte_product_key(value) else {
             return;
         };
+        let key = product.id();
         self.defined_byte_products
-            .insert(key, (index.clone(), stride));
-        if let Some(node) = self.byte_product_nodes.get(&key).copied() {
+            .insert(key, (product, index.clone(), stride));
+        if let Some(&(_, node)) = self.byte_product_nodes.get(&key) {
             let element = self.intern(&AddressOffset::int32_scaled(index, stride));
             self.close(vec![(node, element)]);
         }
