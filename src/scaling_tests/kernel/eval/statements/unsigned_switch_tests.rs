@@ -264,9 +264,9 @@ fn switch_match_reaches_case_comparison_without_export() {
 
 #[test]
 fn a_symbolic_switch_match_with_an_unrelated_premise_reaches_both_paths() {
-    assert_unresolved_switch_match_stays_retained(crate::kernel::KernelMatch::test_scrutinee(
-        vec![],
-    ));
+    assert_unresolved_switch_match_stays_retained(|| {
+        crate::kernel::KernelMatch::test_scrutinee(vec![])
+    });
 }
 
 #[test]
@@ -278,23 +278,25 @@ fn a_switch_match_on_an_opaque_algebraic_call_reaches_both_paths_without_export(
         name: "opaque_switch_scrutinee".into(),
         arguments: Vec::new(),
     };
-    assert_unresolved_switch_match_stays_retained(scrutinee);
+    assert_unresolved_switch_match_stays_retained(|| scrutinee);
 }
 
 #[test]
 fn a_switch_match_on_an_unresolved_algebraic_read_reaches_both_paths_without_export() {
     use crate::kernel::{AlgebraicTermNode, KernelMatch};
 
-    let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
-    let point = ExecutionState::new()
-        .begin_function_entry_memory()
-        .program_point()
-        .for_exact_read();
-    scrutinee.node = AlgebraicTermNode::MemoryLoad {
-        point,
-        pointer: Box::new(Address::symbolic(Variable(996_036))),
-    };
-    assert_unresolved_switch_match_stays_retained(scrutinee);
+    assert_unresolved_switch_match_stays_retained(|| {
+        let mut scrutinee = KernelMatch::test_scrutinee(vec![]);
+        let point = ExecutionState::new()
+            .begin_function_entry_memory()
+            .program_point()
+            .for_exact_read();
+        scrutinee.node = AlgebraicTermNode::MemoryLoad {
+            point,
+            pointer: Box::new(Address::symbolic(Variable(996_036))),
+        };
+        scrutinee
+    });
 }
 
 #[test]
@@ -376,7 +378,7 @@ fn a_switch_match_on_a_symbolic_algebraic_conditional_keeps_both_paths_cold() {
         then_term: Box::new(then_term),
         else_term: Box::new(else_term),
     };
-    assert_unresolved_switch_match_stays_retained(scrutinee);
+    assert_unresolved_switch_match_stays_retained(|| scrutinee);
 }
 
 #[test]
@@ -396,24 +398,28 @@ fn a_switch_match_on_a_symbolic_algebraic_match_keeps_both_paths_cold() {
             binding_names: Default::default(),
         }],
     };
-    assert_unresolved_switch_match_stays_retained(scrutinee);
+    assert_unresolved_switch_match_stays_retained(|| scrutinee);
 }
 
-fn assert_unresolved_switch_match_stays_retained(scrutinee: crate::kernel::AlgebraicTerm) {
+fn assert_unresolved_switch_match_stays_retained(
+    scrutinee: impl FnOnce() -> crate::kernel::AlgebraicTerm,
+) {
     assert_unresolved_switch_match_at_format(scrutinee, MachineIntegerType::Int32, 7);
 }
 
 #[test]
 fn a_symbolic_unsigned_switch_match_retains_a_bound_above_the_sign_bit() {
     assert_unresolved_switch_match_at_format(
-        crate::kernel::KernelMatch::test_scrutinee(vec![]),
+        || crate::kernel::KernelMatch::test_scrutinee(vec![]),
         MachineIntegerType::UInt32,
         0x8000_0007,
     );
 }
 
+/// `scrutinee` is built inside the session the check runs in: a read in it
+/// names a point of that session.
 fn assert_unresolved_switch_match_at_format(
-    scrutinee: crate::kernel::AlgebraicTerm,
+    scrutinee: impl FnOnce() -> crate::kernel::AlgebraicTerm,
     format: MachineIntegerType,
     label: u32,
 ) {
@@ -421,7 +427,7 @@ fn assert_unresolved_switch_match_at_format(
 
     let _session = crate::kernel::VerificationSession::enter();
     let ty = KernelType::Program(format.program_type());
-    let scrutinee = KernelTermImport::default().algebraic(&scrutinee);
+    let scrutinee = KernelTermImport::default().algebraic(&scrutinee());
     let matched = KernelMatch::new(
         ty.clone(),
         scrutinee,
