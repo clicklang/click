@@ -5573,7 +5573,7 @@ fn implicit_covering_proofs_have_source_position_regions() {
             "a_64_bit_allocation_requirement_is_assumed_at_entry.md",
             "release",
         ),
-        ("rb_augment_callbacks_const_suite.md", "Rotate"),
+        ("single_wide_element_int64_views.md", "f"),
     ] {
         let fixture = crate::cli::parse_mdtest(std::path::Path::new(name), &mdtest_markdown(name))
             .expect("read the fixture");
