@@ -1087,80 +1087,75 @@ int32 short_sum(int32 seed) {
         assert_eq!(reason, "unspelled: proposition");
     }
 
-    /// A consumed contract instance is no longer what its bare binder names,
-    /// so after the call that consumed it it is raised at the point its
-    /// mint recorded, the contract's entry, which the recorded states name
-    /// as the first statement's entry: `at(statement(0).entry, b)`.
+    /// A bare binder names the instance its state holds. Once a call
+    /// consumes that instance, a fact about it is raised at the point its
+    /// mint recorded: the contract's entry for the entry instance `b`, which
+    /// the recorded states name as the first statement's entry, and the exit
+    /// of the call that returned it for the first call's `c`.
     #[test]
-    fn a_consumed_resource_instance_is_raised_at_its_introduction() {
-        let fixture = crate::cli::parse_mdtest(
-            std::path::Path::new("a_consumed_resource_instance_is_named_at_a_mark.md"),
-            include_str!("../../../mdtests/a_consumed_resource_instance_is_named_at_a_mark.md"),
-        )
-        .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
+    fn a_consumed_instance_is_raised_at_its_introduction() {
+        let c = "struct node { struct node *next; };\n\
+                 void touch(struct node *child) {}\n\
+                 void caller(struct node *child, int *slot) { touch(child); touch(child); }\n";
+        let source = r#"
+import click::separation;
+verifying "named.c";
+resource box(p: struct node*) {
+    field tag: int32;
+    owns p->next;
+}
+void touch(struct node* child) {
+    consumes b: box(child);
+    produces c: box(child);
+} by {
+    unfold(b);
+    let c = fold(box(child), { tag: 0 });
+}
+void caller(struct node* child, int32* slot) {
+    consumes b: box(child);
+    owns *slot;
+    produces c: box(child);
+} by {
+    have separate(b, memory(*slot)) by { close(); }
+    let { c: c } = step(touch, { b: b });
+    have separate(c, memory(*slot)) by { close(); }
+    let { c: c } = step(touch, { b: c });
+}
+"#;
         let lines = capture(|| {
-            let _ = crate::surface::verify_c_sources(
-                fixture.click_source.as_deref().unwrap(),
-                &sources,
-            );
+            let _ = crate::surface::verify_c_sources(source, &[("named.c", c)]);
         });
-        let separations = lines
+        let raised = lines
             .iter()
             .map(|line| line.split('\t').collect::<Vec<_>>())
-            .filter(|fields| fields[6] == "separate(box(child), memory(slot[0]))")
-            .map(|fields| (fields[0].to_string(), fields[7].to_string()))
+            .filter(|fields| fields[2] == "ResourceSeparate" || fields[2] == "ResourceContains")
+            .map(|fields| {
+                (
+                    fields[0].to_string(),
+                    fields[7].to_string(),
+                    fields[10].trim_end().to_string(),
+                )
+            })
             .collect::<Vec<_>>();
-        // Before the call the held instance is its bare binder; after it the
-        // consumed instance is the binder at the entry its mint recorded.
         assert!(
-            separations
+            raised
                 .iter()
-                .any(|(outcome, raised)| outcome == "same" && raised.contains("separate(b,")),
-            "{lines:#?}"
+                .any(|(outcome, raised, _)| outcome == "same" && raised.contains("separate(b, ")),
+            "{raised:#?}"
         );
         assert!(
-            separations.iter().any(|(outcome, raised)| outcome == "same"
+            raised.iter().any(|(outcome, raised, _)| outcome == "same"
                 && raised.contains("at(statement(0).entry, b)")),
-            "{lines:#?}"
+            "{raised:#?}"
         );
         assert!(
-            separations.iter().all(|(outcome, _)| outcome == "same"),
-            "{lines:#?}"
+            raised.iter().any(|(outcome, raised, _)| outcome == "same"
+                && raised.contains("at(statement(0).exit, c)")),
+            "{raised:#?}"
         );
-    }
-
-    /// An instance a call returned is raised, once a later step remakes it,
-    /// at the exit of the call that minted it: `at(call(0).exit, ...)`.
-    #[test]
-    fn a_call_returned_instance_is_raised_at_its_call_exit() {
-        let fixture = crate::cli::parse_mdtest(
-            std::path::Path::new("cpp_generic_class_state_in_a_resource.md"),
-            include_str!("../../../mdtests/cpp_generic_class_state_in_a_resource.md"),
-        )
-        .unwrap();
-        let sources = fixture
-            .c_sources
-            .iter()
-            .map(|(name, source)| (name.as_str(), source.as_str()))
-            .collect::<Vec<_>>();
-        let lines = capture(|| {
-            let _ = crate::surface::verify_c_sources(
-                fixture.click_source.as_deref().unwrap(),
-                &sources,
-            );
-        });
         assert!(
-            lines.iter().any(|line| {
-                let fields = line.split('\t').collect::<Vec<_>>();
-                fields[0] == "same"
-                    && fields[7].contains("at(call(0).exit, object_resource(container))")
-            }),
-            "{lines:#?}"
+            raised.iter().all(|(outcome, _, _)| outcome == "same"),
+            "{raised:#?}"
         );
     }
 
