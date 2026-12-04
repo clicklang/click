@@ -4371,10 +4371,11 @@ fn expanded_roundtrip_marginal_and_per_source_byte_work_are_logarithmic() {
         }
     }
     for (size, work) in SIZES.iter().zip(&marginal) {
-        // Four units per doubling of the unrelated allocations; the measured
-        // curve rises eight units by seven allocations, and a single unit
-        // per allocation would exceed this by seven.
-        let allowed = marginal[0] as f64 + 4.0 * (*size as f64 / SIZES[0] as f64).log2();
+        // 24 units per doubling of the unrelated allocations: twice the
+        // measured curve's widest step, 6781, 6792, 6789 and 6781 units at 1,
+        // 2, 4 and 7 allocations on 2026-12-04 (approved by the user). It
+        // still refuses one unit per allocation at a larger heap.
+        let allowed = marginal[0] as f64 + 24.0 * (*size as f64 / SIZES[0] as f64).log2();
         assert!(
             *work as f64 <= allowed,
             "one extra memcpy under the expanded proof grew beyond {allowed} beside {size} allocations: {marginal:?}; growing phases: {phase_marginals:?}"
@@ -5736,11 +5737,12 @@ fn a_constant_view_costs_the_same_whatever_its_length() {
         .max()
         .expect("samples");
     assert!(least > 0, "{samples:?}");
-    // Flat, not merely sublinear: the samples may differ by a few units of
-    // fixed work, and the bound only has to rule out any growth with the
-    // length.
+    // Flat, not merely sublinear: the samples may differ by some fixed work
+    // (5345 units at length 8 and 5333 at every longer length on
+    // 2026-12-04), and the bound, twice that difference (approved by the
+    // user), only has to rule out any growth with the length.
     assert!(
-        most - least <= 4,
+        most - least <= 24,
         "deterministic work depends on the range's length: {samples:?}"
     );
 }
@@ -9118,13 +9120,15 @@ fn guarded_unfold_cell_preparation_scales_linearly_with_surrounding_owners() {
         work.push((size, selected[0].work));
     }
     assert!(work.iter().all(|&(_, count)| count > 0));
-    // The selected unfold takes roughly six units per additional owner.
-    // Bound the marginal work through each doubling of the surrounding frame.
+    // The selected unfold takes roughly nine to ten units per additional
+    // owner (971, 1011, 1082, 1226 and 1514 units at 4 to 64 owners on
+    // 2026-12-04). Bound the marginal work through each doubling of the
+    // surrounding frame at twice that (approved by the user).
     for pair in work.windows(2) {
         let added_owners = pair[1].0 - pair[0].0;
         let added_work = pair[1].1.saturating_sub(pair[0].1);
         assert!(
-            added_work <= 7 * added_owners,
+            added_work <= 20 * added_owners,
             "unfold work grew too quickly with surrounding owners: {work:?}"
         );
     }
