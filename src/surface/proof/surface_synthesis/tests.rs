@@ -298,10 +298,21 @@ fn point_named_pointer_raises_its_retained_displacement_at_either_stride() {
         let SyntaxTerm::Add(base, offset) = raised else {
             panic!("the loaded pointer offset must be additive");
         };
+        let cast_type = match base.as_ref() {
+            SyntaxTerm::CUnary {
+                lowered: ProgramExpression::Cast { target_type, .. },
+                ..
+            } => Some(target_type),
+            _ => None,
+        };
+        assert_eq!(
+            cast_type,
+            (stride == 2).then_some(&ProgramType::UInt16Pointer)
+        );
         let base = diagnostics::describe_contract_expression(&base);
         let offset = diagnostics::describe_contract_expression(&offset);
         assert!(base.contains("c->data"), "{base}");
-        assert_eq!(base.contains("uint16*"), stride == 2, "{base}");
+        assert_eq!(base.contains("as (uint16 *)"), stride == 2, "{base}");
         assert!(
             offset.contains("index") && offset.contains("+ 1"),
             "{offset}"
