@@ -9368,11 +9368,8 @@ fn synthesize_surface_pointer_expression(
                         }
                     );
                 }
-                let recorded = points.is_some_and(|points| {
-                    points
-                        .point_naming_read(&read.point)
-                        .is_some()
-                });
+                let recorded =
+                    points.is_some_and(|points| points.point_naming_read(&read.point).is_some());
                 format!(
                     "pointer load at a snapshot: memory matches {} recorded point (read site: {})",
                     if recorded { "a" } else { "no" },
