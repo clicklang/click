@@ -1267,6 +1267,27 @@ int32 short_sum(int32 seed) {
     }
 
     #[test]
+    fn an_unsigned_comparison_of_a_state_relative_read_round_trips() {
+        // A uint32 comparison whose operand reads `at(state, x)` raised to
+        // nothing: the operand was refused rather than spelled in its state.
+        let lines = round_trips(
+            "an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md",
+            include_str!(
+                "../../../mdtests/an_unsigned_loop_to_a_variable_bound_owes_an_unsigned_descent.md"
+            ),
+        );
+        let compared = lines
+            .iter()
+            .filter(|(_, original)| original.contains("at(statement(1).statement(0).entry, x)"))
+            .collect::<Vec<_>>();
+        assert!(!compared.is_empty(), "{lines:#?}");
+        assert!(
+            compared.iter().all(|(outcome, _)| outcome == "same"),
+            "{compared:#?}"
+        );
+    }
+
+    #[test]
     fn integer_and_algebraic_quantifiers_round_trip() {
         // A quantifier over Integer or an algebraic type raised to nothing,
         // with no reason noted: only machine-integer and slice binders were

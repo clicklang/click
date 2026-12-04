@@ -6040,13 +6040,10 @@ fn synthesize_unsigned_comparison(
             .or_else(|| {
                 let expression =
                     synthesize_surface_bitvector(term, parameter_binding, state, bound_variables)?;
-                // A state-relative operand is left to the diagnostic
-                // renderer, which spells it in its state, preserving
-                // loop-ranking observations and refusal diagnostics.
-                // Division/remainder still cast within their own state
-                // when reconstructing those operations.
+                // A state-relative operand is the uint32 word itself, spelled
+                // in its state; a conversion would wrap its selected read.
                 if matches!(expression, SyntaxTerm::At { .. } | SyntaxTerm::Old(_)) {
-                    return None;
+                    return Some(expression);
                 }
                 synthesize_uint32_operand(expression)
             }),
