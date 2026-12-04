@@ -1640,9 +1640,11 @@ int32 check(struct link* node) {
                 "requires owning authority",
             ),
             (
+                // The cast is an integer address without the pointer's
+                // provenance, so the claim fails rather than the cast.
                 "an_unbounded_variable_tag_does_not_preserve_a_pointer_relationship.md",
-                "incomplete proof",
-                "integer-to-pointer cast requires",
+                "unsuccessful search",
+                "`ensures ((slot->word & ~3) as (int32 *)) == p` failed",
             ),
             (
                 "loop_decreases_rejects_a_state_measure.md",
@@ -1787,11 +1789,12 @@ int32 check(struct link* node) {
             fixture("a_symbolic_read_of_an_unwritten_local_element_is_uninitialized.md"),
         ])
         .unwrap_err();
-        assert!(error.starts_with("internal error:"), "{error}");
+        // The read owes its definedness as an ordinary step prerequisite.
+        assert!(error.starts_with("tactic error:"), "{error}");
         assert!(
-            error.contains("generated statement safety obligation")
-                && error.contains("read of uninitialized storage")
-                && error.contains("x == 0"),
+            error.contains(
+                "is missing prerequisite (undefined behavior: read of uninitialized storage)"
+            ),
             "{error}"
         );
 
