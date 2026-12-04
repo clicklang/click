@@ -7195,15 +7195,24 @@ pub(in crate::kernel) fn substitute_bitvector_variable_in_pointer<'r>(
     to: impl Into<MachineOperandView<'r>>,
 ) -> Address {
     let to = to.into();
-    if matches!(
-        pointer.base,
-        AddressBase::Load(_) | AddressBase::PureFunctionApplication(_)
-    ) {
+    if matches!(pointer.base, AddressBase::PureFunctionApplication(_)) {
         let source = OldMachineTerm::var(from);
         return crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to)
             .address(pointer);
     }
-    match substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to) {
+    let offset = substitute_bitvector_variable_in_pointer_offset_cow(&pointer.offset, from, to);
+    if matches!(pointer.base, AddressBase::Load(_)) {
+        // The load defines the base. Its subsequent displacement still uses
+        // the ordinary substitution policy for folding scaled literals.
+        let source = OldMachineTerm::var(from);
+        let base = pointer.with_offset(AddressOffset::constant(0));
+        let rewritten =
+            crate::kernel::proof::term_rewrite::TermRewrite::for_bits(&source, to).address(&base);
+        if rewritten != base {
+            return rewritten.with_offset(offset.into_owned());
+        }
+    }
+    match offset {
         std::borrow::Cow::Borrowed(_) => pointer.clone(),
         std::borrow::Cow::Owned(offset) => pointer.with_offset(offset),
     }

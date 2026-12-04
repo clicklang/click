@@ -122,7 +122,10 @@ fn exact_pointer_read_substitution_keeps_its_point_after_a_disjoint_store() {
     ));
     let pointer = crate::kernel::Load::at(point.clone(), &indexed)
         .address()
-        .offset_by_bytes(4);
+        .with_offset(AddressOffset::scaled_int32_node(
+            OldMachineTerm::var(binder),
+            4,
+        ));
     let result = substitute_bitvector_variable_in_pointer(&pointer, binder, &replacement);
     let read = result.as_loaded_value().expect("pointer read");
     assert_eq!(read.defining_address, target);
