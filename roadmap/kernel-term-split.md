@@ -1518,7 +1518,10 @@ constructor reductions.
 Stored predicate lookup compares a retained fold by its written scalar
 identity. Arithmetic containing the fold compares through its retained
 operand keys. Both paths preserve ordering and hashing against written words
-without requesting the fold from the machine exporter.
+without requesting the fold from the machine exporter. The call payload
+index selects possible call operands before asking for their written form.
+Comparisons of a fold with a literal skip that index's written operand
+reader.
 
 ### Step 23 frontend and certificate boundaries
 
