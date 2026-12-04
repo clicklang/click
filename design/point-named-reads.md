@@ -785,12 +785,18 @@ the unraised rows hid: a read of the input object, at a point inside the
 body, is spelled by the parameter's name, which there names the body's
 parameter object.
 
-Over the repository (release audits against master at 659f96b966, after
-4f-1), raise-lower failures fall from 7089 to 6701 (unraised
-3115 to 2902, differs 3215 to 2992, polarity 272 to 317, unlowered 493 to
-496); fact-stability stays at 4 failing. Two mdtests the audit listed as
-not verifying as expected now do (`mutex_use_mixed`,
-`a_loop_condition_s_call_and_test_are_the_loop_s_own`). The test that
+Over the repository (release audits against master c1b4e2d40f), raise-lower
+failures fall from 5218 to 5210 (unraised 3164 to 3126, polarity 294 to
+325, differs 1354 to 1352, unlowered 410 to 411); fact-stability stays at
+855 failing, and every proof container keeps its verdict. Files that gain
+failing rows (`aggregate_parameter_pointee_contract`,
+`aggregate_parameter_pointee_resource`,
+`authority_ordinary_exit_aggregate_parameter_pointee`, 3 each) gain them
+in the same class: input-object reads now raised by the parameter's name.
+Master's 19 rows unraised as "the recorded state at its point selects
+another version" are unchanged: adjacent selectors share a point id and
+the recorded states keep only the last name (Worker I's point-naming
+follow-up). The test that
 pinned the old unraised row of `by_value_parameter_entry_range_separation`
 (`an_unspelled_memory_range_bound_is_named_as_the_reason`) is removed: that
 row now raises, and differs by the gap above; no fixture produces its
