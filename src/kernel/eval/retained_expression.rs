@@ -95,6 +95,47 @@ pub(in crate::kernel) fn evaluate_expression_value_paths(
                 budget,
             );
         }
+        ProgramExpression::Load(_) | ProgramExpression::Index(_, _) => {
+            budget.consume_expression_step()?;
+            let mut paths = super::expression::read_retained_lvalue_expression_paths(
+                state,
+                expression,
+                assumptions,
+                budget,
+            )?;
+            for path in &mut paths {
+                let ExpressionOutcome::Value(value) = &path.outcome else {
+                    continue;
+                };
+                let valid_carrier = match value {
+                    ExecutionValue::Native(value) => {
+                        super::expression::valid_expression_carrier(value)
+                    }
+                    ExecutionValue::Shared(_)
+                        if matches!(
+                            value.program_type(),
+                            ProgramType::Int128 | ProgramType::UInt128
+                        ) =>
+                    {
+                        value.written_machine().is_none_or(|(format, word)| {
+                            format.accepts_wide_operand(word.written_input_view())
+                        })
+                    }
+                    ExecutionValue::Shared(_) => true,
+                };
+                if !valid_carrier {
+                    path.outcome = ExpressionOutcome::RuntimeError(RuntimeError::TypeMismatch);
+                } else if let ExecutionValue::Native(value) = value {
+                    crate::kernel::debug_assert_widths(
+                        "an evaluated expression",
+                        || crate::kernel::value_mismatch(value),
+                        value,
+                    );
+                }
+            }
+            budget.check_path_width(paths.len())?;
+            return Ok(paths);
+        }
         ProgramExpression::EnumConstruct {
             enum_type,
             variant,
@@ -1290,6 +1331,62 @@ mod tests {
             value.native().as_ref(),
             &ProgramValue::Pointer(pointer.with_type(ProgramType::Int32Pointer)),
         );
+    }
+
+    #[test]
+    fn indexed_and_dereferenced_reads_keep_their_selected_scalar_producer() {
+        use crate::kernel::KernelTermExport;
+
+        let _session = crate::kernel::VerificationSession::enter();
+        let address = SymbolicMemory::local_pointer("indexed_retained_read");
+        let memory = SymbolicMemory::new().with_block(address.base.clone(), 2u32);
+        let source = Address::symbolic(Variable(1_050_916));
+        let point = ProgramPoint::starting_at(&memory).for_exact_read();
+        let format = MachineIntegerType::UInt16;
+        let root = KernelTerm::scalar_read_descriptor(format, &point, &source, LoadKind::UInt16)
+            .expect("retained read");
+        let memory = memory.store_retained(address.clone(), root.clone().into());
+        let state = ExecutionState::new().with_memory(memory);
+        let pointer = Box::new(ProgramExpression::value(ProgramValue::Pointer(
+            Pointer::new(address, ProgramType::UInt16Pointer).with_root_bounds(),
+        )));
+        let exports = KernelTermExport::machine_export_count();
+        for expression in [
+            ProgramExpression::Load(pointer.clone()),
+            ProgramExpression::Index(
+                pointer,
+                Box::new(ProgramExpression::value(crate::kernel::int32(0))),
+            ),
+        ] {
+            let mut budget = ExecutionBudget::new();
+            budget.install_program_byte_order(super::super::ByteOrder::Little);
+            let paths = evaluate_expression_value_paths(
+                &state,
+                &expression,
+                &PureFactContext::new(),
+                &mut budget,
+            )
+            .unwrap();
+            let [
+                ExecutionValuePath {
+                    outcome: ExpressionOutcome::Value(value),
+                    ..
+                },
+            ] = paths.as_slice()
+            else {
+                panic!("expected one checked scalar read");
+            };
+            assert_eq!(value.shared(), Some(&root));
+            let (actual_format, operand) = value.machine().expect("machine read");
+            let (selected_point, selected_cell, kind) =
+                operand.written_read_point().expect("written cell read");
+            assert_eq!(actual_format, format);
+            assert_eq!(kind, LoadKind::UInt16);
+            assert_eq!(selected_cell, source);
+            assert!(selected_point.written_read_key() == point.written_read_key());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+        assert!(!root.has_cached_native_argument());
     }
 
     #[test]
