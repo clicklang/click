@@ -26775,11 +26775,34 @@ int32 id(int32 x) {
     let claim = "step_until(function.exit);";
     let selected_claim = crate::surface::claim_labels::claim(source, &sources, claim);
     let expanded = expand_c_claim_source_by_label(source, &sources, &selected_claim).unwrap();
-    assert!(expanded.contains("integer::multiply_add("), "{expanded}");
+    // close()'s computed leaf decides the doubled identity itself, so the
+    // expansion keeps it as a simple step; the text must still recheck.
     without_implicit_solve_for_claim(&selected_claim, || {
         verify_c_sources(&expanded, &sources).map_err(|error| error.report())
     })
     .unwrap();
+}
+
+#[test]
+fn a_literal_scaled_identity_closed_by_the_leaf_expands_to_text_that_rechecks() {
+    let source = r#"
+        theorem scaled(a: Integer, b: Integer) {
+            ensures 3 * (a - b) == 3 * a - 3 * b by { close(); }
+        }
+    "#;
+    let selected_claim = crate::surface::claim_labels::claim(source, &[], "ensures");
+    without_implicit_solve_for_claim(&selected_claim, || {
+        verify_c_sources(source, &[]).map_err(|error| error.report())
+    })
+    .expect("the computed leaf closes the identity without search");
+    let expanded = expand_c_claim_source_by_label(source, &[], &selected_claim).unwrap();
+    without_implicit_solve_for_claim(&selected_claim, || {
+        verify_c_sources(&expanded, &[]).map_err(|error| error.report())
+    })
+    .unwrap_or_else(|error| panic!("{error}\n{expanded}"));
+    let wrong = source.replace("3 * a - 3 * b", "3 * a - 2 * b");
+    assert_ne!(wrong, source);
+    assert!(verify_c_sources(&wrong, &[]).is_err());
 }
 
 #[test]

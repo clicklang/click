@@ -5976,6 +5976,11 @@ mod scaling_tests {
     mod product_identity {
         include!("../../scaling_tests/surface/proof/smart_closures/product_identity_tests.rs");
     }
+    mod literal_scaled_identity {
+        include!(
+            "../../scaling_tests/surface/proof/smart_closures/literal_scaled_identity_tests.rs"
+        );
+    }
     mod refuted_goal {
         include!("../../scaling_tests/surface/proof/smart_closures/refuted_goal_tests.rs");
     }
