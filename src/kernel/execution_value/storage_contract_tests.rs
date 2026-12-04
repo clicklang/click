@@ -1818,8 +1818,8 @@ fn complete_word_keys_keep_numeric_carriers_provenance_and_tags() {
         for kind in [
             PointerIntegerKind::Exact,
             PointerIntegerKind::Tagged,
-            PointerIntegerKind::Word { changed_bits: 0 },
-            PointerIntegerKind::Word { changed_bits: 8 },
+            PointerIntegerKind::unchanged_word(),
+            PointerIntegerKind::Word { changed_bits: 8, unchecked: Vec::new() },
         ] {
             for pointer in [
                 pointer.clone(),

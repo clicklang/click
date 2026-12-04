@@ -503,12 +503,13 @@ pub(super) fn combined_int32_increment(
     Some((inner, sum as u32))
 }
 
-/// Preserve only a producer-retained carrier through checked tag operations.
-/// The numeric address graph may justify bit identities but cannot supply it.
+/// Preserve only a producer-retained carrier through tag operations. The
+/// numeric address graph may justify bit identities but cannot supply it.
+/// Lowering is fact-stable: whether the carrier survives is decided from the
+/// operands alone; the integer-to-pointer cast checks the tag with facts.
 fn retain_tagged_representation(
     mut paths: Vec<ExpressionPath>,
     record: Option<PointerIntegerValue>,
-    assumptions: &PureFactContext,
 ) -> Vec<ExpressionPath> {
     let Some(mut record) = record else {
         return paths;
@@ -524,15 +525,23 @@ fn retain_tagged_representation(
             let Some(bits) = crate::kernel::spec::program_value_bitvector_term(value) else {
                 continue;
             };
-            let mut used = super::pointer_tags::UsedFacts::new();
-            let Some(form) =
-                super::pointer_tags::tagged_address_form(&bits, assumptions, &mut used)
-            else {
-                continue;
-            };
-            if &form.pointer != record.pointer.address() {
+            // A constant word, or a fact-free tagged form naming another
+            // pointer, is structurally not this pointer with a tag.
+            if bits.uint64_as_const().is_some() {
                 continue;
             }
+            if let Some(form) = super::pointer_tags::tagged_address_form(
+                &bits,
+                &PureFactContext::new(),
+                &mut super::pointer_tags::UsedFacts::new(),
+            ) && &form.pointer != record.pointer.address()
+            {
+                continue;
+            }
+            // Otherwise the cast recovers the tagged form and checks it
+            // against this pointer with facts
+            // (`cast_tagged_address_to_pointer`); a bound or alignment it
+            // cannot discharge refuses the cast there.
             record.kind = PointerIntegerKind::Tagged;
         }
         let mut retained = record.clone();
@@ -571,8 +580,11 @@ pub(in crate::kernel) fn apply_program_add(
             obligations,
         );
     }
-    // A checked positive tag changes only a cleared low-bit prefix. Zero
-    // additions and arithmetic with an unproved carry still lose the carrier.
+    // A positive tag changes only a cleared low-bit prefix. When the prefix is
+    // not clear by construction, the carrier records the carry check for a
+    // later cast to discharge; facts never decide the evaluated word
+    // (`docs/internals/raise-lower-principle.md#lowering-is-fact-stable`).
+    // Zero additions lose the carrier.
     let tag_source = match (&left, &right) {
         (ProgramValue::PointerInteger(record), tag)
         | (tag, ProgramValue::PointerInteger(record)) => {
@@ -581,14 +593,22 @@ pub(in crate::kernel) fn apply_program_add(
                 .filter(|tag| *tag > 0 && *tag < 8)
                 .and_then(|tag| {
                     let mut retained = record.clone();
-                    if let PointerIntegerKind::Word { changed_bits } = &mut retained.kind {
+                    if let PointerIntegerKind::Word {
+                        changed_bits,
+                        unchecked,
+                    } = &mut retained.kind
+                    {
                         let word = promote_program_path_value(
                             record.numeric.as_ref().clone(),
                             MachineIntegerType::UInt64,
                         )?;
                         let mask = (tag + 1).next_power_of_two() - 1;
-                        if !word_low_bits_clear(&word, mask, assumptions) {
-                            return None;
+                        if !word_low_bits_clear_by_construction(&word, mask) {
+                            unchecked.push(WordTagCheck {
+                                term: word,
+                                mask,
+                                kind: WordTagCheckKind::CarryFree,
+                            });
                         }
                         *changed_bits |= tag;
                     }
@@ -602,7 +622,6 @@ pub(in crate::kernel) fn apply_program_add(
         return retain_tagged_representation(
             WideArithmetic::Add.apply(left, right, width, facts, obligations, assumptions),
             tag_source,
-            assumptions,
         );
     }
     match (left, right) {
@@ -1685,14 +1704,26 @@ pub(in crate::kernel) fn apply_program_remainder(
     }
 }
 
-fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactContext) -> bool {
-    let clear = StoredConditionTerm::uint64_equal(
+fn low_bits_clear_condition(word: &OldMachineTerm, mask: u64) -> StoredConditionTerm {
+    StoredConditionTerm::uint64_equal(
         OldMachineTerm::uint64_bitwise_and(word.clone(), OldMachineTerm::uint64_constant(mask)),
         OldMachineTerm::uint64_constant(0),
-    );
-    if clear.producer_view().constant() == Some(true) {
+    )
+}
+
+/// Whether `word & mask` is zero by construction, without any fact. Evaluation
+/// uses this to decide a representation; facts never may.
+fn word_low_bits_clear_by_construction(word: &OldMachineTerm, mask: u64) -> bool {
+    low_bits_clear_condition(word, mask).producer_view().constant() == Some(true)
+}
+
+/// Whether `word & mask` is zero by construction or by a fact. Only side facts
+/// (`bounded_uint64_tag_equation`) may depend on this.
+fn word_low_bits_clear(word: &OldMachineTerm, mask: u64, assumptions: &PureFactContext) -> bool {
+    if word_low_bits_clear_by_construction(word, mask) {
         return true;
     }
+    let clear = low_bits_clear_condition(word, mask);
     crate::instrumentation::record_deterministic_work(1);
     if assumptions.condition_facts.stored_value(&clear) == Some(true) {
         return true;
@@ -1776,40 +1807,58 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
     }
     let tag_source = |value: &ProgramValue, mask: &ProgramValue| match value {
         ProgramValue::PointerInteger(record) => {
-            let mask = promote_program_path_value(mask.clone(), MachineIntegerType::UInt64)
-                .and_then(|bits| {
-                    bits.uint64_as_const().or_else(|| {
-                        matches!(operation, BitwiseOperation::Or)
-                            .then(|| {
-                                super::pointer_tags::tag_bound_citing(
-                                    crate::kernel::MachineOperandView::Old(&bits),
-                                    assumptions,
-                                    &mut super::pointer_tags::UsedFacts::new(),
-                                )
-                            })
-                            .flatten()
-                    })
-                });
-            let supported = match (operation, mask) {
+            let bits = promote_program_path_value(mask.clone(), MachineIntegerType::UInt64);
+            // A bound read from the operand's own structure; facts never choose it.
+            let bound = bits.as_ref().and_then(|bits| {
+                bits.uint64_as_const().or_else(|| {
+                    matches!(operation, BitwiseOperation::Or)
+                        .then(|| {
+                            super::pointer_tags::tag_bound(crate::kernel::MachineOperandView::Old(
+                                bits,
+                            ))
+                        })
+                        .flatten()
+                })
+            });
+            let word = matches!(record.kind, PointerIntegerKind::Word { .. });
+            let supported = match (operation, bound) {
                 (BitwiseOperation::And, Some(mask)) => {
                     (!mask).checked_add(1).is_some_and(u64::is_power_of_two)
                 }
                 (BitwiseOperation::Or, Some(mask)) if mask < 8 => true,
-                (BitwiseOperation::Or, _)
-                    if !matches!(record.kind, PointerIntegerKind::Word { .. }) =>
-                {
-                    true
+                (BitwiseOperation::Or, _) if !word => true,
+                // A variable tag on an opaque word is checked at the cast. An
+                // operand that itself carries a pointer is not a tag: which
+                // of two carriers is the pointer is never chosen from facts.
+                (BitwiseOperation::Or, None) => {
+                    bits.is_some() && !matches!(mask, ProgramValue::PointerInteger(_))
                 }
                 _ => false,
             };
             supported.then(|| {
                 let mut retained = record.clone();
-                if let PointerIntegerKind::Word { changed_bits } = &mut retained.kind {
-                    let mask = mask.expect("opaque words only retain bounded tag operations");
-                    match operation {
-                        BitwiseOperation::And => *changed_bits &= mask,
-                        BitwiseOperation::Or => *changed_bits |= mask,
-                        BitwiseOperation::Xor => unreachable!(),
+                if let PointerIntegerKind::Word {
+                    changed_bits,
+                    unchecked,
+                } = &mut retained.kind
+                {
+                    match (operation, bound) {
+                        (BitwiseOperation::And, Some(mask)) => {
+                            *changed_bits &= mask;
+                            for check in unchecked.iter_mut() {
+                                if check.kind == WordTagCheckKind::VariableTag {
+                                    check.mask &= mask;
+                                }
+                            }
+                            unchecked.retain(|check| check.mask != 0);
+                        }
+                        (BitwiseOperation::Or, Some(mask)) => *changed_bits |= mask,
+                        (BitwiseOperation::Or, None) => unchecked.push(WordTagCheck {
+                            term: bits.clone().expect("a supported variable tag has bits"),
+                            mask: !0,
+                            kind: WordTagCheckKind::VariableTag,
+                        }),
+                        _ => unreachable!("opaque words only retain tag operations"),
                     }
                 }
                 retained
@@ -1865,7 +1914,7 @@ pub(in crate::kernel) fn apply_program_bitwise_binary(
             obligations,
         }];
         return tag_sources.into_iter().fold(paths, |paths, source| {
-            retain_tagged_representation(paths, source, assumptions)
+            retain_tagged_representation(paths, source)
         });
     }
     let scalar_left = matches!(left, crate::kernel::integer32_c_value!(_));
@@ -6832,7 +6881,7 @@ mod word_tag_tests {
     }
 
     #[test]
-    fn checked_word_tag_addition_retains_the_carrier_and_numeric_addition() {
+    fn word_tag_addition_does_not_depend_on_low_bit_facts() {
         let _session = crate::kernel::VerificationSession::enter();
         let (bits, value) = word();
         let clear = StoredConditionTerm::uint64_equal(
@@ -6840,40 +6889,52 @@ mod word_tag_tests {
             OldMachineTerm::uint64_constant(0),
         );
         let context = PureFactContext::new().assume_condition_field(clear, true);
-        for (tag, assumptions, retained) in [
-            (1, &context, true),
-            (0, &context, false),
-            (2, &context, false),
-            (1, &PureFactContext::new(), false),
-        ] {
-            let paths = apply_program_add(
-                &ExecutionState::new(),
-                value.clone(),
-                ProgramValue::UInt64(OldMachineTerm::uint64_constant(tag)),
-                None,
-                None,
-                Vec::new().into(),
-                Vec::new(),
-                assumptions,
-            );
-            assert_eq!(paths.len(), 1);
-            let ExpressionOutcome::Value(result) = &paths[0].outcome else {
-                panic!("word addition");
-            };
-            assert_eq!(matches!(result, ProgramValue::PointerInteger(_)), retained);
-            if let ProgramValue::PointerInteger(record) = result {
-                assert!(matches!(
-                    record.kind,
-                    PointerIntegerKind::Word { changed_bits: 1 }
-                ));
-                assert_eq!(
-                    record.numeric.as_ref(),
-                    &ProgramValue::UInt64(OldMachineTerm::uint64_add(
-                        bits.clone(),
-                        OldMachineTerm::uint64_constant(1),
-                    ))
+        for tag in [0, 1, 2] {
+            let add = |assumptions: &PureFactContext| {
+                let paths = apply_program_add(
+                    &ExecutionState::new(),
+                    value.clone(),
+                    ProgramValue::UInt64(OldMachineTerm::uint64_constant(tag)),
+                    None,
+                    None,
+                    Vec::new().into(),
+                    Vec::new(),
+                    assumptions,
                 );
-            }
+                assert_eq!(paths.len(), 1);
+                let ExpressionOutcome::Value(result) = &paths[0].outcome else {
+                    panic!("word addition");
+                };
+                result.clone()
+            };
+            let with_fact = add(&context);
+            // Lowering is fact-stable: the clear-bit fact never changes the term.
+            assert_eq!(with_fact, add(&PureFactContext::new()));
+            let ProgramValue::PointerInteger(record) = &with_fact else {
+                // A zero addition loses the carrier.
+                assert_eq!(tag, 0);
+                continue;
+            };
+            // The carry check the cast must discharge is recorded, not decided.
+            let mask = (tag + 1).next_power_of_two() - 1;
+            assert_eq!(
+                record.kind,
+                PointerIntegerKind::Word {
+                    changed_bits: tag,
+                    unchecked: vec![WordTagCheck {
+                        term: bits.clone(),
+                        mask,
+                        kind: WordTagCheckKind::CarryFree,
+                    }],
+                }
+            );
+            assert_eq!(
+                record.numeric.as_ref(),
+                &ProgramValue::UInt64(OldMachineTerm::uint64_add(
+                    bits.clone(),
+                    OldMachineTerm::uint64_constant(tag),
+                ))
+            );
         }
     }
 
