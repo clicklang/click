@@ -180,10 +180,13 @@ impl SpecValue {
                 );
             };
             let truth = |value: &Self| {
-                if logical_arms
-                    || matches!(value, Self::Shared(root) if root.ty() == &KernelType::Bool)
-                {
+                if logical_arms {
                     return value.boolean();
+                }
+                if matches!(value, Self::Shared(_))
+                    && let Some(truth) = value.boolean()
+                {
+                    return Some(truth);
                 }
                 let native = value.native();
                 let ProgramValue::Bool(word) = native.as_ref() else {

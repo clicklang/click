@@ -15,9 +15,10 @@ pub(in crate::kernel::spec) fn cast_in_evaluation(
         && let Some(destination) = MachineIntegerType::from_program_type(target)
     {
         let guard = if let SpecValue::Shared(root) = value
-            && root.ty() == &KernelType::Bool
+            && (retain_other_results || root.ty() == &KernelType::Bool)
+            && let Some(truth) = value.boolean()
         {
-            root.clone()
+            truth
         } else {
             let native = value.native();
             let ProgramValue::Bool(word) = native.as_ref() else {
