@@ -232,7 +232,19 @@ impl RegionFootprint {
                     // above; retain changes to named resource observations.
                     // Lending and returning a recorded input is already
                     // included in the call's resource bound.
-                    extra_effect |= !produced_output && !bound_members.contains(resource);
+                    // Destroying a mutex consumes its lifetime authority while
+                    // writing only the same reserved storage. The modeled
+                    // runtime records that storage as the call's exact bound.
+                    let consumed_mutex_in_bound_storage = matches!(
+                        (&resource_bound, resource),
+                        (Some(Resource::Memory(storage)), Resource::MutexLive(identity))
+                            if storage.byte_footprint().0 == *identity.mutex()
+                                && storage.byte_footprint().1.as_const() == Some(40)
+                                && !after.resources().contains_exact_representation(&fact)
+                    );
+                    extra_effect |= !produced_output
+                        && !bound_members.contains(resource)
+                        && !consumed_mutex_in_bound_storage;
                     members.push_back(resource.clone());
                 }
             }

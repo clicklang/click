@@ -5712,6 +5712,26 @@ impl SymbolicMemory {
         )
     }
 
+    /// A runtime storage write with a checked bound on the bytes it changes.
+    /// Unlike an ordinary call, it may still change automatic storage.
+    pub(in crate::kernel) fn with_bounded_storage_memory_havoc(
+        self,
+        variable: Variable,
+        mutable_ranges: &[MemoryRange],
+        assumptions: &PureFactContext,
+        resource_bound: std::sync::Arc<Resource>,
+    ) -> Self {
+        self.with_memory_havoc(
+            variable,
+            mutable_ranges,
+            assumptions,
+            None,
+            false,
+            None,
+            Some(resource_bound),
+        )
+    }
+
     pub(in crate::kernel) fn with_call_memory_havoc(
         self,
         variable: Variable,

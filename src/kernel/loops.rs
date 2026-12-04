@@ -929,11 +929,31 @@ fn execute_modeled_pthread_mutex_paths(
                         1,
                     );
                     let identity = budget.allocate_kernel_variable()?;
-                    let memory = next.memory().clone().with_storage_memory_havoc(
-                        identity,
-                        &[storage_range],
-                        &current,
-                    );
+                    let memory = if function_name == binding.mutex_destroy_name {
+                        // Successful destruction consumed the live authority for
+                        // this complete mutex object. Record its storage as the
+                        // exact bound on the runtime representation write.
+                        let storage_bound = MemoryRange::new_with_element_width(
+                            mutex.address().clone(),
+                            0u32.into(),
+                            binding.mutex_storage_bytes.into(),
+                            1,
+                        )
+                        .with_typed_carrier()
+                        .with_carrier_array(ArrayObject::allocation());
+                        next.memory().clone().with_bounded_storage_memory_havoc(
+                            identity,
+                            &[storage_range],
+                            &current,
+                            std::sync::Arc::new(Resource::Memory(storage_bound)),
+                        )
+                    } else {
+                        next.memory().clone().with_storage_memory_havoc(
+                            identity,
+                            &[storage_range],
+                            &current,
+                        )
+                    };
                     next.set_memory(memory);
                     if let Some(error) = target.and_then(|target| {
                         assign_call_result(
