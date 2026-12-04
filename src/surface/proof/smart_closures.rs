@@ -591,10 +591,27 @@ pub(super) fn observed_native_surface_comparison(
                 arguments: vec![if native_int32 {
                     native_int32_split_operand(operand.clone())
                 } else {
-                    operand.clone()
+                    written_literal_type(operand)
                 }],
             },
         }
+    }
+    // A 64-bit equality is sign-agnostic: it files a literal operand at
+    // `int64` and keeps the literal's written carrier, so the raised
+    // comparison `x == 0u64` holds an `int64` value with a `uint64`
+    // payload. As a native operand that filing lowers back to the fact; an
+    // Integer observation reads the literal at the type it was written at.
+    fn written_literal_type(operand: &SyntaxTerm) -> SyntaxTerm {
+        if let SyntaxTerm::ProgramExpression(ProgramExpression::Value(value)) = operand
+            && let Some(written) = value
+                .root()
+                .and_then(crate::kernel::KernelTerm::machine_literal_at_written_type)
+        {
+            return SyntaxTerm::ProgramExpression(ProgramExpression::value(
+                crate::kernel::ExecutionValue::Shared(written),
+            ));
+        }
+        operand.clone()
     }
     let observe = |operand: &SyntaxTerm| {
         if written_integer(operand) {
