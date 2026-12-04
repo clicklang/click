@@ -13049,3 +13049,51 @@ fn an_unsigned_wide_offset_equality_raises_as_its_index_comparison() {
     }
     assert_eq!(lowered, indices, "{relowered:?}");
 }
+
+/// An offset equality raises as the comparison of its indices only when
+/// the two indices share one stride: `i * 1 == j * 4` is not `i == j`, and
+/// raising it so would lower back to a different fact. Equal strides still
+/// raise.
+#[test]
+fn an_offset_equality_of_two_strides_does_not_raise_as_its_index_comparison() {
+    use crate::kernel::{
+        KernelTerm, LoadKind, LocalBindingId, LocalFunctionId, LocalStorageInstance,
+    };
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let state = ExecutionState::new().begin_function_entry_memory();
+    let index = |ordinal, name: &str| {
+        let binding = LocalBindingId::new(
+            LocalFunctionId::new(None, "offset_strides".into()),
+            false,
+            ordinal,
+            Some(name.into()),
+        );
+        binding.initialize_program_type(ProgramType::Int32);
+        let local = Address::new(
+            AddressBase::AutomaticLocal {
+                binding,
+                instance: LocalStorageInstance::Implicit,
+            },
+            AddressOffset::constant(0),
+        );
+        crate::kernel::canonical_form_of_load_at(&state.program_point(), local, LoadKind::Int32)
+    };
+    let (i, j) = (index(0, "i"), index(1, "j"));
+    let raise = |left: i64, right: i64| {
+        let offsets = [(i.clone(), left), (j.clone(), right)].map(|(index, width)| {
+            AddressOffset::scaled_int32_node(index, width)
+                .shared()
+                .clone()
+        });
+        let proposition = Proposition::condition_is(
+            StoredConditionTerm::from_root(KernelTerm::address_offset_equal_raw(offsets)).unwrap(),
+            true,
+        );
+        synthesize_surface_proposition(&proposition, ParameterBinding::default(), &state)
+    };
+    assert!(raise(4, 4).is_some(), "equal strides raise as indices");
+    assert!(raise(1, 1).is_some(), "equal strides raise as indices");
+    assert_eq!(raise(1, 4), None, "`i * 1 == j * 4` is not `i == j`");
+    assert_eq!(raise(4, 1), None, "`i * 4 == j * 1` is not `i == j`");
+}

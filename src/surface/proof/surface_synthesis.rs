@@ -4752,14 +4752,34 @@ fn synthesize_pointer_equality_proposition(
                 bound_variables,
             )
         }),
-        PointerEquality::Offset(pair) => operands(pair, |offset| {
-            synthesize_surface_pointer_offset(
-                AddressOffset::try_from_ref(offset).ok()?,
-                parameter_binding,
-                state,
-                bound_variables,
-            )
-        }),
+        PointerEquality::Offset(pair) => {
+            // Each scaled offset raises as its index, so the comparison of the
+            // indices is the offsets' equality only at one common stride.
+            let stride = |offset| match AddressOffset::try_from_ref(offset).ok()?.view() {
+                OffsetView::Int32Scaled { byte_width, .. }
+                | OffsetView::Int64Scaled { byte_width, .. } => Some(byte_width),
+                _ => None,
+            };
+            if let [Some(left), Some(right)] = pair.each_ref().map(|offset| stride(offset))
+                && left != right
+            {
+                crate::surface::proof::raise_lower_audit::note_reason(|| {
+                    format!(
+                        "offset equality: its indices have strides {left} and {right}, so \
+                         their comparison is not the offsets' equality"
+                    )
+                });
+                return None;
+            }
+            operands(pair, |offset| {
+                synthesize_surface_pointer_offset(
+                    AddressOffset::try_from_ref(offset).ok()?,
+                    parameter_binding,
+                    state,
+                    bound_variables,
+                )
+            })
+        }
         PointerEquality::Pointer(pair) => operands(pair, |pointer| {
             synthesize_pointer_equality_operand(
                 &pointer.export().ok()?,
