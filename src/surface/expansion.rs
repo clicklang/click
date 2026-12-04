@@ -1312,6 +1312,15 @@ pub(in crate::surface) fn verification_target_at_file(
     }
     let tokens = proof_source_tokens(click_source, &file.source_spans().implicit_proofs)?;
     let declarations = DeclarationSources::new(&tokens);
+    // A location on a declaration's first line, before the brace that opens
+    // its clauses, is in its signature: name that declaration.
+    let mut signature = None;
+    let mut before_body = |name: &str, source: &FunctionSource| {
+        let open = &tokens[source.body_open];
+        if signature.is_none() && open.start.line == line && wanted < open.span.start {
+            signature = Some(name.to_string());
+        }
+    };
     for theorem in file.theorem_definitions() {
         if !file.theorem_is_selected(theorem) {
             continue;
@@ -1322,6 +1331,7 @@ pub(in crate::surface) fn verification_target_at_file(
         {
             return Ok(VerificationTarget::Theorem(theorem.name().to_string()));
         }
+        before_body(theorem.name(), &source);
     }
     for function in proof_function_blocks(file) {
         let function_name = function.signature().name();
@@ -1333,10 +1343,16 @@ pub(in crate::surface) fn verification_target_at_file(
         if in_body || in_grouped_proof {
             return Ok(VerificationTarget::Function(function_name.to_string()));
         }
+        before_body(function_name, &source);
     }
-    Err(ClickError::new(format!(
-        "no theorem or C function proof contains source location {line}:{column}"
-    )))
+    Err(ClickError::new(match signature {
+        Some(name) => format!(
+            "the location is in the signature of `{name}`, which selects no proof; \
+             select a location inside its braces or its proof"
+        ),
+        None => "the location is not inside a theorem or a C function's contract or proof".into(),
+    })
+    .as_location_selection())
 }
 
 /// The diagnostic spellings `describe_pointer` falls back to when a kernel
@@ -5697,12 +5713,16 @@ fn parse_source_with_program_layouts_context(
 
 fn offset_at_position(source: &str, line: usize, column: usize) -> Result<usize, ClickError> {
     if line == 0 || column == 0 {
-        return Err(ClickError::new("source lines and columns are one-based"));
+        return Err(
+            ClickError::new("source lines and columns are one-based").as_location_selection()
+        );
     }
     let mut line_start = 0;
     for current_line in 1..line {
         let Some(newline) = source[line_start..].find('\n') else {
-            return Err(ClickError::new(format!("source has no line {line}")));
+            return Err(
+                ClickError::new(format!("source has no line {line}")).as_location_selection()
+            );
         };
         line_start += newline + 1;
         if current_line + 1 == line {
@@ -5720,7 +5740,10 @@ fn offset_at_position(source: &str, line: usize, column: usize) -> Result<usize,
             .char_indices()
             .nth(column - 1)
             .map(|(offset, _)| offset)
-            .ok_or_else(|| ClickError::new(format!("line {line} has no column {column}")))?
+            .ok_or_else(|| {
+                ClickError::new(format!("line {line} has no column {column}"))
+                    .as_location_selection()
+            })?
     };
     Ok(line_start + byte_in_line)
 }

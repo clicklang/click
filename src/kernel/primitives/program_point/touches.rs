@@ -516,7 +516,10 @@ pub(super) fn after_steps(
     touch: &Touch,
     replayable: bool,
 ) -> TouchIndex {
-    let [PathLink(Some(before), _)] = predecessors else {
+    let Some(before) = (match predecessors {
+        [link] => link.node(),
+        _ => None,
+    }) else {
         return TouchIndex::starting(touch);
     };
     if !replayable {

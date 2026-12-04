@@ -2923,6 +2923,16 @@ impl MemoryRange {
         self.carrier.is_allocation()
     }
 
+    /// Whether a pointer at this range's base address carries its whole
+    /// allocation by itself, as a local, static or heap object's address does.
+    /// A parameter's pointee has an extent the pointer alone does not know, so
+    /// only a byte view of it (C11 6.3.2.3p7) carries the allocation.
+    pub(crate) fn base_pointer_carries_allocation(&self) -> bool {
+        Pointer::new(self.base.clone(), ProgramType::VoidPointer)
+            .array_object()
+            .is_allocation()
+    }
+
     pub(in crate::kernel) fn with_bounds_owner(
         mut self,
         origin: Option<Address>,

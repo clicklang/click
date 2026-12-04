@@ -4302,7 +4302,7 @@ fn assert_one_point_per_region(
             continue;
         }
         if is_call {
-            if let [effect] = link.predecessors()
+            if let [effect] = &*link.predecessors()
                 && effect.is_call_effect()
             {
                 assert!(

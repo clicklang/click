@@ -2696,6 +2696,16 @@ fn int32_scaled_value(
     }
 }
 
+/// The struct a pointer parameter points at, recorded on the parameter as
+/// `range_struct_owners` reads it.
+fn pointer_parameter_struct(
+    parameter: &crate::languages::interface::ImportedParameter,
+) -> Option<&crate::languages::interface::RecordLayout> {
+    parameter
+        .pointee_struct_layout()
+        .or_else(|| parameter.struct_layout())
+}
+
 /// Every pointer this proof context can name, with the element width its
 /// declared type steps by: the call's own parameters first, then the state's
 /// pointer locals. The walk is over those two named lists only.
@@ -2722,6 +2732,24 @@ fn named_pointer_bases<'a>(
         let width = base.program_type().pointee_type()?.byte_width();
         Some((name, base.clone(), width))
     };
+    // A struct pointer's range counts whole structs, as lowering counts
+    // `p[a..b]`; its four-byte carrier type is not its element.
+    let parameter_structs = parameter_binding
+        .parameters
+        .iter()
+        .filter_map(|parameter| {
+            parameter.interface_type().pointee_type()?;
+            Some((
+                parameter.binding_name(),
+                pointer_parameter_struct(parameter)?.size(),
+            ))
+        })
+        .collect::<BTreeMap<_, _>>();
+    let parameter_structs = std::rc::Rc::new(parameter_structs);
+    let struct_width = |size: crate::kernel::LayoutSize| match size {
+        crate::kernel::LayoutSize::Bytes(size) => Some(size),
+        crate::kernel::LayoutSize::Of(_) => None,
+    };
     parameter_binding
         .parameters
         .iter()
@@ -2732,18 +2760,36 @@ fn named_pointer_bases<'a>(
             if base.is_wide() {
                 return named(name, base);
             }
-            let width = parameter
-                .interface_type()
-                .pointee_type()?
-                .to_kernel_type()
-                .byte_width();
+            let pointee = parameter.interface_type().pointee_type()?;
+            let width = match pointer_parameter_struct(parameter) {
+                Some(layout) => struct_width(layout.size())?,
+                None => pointee.to_kernel_type().byte_width(),
+            };
             Some((ProgramExpression::Variable(name), base.clone(), width))
         })
         .chain(state.into_iter().flat_map(move |state| {
+            let parameter_structs = parameter_structs.clone();
             state
                 .locals()
                 .object_values()
-                .filter_map(move |(name, value)| named(surface_local_name(name), value.pointer()?))
+                .filter_map(move |(name, value)| {
+                    let (surface, base, width) = named(surface_local_name(name), value.pointer()?)?;
+                    // A parameter is a local of the frame too; its declared
+                    // struct comes from the signature.
+                    let size = SYNTHESIS_STRUCT_OWNERS
+                        .with(|slot| {
+                            slot.borrow()
+                                .as_ref()
+                                .and_then(|owners| owners.locals.get(name))
+                                .map(crate::languages::interface::RecordLayout::size)
+                        })
+                        .or_else(|| parameter_structs.get(name).copied());
+                    let width = match size {
+                        Some(size) => struct_width(size)?,
+                        None => width,
+                    };
+                    Some((surface, base, width))
+                })
         }))
 }
 
@@ -5724,6 +5770,20 @@ fn raise_kernel_term_dispatch(
                 expression
             }
         }
+        Node::MemoryLoad { kind, .. }
+            if let Some(value_type) = kind.scalar_read_type()
+                && let Some((point, address, _)) = term.written_read_descriptor()
+                && point.read_version_id().is_some() =>
+        {
+            synthesize_point_read(
+                point,
+                &address,
+                value_type,
+                parameter_binding,
+                state,
+                bound_variables,
+            )?
+        }
         Node::MemoryLoad { .. } => synthesize_surface_bitvector(
             term.machine_read_leaf()?,
             parameter_binding,
@@ -6434,6 +6494,11 @@ pub(super) fn synthesize_surface_resource_subject(
     };
     // A scalar's storage is its address, not its current value or the zero
     // offset within its block. The slot index supplies the exact local name.
+    // An object's own spelling (a prepared parameter object, a materialized
+    // result, a local's slot) lowers to the object's address, which carries
+    // its allocation; a pointer the router names carries what a pointer at
+    // that address carries.
+    let mut base_names_object = true;
     let surface_base = if let Some(object) = prepared_parameter_object(range.base()) {
         object
     } else if is_materialized_address(range.base()) {
@@ -6460,6 +6525,7 @@ pub(super) fn synthesize_surface_resource_subject(
             unspelled("base");
             return None;
         };
+        base_names_object = false;
         base
     };
     let cast = |base: SyntaxTerm, to: ProgramType| {
@@ -6503,31 +6569,50 @@ pub(super) fn synthesize_surface_resource_subject(
             saved_result
         } else {
             // A range counts its retained element width, which need not be the
-            // pointee width of the name (for example, a struct field's backing).
-            // Spell scalar coordinates explicitly; pointer casts retain provenance.
-            // An element cast can inherit opaque bounds from its source. Restore
-            // root bounds when the range retained them.
-            // The whole object of an abstract type, `[p, p + sizeof(T))`, is
-            // spelled over its own pointer, which lowers back to that object.
+            // pointee width of the name (for example, a struct field's backing),
+            // so its scalar coordinates are spelled at that width. The cast
+            // never changes the pointer's carrier (C11 6.3.2.3p7 keeps the
+            // value), except a conversion to a character pointer, which forms
+            // the byte view of the whole allocation. A range that carries its
+            // allocation where its base's own pointer would not is spelled
+            // through that byte view; otherwise the base already carries the
+            // range's carrier and is cast only to the element type. The whole object of an abstract type, `[p, p + sizeof(T))`,
+            // is spelled over its own pointer, which lowers back to that object.
             let abstract_object = range.wide_bounds().is_some_and(|(start, end)| {
                 start.uint64_as_const() == Some(0)
                     && crate::kernel::TypeParameterName::of_size_term(end).is_some()
             });
-            let surface_base = if matches!(range.element_width(), 1 | 2 | 4 | 8)
-                && range.carrier_has_known_bounds()
-                && !abstract_object
-            {
-                cast(surface_base, ProgramType::VoidPointer)?
-            } else {
-                surface_base
+            let element_pointer = match range.element_width() {
+                _ if abstract_object => None,
+                1 => Some(ProgramType::UInt8Pointer),
+                2 => Some(ProgramType::UInt16Pointer),
+                4 => Some(ProgramType::Int32Pointer),
+                8 => Some(ProgramType::UInt64Pointer),
+                _ => None,
             };
-            match range.element_width() {
-                _ if abstract_object => surface_base,
-                1 => cast(surface_base, ProgramType::UInt8Pointer)?,
-                2 => cast(surface_base, ProgramType::UInt16Pointer)?,
-                4 => cast(surface_base, ProgramType::Int32Pointer)?,
-                8 => cast(surface_base, ProgramType::UInt64Pointer)?,
-                _ => surface_base,
+            match element_pointer {
+                None => surface_base,
+                Some(element_pointer)
+                    if range.carrier_has_known_bounds()
+                        && !base_names_object
+                        && !range.base_pointer_carries_allocation() =>
+                {
+                    let bytes = cast(surface_base, ProgramType::UInt8Pointer)?;
+                    if element_pointer == ProgramType::UInt8Pointer {
+                        bytes
+                    } else {
+                        cast(bytes, element_pointer)?
+                    }
+                }
+                // A base that already carries the allocation keeps it: a
+                // character view goes through `void *`, whose conversion to a
+                // character pointer keeps the value, rather than forming the
+                // byte view of the base's own root.
+                Some(ProgramType::UInt8Pointer) if range.carrier_has_known_bounds() => cast(
+                    cast(surface_base, ProgramType::VoidPointer)?,
+                    ProgramType::UInt8Pointer,
+                )?,
+                Some(element_pointer) => cast(surface_base, element_pointer)?,
             }
         };
     // A wide range reads its bounds as uint64. A point-named word read
@@ -7218,8 +7303,32 @@ fn synthesize_spelled_point_read(
                 .as_ref()
                 == Some(version)
     };
+    // A pointer place's plain read names the version
+    // `ProgramPoint::place_read_version` gives at the type the place is
+    // spelled at, the version lowering builds; otherwise only an exact read
+    // of this point spells it.
+    let pointer_place = value_type.is_pointer();
+    let place_names = |state: &ExecutionState, ty: ProgramType| {
+        state
+            .program_point()
+            .place_read_version(pointer, ty)
+            .as_ref()
+            == Some(version)
+    };
+    let exact_names = |state: &ExecutionState| {
+        version.is_exact_read() && state.program_point().names_exact_read(version)
+    };
     let expression = |state: &ExecutionState| {
         let (expression, ty) = place(state)?;
+        if pointer_place {
+            return if place_names(state, ty) {
+                Some((expression, ty))
+            } else if exact_names(state) {
+                Some((SyntaxTerm::Exact(Box::new(expression)), ty))
+            } else {
+                None
+            };
+        }
         if unchanged_at(state) {
             return Some((expression, ty));
         }
@@ -7240,6 +7349,10 @@ fn synthesize_spelled_point_read(
     };
     let selects_version = |state: &ExecutionState| {
         let point = state.program_point();
+        if pointer_place {
+            return exact_names(state)
+                || place(state).is_some_and(|(_, ty)| place_names(state, ty));
+        }
         if unchanged_at(state) {
             true
         } else if version.is_exact_read() {
@@ -10485,10 +10598,14 @@ fn synthesize_surface_pointer_expression_routes(
             .pointee_type()
             .map(ProgramType::byte_width)
             .filter(|width| *width != 0)
-            && let Some(index) = pointer.element_index_from_base_with_width(&origin, width)
+            && let Some(index) = synthesis_element_index(pointer, &origin, width)
         {
-            let index =
-                synthesize_surface_bitvector(&index, parameter_binding, state, bound_variables)?;
+            let index = pointer_indices::raise(
+                index.operand_view(),
+                parameter_binding,
+                state,
+                bound_variables,
+            )?;
             return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
         }
         // The address holds a byte displacement: a constant one is
@@ -10502,7 +10619,7 @@ fn synthesize_surface_pointer_expression_routes(
             _ => return None,
         };
         // `read.displacement` is the pointer's offset from its load base,
-        // the same offset `element_index_from_base_with_width` divides by
+        // the same offset `synthesis_element_index` divides by
         // the stride below: the load base is the undisplaced `origin`.
         let stride_type = match stride {
             1 => ProgramType::UInt8Pointer,
@@ -10512,9 +10629,13 @@ fn synthesize_surface_pointer_expression_routes(
             16 => ProgramType::UInt128Pointer,
             _ => return None,
         };
-        let index = pointer.element_index_from_base_with_width(&origin, stride as u32)?;
-        let index =
-            synthesize_surface_bitvector(&index, parameter_binding, state, bound_variables)?;
+        let index = synthesis_element_index(pointer, &origin, stride as u32)?;
+        let index = pointer_indices::raise(
+            index.operand_view(),
+            parameter_binding,
+            state,
+            bound_variables,
+        )?;
         let base = synthesize_observation_operand(base, stride_type)?;
         return Some(SyntaxTerm::Add(Box::new(base), Box::new(index)));
     }

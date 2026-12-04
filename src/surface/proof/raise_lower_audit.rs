@@ -1093,8 +1093,11 @@ int32 short_sum(int32 seed) {
         );
     }
 
+    /// A memory range whose base raises (`dst->data`, read at the version
+    /// the plain read names) but whose end bound, an integer read of the
+    /// marked parameter, has no spelling names the bound as the reason.
     #[test]
-    fn an_unspelled_memory_range_base_is_named_as_the_reason() {
+    fn an_unspelled_memory_range_bound_is_named_as_the_reason() {
         let lines = round_trip_reasons(
             "by_value_parameter_entry_range_separation.md",
             include_str!("../../../mdtests/by_value_parameter_entry_range_separation.md"),
@@ -1107,7 +1110,7 @@ int32 short_sum(int32 seed) {
         assert!(
             unraised.iter().all(|(_, _, reasons)| reasons
                 .split("; ")
-                .any(|reason| reason == "memory range: base unspelled")),
+                .any(|reason| reason == "memory range: end bound unspelled")),
             "{unraised:#?}"
         );
     }
@@ -1695,6 +1698,28 @@ int32 f(struct holder* h, uint64 n, uint64 k) {
         );
     }
 
+    /// An exact read of a cell the path left unchanged is a different load
+    /// from the place's plain read, which names the cell's entry version: it
+    /// raises as `exact(h->next)`, the spelling that lowers back to it, and
+    /// the plain read beside it as `h->next`.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn an_exact_read_of_an_unchanged_cell_round_trips_as_exact() {
+        let lines = raised_round_trips(
+            "an_exact_read_takes_a_field_or_a_dereference.md",
+            include_str!("../../../mdtests/an_exact_read_takes_a_field_or_a_dereference.md"),
+        );
+        assert!(
+            lines.contains(&("same".to_string(), "exact(h->next) == h->next".to_string())),
+            "{lines:#?}"
+        );
+        assert!(
+            lines.iter().all(|(outcome, _)| outcome == "same"),
+            "{lines:#?}"
+        );
+    }
+
     /// A field read through a parameter the loop then reassigns raises at
     /// the passed pointer, not as `p->parent_word`, whose bare `p` now names
     /// the new pointer.
@@ -2026,5 +2051,54 @@ pass
             "{lines:#?}"
         );
         assert!(unfold("same", "old(pair(p).first.v) >= 0"), "{lines:#?}");
+    }
+
+    /// A struct pointer's range counts whole structs, so the second
+    /// four-byte field of an eight-byte struct is not `p[1..2]`: a tactic's
+    /// struct-pointer parameter carries its declared layout, and the raised
+    /// range lowers back to the same bytes.
+    #[test]
+    #[cfg(not(feature = "fast-gate"))]
+    #[ignore = "nightly: 0.7s in the parallel gate"]
+    fn a_tactic_struct_pointer_range_raises_by_the_struct_width() {
+        let c = "struct pr { int32 a; int32 b; };\nvoid split(struct pr *p) {}\n";
+        let source = r#"verifying "split.c";
+resource both(p: struct pr*) { field tag: int32; owns p->a; owns p->b; }
+resource first(p: struct pr*) { field tag: int32; owns p->a; }
+resource second(p: struct pr*) { field tag: int32; owns p->b; }
+tactic divide(p: struct pr*) {
+    consumes x: both(p);
+    produces y: first(p);
+    produces z: second(p);
+} by {
+    unfold(x);
+    let y = fold(first(p), { tag: 0 });
+    let z = fold(second(p), { tag: 0 });
+}
+void split(struct pr* p) {
+    consumes x: both(p);
+    produces y: first(p);
+    produces z: second(p);
+} by {
+    step_until(function.exit);
+    let { y: y, z: z } = divide(p, { x: x });
+}
+"#;
+        let lines = capture(|| {
+            crate::surface::verify_c_sources(source, &[("split.c", c)]).unwrap();
+        });
+        let loadable = lines
+            .iter()
+            .filter(|line| {
+                let fields = line.split('\t').collect::<Vec<_>>();
+                fields.get(2) == Some(&"MemoryLoadable")
+                    && fields.get(3) == Some(&"divide.contract")
+            })
+            .collect::<Vec<_>>();
+        assert!(loadable.len() >= 2, "{lines:#?}");
+        assert!(
+            loadable.iter().all(|line| line.starts_with("same\t")),
+            "{loadable:#?}"
+        );
     }
 }

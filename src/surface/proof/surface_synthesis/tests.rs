@@ -186,6 +186,144 @@ fn parameter_naming_uses_the_selected_algebraic_variable() {
 }
 
 #[test]
+fn selected_scalar_reads_raise_at_each_recorded_point_with_cold_leaves() {
+    use crate::kernel::{KernelTermExport, StoredMachineTerm, VerificationSession};
+
+    let _session = VerificationSession::enter();
+    let cell = Address::new(AddressBase::ExternalArgument, AddressOffset::constant(0));
+    for (format, pointer_type) in [
+        (MachineIntegerType::UInt8, ProgramType::UInt8Pointer),
+        (MachineIntegerType::Int32, ProgramType::Int32Pointer),
+        (MachineIntegerType::UInt32, ProgramType::UInt32Pointer),
+        (MachineIntegerType::UInt64, ProgramType::UInt64Pointer),
+    ] {
+        let entry = ExecutionState::new()
+            .with_local("p", ProgramValue::typed_pointer(cell.clone(), pointer_type))
+            .begin_function_entry_memory();
+        let first = local_read_test_store(&entry, &cell, format.program_type(), 7);
+        let current = local_read_test_store(&first, &cell, format.program_type(), 9);
+        let selector = ProgramPointSelector::Mark("before_store".into());
+        let mut points = RecordedStates::new();
+        points.insert(selector.clone(), first.clone());
+        let _points = SynthesisRecordedPointsScope::enter(&points);
+        let reads =
+            [&first, &current].map(|state| StoredMachineTerm::read_at(state, &cell, format));
+        assert_ne!(reads[0].root(), reads[1].root());
+
+        let exports = KernelTermExport::machine_export_count();
+        for (index, read) in reads.iter().enumerate() {
+            let root = read.root().expect("retained scalar read");
+            let raised = raise_kernel_term(
+                root,
+                ParameterBinding::default(),
+                &current,
+                &BTreeMap::new(),
+            )
+            .expect("the selected scalar read has a point spelling");
+            assert_eq!(
+                matches!(&raised, SyntaxTerm::At { selector: actual, .. } if actual == &selector),
+                index == 0,
+                "{raised:?}"
+            );
+            let (point, address, kind) = root.written_read_descriptor().unwrap();
+            assert_eq!(
+                kind,
+                crate::kernel::LoadKind::of_type(format.program_type()).unwrap()
+            );
+            let value_type = match format {
+                MachineIntegerType::UInt64 => ProgramType::UInt64,
+                _ => kind.scalar_read_type().unwrap(),
+            };
+            assert_eq!(
+                Some(raised),
+                synthesize_point_read(
+                    point,
+                    &address,
+                    value_type,
+                    ParameterBinding::default(),
+                    &current,
+                    &BTreeMap::new(),
+                )
+            );
+            assert!(!root.has_cached_machine_leaf());
+            assert!(!root.has_cached_native_argument());
+        }
+        assert_eq!(KernelTermExport::machine_export_count(), exports);
+    }
+}
+
+#[test]
+fn point_named_pointer_raises_its_retained_displacement_at_either_stride() {
+    use crate::kernel::{KernelTerm, KernelTermExport, KernelType, MachineBinaryOp};
+
+    let _session = crate::kernel::VerificationSession::enter();
+    let function =
+        syntax::parse_function("struct Cursor { int32* data; }; void read(struct Cursor* c) {}")
+            .unwrap();
+    let parameter = Address::symbolic(Variable(997_105));
+    let variable = Variable(997_106);
+    let arguments = [ProgramExpression::value(ProgramValue::pointer(
+        parameter.clone(),
+    ))];
+    let state = ExecutionState::new()
+        .with_local("c", ProgramValue::pointer(parameter.clone()))
+        .with_local("index", int32(OldMachineTerm::var(variable)))
+        .begin_function_entry_memory();
+    let loaded = Address::loaded_value_at(&state.program_point(), &parameter);
+    assert!(loaded.as_loaded_value().unwrap().identity.is_point_named());
+
+    let format = MachineIntegerType::Int32;
+    let index = KernelTerm::machine_binary_shared(
+        format,
+        MachineBinaryOp::Add,
+        [
+            KernelTerm::variable(KernelType::Program(ProgramType::Int32), variable),
+            KernelTerm::int32_literal(1),
+        ],
+    );
+    let exports = KernelTermExport::machine_export_count();
+    for stride in [4, 2] {
+        let pointer = loaded.with_offset(AddressOffset::int32_scaled(
+            MachineOperandView::Shared(&index).retain(format),
+            stride,
+        ));
+        let _scope = SurfaceSynthesisScope::enter();
+        let raised = synthesize_surface_pointer_expression_routes(
+            &pointer,
+            ParameterBinding::new(function.parameters(), &arguments),
+            &state,
+            &BTreeMap::new(),
+        )
+        .expect("the point-named field and its scaled displacement have source spellings");
+        let SyntaxTerm::Add(base, offset) = raised else {
+            panic!("the loaded pointer offset must be additive");
+        };
+        let cast_type = match base.as_ref() {
+            SyntaxTerm::CUnary {
+                lowered: ProgramExpression::Cast { target_type, .. },
+                ..
+            } => Some(target_type),
+            _ => None,
+        };
+        assert_eq!(
+            cast_type,
+            (stride == 2).then_some(&ProgramType::UInt16Pointer)
+        );
+        let base = diagnostics::describe_contract_expression(&base);
+        let offset = diagnostics::describe_contract_expression(&offset);
+        assert!(base.contains("c->data"), "{base}");
+        assert_eq!(base.contains("as (uint16 *)"), stride == 2, "{base}");
+        assert!(
+            offset.contains("index") && offset.contains("+ 1"),
+            "{offset}"
+        );
+        assert!(!index.has_cached_native_argument());
+        assert!(!index.has_cached_machine_leaf());
+    }
+    assert_eq!(KernelTermExport::machine_export_count(), exports);
+}
+
+#[test]
 fn separate_round_trips_without_generating_span_obligations() {
     use crate::kernel::{MemoryRange, Pointer, Resource};
     for wide in [false, true] {
