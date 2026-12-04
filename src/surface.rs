@@ -3843,41 +3843,6 @@ fn surface_parameter_binding(binding: &crate::kernel::BindingName) -> crate::ker
     }
 }
 
-/// The identity of a symbolic model-field value, independent of its carrier.
-fn model_field_variable<'a>(
-    value: impl Into<crate::kernel::ResourceFieldValue<'a>>,
-) -> Option<crate::kernel::Variable> {
-    use crate::kernel::{AlgebraicTermNode, OldMachineTerm};
-    match value.into() {
-        crate::kernel::ResourceFieldValue::Algebraic(term) => match term.node {
-            AlgebraicTermNode::Variable(variable) => Some(variable),
-            _ => None,
-        },
-        crate::kernel::ResourceFieldValue::Program(ProgramValue::Parameter(term)) => {
-            match term.node {
-                AlgebraicTermNode::Variable(variable) => Some(variable),
-                _ => None,
-            }
-        }
-        crate::kernel::ResourceFieldValue::Program(
-            crate::kernel::integer_c_value!(OldMachineTerm::RetainedVariable(variable)),
-        ) => Some(*variable.variable()),
-        _ => None,
-    }
-}
-
-fn instance_holds_field_value(
-    state: &ExecutionState,
-    identity: crate::kernel::InstanceId,
-    field_index: usize,
-    variable: crate::kernel::Variable,
-) -> bool {
-    state
-        .resource_instance_fields(identity)
-        .and_then(|instance| instance.fields().get(field_index))
-        .is_some_and(|field| model_field_variable(field) == Some(variable))
-}
-
 /// How many recorded points whose memory held a value's fingerprint the
 /// raiser tries.
 const CELL_POINTS_OFFERED: usize = 4;
@@ -4072,18 +4037,9 @@ struct RecordedStates {
     loop_iterations: crate::persistent::PersistentMap<usize, crate::kernel::KernelTerm>,
     /// The loop whose pass count each variable is: one lookup spells it.
     loop_iteration_variables: crate::persistent::PersistentMap<crate::kernel::Variable, usize>,
-    /// The recorded point at which each scalar model-field value was first
-    /// held by its resource instance, keyed by the value's variable: a field
-    /// value no nearer state's instance holds is spelled at that point.
-    /// Filled from the instances each insert changed, and checked against
-    /// the point's state when read.
-    field_points: crate::persistent::PersistentMap<crate::kernel::Variable, ProgramPointSelector>,
     /// The locals of the state inserted last, against which the next insert
     /// finds the locals it changed.
     last_locals: Option<crate::kernel::LocalEnvironment>,
-    /// The resources of the state inserted last, against which the next
-    /// insert finds the instances it changed.
-    last_resources: Option<crate::kernel::ResourceContext>,
     /// The recorded points at which a memory cell came to hold each integer
     /// value, keyed by the value's held-term fingerprint and then newest
     /// first (by the count of entries made before, subtracted from the
@@ -4151,9 +4107,7 @@ impl Default for RecordedStates {
             pointer_call_results: crate::persistent::PersistentMap::default(),
             loop_iterations: crate::persistent::PersistentMap::default(),
             loop_iteration_variables: crate::persistent::PersistentMap::default(),
-            field_points: crate::persistent::PersistentMap::default(),
             last_locals: None,
-            last_resources: None,
             cell_points: crate::persistent::PersistentMap::default(),
             last_memory: None,
         }
@@ -5389,10 +5343,26 @@ impl RecordedStates {
         &self,
         instance: &crate::kernel::ResourceInstance,
     ) -> Option<ProgramPointSelector> {
-        use crate::kernel::model_fields::ModelMint;
         let introduced = instance.introduction()?;
-        let named = self.point_names.get(&introduced.point)?;
-        let selector = match &introduced.minted_by {
+        let (selector, state) = self.minted_point(introduced.point, &introduced.minted_by)?;
+        state
+            .resource_instance_at_path(instance.identity(), &[])
+            .is_some_and(|held| held.is_same_value(instance))
+            .then_some(selector)
+    }
+
+    /// The recorded point a mint at `point` is spelled at, with its state:
+    /// a call's region exit for its `CallReturn` / `Produced` mint, the
+    /// named point itself for a loop head or join. One name lookup; the
+    /// caller confirms in O(1) that the state holds what was minted.
+    pub(in crate::surface) fn minted_point(
+        &self,
+        point: crate::kernel::program_point::ProgramPointId,
+        minted_by: &crate::kernel::model_fields::ModelMint,
+    ) -> Option<(ProgramPointSelector, &ExecutionState)> {
+        use crate::kernel::model_fields::ModelMint;
+        let named = self.point_names.get(&point)?;
+        let selector = match minted_by {
             ModelMint::CallReturn { .. } | ModelMint::Produced { .. } => {
                 let ProgramPointSelector::ProgramPoint(ProgramPointRef {
                     region,
@@ -5409,14 +5379,12 @@ impl RecordedStates {
             ModelMint::LoopHead | ModelMint::Join => named.clone(),
             // The entry's point is shared by the first statement's entry, which
             // is recorded after any proof steps before it, such as an unfold:
-            // a contract-entry instance is spelled at the function's entry,
-            // by its kind of mint, not by its point.
+            // a contract-entry mint is spelled at the function's entry, by its
+            // kind of mint, not by its point.
             ModelMint::Refinement | ModelMint::ContractEntry { .. } => return None,
         };
-        self.get(&selector)?
-            .resource_instance_at_path(instance.identity(), &[])
-            .is_some_and(|held| held.is_same_value(instance))
-            .then_some(selector)
+        let state = self.get(&selector)?;
+        Some((selector, state))
     }
 
     /// The name of the recorded point a path reached, by that point's
@@ -5563,32 +5531,6 @@ impl RecordedStates {
             }
         }
         self.last_locals = Some(state.locals().clone());
-        for instance in state
-            .resources()
-            .changed_owned_instances(self.last_resources.as_ref())
-        {
-            for (field_index, field) in instance.fields().iter().enumerate() {
-                let Some(variable) = model_field_variable(field) else {
-                    continue;
-                };
-                crate::instrumentation::record_deterministic_work(1);
-                let named = self.field_points.get(&variable).is_some_and(|earlier| {
-                    earlier != selector
-                        && self.get_exact(earlier).is_some_and(|earlier| {
-                            instance_holds_field_value(
-                                earlier,
-                                instance.identity(),
-                                field_index,
-                                variable,
-                            )
-                        })
-                });
-                if !named {
-                    self.field_points.insert(variable, selector.clone());
-                }
-            }
-        }
-        self.last_resources = Some(state.resources().clone());
         for fingerprint in state
             .memory()
             .changed_cell_integer_fingerprints(self.last_memory.as_ref())
@@ -5753,20 +5695,6 @@ impl RecordedStates {
         })
         .filter_map(|selector| Some((selector, self.get_exact(selector)?)))
         .take(CELL_POINTS_OFFERED)
-    }
-
-    /// The recorded point at which a resource instance held the scalar
-    /// model-field value `variable`, with its state: one index lookup,
-    /// checked against that state.
-    fn point_holding_field_value(
-        &self,
-        variable: crate::kernel::Variable,
-    ) -> Option<(&ProgramPointSelector, &ExecutionState)> {
-        let selector = self.field_points.get(&variable)?;
-        let state = self.get_exact(selector)?;
-        let origin = crate::kernel::model_fields::registered_model_field_origin(variable)?;
-        instance_holds_field_value(state, origin.identity, origin.field_index, variable)
-            .then_some((selector, state))
     }
 
     fn contains_key<K: RecordedStateKey + ?Sized>(&self, key: &K) -> bool {
