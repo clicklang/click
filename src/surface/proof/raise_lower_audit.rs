@@ -1211,6 +1211,33 @@ void caller(struct node* child, int32* slot) {
         );
     }
 
+    /// The reverse: at the exit, the returned read sits at the binder's
+    /// address with the read's provenance, and no C local holds it. The
+    /// binder's name would lower to the binder's own pointer, so the fact
+    /// stays unraised and says why.
+    #[test]
+    fn a_read_at_a_match_binder_address_is_not_spelled_by_the_binder() {
+        let lines = round_trip_reasons(
+            "a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md",
+            include_str!(
+                "../../../mdtests/a_match_binder_pointer_is_not_spelled_by_a_same_address_c_local.md"
+            ),
+        );
+        let returned = lines
+            .iter()
+            .filter(|(_, original, _)| original == "link_parent_is(t.model, entry_parent) == 1")
+            .map(|(outcome, _, reasons)| (outcome.as_str(), reasons.as_str()))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            returned,
+            [(
+                "unraised",
+                "pointer at a proof binder's address with another provenance: no retained form spells it"
+            )],
+            "{lines:#?}"
+        );
+    }
+
     /// A memory range whose base raises (`dst->data`, read at the version
     /// the plain read names) but whose end bound, an integer read of the
     /// marked parameter, has no spelling names the bound as the reason.

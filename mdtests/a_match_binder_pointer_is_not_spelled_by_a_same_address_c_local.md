@@ -22,6 +22,12 @@ would raise to a statement about the read rather than the binder.
 `src/surface/proof/raise_lower_audit.rs` asserts that each of these facts
 round-trips.
 
+The reverse holds too. At the exit, the postcondition is about the returned
+read, which sits at the binder's address with the read's provenance. No C
+local holds that read any more. The binder's name would lower to the binder's
+own pointer, so that fact stays unraised, with the reason recorded, rather
+than spelled `entry_parent`.
+
 ```c filename=rbtree.h
 #ifndef RBTREE_H
 #define RBTREE_H
