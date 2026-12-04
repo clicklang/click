@@ -3360,7 +3360,8 @@ fn retained_value_accepted(ty: ProgramType, value: &ExecutionValue) -> bool {
     if value.shared().is_some()
         && matches!(
             value.program_type(),
-            ProgramType::Float32
+            ProgramType::Bool
+                | ProgramType::Float32
                 | ProgramType::Float64
                 | ProgramType::Int8
                 | ProgramType::Int16
