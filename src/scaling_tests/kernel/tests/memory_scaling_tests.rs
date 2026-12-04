@@ -3727,7 +3727,9 @@ fn kept_call_read_equality_work_from(
             external_field(UNCACHED_MEMBER + 1, 0),
             ProgramValue::Int32(OldMachineTerm::constant(3)),
         );
-        let start = before.clone().with_materialized_memory_at_current_point(named);
+        let start = before
+            .clone()
+            .with_materialized_memory_at_current_point(named);
         assert_eq!(start.program_point_id(), before.program_point_id());
         start
     } else {
