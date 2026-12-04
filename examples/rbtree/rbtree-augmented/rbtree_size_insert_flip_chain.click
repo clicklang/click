@@ -38,6 +38,17 @@ resource sized_flip_chain_root_link(root: struct rb_root*) {
     fact root->rb_node == node;
 }
 
+resource sized_flip_chain_children(p: struct rb_node*) {
+    field left: int32*;
+    field right: int32*;
+    owns p->rb_left;
+    owns p->rb_right;
+    fact p->rb_left == left;
+    fact p->rb_right == right;
+    fact p->rb_left != p;
+    fact p->rb_right != p;
+}
+
 // Track the root link alongside the loop focus and its ancestor path.
 resource sized_flip_chain_at(root: struct rb_root*) {
     field root_node: int32*;
@@ -903,8 +914,9 @@ void insert::__rb_insert(struct rb_node* node, struct rb_root* root,
                                     }
                                     let { metadata: metadata, left: l, right: r } = unfold(focus);
                                     let branch_link = fold(sized_flip_chain_root_link(root), { node: old(root->rb_node) });
+                                    let children = fold(sized_flip_chain_children(node), { left: node->rb_left, right: node->rb_right });
                                     step(); step();
-                                    unfold(branch_link);
+                                    unfold(branch_link); unfold(children);
                                     have root->rb_node == old(root->rb_node) by close();
                                     have current->__rb_parent_color == 1 by close();
                                     have node->__rb_parent_color == 1 by { rewrite(node, current); close(); }
